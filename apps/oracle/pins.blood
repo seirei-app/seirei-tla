@@ -1,0 +1,144 @@
+namespace oracle
+
+pub struct Refused { pub reason: str }
+
+pub enum Source { Local { path: str }, Download { url: str } }
+
+pub struct Artifact {
+    pub name: str
+    pub sha256: str
+    pub source: Source
+}
+
+pub struct Pins {
+    pub tools: Artifact
+    pub community_modules: Artifact
+    pub examples: Artifact
+    pub tlapm: Artifact
+}
+
+pub const EXAMPLES_ROOT: str = "Examples-edebd2a47f09eb49e8c5a2fe6ea02259bed252f2"
+
+pub const TLAPM_ROOT: str = "tlapm-7f1d135690205487eeeead1c26f71be25bc72eaa"
+
+pub const PINS: Pins = Pins {
+    tools: Artifact {
+        name: "tla2tools-1.8.0-7695719.jar"
+        sha256: "31fe0a81bb10c68f42b1a3fbfb9b3134122e866bfe6191869291b4d41a55191c"
+        source: Source.Download { url: "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar" }
+    }
+    community_modules: Artifact {
+        name: "CommunityModules-deps-202612160103.jar"
+        sha256: "60d010f11a2711cd9848d52add7cee0493e235e6b67f00b078c594626cf48eb8"
+        source: Source.Download {
+            url: "https://github.com/tlaplus/CommunityModules/releases/download/202612160103/CommunityModules-deps-202612160103.jar"
+        }
+    }
+    examples: Artifact {
+        name: "Examples-edebd2a47f09eb49e8c5a2fe6ea02259bed252f2.tar.gz"
+        sha256: "14facdc926795c2b89f4288cac666ed81d63a0ce300376942edb55ec4ad7a530"
+        source: Source.Download {
+            url: "https://github.com/tlaplus/Examples/archive/edebd2a47f09eb49e8c5a2fe6ea02259bed252f2.tar.gz"
+        }
+    }
+    tlapm: Artifact {
+        name: "tlapm-7f1d135690205487eeeead1c26f71be25bc72eaa.tar.gz"
+        sha256: "f2ba13fa0ff3772d3e433bb3782ee67aaa5df3ddb58da78307203f75cf403c57"
+        source: Source.Download {
+            url: "https://github.com/tlaplus/tlapm/archive/7f1d135690205487eeeead1c26f71be25bc72eaa.tar.gz"
+        }
+    }
+}
+
+pub struct Verified {
+    pub tools: str
+    pub community_modules: str
+    pub examples: str
+    pub tlapm: str
+}
+
+pub fn verify(pins: Pins) -> Verified needs { std.sys.Env, std.sys.Fs } fails { Refused, std.sys.IoError } {
+    Verified {
+        tools: verified_path(pins.tools)?
+        community_modules: verified_path(pins.community_modules)?
+        examples: verified_path(pins.examples)?
+        tlapm: verified_path(pins.tlapm)?
+    }
+}
+
+pub fn fetch(pins: Pins) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    // The tools come last because upstream rebuilds that file in place, and its refusal must not stop the others.
+    let artifacts = [pins.community_modules.clone(), pins.examples.clone(), pins.tlapm.clone(), pins.tools.clone()]
+    for artifact in artifacts {
+        let path = artifact_path(artifact)?
+        if artifact.source is .Download { url } && !(std.sys.Fs.exists(path)? && sha256_of(path)? == artifact.sha256) {
+            std.sys.Stdio.eprintln("fetching $url")
+            std.sys.Fs.make_dir_all(cache_dir()?)?
+            let incoming = std.r#test.TempDir.new_in(cache_dir()?, "incoming-")?
+            defer std.r#test.TempDir.close_quiet(move incoming)
+            let partial = incoming.join(artifact.name)?
+            run_tool(["curl", "-fsSL", "--retry", "3", "-o", partial.clone(), url.clone()])?
+            require_digest(url, sha256_of(partial)?, artifact.sha256)?
+            std.sys.Fs.rename(partial, path)?
+        }
+        std.sys.Stdio.write_out("${verified_path(artifact)?}\n")?
+    }
+}
+
+priv fn verified_path(artifact: Artifact) -> str needs { std.sys.Env, std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let path = artifact_path(artifact)?
+    if !std.sys.Fs.exists(path)? {
+        let remedy = if artifact.source is .Download { .. } { "; run `oracle fetch`" } else { "" }
+        fail Refused { reason: "$path is missing$remedy" }
+    }
+    require_digest(path, sha256_of(path)?, artifact.sha256)?
+    path
+}
+
+priv fn require_digest(origin: str, actual: str, expected: str) fails { Refused } {
+    if actual != expected {
+        fail Refused { reason: "$origin does not match its pin\n  expected sha256 $expected\n  actual sha256   $actual" }
+    }
+}
+
+priv fn sha256_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.enc.hex_str(std.crypto.sha256(std.sys.Fs.read(path)?))
+}
+
+priv fn artifact_path(artifact: Artifact) -> str needs { std.sys.Env } fails { Refused } {
+    match artifact.source {
+        .Local { path } => path.clone(),
+        .Download { .. } => std.path.join(cache_dir()?, artifact.name),
+    }
+}
+
+priv fn cache_dir() -> str needs { std.sys.Env } fails { Refused } {
+    let base = match std.sys.Env.var_non_empty("XDG_CACHE_HOME") {
+        .Some(dir) => dir,
+        .None => match std.sys.Env.var_non_empty("HOME") {
+            .Some(home) => std.path.join(home, ".cache"),
+            .None => fail Refused { reason: "neither XDG_CACHE_HOME nor HOME is set" },
+        },
+    }
+    std.path.join(base, "seirei-tla/oracle")
+}
+
+pub fn package_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from_root = from_cwd(std.path.join("apps/oracle", path))?
+    if std.sys.Fs.exists(from_root)? { from_root } else { from_cwd(path)? }
+}
+
+pub fn from_cwd(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.path.join(std.sys.Fs.resolve(".")?, path)
+}
+
+pub fn run_tool(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { Refused } {
+    let command = std.sys.argv_command(argv)
+    command.stdout = .Capture
+    std.sys.Process.run(command) catch {
+        std.sys.IoError { path, kind } => fail Refused { reason: "cannot run $path: ${std.sys.IoKind.message(kind)}" },
+        std.sys.Nonzero { output } => {
+            fail Refused { reason: "`${std.text.join(argv, " ")}` failed: ${output.stderr.trim()}" }
+        },
+    }
+}

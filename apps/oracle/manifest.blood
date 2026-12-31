@@ -1,0 +1,106 @@
+namespace oracle
+
+pub struct Model {
+    pub module: str
+    pub config: str
+    pub expected: Expected
+}
+
+pub struct Expected {
+    pub result: str
+    pub distinct: Option<u64>
+    pub generated: Option<u64>
+    pub depth: Option<u64>
+}
+
+@derive(std.Json)
+priv struct Manifest { priv modules: Vec<ManifestModule> }
+
+@derive(std.Json)
+priv struct ManifestModule {
+    priv path: str
+    priv models: Vec<ManifestModel>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct ManifestModel {
+    priv path: str
+    priv runtime: str
+    priv mode: std.json.Value
+    priv result: str
+    priv distinct_states: Option<u64>
+    priv total_states: Option<u64>
+    priv state_depth: Option<u64>
+}
+
+priv const FAST_RUNTIME: str = "00:00:05"
+
+pub fn fast_models(manifest: str) -> Vec<Model> fails { std.json.Bad } {
+    let models: Vec<Model> = []
+    for module in std.json.decode<Manifest>(manifest)?.modules {
+        for model in module.models {
+            if (model.mode.as_str() ?? "") != "exhaustive search" || model.runtime > FAST_RUNTIME { continue }
+            models.push(Model {
+                module: module.path.clone()
+                config: model.path.clone()
+                expected: Expected {
+                    result: model.result.clone()
+                    distinct: model.distinct_states
+                    generated: model.total_states
+                    depth: model.state_depth
+                }
+            })
+        }
+    }
+    models
+}
+
+@derive(Eq, Show)
+pub enum Reproduction {
+    Reproduced,
+    Listed { reason: str },
+    Mismatched { detail: str },
+}
+
+pub fn reproduction(expected: Expected, outcome: Outcome) -> Reproduction {
+    match outcome {
+        .Finished { verdict, counts, .. } => finished_reproduction(expected, verdict, counts),
+        .TimedOut => .Mismatched { detail: "timed out" },
+        .Crashed { reason } => .Mismatched { detail: reason.clone() },
+    }
+}
+
+priv fn finished_reproduction(expected: Expected, verdict: Verdict, counts: Option<Counts>) -> Reproduction {
+    if verdict.result() != expected.result {
+        return .Mismatched { detail: "expected ${expected.result}, found $verdict" }
+    }
+    let distinct = counts.map({ move c => c.distinct })
+    let generated = counts.map({ move c => c.generated })
+    if expected.distinct.is_none() {
+        let count = if distinct is .Some(n) { "$n distinct states" } else { "no state counts" }
+        return .Listed { reason: "no distinctStates in the manifest; expected ${expected.result}, found $verdict with $count" }
+    }
+    if distinct != expected.distinct {
+        return .Mismatched { detail: "expected ${shown(expected.distinct)} distinct states, found ${shown(distinct)}" }
+    }
+    if expected.generated.is_some() && generated != expected.generated {
+        return .Mismatched { detail: "expected ${shown(expected.generated)} generated states, found ${shown(generated)}" }
+    }
+    .Reproduced
+}
+
+/// Upstream recorded the depths with several workers, where the depth depends on timing (tlaplus
+/// issue 883), so a different depth is no mismatch.
+pub fn depth_note(expected: Expected, outcome: Outcome) -> Option<str> {
+    let .Finished { counts: .Some(counts), .. } = outcome else { return .None }
+    if expected.depth.is_none() || counts.depth == expected.depth { return .None }
+    .Some("depth ${shown(counts.depth)}, ${shown(expected.depth)} in the manifest")
+}
+
+pub fn shown(count: Option<u64>) -> str {
+    match count {
+        .Some(n) => "$n",
+        .None => "none",
+    }
+}
