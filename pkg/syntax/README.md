@@ -49,6 +49,7 @@ It refuses these sources, which SANY's parser accepts:
 | `A!f(x) :: e` | A label with a path for a name | Error |
 | `WF_f(a)(WF_g(z))` and `WF_f(a)([A]_g(z))` | The subscript loses `(a)` and becomes `f(z)` | Error. Write `WF_(f(a))(...)`. |
 | `WF_v!@(a)(b)` and `[A]_v!@(a)` | `@` with arguments, which no later phase accepts | Error |
+| `[A]_f(a)` in a bulleted list, with its `)` not to the right of the bullet | Accepted, because the tree has no `(a)` whose place could be checked | `NotIndented`, as for `f(a)` |
 | A tree that is too deep | Accepted up to the stack size of the JVM | `TooDeep`, see [Limits](#limits) |
 | 4 GiB or more | Not tested | `SourceTooLarge` |
 
@@ -58,7 +59,7 @@ SANY stops with a Java exception on a step level above 2147483647. We report an 
 
 ### Limits
 
-`parse` never returns a tree higher than `MAX_HEIGHT`, so code that walks a tree can recurse.
+`parse` never returns a tree higher than `MAX_HEIGHT`, so code that walks a tree can recurse. At the limits, `parse`, `print` and `==` use up to 3 MiB of stack in a dev build and up to 1 MiB in a release build. The default stack of 8 MiB is enough. Do not give a thread that calls them less than 4 MiB.
 
 | Constant | Limit | What counts |
 |---|---|---|

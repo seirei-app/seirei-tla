@@ -211,3 +211,11 @@ priv fn nested_proofs(depth: u64) -> str {
     source.push("====")
     source
 }
+
+test "blocks along a list do not indent each other" {
+    for block in ["CASE a -> b [] OTHER -> c", "(LET a == b c == d IN a)", "\n(/\\ a\n /\\ b)"] {
+        let source = "---- MODULE M ----\nx == <<${"$block,\n".repeat(999)}$block>>\n===="
+        expect_round_trip(block, source)
+        assert parse(std.bytes.of_str(source))?.print().len() < 6 * source.len()
+    }
+}

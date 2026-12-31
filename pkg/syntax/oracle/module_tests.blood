@@ -32,7 +32,7 @@ priv struct Difference {
     priv text: str
 }
 
-priv const DELIBERATE: [str; 9] = [
+priv const DELIBERATE: [str; 10] = [
     "x == a -|- b",
     r"x == \b1.5",
     r"x == 1.\b1",
@@ -42,6 +42,7 @@ priv const DELIBERATE: [str; 9] = [
     "x == WF_v!@(a)(b)",
     "x == WF_f(a)(WF_g(z))",
     "x == WF_f(a)([A]_g(z))",
+    r"x == /\ [A]_f(a¶     )",
 ]
 
 priv const REPORTED_DIFFERENCES: u64 = 20

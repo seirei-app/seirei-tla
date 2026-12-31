@@ -3,7 +3,7 @@
 namespace syntax
 
 /// The most nodes from the root of a tree to a leaf. Code that walks a tree can recurse, because no
-/// tree that `parse` returns is higher.
+/// tree that `parse` returns is higher. `parse`, `print` and `==` need a stack of 4 MiB at the limits.
 pub const MAX_HEIGHT: u32 = 1000
 
 /// The most brackets, `IF`s, lists and the like inside each other. Parentheses do not count, and
@@ -157,7 +157,7 @@ priv fn blame(p: Parser, token: u64, kind: ParseError.Kind) -> ParseError {
     }
     if p.tokens.len() == 0 { return ParseError { kind, span: Span { start: 0, end: 0 }, position: START } }
     let last = p.tokens[p.tokens.len() - 1]
-    let column = last.position.column + display_width(token_bytes(p, p.tokens.len() - 1))
+    let column = column_after(last.position.column, token_bytes(p, p.tokens.len() - 1))
     ParseError {
         kind
         span: Span { start: last.span.end, end: last.span.end }
@@ -165,13 +165,14 @@ priv fn blame(p: Parser, token: u64, kind: ParseError.Kind) -> ParseError {
     }
 }
 
-priv fn display_width(text: [u8]) -> u64 {
-    let width: u64 = 0
+priv fn column_after(start: u64, text: [u8]) -> u64 {
+    let column = start
     for byte in text {
-        if byte < 0x80 || byte >= 0xc0 { width += 1 }
-        if byte >= 0xf0 { width += 1 }
+        if byte == '\t' { column = tab_stop(column) }
+        if byte < 0x80 || byte >= 0xc0 { column += 1 }
+        if byte >= 0xf0 { column += 1 }
     }
-    width
+    column
 }
 
 priv fn token_bytes(p: Parser, token: u64) -> [u8] {

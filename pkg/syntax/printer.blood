@@ -6,7 +6,7 @@ pub fn Ast.print(ast: Ast) -> str {
     for expr in ast.nodes.exprs {
         if expr is .AngleAction { .. } { counts_wrong = true }
     }
-    let out = Output { text: "", column: 1, wants_space: false, has_angle_actions: counts_wrong }
+    let out = Output { text: "", column: 1, block_column: 3, wants_space: false, has_angle_actions: counts_wrong }
     print_module(ast.nodes, ast.root, mut out)
     out.text
 }
@@ -14,6 +14,8 @@ pub fn Ast.print(ast: Ast) -> str {
 priv struct Output {
     priv text: str
     priv column: u64
+    /// To the right of every bullet around the next character.
+    priv block_column: u64
     priv wants_space: bool
     /// SANY miscounts `<<` and `>>` around `<<A>>_v`. See `outline`.
     priv has_angle_actions: bool
@@ -26,7 +28,7 @@ priv fn write(mut out: Output, text: str) {
     }
     out.wants_space = false
     out.text.push(text)
-    out.column += display_width(text)
+    out.column = column_after(out.column, text)
 }
 
 priv fn write_line(mut out: Output, column: u64) {
@@ -34,6 +36,16 @@ priv fn write_line(mut out: Output, column: u64) {
     out.text.push("\n")
     for _ in 1..column { out.text.push(" ") }
     out.column = column
+}
+
+/// How far right of `block_column` a construct with lines of its own can start. Without a limit, a
+/// tuple of many such constructs would indent each one more than the last.
+priv const MAX_INDENT: u64 = 80
+
+/// Starts a construct whose lines all begin in the column that this returns.
+priv fn start_block(mut out: Output) -> u64 {
+    if out.column > out.block_column + MAX_INDENT { write_line(mut out, out.block_column) }
+    out.column
 }
 
 priv fn write_symbol(mut out: Output, symbol: str) {
@@ -405,13 +417,16 @@ priv fn print_product(nodes: Nodes, factors: List<Expr.Id>, sides: Sides, mut ou
 
 priv fn print_junction(nodes: Nodes, bullet: str, items: List<Expr.Id>, after: After, mut out: Output) {
     let list = nodes.expr_lists.items(items)
-    let column = out.column
+    let column = start_block(mut out)
+    let outer = out.block_column
     for i in 0..list.len() {
         if i > 0 { write_line(mut out, column) }
         write(mut out, bullet)
+        out.block_column = out.column
         let is_last = i + 1 == list.len()
         print_expr(nodes, list[i], Sides { before: .None, after: if is_last { after } else { .Nothing } }, mut out)
     }
+    out.block_column = outer
 }
 
 priv fn print_list(nodes: Nodes, items: List<Expr.Id>, mut out: Output) {
@@ -641,7 +656,7 @@ priv fn is_subscript_path(nodes: Nodes, selectors: List<Selector>) -> bool {
 }
 
 priv fn print_case(nodes: Nodes, arms: List<Arm>, other: Option<Expr.Id>, mut out: Output) {
-    let column = out.column
+    let column = start_block(mut out)
     let list = nodes.arms.items(arms)
     for i in 0..list.len() {
         if i == 0 {
@@ -663,7 +678,7 @@ priv fn print_case(nodes: Nodes, arms: List<Arm>, other: Option<Expr.Id>, mut ou
 }
 
 priv fn print_let_items(nodes: Nodes, items: List<LetItem>, mut out: Output) {
-    let start = out.column
+    let start = start_block(mut out)
     write(mut out, "LET ")
     let column = out.column
     let is_first = true
