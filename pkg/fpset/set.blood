@@ -1,0 +1,219 @@
+namespace fpset
+
+/// An exact set of 64-bit fingerprints for many workers. Keys live in a fixed table of atomic slots.
+/// When it fills up, its keys move to a new sorted run file and the table starts over.
+///
+/// A nonzero key is looked up and inserted under one gate, and a flush holds every gate, so no run
+/// appears and no slot is cleared while an insert is under way. Concurrent inserts of a key thus
+/// agree on whether it is on disk. If it is not, they probe the same slots, slots only fill up, and
+/// one compare-and-swap wins.
+///
+/// Runs are never merged. A lookup that misses the table costs one binary search per run, and every
+/// run is mapped once per gate.
+pub linear struct Set {
+    priv slots: Vec<Atomic<u64>>
+    priv window: u64
+    priv flush_at: u64
+    priv resident: std.sync.CachePadded<Atomic<u64>>
+    priv flushed: Atomic<u64>
+    priv has_zero: Atomic<bool>
+    priv gates: Vec<std.sync.CachePadded<Mutex<Gate>>>
+    priv dir: str
+    priv files: Atomic<u64>
+}
+
+priv linear struct Gate { runs: Vec<std.ReadMap> }
+
+@derive(Copy)
+priv enum Tried { Fresh, Seen, Full { runs: u64 } }
+
+priv const MIN_SLOTS: u64 = 64
+priv const MAX_WINDOW: u64 = 1024
+// A flush recurses once per gate, so this bounds its stack. More workers share gates.
+priv const MAX_GATES: u64 = 64
+priv const WRITE_BYTES: u64 = 1 << 20
+
+/// An empty set whose table takes `memory` bytes. Run files go to `dir`, which must exist by the
+/// first flush and must not be shared with another set. Give each concurrent worker its own index
+/// below `workers`.
+pub fn Set.new(dir: str, memory: u64, workers: u64) -> Set requires workers > 0 {
+    let slots = std.num.max(memory / 8, MIN_SLOTS)
+    let window = std.num.min(slots / 4, MAX_WINDOW)
+    let gates = Vec.new_linear<std.sync.CachePadded<Mutex<Gate>>>()
+    for _ in 0..std.num.min(workers, MAX_GATES) {
+        gates.push_linear(std.sync.CachePadded.new(Mutex.new(Gate { runs: Vec.new_linear<std.ReadMap>() })))
+    }
+    Set {
+        slots: Vec.zeroed_atomic_u64(slots),
+        window,
+        flush_at: (slots - window) / 4 * 3,
+        resident: std.sync.CachePadded.new(Atomic.new(0)),
+        flushed: Atomic.new(0),
+        has_zero: Atomic.new(false),
+        gates,
+        dir: dir.clone(),
+        files: Atomic.new(0),
+    }
+}
+
+/// Adds `key` and says whether it was new. Of all inserts of one key, exactly one hears `true`.
+/// An `IoError` means this call added nothing. The keys already there still are.
+pub fn Set.insert(set: Set, worker: u64, key: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if key == 0 { return !set.has_zero.swap(true, .AcqRel) }
+    loop {
+        match gate_of(set, worker).with({ mut gate => try_insert(set, gate, key) }) {
+            .Fresh => return true,
+            .Seen => return false,
+            .Full(runs) => flush(set, runs)?,
+        }
+    }
+}
+
+/// Whether `key` is in the set.
+pub fn Set.contains(set: Set, worker: u64, key: u64) -> bool {
+    if key == 0 { return set.has_zero.load(.Acquire) }
+    gate_of(set, worker).with { mut gate =>
+        let (_, there) = find(set, key)
+        there || on_disk(gate, key)
+    }
+}
+
+/// How many keys the set holds. Exact while no insert is running.
+pub fn Set.len(set: Set) -> u64 {
+    let zero: u64 = if set.has_zero.load(.Acquire) { 1 } else { 0 }
+    set.resident.value.load(.Acquire) + set.flushed.load(.Acquire) + zero
+}
+
+/// Closes the set and removes its run files. Tries them all before it reports the first failure.
+pub fn Set.close(move set: Set) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files = set.files.load(.Acquire)
+    let Set { gates, dir, .. } = move set
+    gates.drain_with { move gate =>
+        let Gate { runs } = Mutex.into_inner(std.sync.CachePadded.into_inner(move gate))
+        close_maps(move runs)
+    }
+    let failed: Option<std.sys.IoError> = .None
+    for file in 0..files {
+        match move (try std.sys.Fs.remove(run_path(dir, file))) {
+            .Err(e) => if !(e.kind is .NotFound) && failed.is_none() { failed = .Some(e) },
+            .Ok(_) => (),
+        }
+    }
+    if move failed is .Some(e) { fail e }
+}
+
+priv fn gate_of(set: Set, worker: u64) -> view Mutex<Gate> { set.gates[worker % set.gates.len()].value }
+
+priv fn run_count(set: Set) -> u64 { gate_of(set, 0).with({ mut gate => gate.runs.len_linear() }) }
+
+priv fn run_path(dir: str, file: u64) -> str { std.path.join(dir, "$file.fpset") }
+
+priv fn close_maps(move maps: Vec<std.ReadMap>) {
+    // Unmapping a whole mapping does not fail.
+    maps.drain_with { move map => let _ = (try std.ReadMap.close(move map)).ok() }
+}
+
+/// Rises with the key, which is what lets `write_table` sort one stretch at a time.
+priv fn home(set: Set, key: u64) -> u64 { std.u64.mul_hi(key, set.slots.len() - set.window) }
+
+priv fn find(set: Set, key: u64) -> (u64, bool) {
+    let from = home(set, key)
+    for at in from..from + set.window {
+        let found = set.slots[at].load(.Acquire)
+        if found == key { return (at, true) }
+        if found == 0 { return (at, false) }
+    }
+    (from + set.window, false)
+}
+
+priv fn on_disk(gate: Gate, key: u64) -> bool {
+    for run in gate.runs {
+        let lo: u64 = 0
+        let hi = run.len() / 8
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            let found = run.read_le(mid * 8, 8)
+            if found == key { return true }
+            if found < key { lo = mid + 1 } else { hi = mid }
+        }
+    }
+    false
+}
+
+priv fn try_insert(set: Set, gate: Gate, key: u64) -> Tried {
+    let (at, there) = find(set, key)
+    if there || on_disk(gate, key) { return .Seen }
+    let end = home(set, key) + set.window
+    while at < end && set.resident.value.load(.Relaxed) < set.flush_at {
+        let (found, won) = set.slots[at].compare_exchange(0, key, .AcqRel, .Acquire)
+        if won {
+            let _ = set.resident.value.fetch_add(1, .AcqRel)
+            return .Fresh
+        }
+        if found == key { return .Seen }
+        at += 1
+    }
+    .Full(gate.runs.len_linear())
+}
+
+priv fn flush(set: Set, runs: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    close_maps(flush_from(set, 0, runs)?)
+}
+
+priv fn flush_from(set: Set, at: u64, runs: u64) -> Vec<std.ReadMap> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if at == set.gates.len() { return write_run(set)? }
+    gate_of(set, at).with({ mut gate => try pass_down(set, mut gate, at, runs) })?
+}
+
+priv fn pass_down(set: Set, mut gate: Gate, at: u64, runs: u64) -> Vec<std.ReadMap> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if gate.runs.len_linear() != runs { return Vec.new_linear<std.ReadMap>() }
+    let maps = flush_from(set, at + 1, runs)?
+    if (try maps.pop_linear()).ok() is .Some(map) { gate.runs.push_linear(map) }
+    maps
+}
+
+/// Needs every gate. Clears the table only when nothing can fail any more.
+priv fn write_run(set: Set) -> Vec<std.ReadMap> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let resident = set.resident.value.load(.Acquire)
+    if resident == 0 { return Vec.new_linear<std.ReadMap>() }
+    // A new name each time, so a partial file that could not be removed blocks no later flush.
+    let path = run_path(set.dir, set.files.fetch_add(1, .AcqRel))
+    let file = std.sys.Fs.open(path, .CreateNew)?
+    errdefer { let _ = try std.sys.Fs.remove(path) }
+    let written = try write_table(set, file)
+    let closed = try std.sys.Fs.close(move file)
+    written?
+    closed?
+    let maps = Vec.new_linear<std.ReadMap>()
+    errdefer close_maps(move maps)
+    for _ in 0..set.gates.len() { maps.push_linear(std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))?) }
+    for i in 0..set.slots.len() { set.slots[i].store(0, .Release) }
+    set.resident.value.store(0, .Release)
+    let _ = set.flushed.fetch_add(resident, .AcqRel)
+    maps
+}
+
+/// Writes the table's keys in ascending order. A key left of an empty slot has its home left of it
+/// too, and a key right of it its home right of it. So each stretch between empty slots sorts after
+/// the ones before it. The last slot is in no window, so it is always empty and ends the last one.
+priv fn write_table(set: Set, file: std.os.Fd) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.with_capacity(WRITE_BYTES)
+    let stretch: Vec<u64> = []
+    for i in 0..set.slots.len() {
+        let key = set.slots[i].load(.Acquire)
+        if key != 0 {
+            stretch.push(key)
+            continue
+        }
+        stretch.sort_unstable()
+        for k in stretch {
+            out.push_u64_le(k)
+            if out.len() >= WRITE_BYTES {
+                std.sys.Fs.write_all(file, out.view_of())?
+                out.clear()
+            }
+        }
+        stretch.clear()
+    }
+    std.sys.Fs.write_all(file, out.view_of())?
+}

@@ -1,0 +1,133 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/AbstractChecker.java (v1.8.0)
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/ModelChecker.java (v1.8.0)
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/fp/MultiFPSet.java (v1.8.0)
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/fp/DiskFPSet.java (v1.8.0)
+//
+// tlaplus/tlaplus is under the MIT license, given in full below and in THIRD-PARTY-NOTICES.md:
+//
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2024, Oracle and/or its affiliates.
+// Copyright (c) 2025, Oracle and/or its affiliates.
+// Copyright (c) 199? HP Corporation
+// Copyright (c) 2003 Microsoft Corporation
+// Copyright (c) 2023 Linux Foundation
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+namespace fpset
+
+/// How likely it is that a run missed states because two of them had the same fingerprint.
+@derive(Copy, Eq)
+pub struct Collisions {
+    /// Assumes that fingerprints are random.
+    pub optimistic: f64
+    /// Judged by the two closest fingerprints. Left out when `optimistic` is below 1e-10.
+    pub observed: Option<f64>
+}
+
+/// The chance that any of `generated` states hid behind another one's fingerprint.
+pub fn optimistic(distinct: u64, generated: u64) -> f64 requires generated >= distinct {
+    distinct.to_f64() * ((generated - distinct).to_f64() / 18446744073709551616.0)
+}
+
+/// Collision estimates for a set filled from `generated` states. Moves the table to disk when it
+/// has to look at the fingerprints. No insert may be running.
+pub fn collisions(set: Set, generated: u64) -> Collisions needs { std.sys.Fs } fails { std.sys.IoError } {
+    let chance = optimistic(set.len(), generated)
+    let observed: Option<f64> = if chance < 1e-10 { .None } else { .Some(inverse(closest(set)?)) }
+    Collisions { optimistic: chance, observed }
+}
+
+/// The least distance between two keys in the same half of the key space, or `std.i64.MAX` when
+/// neither half has two. Key 0 counts as the lowest key of the lower half.
+priv fn closest(set: Set) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    flush(set, run_count(set))?
+    gate_of(set, 0).with { mut gate =>
+        let next = std.BinaryHeap.new<std.Reverse<(u64, u64, u64)>>()
+        for r in 0..gate.runs.len_linear() { next.push(std.Reverse.new((gate.runs[r].read_le(0, 8), r, 0))) }
+        let least = std.i64.MAX.to_u64()
+        let last: Option<u64> = if set.has_zero.load(.Acquire) { .Some(0) } else { .None }
+        while next.pop() is .Some(top) {
+            let (key, r, at) = top.value
+            if last is .Some(low) && low >> 63 == key >> 63 { least = std.num.min(least, key - low) }
+            last = .Some(key)
+            if (at + 1) * 8 < gate.runs[r].len() {
+                next.push(std.Reverse.new((gate.runs[r].read_le((at + 1) * 8, 8), r, at + 1)))
+            }
+        }
+        least
+    }
+}
+
+/// 1 / `d` rounded half up to two significant decimal digits, by long division. Going through a
+/// binary `1.0 / d` first would round some values the other way.
+priv fn inverse(d: u64) -> f64 {
+    let rest: u64 = 1
+    let digits: u64 = 0
+    let places: u64 = 0
+    while digits < 10 {
+        let sum: u64 = 0
+        digits *= 10
+        for _ in 0..10 {
+            sum += rest
+            if sum >= d {
+                sum -= d
+                digits += 1
+            }
+        }
+        rest = sum
+        places += 1
+    }
+    if rest * 2 >= d { digits += 1 }
+    std.num.parse_f64("${digits}e-$places") ?? 0.0
+}
+
+/// `p` with two significant digits, no leading zero and an exponent below 0.001, as in `.13`, `.0054`
+/// or `4.3E-19`. A carry keeps its trailing zero, as in `.100` or `10.0E-5`.
+pub fn probability_text(p: f64) -> str requires p >= 0.0 && p < 1e7 {
+    if p == 0.0 { return "0.0" }
+    let shown = std.text.show(p)
+    // Java switches to exponents below 0.001, `show` only below 0.0001.
+    if p < 0.001 && shown.starts_with("0.000") { shown = "${shown[5..6]}.${shown[6..]}e-4" }
+    let e = shown.find("e") ?? shown.len()
+    let exponent = if e < shown.len() { "E${shown[e + 1..]}" } else { "" }
+    let dot = shown.find(".") ?? e
+    let whole = if shown[..dot] == "0" { "" } else { shown[..dot] }
+    if whole.len() >= 2 { return "$whole$exponent" }
+    let digits = if dot + 1 < e { shown[dot + 1..e] } else { "0" }
+    let from: u64 = 0
+    if whole.is_empty() {
+        while digits.byte(from) == '0' { from += 1 }
+    }
+    let to = std.num.min(from + 2 - whole.len(), digits.len())
+    let text = "$whole.${digits[..to]}"
+    if to < digits.len() && digits.byte(to) >= '5' { text = carry(text) }
+    "$text$exponent"
+}
+
+priv fn carry(text: str) -> str {
+    if text.is_empty() { return "1" }
+    let rest = text[..text.len() - 1]
+    match text.byte(text.len() - 1) {
+        '.' => "${carry(rest)}.",
+        '9' => "${carry(rest)}0",
+        d => "$rest${d - '0' + 1}",
+    }
+}
