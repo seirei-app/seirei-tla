@@ -1,0 +1,377 @@
+namespace gate
+
+/// A file of the worktree. `text` is `.None` when the bytes are not UTF-8.
+pub struct SourceFile {
+    pub path: str
+    pub text: Option<str>
+}
+
+@derive(Eq)
+pub struct Violation {
+    pub path: str
+    pub line: Option<u64>
+    pub message: str
+}
+
+impl std.Show for Violation {
+    fn show(x: Self, mut s: str) {
+        s.push(x.path)
+        if x.line is .Some(line) { s.push(":$line") }
+        s.push(": ${x.message}")
+    }
+}
+
+priv const TEXT_RULE_EXEMPT_FILES: [str; 2] = ["apps/gate/rules.blood", "apps/gate/rules_tests.blood"]
+
+priv const NOTICES: str = "THIRD-PARTY-NOTICES.md"
+
+priv const CI_PATHS: [str; 31] = [
+    ".github/workflows/",
+    ".gitea/workflows/",
+    ".forgejo/workflows/",
+    ".gitlab-ci.yml",
+    ".gitlab-ci.yaml",
+    ".circleci/",
+    ".buildkite/",
+    ".semaphore/",
+    ".teamcity/",
+    ".tekton/",
+    ".woodpecker/",
+    ".woodpecker.yml",
+    ".woodpecker.yaml",
+    ".drone.yml",
+    ".drone.star",
+    ".travis.yml",
+    ".cirrus.yml",
+    ".cirrus.star",
+    ".appveyor.yml",
+    "appveyor.yml",
+    ".azure-pipelines/",
+    "azure-pipelines.yml",
+    "azure-pipelines.yaml",
+    "bitbucket-pipelines.yml",
+    "Jenkinsfile",
+    "bitrise.yml",
+    "buildspec.yml",
+    "cloudbuild.yaml",
+    "codemagic.yaml",
+    ".build.yml",
+    ".builds/",
+]
+
+pub fn violations(files: [SourceFile]) -> Vec<Violation> {
+    let notices = ""
+    for file in files {
+        if file.path == NOTICES && file.text is .Some(text) { notices = text.clone() }
+    }
+    let found: Vec<Violation> = []
+    for file in files {
+        if is_ci_path(file.path) {
+            found.push(Violation {
+                path: file.path.clone()
+                line: .None
+                message: "CI configuration is not allowed; checks run locally"
+            })
+        }
+        if one_of(TEXT_RULE_EXEMPT_FILES, file.path) { continue }
+        let .Some(text) = file.text else { continue }
+        let words = words_of(text)
+        check_product_name(file.path, text, words, mut found)
+        check_port_notice(file.path, text, words, notices, mut found)
+    }
+    found
+}
+
+priv fn one_of(table: [str], text: str) -> bool { std.slice.any(table, { entry => entry == text }) }
+
+priv fn is_ci_path(path: str) -> bool {
+    std.slice.any(CI_PATHS, { entry => path == entry || (entry.ends_with("/") && path.starts_with(entry)) })
+}
+
+priv struct Word {
+    priv text: str
+    priv line: u64
+    priv gap_before: str
+}
+
+priv fn words_of(source: str) -> Vec<Word> {
+    let text = source.replace("⁺", "+")
+    let words: Vec<Word> = []
+    let line: u64 = 1
+    let gap_start: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        if !is_word_byte(text.byte(at)) {
+            if text.byte(at) == '\n' { line += 1 }
+            at += 1
+            continue
+        }
+        let start = at
+        while at < text.len() && is_word_byte(text.byte(at)) { at += 1 }
+        words.push(Word {
+            text: std.text.ascii_lower_str(text[start..at].clone())
+            line
+            gap_before: text[gap_start..start].clone()
+        })
+        gap_start = at
+    }
+    words
+}
+
+priv fn is_word_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '+' }
+
+priv fn has_space(gap: str) -> bool { std.text.find_byte_from(gap, 0, std.text.is_ascii_space).is_some() }
+
+priv fn breaks_phrase(gap: str) -> bool {
+    let after_line = if gap.contains("\n") { gap[gap.rfind("\n") ?? 0..gap.len()].trim_start() } else { "" }
+    if gap.contains("|") || gap.count("\n") > 1 { return true }
+    if after_line.starts_with("- ") || after_line.starts_with("* ") { return true }
+    match std.text.find_byte_from(gap, 0, { b => b == '.' || b == '!' || b == '?' || b == ';' }) {
+        .Some(stop) => has_space(gap[stop..gap.len()]),
+        .None => false,
+    }
+}
+
+priv fn joins_phrase(gap: str) -> bool {
+    !breaks_phrase(gap) && (has_space(gap) || gap == "-" || gap == "_")
+}
+
+priv fn is_previous_word_whole(words: [Word], next: u64) -> bool {
+    if next >= words.len() || has_space(words[next].gap_before) { return true }
+    for joiner in ["-", "_", "'", "’", ".", "/"] {
+        if words[next].gap_before.starts_with(joiner) { return false }
+    }
+    true
+}
+
+priv fn phrase_end(words: [Word], at: u64, phrase: str) -> Option<u64> {
+    if !phrase.starts_with(words[at].text) { return .None }
+    let next = at
+    for part in phrase.split(" ") {
+        if next >= words.len() || words[next].text != part { return .None }
+        if next > at && !joins_phrase(words[next].gap_before) { return .None }
+        next += 1
+    }
+    .Some(next)
+}
+
+priv const SUBJECTS: [str; 9] = [
+    "seirei tla",
+    "this tool",
+    "this checker",
+    "this model checker",
+    "this program",
+    "this project",
+    "our tool",
+    "our checker",
+    "our model checker",
+]
+
+priv const NAMING_VERBS: [str; 12] = [
+    "is",
+    "are",
+    "called",
+    "named",
+    "aka",
+    "known as",
+    "also known as",
+    "is called",
+    "is named",
+    "is known as",
+    "is also called",
+    "is also known as",
+]
+
+priv const PREPOSITIONS: [str; 10] = [
+    "of", "in", "for", "to", "by", "from", "with", "against", "behind", "under",
+]
+
+priv const NAMING_PHRASES: [str; 4] = ["welcome to tlc", "tlc in blood", "tlc for blood", "tlc written in blood"]
+
+priv const NEGATIONS: [str; 5] = ["not", "never", "nor", "no", "cannot"]
+
+priv const NEGATION_REACH_WORDS: u64 = 10
+
+priv fn check_product_name(path: str, text: str, words: [Word], mut found: Vec<Violation>) {
+    if path.ends_with(".tla") || path.ends_with(".cfg") { return }
+    let message = "this names the tool TLC or official TLA+; it is seirei-tla"
+    let lines = text.lines()
+    for at in 0..words.len() {
+        let named = calls_subject_tlc(words, at)
+            || phrase_end(words, at, "seirei tlc").is_some()
+            || std.slice.any(NAMING_PHRASES, { name => is_whole_phrase(words, at, name) })
+            || is_usage(words, at)
+            || phrase_end(words, at, "tlc v0").is_some()
+            || (is_whole_phrase(words, at, "official tla+") && !lines[words[at].line - 1].contains("tlaplus/"))
+        if named && !is_negated(words, at) {
+            found.push(Violation { path: path.clone(), line: .Some(words[at].line), message: message.clone() })
+        }
+    }
+    if path.ends_with(".md") {
+        for line in tlc_titles(lines) {
+            found.push(Violation { path: path.clone(), line: .Some(line), message: message.clone() })
+        }
+    }
+    if (path == "package.blood" || path.ends_with("/package.blood"))
+        && std.text.ascii_lower_str(root_field(text, "name") ?? "") == "tlc"
+    {
+        found.push(Violation { path: path.clone(), line: .None, message })
+    }
+}
+
+priv fn follows_preposition(words: [Word], at: u64) -> bool {
+    at > 0 && !breaks_phrase(words[at].gap_before) && one_of(PREPOSITIONS, words[at - 1].text)
+}
+
+priv fn calls_subject_tlc(words: [Word], at: u64) -> bool {
+    if follows_preposition(words, at) { return false }
+    for subject in SUBJECTS {
+        if phrase_end(words, at, subject).is_none() { continue }
+        for link in NAMING_VERBS {
+            for name in ["tlc", "a tlc", "an tlc", "the tlc"] {
+                if is_whole_phrase(words, at, "$subject $link $name") { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn is_whole_phrase(words: [Word], at: u64, phrase: str) -> bool {
+    match phrase_end(words, at, phrase) {
+        .Some(next) => is_previous_word_whole(words, next),
+        .None => false,
+    }
+}
+
+priv fn is_usage(words: [Word], at: u64) -> bool {
+    is_whole_phrase(words, at, "usage tlc") && words[at].gap_before != " " && words[at + 1].gap_before.contains(":")
+}
+
+priv fn is_negated(words: [Word], at: u64) -> bool {
+    let i = at
+    while i > 0 && at - i < NEGATION_REACH_WORDS && !breaks_phrase(words[i].gap_before) {
+        let starts_clause = words[i].gap_before.contains(",") && words[i].text != "or" && words[i].text != "nor"
+        if starts_clause || words[i].text == "but" { return false }
+        i -= 1
+        let word = words[i]
+        if one_of(NEGATIONS, word.text) { return true }
+        if word.text == "t" && (word.gap_before == "'" || word.gap_before == "’") { return true }
+    }
+    false
+}
+
+priv fn tlc_titles(lines: Vec<str>) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let fenced = false
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if line.starts_with("```") || line.starts_with("~~~") { fenced = !fenced }
+        if fenced || !line.starts_with("# ") { continue }
+        let title = std.text.ascii_lower_str(line[2..line.len()].clone())
+        for mark in ["*", "`", "\"", "_"] { title = title.replace(mark, "") }
+        title = title.trim()
+        if !title.starts_with("tlc") { continue }
+        let rest = title[3..title.len()].clone()
+        if rest.is_empty() { found.push(i + 1) }
+        for separator in [":", ",", "|", "–", "—", " - ", " :", " |", " –", " —", " #"] {
+            if rest.starts_with(separator) {
+                found.push(i + 1)
+                break
+            }
+        }
+    }
+    found
+}
+
+priv const UPSTREAM_PORT_PHRASES: [str; 3] = ["port of", "adapted from", "translated from"]
+
+priv const UPSTREAM_WORDS: [str; 3] = ["tlc", "tlc2", "sany"]
+
+priv const UPSTREAM_HOLDERS: [str; 5] = [
+    "microsoft corporation", "hp corporation", "hewlett", "compaq", "linux foundation",
+]
+
+priv fn check_port_notice(path: str, text: str, words: [Word], notices: str, mut found: Vec<Violation>) {
+    if path.ends_with(".md") || path == "LICENSE" || path.ends_with("/LICENSE") { return }
+    let lines = text.lines()
+    let .Some(marker) = port_marker(lines, words) else { return }
+    let sources: Vec<str> = []
+    let has_license = false
+    for line in lines {
+        if port_source(line) is .Some(source) { sources.push(source) }
+        if line.contains(NOTICES) && has_word(line, "mit") { has_license = true }
+    }
+    let problems: Vec<str> = []
+    if sources.is_empty() { problems.push("has no `Ported from <owner>/<repo>: <path>` line") }
+    if !has_license { problems.push("has no line that names the MIT license and $NOTICES") }
+    for source in sources {
+        if !lists_source(notices, source) { problems.push("comes from $source, which $NOTICES does not list") }
+    }
+    for problem in problems {
+        found.push(Violation { path: path.clone(), line: .Some(marker), message: "ported code $problem" })
+    }
+}
+
+priv fn port_marker(lines: Vec<str>, words: [Word]) -> Option<u64> {
+    for i in 0..lines.len() {
+        let line = std.text.ascii_lower_str(lines[i])
+        if !has_word(line, "copyright") { continue }
+        for holder in UPSTREAM_HOLDERS {
+            if line.contains(holder) { return .Some(i + 1) }
+        }
+    }
+    for at in 0..words.len() {
+        let line = words[at].line
+        if phrase_end(words, at, "ported from").is_some() { return .Some(line) }
+        for phrase in UPSTREAM_PORT_PHRASES {
+            if phrase_end(words, at, phrase) is .Some(next) && words[next - 1].line == line
+                && names_upstream(lines[line - 1])
+            {
+                return .Some(line)
+            }
+        }
+    }
+    .None
+}
+
+priv fn names_upstream(line: str) -> bool {
+    if line.contains("tlaplus/") || has_word(line, "java") && line.contains(".java") { return true }
+    for word in UPSTREAM_WORDS {
+        if has_word(line, word) { return true }
+    }
+    false
+}
+
+priv fn has_word(line: str, word: str) -> bool {
+    for candidate in words_of(line) {
+        if candidate.text == word { return true }
+    }
+    false
+}
+
+priv fn port_source(line: str) -> Option<str> {
+    let .Some(start) = (try line.find("Ported from ")).ok() else { return .None }
+    let rest = line[start + 12..line.len()].clone()
+    let .Some(colon) = (try rest.find(": ")).ok() else { return .None }
+    let source = rest[0..colon].clone()
+    let parts = source.split("/")
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { return .None }
+    for i in 0..source.len() {
+        if source.byte(i) != '/' && !is_repo_byte(source.byte(i)) { return .None }
+    }
+    if rest[colon + 2..rest.len()].trim().is_empty() { return .None }
+    .Some(source)
+}
+
+priv fn lists_source(notices: str, source: str) -> bool {
+    let from: u64 = 0
+    while (try notices.find_from(source, from)).ok() is .Some(at) {
+        let end = at + source.len()
+        let starts = at == 0 || !is_repo_byte(notices.byte(at - 1))
+        if starts && (end == notices.len() || !is_repo_byte(notices.byte(end))) { return true }
+        from = end
+    }
+    false
+}
+
+priv fn is_repo_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' }

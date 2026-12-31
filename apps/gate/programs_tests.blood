@@ -1,0 +1,25 @@
+namespace gate
+
+priv fn manifest(path: str, text: str) -> SourceFile { SourceFile { path: path.clone(), text: .Some(text.clone()) } }
+
+test "every app is a program and a package is one only with an entry" {
+    let found = programs([
+        manifest("apps/oracle/package.blood", "Package { name: \"oracle\" }\n"),
+        manifest("apps/spec-gen/package.blood", "Package { name: \"spec-gen\" }\n"),
+        manifest("apps/gate/package.blood", "Package { name: \"gate\", entry: \"gate.start\" }\n"),
+        manifest("pkg/value/package.blood", "Package { name: \"value\" }\n"),
+        manifest("pkg/pcal/package.blood", "Package { name: \"pcal\", entry: \"pcal.main\" }\n"),
+        manifest("apps/gate/fixtures/package.blood", "Package { name: \"nested\" }\n"),
+    ])
+    assert found == [
+        Program { name: "oracle", entry: "oracle.main" },
+        Program { name: "spec-gen", entry: "spec_gen.main" },
+        Program { name: "gate", entry: "gate.start" },
+        Program { name: "pcal", entry: "pcal.main" },
+    ]
+}
+
+test "comments and dependencies do not name the program" {
+    let text = "// name: \"no\"\nPackage {\n    deps: [Dep { name: \"no\", entry: \"no\" }]\n    // entry: \"no\"\n    name: \"yes\"\n}\n"
+    assert programs([manifest("apps/yes/package.blood", text)]) == [Program { name: "yes", entry: "yes.main" }]
+}

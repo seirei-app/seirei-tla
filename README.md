@@ -14,6 +14,37 @@ There is no engine yet. This repository holds the principles, goals, and measure
 - [Project goals](docs/project-goals.md) lists the scope, the constraints, and how we test against TLC.
 - [Empirical research](docs/empirical-research.md) defines the benchmark log format and the baseline plan, and holds the log.
 
+## Local gate
+
+One command runs every check. Run it from the repository before you push:
+
+```sh
+blood run gate.main
+```
+
+It runs `blood check`, `blood lint`, the repository rules, `blood test`, and a release build of every program, in that order. It stops at the first step that fails and exits with status 1. The gate checks your working tree, not the commits that you push.
+
+To refuse a push that fails the gate, turn on the pre-push hook once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+`workspace.blood` pins BLOOD 0.0.29 for every package. If you do not have that version, run `blood toolchain install 0.0.29`.
+
+The gate also enforces these repository rules:
+
+- The repository has no CI configuration.
+- No text names this tool "TLC" or "official TLA+".
+- A ported file starts with a notice, and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists its source:
+
+  ```text
+  // Ported from tlaplus/tlaplus: <path of the original file>
+  // MIT license, see THIRD-PARTY-NOTICES.md
+  ```
+
+The gate finds a port by its wording or its copyright line, so it cannot detect a port that says nothing about its origin.
+
 ## License
 
 [MIT](LICENSE). `seirei-tla` is an independent project. It is not TLC and is not an official TLA+ tool.

@@ -1,0 +1,109 @@
+namespace gate
+
+@derive(Copy, Eq)
+pub enum Step { Check, Lint, Rules, Test, Build }
+
+/// The steps in the order they run. `Check` is first because in BLOOD 0.0.29 only `blood check` and
+/// `blood lint` report a type error in a function that nothing calls.
+pub const STEPS: [Step; 5] = [.Check, .Lint, .Rules, .Test, .Build]
+
+impl std.Show for Step {
+    fn show(x: Self, mut s: str) {
+        s.push(match x {
+            .Check => "check",
+            .Lint => "lint",
+            .Rules => "rules",
+            .Test => "test",
+            .Build => "build",
+        })
+    }
+}
+
+pub struct StepFailed {
+    pub step: Step
+    pub reason: str
+}
+
+pub struct Refused { pub reason: str }
+
+pub fn run_steps(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { StepFailed } {
+    for step in STEPS {
+        std.sys.Stdio.eprintln("gate: $step")
+        try { run_step(step, root)? } catch { Refused { reason } => fail StepFailed { step, reason } }
+    }
+}
+
+priv fn run_step(step: Step, root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    match step {
+        .Check => run_blood(root, ["check"])?,
+        .Lint => run_blood(root, ["lint"])?,
+        .Rules => check_rules(root)?,
+        .Test => run_blood(root, ["test"])?,
+        .Build => build_programs(root)?,
+    }
+}
+
+priv fn check_rules(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    let found = violations(read_unignored_files(root)?)
+    for violation in found { std.sys.Stdio.eprintln("$violation") }
+    if !found.is_empty() { fail Refused { reason: "${found.len()} rule violation(s)" } }
+}
+
+priv fn build_programs(root: str) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let output = std.path.join(root, "build")
+    std.sys.Fs.make_dir_all(output) catch { e => fail Refused { reason: "cannot create $e" } }
+    for program in programs(read_unignored_files(root)?) {
+        run_blood(root, ["build", "--release", program.entry.clone(), "-o", std.path.join(output, program.name)])?
+    }
+}
+
+priv fn run_blood(root: str, move args: Vec<str>) needs { std.sys.Process } fails { Refused } {
+    let line = "blood ${std.text.join(args, " ")}"
+    let cmd = std.sys.Command { args, cwd: root.clone(), stdout: .Inherit, stderr: .Inherit, ..std.sys.command("blood") }
+    let output = std.sys.Process.run_status(cmd) catch { e => fail Refused { reason: "cannot run `$line`: $e" } }
+    if output.status != .Code(0) { fail Refused { reason: "`$line` ended with ${output.status}" } }
+}
+
+pub fn repository_root() -> str needs { std.sys.Process } fails { Refused } {
+    let output = run_git("", ["rev-parse", "--show-toplevel"])?
+    let root = std.text.from_utf8_slice(output) catch { _ => fail Refused { reason: "the repository path is not UTF-8" } }
+    root.strip_suffix("\n") ?? root
+}
+
+priv fn read_unignored_files(root: str) -> Vec<SourceFile> needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let listing = run_git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?
+    let files: Vec<SourceFile> = []
+    let start: u64 = 0
+    for end in 0..listing.len() {
+        if listing[end] != 0 { continue }
+        let name = std.path.OsPath.from_bytes(listing.view_of()[start..end])
+        start = end + 1
+        let content = read_regular(std.path.OsPath.from_str(root).join_path(name)) catch {
+            e => fail Refused { reason: "cannot read $e" },
+        }
+        if content is .Some(bytes) {
+            files.push(SourceFile { path: name.to_str_lossy(), text: (try std.text.from_utf8_slice(bytes)).ok() })
+        }
+    }
+    files
+}
+
+priv fn read_regular(path: std.path.OsPath) -> Option<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        if std.sys.Fs.stat_os(path)?.kind is .File { .Some(std.sys.Fs.read_os(path)?) } else { .None }
+    } catch {
+        std.sys.IoError { kind: .NotFound | .NotDir, .. } => .None,
+        e => fail e,
+    }
+}
+
+priv fn run_git(root: str, move args: Vec<str>) -> Vec<u8> needs { std.sys.Process } fails { Refused } {
+    let line = "git ${std.text.join(args, " ")}"
+    let cmd = std.sys.Command { args, cwd: root.clone(), ..std.sys.command("git") }
+    let output = std.sys.run_bytes(cmd, 0) catch { e => fail Refused { reason: "cannot run `$line`: $e" } }
+    if output.status != .Code(0) || output.truncated {
+        let detail = std.text.from_utf8_lossy(output.stderr).trim()
+        fail Refused { reason: "`$line` ended with ${output.status}: $detail" }
+    }
+    output.stdout
+}
