@@ -1,0 +1,241 @@
+namespace syntax
+
+/// Operators with one precedence range, from the tables in section 15.2.1 of "Specifying Systems".
+priv struct Rank {
+    priv operators: str
+    priv low: u64
+    priv high: u64
+    /// Whether `a op b op c` means `(a op b) op c`. Otherwise it has no meaning.
+    priv associates: bool
+}
+
+const INFIX_RANKS: [Rank; 24] = [
+    Rank { operators: "=>", low: 1, high: 1, associates: false },
+    Rank { operators: "-+-> \\equiv ~>", low: 2, high: 2, associates: false },
+    Rank { operators: "/\\ \\/", low: 3, high: 3, associates: true },
+    Rank { operators: "/= -| ::= := < = =| > \\approx \\asymp \\cong", low: 5, high: 5, associates: false },
+    Rank { operators: "\\doteq \\geq \\gg \\in \\notin \\leq \\ll", low: 5, high: 5, associates: false },
+    Rank { operators: "\\prec \\preceq \\propto \\sim \\simeq \\sqsubset", low: 5, high: 5, associates: false },
+    Rank { operators: "\\sqsubseteq \\sqsupset \\sqsupseteq \\subset", low: 5, high: 5, associates: false },
+    Rank { operators: "\\subseteq \\succ \\succeq \\supset \\supseteq |- |=", low: 5, high: 5, associates: false },
+    Rank { operators: "\\cdot", low: 5, high: 14, associates: true },
+    Rank { operators: "@@", low: 6, high: 6, associates: true },
+    Rank { operators: ":> <:", low: 7, high: 7, associates: false },
+    Rank { operators: "\\", low: 8, high: 8, associates: false },
+    Rank { operators: "\\cap \\cup", low: 8, high: 8, associates: true },
+    Rank { operators: ".. ...", low: 9, high: 9, associates: false },
+    Rank { operators: "!!", low: 9, high: 13, associates: false },
+    Rank { operators: r"## $ $$ ?? \sqcap \sqcup \uplus", low: 9, high: 13, associates: true },
+    Rank { operators: "\\wr", low: 9, high: 14, associates: false },
+    Rank { operators: "\\oplus + ++", low: 10, high: 10, associates: true },
+    Rank { operators: "%", low: 10, high: 11, associates: false },
+    Rank { operators: "%% | ||", low: 10, high: 11, associates: true },
+    Rank { operators: "\\X", low: 10, high: 13, associates: true },
+    Rank { operators: "\\ominus - --", low: 11, high: 11, associates: true },
+    Rank { operators: "\\oslash / // \\div", low: 13, high: 13, associates: false },
+    Rank { operators: "^ ^^", low: 14, high: 14, associates: false },
+]
+
+const PRODUCT_LIKE_RANK: Rank = Rank {
+    operators: "& && \\odot \\otimes * ** \\bigcirc \\bullet \\o \\star"
+    low: 13
+    high: 13
+    associates: true
+}
+
+const PREFIX_RANKS: [Rank; 5] = [
+    Rank { operators: "~", low: 4, high: 4, associates: false },
+    Rank { operators: "ENABLED UNCHANGED [] <>", low: 4, high: 15, associates: false },
+    Rank { operators: "SUBSET UNION", low: 8, high: 8, associates: false },
+    Rank { operators: "DOMAIN", low: 9, high: 9, associates: false },
+    Rank { operators: "-", low: 12, high: 12, associates: false },
+]
+
+const POSTFIX_RANKS: [Rank; 1] = [Rank { operators: "^+ ^* ^# '", low: 15, high: 15, associates: false }]
+
+priv const INFIX_COUNT: u64 = 86
+priv const PREFIX_COUNT: u64 = 9
+priv const POSTFIX_COUNT: u64 = 4
+
+priv struct Ranked {
+    priv text: str
+    priv operator: Operator
+    priv low: u64
+    priv high: u64
+    priv associates: bool
+}
+
+priv fn add_rank(mut all: Vec<Ranked>, rank: Rank, is_prefix: bool) fails { Error } {
+    for text in rank.operators.split(" ") {
+        let lexed = lex(std.bytes.of_str("---- MODULE $text"))?
+        let .Operator(found) = lexed.tokens[1].kind else { continue }
+        let operator: Operator = if is_prefix && found == .Minus { .Negative } else { found }
+        all.push(Ranked { text: text.clone(), operator, low: rank.low, high: rank.high, associates: rank.associates })
+    }
+}
+
+priv fn infix_operators() -> Vec<Ranked> fails { Error } {
+    let all: Vec<Ranked> = []
+    for rank in INFIX_RANKS { add_rank(mut all, rank, false)? }
+    add_rank(mut all, PRODUCT_LIKE_RANK, false)?
+    all
+}
+
+priv fn prefix_operators() -> Vec<Ranked> fails { Error } {
+    let all: Vec<Ranked> = []
+    for rank in PREFIX_RANKS { add_rank(mut all, rank, true)? }
+    all
+}
+
+priv fn postfix_operators() -> Vec<Ranked> fails { Error } {
+    let all: Vec<Ranked> = []
+    for rank in POSTFIX_RANKS { add_rank(mut all, rank, false)? }
+    all
+}
+
+/// Which operator of `a left b right c` applies first.
+priv fn expected_grouping(left: Ranked, right: Ranked) -> Grouping {
+    if left.low > right.high || (left.operator == right.operator && left.associates) {
+        .Left
+    } else if left.high < right.low {
+        .Right
+    } else {
+        .Conflict
+    }
+}
+
+/// The expression with a pair of parentheses around every operator application.
+priv fn grouped(nodes: Nodes, id: Expr.Id) -> str {
+    match nodes.exprs[id.index.to_u64()] {
+        .Name(name) => match nodes.names[name.index.to_u64()] {
+            .Identifier(text) => nodes.texts[text.index.to_u64()].clone()
+            other => "$other"
+        }
+        .Prefix { operator, operand } => "($operator ${grouped(nodes, operand)})"
+        .Infix { operator, left, right } => "(${grouped(nodes, left)} $operator ${grouped(nodes, right)})"
+        .Postfix { operator, operand } => "(${grouped(nodes, operand)} $operator)"
+        .Product(factors) => {
+            let texts = [grouped(nodes, factor) for factor in nodes.expr_lists.items(factors)]
+            "(${std.text.join(texts, " Operator.Times ")})"
+        }
+        other => "$other"
+    }
+}
+
+/// What `x == code` groups into, or the pair of operators that conflict, as `left ? right`.
+priv fn read_grouping(code: str) -> str {
+    let source = "---- MODULE M ----\nx == $code\n===="
+    match try parse(std.bytes.of_str(source)) {
+        .Ok(ast) => {
+            let .Operator { body, .. } = ast.nodes.definitions[0].kind else { return "not an operator" }
+            grouped(ast.nodes, body)
+        }
+        .Err(error) => {
+            let .PrecedenceConflict { left, right } = error.kind else { return "$error" }
+            "$left ? $right at `${source[error.span.start..error.span.end]}`"
+        }
+    }
+}
+
+priv struct Mismatches {
+    priv checked: u64
+    priv found: Vec<str>
+}
+
+priv fn compare_grouping(mut mismatches: Mismatches, code: str, want: str) {
+    mismatches.checked += 1
+    let got = read_grouping(code)
+    if got != want { mismatches.found.push("$code\n  got  $got\n  want $want") }
+}
+
+priv fn assert_none(mismatches: Mismatches, checked: u64) needs { std.test.Asserts } {
+    let shown = std.num.min(mismatches.found.len(), 20)
+    std.test.assert_eq_str("mismatches", std.text.join(mismatches.found.slice(0, shown), "\n"), "")
+    assert mismatches.checked == checked
+}
+
+test "every pair of infix operators groups by precedence or conflicts" {
+    let operators = infix_operators()?
+    let mismatches = Mismatches { checked: 0, found: [] }
+    for left in operators {
+        for right in operators {
+            let l = left.operator
+            let r = right.operator
+            let want = if l == .Times && r == .Times {
+                "(a $l b $r c)"
+            } else {
+                match expected_grouping(left, right) {
+                    .Left => "((a $l b) $r c)"
+                    .Right => "(a $l (b $r c))"
+                    .Conflict => "$l ? $r at `${right.text}`"
+                }
+            }
+            compare_grouping(mut mismatches, "a ${left.text} b ${right.text} c", want)
+        }
+    }
+    assert_none(mismatches, INFIX_COUNT * INFIX_COUNT)
+}
+
+test "every prefix operator groups with every infix operator" {
+    let mismatches = Mismatches { checked: 0, found: [] }
+    for prefix in prefix_operators()? {
+        for infix in infix_operators()? {
+            let p = prefix.operator
+            let i = infix.operator
+            compare_grouping(mut mismatches, "${prefix.text} a ${infix.text} b", match expected_grouping(prefix, infix) {
+                .Left => "(($p a) $i b)"
+                .Right => "($p (a $i b))"
+                .Conflict => "$p ? $i at `${infix.text}`"
+            })
+            // A prefix operator can follow any infix one, except that `a * -b` is refused.
+            let refused = p == .Negative && infix.low > prefix.high
+            let want = if refused { "$i ? $p at `-`" } else { "(a $i ($p b))" }
+            compare_grouping(mut mismatches, "a ${infix.text} ${prefix.text} b", want)
+        }
+    }
+    assert_none(mismatches, 2 * PREFIX_COUNT * INFIX_COUNT)
+}
+
+test "every postfix operator groups with every other operator" {
+    let mismatches = Mismatches { checked: 0, found: [] }
+    for postfix in postfix_operators()? {
+        let q = postfix.operator
+        for infix in infix_operators()? {
+            let i = infix.operator
+            compare_grouping(mut mismatches, "a ${infix.text} b ${postfix.text}", "(a $i (b $q))")
+            compare_grouping(mut mismatches, "a ${postfix.text} ${infix.text} b", "((a $q) $i b)")
+        }
+        for prefix in prefix_operators()? {
+            let p = prefix.operator
+            let want = if prefix.high < postfix.low { "($p (a $q))" } else { "$p ? $q at `${postfix.text}`" }
+            compare_grouping(mut mismatches, "${prefix.text} a ${postfix.text}", want)
+        }
+        for other in postfix_operators()? {
+            compare_grouping(mut mismatches, "a ${postfix.text} ${other.text}", "((a $q) ${other.operator})")
+        }
+    }
+    assert_none(mismatches, POSTFIX_COUNT * (2 * INFIX_COUNT + PREFIX_COUNT + POSTFIX_COUNT))
+}
+
+test "the operand of a prefix operator goes on past the infix operator before it" {
+    let mismatches = Mismatches { checked: 0, found: [] }
+    compare_grouping(mut mismatches, "a * ~b = c", "(a Operator.Asterisk (Operator.Not (b Operator.Equal c)))")
+    compare_grouping(mut mismatches, "a = -b + c", "(a Operator.Equal ((Operator.Negative b) Operator.Plus c))")
+    compare_grouping(mut mismatches, "a + -b * c", "(a Operator.Plus (Operator.Negative (b Operator.Asterisk c)))")
+    compare_grouping(mut mismatches, "a - -b - c", "((a Operator.Minus (Operator.Negative b)) Operator.Minus c)")
+    compare_grouping(mut mismatches, "- - a", "(Operator.Negative (Operator.Negative a))")
+    assert_none(mismatches, 5)
+}
+
+test "parentheses decide the grouping" {
+    let mismatches = Mismatches { checked: 0, found: [] }
+    compare_grouping(mut mismatches, "(a = b) = c", "((a Operator.Equal b) Operator.Equal c)")
+    compare_grouping(mut mismatches, "a = (b = c)", "(a Operator.Equal (b Operator.Equal c))")
+    compare_grouping(mut mismatches, "a * (-b)", "(a Operator.Asterisk (Operator.Negative b))")
+    compare_grouping(mut mismatches, "([]a)'", "((Operator.Always a) Operator.Prime)")
+    compare_grouping(mut mismatches, "((a) + (((b))))", "(a Operator.Plus b)")
+    compare_grouping(mut mismatches, "(a \\X b) \\X c", "((a Operator.Times b) Operator.Times c)")
+    let nested = "(a Operator.Times (b Operator.Times c) Operator.Times d)"
+    compare_grouping(mut mismatches, "a \\X (b \\X c) \\X d", nested)
+    assert_none(mismatches, 7)
+}

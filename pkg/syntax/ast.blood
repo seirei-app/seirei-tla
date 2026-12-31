@@ -23,6 +23,7 @@ pub struct Nodes {
     pub steps: Vec<Step>
     pub name_lists: Vec<Name.Id>
     pub expr_lists: Vec<Expr.Id>
+    pub definition_lists: Vec<Definition.Id>
     pub units: Vec<Unit>
     pub declarations: Vec<Declaration>
     pub bounds: Vec<Bound>
@@ -35,6 +36,18 @@ pub struct Nodes {
     pub substitutions: Vec<Substitution>
     pub assumptions: Vec<Assumption>
     pub facts: Vec<Fact>
+}
+
+/// `pool.items(list)` reads a list from the pool that holds its entries.
+pub trait Pool<T> {
+    fn items(pool: Self, list: List<T>) -> [T]
+}
+
+impl<T> Pool<T> for Vec<T> {
+    fn items(pool: Self, list: List<T>) -> [T] {
+        let start = list.start.to_u64()
+        pool.view_of()[start..start + list.count.to_u64()]
+    }
 }
 
 /// The location of `names[i]` is `locations.names[i]`, and the other lists match in the same way.
