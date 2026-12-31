@@ -1,0 +1,130 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Naturals.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Integers.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/output/MP.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, message texts only from MP.java.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace value
+
+@derive(Copy, Eq, Show)
+pub enum Operator {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Modulo,
+    Power,
+}
+
+@derive(Copy, Eq, Show)
+pub enum ArithmeticError {
+    Overflow { operator: Operator, left: i32, right: i32 },
+    /// Negating the least integer.
+    NegationOverflow,
+    DivisionByZero,
+    /// The second operand of `\div` or `%` has to be positive.
+    NotPositive { operator: Operator, right: i32 },
+    NegativeExponent { right: i32 },
+    ZeroToTheZero,
+}
+
+pub fn add(x: i32, y: i32) -> i32 fails { ArithmeticError } {
+    fit(.Add, x, y, x.to_i64() + y.to_i64())?
+}
+
+pub fn subtract(x: i32, y: i32) -> i32 fails { ArithmeticError } {
+    fit(.Subtract, x, y, x.to_i64() - y.to_i64())?
+}
+
+pub fn multiply(x: i32, y: i32) -> i32 fails { ArithmeticError } {
+    fit(.Multiply, x, y, x.to_i64() * y.to_i64())?
+}
+
+/// `x \div y`, rounded towards minus infinity.
+pub fn divide(x: i32, y: i32) -> i32 fails { ArithmeticError } {
+    if y == 0 {
+        fail .DivisionByZero
+    }
+    if y < 0 {
+        fail .NotPositive { operator: .Divide, right: y }
+    }
+    let quotient = x / y
+    if x < 0 && x % y != 0 { quotient - 1 } else { quotient }
+}
+
+/// `x % y`, which is never negative.
+pub fn modulo(x: i32, y: i32) -> i32 fails { ArithmeticError } {
+    if y <= 0 {
+        fail .NotPositive { operator: .Modulo, right: y }
+    }
+    let rest = x % y
+    if rest < 0 { rest + y } else { rest }
+}
+
+pub fn power(x: i32, y: i32) -> i32 fails { ArithmeticError } {
+    if y < 0 {
+        fail .NegativeExponent { right: y }
+    }
+    if y == 0 {
+        if x == 0 {
+            fail .ZeroToTheZero
+        }
+        return 1
+    }
+    // These bases never overflow, so the loop below would run y times.
+    if x == 0 || x == 1 {
+        return x
+    }
+    if x == -1 {
+        return if y % 2 == 0 { 1 } else { -1 }
+    }
+    let result = x
+    for _ in 1..y {
+        result = fit(.Power, x, y, result.to_i64() * x.to_i64())?
+    }
+    result
+}
+
+pub fn negate(x: i32) -> i32 fails { ArithmeticError } {
+    if x == std.i32.MIN {
+        fail .NegationOverflow
+    }
+    -x
+}
+
+/// `result` as an integer, or the overflow of computing it from `x` and `y`.
+/// A failing power names its exponent, not the step that went too far.
+priv fn fit(operator: Operator, x: i32, y: i32, result: i64) -> i32 fails { ArithmeticError } {
+    if result < std.i32.MIN.to_i64() || result > std.i32.MAX.to_i64() {
+        fail .Overflow { operator, left: x, right: y }
+    }
+    result.to_i32()
+}
+
+pub fn ArithmeticError.message(e: ArithmeticError) -> str {
+    match e {
+        .Overflow { operator, left, right } => "Overflow when computing $left${symbol(operator)}$right",
+        .NegationOverflow => "Overflow when computing --2147483648",
+        .DivisionByZero => "The second argument of \\div is 0.",
+        .NotPositive { operator, right } => wrong_argument(operator, "positive", right),
+        .NegativeExponent { right } => wrong_argument(.Power, "natural", right),
+        .ZeroToTheZero => "0^0 is undefined.",
+    }
+}
+
+priv fn wrong_argument(operator: Operator, wanted: str, got: i32) -> str {
+    "The second argument of ${symbol(operator)} should be a $wanted number, but instead it is:\n$got"
+}
+
+priv fn symbol(operator: Operator) -> str {
+    match operator {
+        .Add => "+",
+        .Subtract => "-",
+        .Multiply => "*",
+        .Divide => "\\div",
+        .Modulo => "%",
+        .Power => "^",
+    }
+}

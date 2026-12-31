@@ -1,0 +1,203 @@
+// The acceptance criteria by name, and what the recorded answers leave out.
+namespace value
+
+/// `{"zq1", "ab7", "mm3"}` as it prints when `first` was interned first.
+priv fn print_names(first: str) -> str fails { Error } {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let _ = strings.intern(first)
+    let items = [a.string(strings.intern(text)) for text in ["zq1", "ab7", "mm3"]]
+    let set = a.set(items)
+    print(mut a, set, strings)?
+}
+
+test "strings order by when they were first interned" {
+    assert print_names("zq1")? == "{\"zq1\", \"ab7\", \"mm3\"}"
+    assert print_names("ab7")? == "{\"ab7\", \"zq1\", \"mm3\"}"
+}
+
+test "interning a text again gives its first name" {
+    let strings = Strings.new()
+    let zq1 = strings.intern("zq1")
+    let ab7 = strings.intern("ab7")
+    assert strings.intern("zq1") == zq1
+    assert zq1 != ab7
+    assert strings.text(ab7) == "ab7"
+}
+
+test "sums beyond 32 bits are typed errors" {
+    assert (try add(2147483647, 1)) == .Err(.Overflow { operator: .Add, left: 2147483647, right: 1 })
+    assert (try negate(std.i32.MIN)) == .Err(.NegationOverflow)
+}
+
+test "division rounds down and remainders are never negative" {
+    assert divide(-7, 2)? == -4
+    assert modulo(-7, 2)? == 1
+}
+
+test "powers of small bases do not depend on the size of the exponent" {
+    assert power(1, 2147483647)? == 1
+    assert power(-1, 2147483647)? == -1
+    assert power(-1, 2147483646)? == 1
+    assert power(0, 2147483647)? == 0
+    assert (try power(2, 2147483647)) == .Err(.Overflow { operator: .Power, left: 2, right: 2147483647 })
+    assert (try power(0, 0)) == .Err(.ZeroToTheZero)
+}
+
+test "an integer and a string do not compare" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let one = a.int(1)
+    let letter = a.string(strings.intern("a"))
+    assert (try compare(mut a, one, letter)) == .Err(.KindMismatch { check: .Order, left: one, right: letter })
+    let text = try {
+        "${equal(mut a, letter, one)?}"
+    } catch {
+        e => message(mut a, e, strings)
+    }
+    assert text == "Attempted to check equality of string \"a\" with non-string:\n1"
+}
+
+test "a set that has no order does not equal itself either" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let set = a.set([a.int(1), a.string(strings.intern("a"))])
+    assert (try equal(mut a, set, set)) is .Err(_)
+    assert (try normalize(mut a, set)) is .Err(_)
+    assert (try print(mut a, set, strings)) is .Err(_)
+}
+
+test "a record prints as written until something sorts it" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let b = strings.intern("b")
+    let c = strings.intern("c")
+    let record = a.record([(c, a.int(1)), (b, a.int(2))])
+    assert print(mut a, record, strings)? == "[c |-> 1, b |-> 2]"
+    assert a.field(record, 0) == c
+    let _ = normalize(mut a, record)?
+    assert print(mut a, record, strings)? == "[b |-> 2, c |-> 1]"
+    assert a.field(record, 0) == b
+}
+
+test "sorting that fails leaves the value as it was" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let b = strings.intern("b")
+    let c = strings.intern("c")
+    let record = a.record([(c, a.int(1)), (b, a.int(2)), (b, a.int(3))])
+    assert (try normalize(mut a, record)) == .Err(.RepeatedField { name: b })
+    assert print(mut a, record, strings)? == "[c |-> 1, b |-> 2, b |-> 3]"
+}
+
+// Insertion has moved 3 into the place of the second 2 by the time it finds
+// the first one, and TLC names what it reads there.
+test "a duplicate is reported by the key that took its place" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let keys = [a.int(1), a.int(2), a.int(3), a.int(2)]
+    let function = a.function([(key, key) for key in keys])
+    assert (try normalize(mut a, function)) == .Err(.RepeatedKey { key: keys[2] })
+    let names = [strings.intern(text) for text in ["b", "c", "d", "c"]]
+    let record = a.record([(name, keys[0]) for name in names])
+    assert (try normalize(mut a, record)) == .Err(.RepeatedField { name: names[2] })
+}
+
+test "between a record and a function the right one is sorted first" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let b = strings.intern("b")
+    let one = a.int(1)
+    let key = a.string(strings.intern("c"))
+    let record = a.record([(b, one), (b, one)])
+    let function = a.function([(key, one), (key, one)])
+    assert (try compare(mut a, record, function)) == .Err(.RepeatedKey { key })
+    assert (try compare(mut a, function, record)) == .Err(.RepeatedField { name: b })
+}
+
+test "an oversized interval can be told apart but has no order" {
+    let a = Arena.new()
+    let small = a.interval(1, 2)
+    let huge = a.interval(std.i32.MIN, std.i32.MAX)
+    assert !equal(mut a, small, huge)?
+    let oversized = Error.OversizedInterval { low: std.i32.MIN, high: std.i32.MAX }
+    assert (try equal(mut a, huge, small)) == .Err(oversized)
+    assert (try compare(mut a, small, huge)) == .Err(oversized)
+    assert (try normalize(mut a, huge)) == .Err(oversized)
+}
+
+test "a large interval is compared with a set without listing it" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let large = a.interval(1, std.i32.MAX)
+    let set = a.set([a.int(1), a.int(2)])
+    assert compare(mut a, large, set)? == .Greater
+    assert !equal(mut a, set, large)?
+    let text = try {
+        "${equal(mut a, large, a.int(1))?}"
+    } catch {
+        e => message(mut a, e, strings)
+    }
+    assert text == "Attempted to check equality of the set 1..2147483647 with the value:\n1"
+}
+
+test "a view shows the top of a value and its children" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let one = a.int(1)
+    let yes = a.bool(true)
+    let function = a.function([(one, yes)])
+    assert a.view(function) == .Function { len: 1 }
+    assert a.key(function, 0) == one
+    assert a.item(function, 0) == yes
+    assert a.view(one) == .Int { value: 1 }
+    let range = a.function_from(5, [yes, one])
+    assert a.view(range) == .Range { low: 5, len: 2 }
+    assert a.item(range, 1) == one
+    let set = a.set([one, one])
+    assert a.view(set) == .Set { len: 2 }
+    let _ = normalize(mut a, set)?
+    assert a.view(set) == .Set { len: 1 }
+    let m = strings.intern("t_1")
+    let model = a.model(m, strings)
+    assert a.view(model) == .Model { name: m }
+}
+
+test "ids stay valid in a clone of the arena" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let set = a.set([a.int(2), a.int(1)])
+    let b = a.clone()
+    let other = b.interval(1, 2)
+    assert equal(mut b, set, other)?
+    assert a.view(set) == .Set { len: 2 }
+    assert print(mut a, set, strings)? == "{1, 2}"
+}
+
+/// How the function that maps `key` to 1 prints.
+priv fn print_field(key: str) -> str fails { Error } {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let function = a.function([(a.string(strings.intern(key)), a.int(1))])
+    print(mut a, function, strings)?
+}
+
+test "field names take the letters and digits that Java knows" {
+    for name in ["z", "\u{E9}t", "\u{65E5}", "\u{FFDC}", "_a", "a\u{FF19}", "WF_"] {
+        assert print_field(name)? == "[$name |-> 1]"
+    }
+    for text in ["7", "_", "a-b", "a\u{301}", "a\u{2160}", "\u{FFDD}", "\u{FF1A}a", "\u{1D4B3}", "WF_a", "SF_a"] {
+        assert print_field(text)? == "(\"$text\" :> 1)"
+    }
+}
+
+test "wrapping skips the leading spaces that Java knows" {
+    assert wrap("\u{3000} 1", 80) == "1"
+    assert wrap("\u{A0}1", 80) == "\u{A0}1"
+    assert wrap("\u{2007}1", 80) == "\u{2007}1"
+}
+
+test "wrapping counts UTF-16 units" {
+    assert wrap("{\"\u{1D4B3}\", 1}", 9) == "{\"\u{1D4B3}\", 1}"
+    assert wrap("{\"\u{1D4B3}\", 1}", 8) == "{ \"\u{1D4B3}\",\n  1 }"
+}

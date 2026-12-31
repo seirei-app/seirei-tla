@@ -1,0 +1,193 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/IntervalValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetEnumValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/TupleValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnRcdValue.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the order of fingerPrint only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace value
+
+/// The one id that stands for every value equal to `v`. Everything in `v` gets
+/// sorted in place first, and that fails like `compare` does.
+///
+/// Use the result only to tell values apart. It has lost how `v` was written,
+/// so `{1, 2}` comes back as `1..2` and a record as a function: print `v`.
+pub fn normalize(mut a: Arena, v: Value) -> Value fails { Error } {
+    a.pending.clear()
+    normalize_below(mut a, v)?
+}
+
+priv fn normalize_below(mut a: Arena, v: Value) -> Value fails { Error } {
+    let known = a.normal[v.id.to_u64()]
+    if known != UNKNOWN {
+        return Value { id: known }
+    }
+    check_size(node_at(a, v))?
+    settle(mut a, v)?
+    let base = a.pending.len()
+    let node = node_at(a, v)
+    for i in 0..span_of(node).words {
+        let word = word_at(a, span_of(node), i)
+        let child = if node is .Record { .. } && i % 2 == 0 {
+            a.share_scalar(.Str { name: Name { token: word } })
+        } else {
+            normalize_below(mut a, Value { id: word })?
+        }
+        a.pending.push(child.id)
+    }
+    let shape = a.normal_shape(node, base)
+    let result = a.share(shape, base)
+    a.pending.truncate(base)
+    a.normal[v.id.to_u64()] = result.id
+    result
+}
+
+/// The normal form's node for a sorted `node` whose normal children are pending
+/// from `base` on. Its children are what this leaves there.
+priv fn Arena.normal_shape(mut a: Arena, node: Node, base: u64) -> Node {
+    match node {
+        .Interval { low, high } if low >= high => {
+            if low == high {
+                let only = a.share_scalar(.Int { value: low })
+                a.pending.push(only.id)
+            }
+            .Set { items: a.pending_span(base), sorted: true }
+        }
+        .Set { .. } => {
+            let items = a.pending_span(base)
+            if items.words >= 2 && a.pending_run(base, 1) is .Some(low) {
+                a.pending.truncate(base)
+                return .Interval { low, high: (low.to_i64() + items.words.to_i64() - 1).to_i32() }
+            }
+            .Set { items, sorted: true }
+        }
+        .Range { low, .. } => a.counted_shape(low, base),
+        .Record { .. } | .Function { .. } => {
+            if a.pending.len() == base {
+                return .Tuple { items: a.pending_span(base) }
+            }
+            let .Some(low) = a.pending_run(base, 2) else {
+                return .Function { pairs: a.pending_span(base), sorted: true }
+            }
+            a.drop_pending_keys(base)
+            a.counted_shape(low, base)
+        }
+        _ => node,
+    }
+}
+
+/// The node of a function that maps the integers from `low` on to the pending
+/// values.
+priv fn Arena.counted_shape(a: Arena, low: i32, base: u64) -> Node {
+    let items = a.pending_span(base)
+    if low == 1 || items.words == 0 { .Tuple { items } } else { .Range { low, items } }
+}
+
+/// The first of the pending values at `base`, `base + step` and so on, if they
+/// are consecutive integers.
+priv fn Arena.pending_run(a: Arena, base: u64, step: u64) -> Option<i32> {
+    let .Some(low) = as_integer(a, Value { id: a.pending[base] }) else { return .None }
+    for i in 1..(a.pending.len() - base) / step {
+        let .Some(value) = as_integer(a, Value { id: a.pending[base + i * step] }) else { return .None }
+        if value.to_i64() != low.to_i64() + i.to_i64() {
+            return .None
+        }
+    }
+    .Some(low)
+}
+
+/// Keeps the value of every pending pair.
+priv fn Arena.drop_pending_keys(mut a: Arena, base: u64) {
+    let count = (a.pending.len() - base) / 2
+    for i in 0..count {
+        a.pending[base + i] = a.pending[base + 2 * i + 1]
+    }
+    a.pending.truncate(base + count)
+}
+
+/// The size of what is pending. It gets a place in the pool in `share`.
+priv fn Arena.pending_span(a: Arena, base: u64) -> Span {
+    Span { start: 0, words: narrow(a.pending.len() - base) }
+}
+
+priv fn Arena.share_scalar(mut a: Arena, node: Node) -> Value {
+    a.share(node, a.pending.len())
+}
+
+/// The node with this shape and the pending children from `base` on, new or
+/// from an earlier call. If two shapes have the same hash, the later one
+/// moves on to the hash with the next salt.
+priv fn Arena.share(mut a: Arena, node: Node, base: u64) -> Value {
+    loop (salt: u64 = 0) {
+        let hash = a.hash_pending(node, base, salt)
+        let .Some(id) = a.shared.get_cloned(hash) else {
+            let result = a.add_shared(node, base)
+            a.shared.insert(hash, result.id)
+            return result
+        }
+        if a.matches_pending(Value { id }, node, base) {
+            return Value { id }
+        }
+        continue(salt + 1)
+    }
+}
+
+priv fn Arena.add_shared(mut a: Arena, node: Node, base: u64) -> Value {
+    let start = narrow(a.pool.len())
+    for i in base..a.pending.len() {
+        a.pool.push(a.pending[i])
+    }
+    let span = span_from(a, start)
+    let stored = match node {
+        .Set { .. } => Node.Set { items: span, sorted: true },
+        .Tuple { .. } => Node.Tuple { items: span },
+        .Range { low, .. } => Node.Range { low, items: span },
+        .Function { .. } => Node.Function { pairs: span, sorted: true },
+        _ => node,
+    }
+    let result = add_node(mut a, stored)
+    a.normal[result.id.to_u64()] = result.id
+    result
+}
+
+priv fn Arena.matches_pending(a: Arena, v: Value, node: Node, base: u64) -> bool {
+    let stored = node_at(a, v)
+    let span = span_of(stored)
+    if stored.head() != node.head() || span.words != span_of(node).words {
+        return false
+    }
+    for i in 0..span.words {
+        if word_at(a, span, i) != a.pending[base + i.to_u64()] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn Arena.hash_pending(a: Arena, node: Node, base: u64, salt: u64) -> u64 {
+    let (tag, content) = node.head()
+    let hash = std.hash.mix64(std.hash.mix64(content) ^ (tag + (salt << 4)))
+    for i in base..a.pending.len() {
+        hash = std.hash.mix64(hash ^ a.pending[i].to_u64())
+    }
+    hash
+}
+
+/// What sets apart two nodes in normal form besides their children.
+priv fn Node.head(node: Node) -> (u64, u64) {
+    match node {
+        .Bool { value } => (1, if value { 1 } else { 0 }),
+        .Int { value } => (2, value.to_u32().to_u64()),
+        .Str { name } => (3, name.token.to_u64()),
+        .Model { name, .. } => (4, name.token.to_u64()),
+        .Interval { low, high } => (5, (low.to_u32().to_u64() << 32) | high.to_u32().to_u64()),
+        .Set { .. } => (6, 0),
+        .Tuple { .. } => (7, 0),
+        .Range { low, .. } => (8, low.to_u32().to_u64()),
+        .Record { .. } => (9, 0),
+        .Function { .. } => (10, 0),
+    }
+}

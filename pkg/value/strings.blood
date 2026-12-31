@@ -1,0 +1,39 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/util/UniqueString.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/util/InternTable.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace value
+
+/// An interned string. Names order by when their text was first interned,
+/// never alphabetically.
+@derive(Copy, Eq, Ord)
+pub struct Name {
+    priv token: u32,
+}
+
+/// The intern table. Workers share one, so that they all agree on the order.
+pub struct Strings {
+    priv tokens: Map<str, ()>,
+}
+
+pub fn Strings.new() -> Strings {
+    Strings { tokens: Map.new() }
+}
+
+/// The name of `text`, which is new in the order if `text` was never interned.
+pub fn Strings.intern(mut s: Strings, text: str) -> Name {
+    Name { token: narrow(s.tokens.ensure_str(text, ())) }
+}
+
+pub fn Strings.text(s: Strings, name: Name) -> view str {
+    s.tokens.keys_view()[name.token.to_u64()]
+}
+
+/// An index as an id. It traps when the index does not fit, and keeps
+/// `std.u32.MAX` free to mean "none".
+priv fn narrow(index: u64) -> u32
+requires index < std.u32.MAX.to_u64()
+{
+    index.to_u32()
+}

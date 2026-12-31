@@ -1,0 +1,331 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/pprint/PrettyPrint.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/pprint/Parse.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/pprint/Format.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/pprint/Node.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace value
+
+/// The width that states and messages are wrapped to.
+pub const DEFAULT_WIDTH: u64 = 80
+
+/// Breaks a printed value over lines of `width` UTF-16 units. Text that the
+/// parser below does not take comes back as it is, and that includes some
+/// printed values: `{-2..2}`, or a string with a quote in it.
+pub fn wrap(text: str, width: u64) -> str {
+    wrapped(text, width.to_i64()) catch { NotParsed {} => text.clone() }
+}
+
+/// The text is not a value as far as the parser can tell.
+@derive(Copy)
+priv struct NotParsed {}
+
+@derive(Copy, Eq)
+priv enum Form {
+    Constant,
+    Set,
+    Sequence,
+    Record,
+    Function,
+    Subset,
+}
+
+/// A stretch of the text. `end` can lie one past the end of the text, since
+/// closing a sequence skips two units and looks at one.
+@derive(Copy)
+priv struct Part {
+    form: Form,
+    start: u64,
+    end: u64,
+    /// Ids of further parts, or `NO_PART`. The parts of a record and of a
+    /// function alternate between keys and values.
+    first_child: u64 = NO_PART,
+    next: u64 = NO_PART,
+}
+
+priv const NO_PART: u64 = std.u64.MAX
+
+priv struct Parser {
+    units: Vec<u16>,
+    parts: Vec<Part>,
+}
+
+/// How a form is broken over lines. Every delimiter is ASCII.
+priv struct Style {
+    open: str,
+    close: str,
+    indent: i64,
+    separator: str,
+    /// Between a key and its value, empty for forms without keys.
+    arrow: str = "",
+}
+
+/// How much further a value goes in when its key has a line of its own.
+priv const VALUE_INDENT: i64 = 4
+
+priv fn wrapped(text: str, width: i64) -> str fails { NotParsed } {
+    let p = Parser { units: std.utf16.utf8_to_utf16(text), parts: [] }
+    let root = p.parse(0)?
+    if p.parts[root].end < p.units.len() {
+        fail NotParsed {}
+    }
+    let out: Vec<u16> = []
+    p.format(root, width, 0, 0, mut out)?
+    std.utf16.utf16_to_utf8_strict(out) catch { _ => fail NotParsed {} }
+}
+
+priv fn Parser.unit(p: Parser, at: u64) -> u16 fails { NotParsed } {
+    if at >= p.units.len() {
+        fail NotParsed {}
+    }
+    p.units[at]
+}
+
+/// Whether the ASCII `token` stands at `at`.
+priv fn Parser.has(p: Parser, at: u64, token: str) -> bool {
+    if at > p.units.len() || token.len() > p.units.len() - at {
+        return false
+    }
+    for i in 0..token.len() {
+        if p.units[at + i] != token.byte(i).to_u16() {
+            return false
+        }
+    }
+    true
+}
+
+priv fn Parser.skip_whitespace(p: Parser, at: u64) -> u64 fails { NotParsed } {
+    let i = at
+    while is_whitespace(p.unit(i)?) {
+        i += 1
+    }
+    i
+}
+
+priv fn Parser.add(mut p: Parser, part: Part) -> u64 {
+    p.parts.push(part)
+    p.parts.len() - 1
+}
+
+priv fn Parser.parse(mut p: Parser, at: u64) -> u64 fails { NotParsed } {
+    let start = p.skip_whitespace(at)?
+    match p.unit(start)? {
+        '{' => p.parse_list(start, .Set)?,
+        '<' => p.parse_list(start, .Sequence)?,
+        '[' => p.parse_list(start, .Record)?,
+        '(' => p.parse_list(start, .Function)?,
+        _ => if p.has(start, "SUBSET") { p.parse_subset(start)? } else { p.parse_constant(start)? },
+    }
+}
+
+/// Parses everything up to the closing unit. Separators are optional.
+priv fn Parser.parse_list(mut p: Parser, start: u64, form: Form) -> u64 fails { NotParsed } {
+    let list = p.add(Part { form, start, end: start })
+    let (closing, separator, arrow) = match form {
+        .Set => ("}", ",", ""),
+        .Sequence => (">", ",", ""),
+        .Record => ("]", ",", "|->"),
+        _ => (")", "@@", ":>"),
+    }
+    // A sequence is closed by the first `>`. The second is not looked at.
+    let delimiter: u64 = if form == .Sequence { 2 } else { 1 }
+    let last = NO_PART
+    let at = p.skip_whitespace(start + delimiter)?
+    while !p.has(at, closing) {
+        let part = p.parse(at)?
+        p.link(list, last, part)
+        last = part
+        if arrow.len() > 0 {
+            at = p.skip_whitespace(p.parts[last].end)?
+            if !p.has(at, arrow) {
+                fail NotParsed {}
+            }
+            let value = p.parse(p.skip_whitespace(at + arrow.len())?)?
+            p.link(list, last, value)
+            last = value
+        }
+        at = p.skip_whitespace(p.parts[last].end)?
+        if p.has(at, separator) {
+            at += separator.len()
+        }
+        at = p.skip_whitespace(at)?
+    }
+    p.parts[list].end = at + delimiter
+    list
+}
+
+/// Appends `part` to the children of `list`, whose last child so far is `last`.
+priv fn Parser.link(mut p: Parser, list: u64, last: u64, part: u64) {
+    if last == NO_PART {
+        p.parts[list].first_child = part
+    } else {
+        p.parts[last].next = part
+    }
+}
+
+priv fn Parser.parse_subset(mut p: Parser, start: u64) -> u64 fails { NotParsed } {
+    let of = p.parse(p.skip_whitespace(start + 6)?)?
+    p.add(Part { form: .Subset, start, end: p.parts[of].end, first_child: of })
+}
+
+priv fn Parser.parse_constant(mut p: Parser, start: u64) -> u64 fails { NotParsed } {
+    let end = p.constant_end(start)?
+    p.add(Part { form: .Constant, start, end })
+}
+
+/// A string ends at the next quote, even at an escaped one.
+priv fn Parser.constant_end(p: Parser, start: u64) -> u64 fails { NotParsed } {
+    let first = p.unit(start)?
+    if first == '"' {
+        let end = start + 1
+        while p.unit(end)? != '"' {
+            end += 1
+        }
+        return end + 1
+    }
+    if p.interval_end(start) is .Some(end) {
+        return end
+    }
+    if first == '-' {
+        p.unit(start + 1)?
+        return p.skip_digits(start + 1)
+    }
+    let end = start
+    while end < p.units.len() && (is_letter(p.units[end]) || is_digit(p.units[end])) {
+        end += 1
+    }
+    if end == start {
+        fail NotParsed {}
+    }
+    end
+}
+
+/// The end of `i..j` if that is what starts here, for `i` and `j` without a sign.
+priv fn Parser.interval_end(p: Parser, start: u64) -> Option<u64> {
+    let dots = p.skip_digits(start)
+    if dots == start || !p.has(dots, "..") {
+        return .None
+    }
+    let end = p.skip_digits(dots + 2)
+    if end == dots + 2 { .None } else { .Some(end) }
+}
+
+priv fn Parser.skip_digits(p: Parser, at: u64) -> u64 {
+    let i = at
+    while i < p.units.len() && is_digit(p.units[i]) {
+        i += 1
+    }
+    i
+}
+
+priv fn style_of(form: Form) -> Style {
+    match form {
+        .Constant => Style { open: "", close: "", indent: 0, separator: "" },
+        .Set => Style { open: "{ ", close: " }", indent: 2, separator: "," },
+        .Sequence => Style { open: "<< ", close: " >>", indent: 3, separator: "," },
+        .Record => Style { open: "[ ", close: " ]", indent: 2, separator: ",", arrow: " |->" },
+        .Function => Style { open: "( ", close: " )", indent: 2, separator: " @@", arrow: " :>" },
+        .Subset => Style { open: "SUBSET ", close: " ", indent: 1, separator: "," },
+    }
+}
+
+priv fn Parser.width(p: Parser, id: u64) -> i64 {
+    (p.parts[id].end - p.parts[id].start).to_i64()
+}
+
+/// Writes a part as it stands in the text.
+priv fn Parser.push_part(p: Parser, id: u64, mut out: Vec<u16>) fails { NotParsed } {
+    let part = p.parts[id]
+    if part.end > p.units.len() {
+        fail NotParsed {}
+    }
+    for i in part.start..part.end {
+        out.push(p.units[i])
+    }
+}
+
+/// Writes a part into `columns` columns, of which the last line leaves
+/// `trailer` free. Lines after the first are indented by `margin`.
+priv fn Parser.format(
+    p: Parser,
+    id: u64,
+    columns: i64,
+    trailer: i64,
+    margin: i64,
+    mut out: Vec<u16>,
+) fails { NotParsed } {
+    let form = p.parts[id].form
+    if p.width(id) <= columns - trailer || form == .Constant {
+        return p.push_part(id, mut out)?
+    }
+    let style = style_of(form)
+    let inner = columns - std.num.max(style.open.len().to_i64(), style.indent)
+    let last_trailer = trailer + style.close.len().to_i64()
+    push_ascii(mut out, style.open)
+    let child = p.parts[id].first_child
+    while child != NO_PART {
+        let end = child
+        if style.arrow.len() > 0 {
+            end = p.parts[child].next
+        }
+        let next = p.parts[end].next
+        let room = if next == NO_PART { last_trailer } else { style.separator.len().to_i64() }
+        if end == child {
+            p.format(child, inner, room, margin + style.indent, mut out)?
+        } else {
+            p.format_pair(child, style.arrow, inner, room, last_trailer, margin + style.indent, mut out)?
+        }
+        if next != NO_PART {
+            push_ascii(mut out, style.separator)
+            push_line(mut out, margin + style.indent)
+        }
+        child = next
+    }
+    push_ascii(mut out, style.close)
+}
+
+/// Writes a key and its value on one line, or the value below the key.
+/// `room` is what the value leaves free. A key that has to be broken itself
+/// leaves `trailer` and the arrow free, even if it is not in the last pair.
+priv fn Parser.format_pair(
+    p: Parser,
+    key: u64,
+    arrow: str,
+    columns: i64,
+    room: i64,
+    trailer: i64,
+    margin: i64,
+    mut out: Vec<u16>,
+) fails { NotParsed } {
+    let value = p.parts[key].next
+    let key_width = p.width(key) + arrow.len().to_i64()
+    if key_width + 1 + p.width(value) <= columns - room {
+        p.push_part(key, mut out)?
+        push_ascii(mut out, arrow)
+        out.push(' ')
+        return p.push_part(value, mut out)?
+    }
+    if key_width <= columns {
+        p.push_part(key, mut out)?
+    } else {
+        p.format(key, columns, trailer + arrow.len().to_i64(), margin, mut out)?
+    }
+    push_ascii(mut out, arrow)
+    push_line(mut out, margin + VALUE_INDENT)
+    p.format(value, columns - VALUE_INDENT, room, margin + VALUE_INDENT, mut out)?
+}
+
+priv fn push_ascii(mut out: Vec<u16>, text: str) {
+    for i in 0..text.len() {
+        out.push(text.byte(i).to_u16())
+    }
+}
+
+/// Starts a new line that is indented by `margin`.
+priv fn push_line(mut out: Vec<u16>, margin: i64) {
+    out.push('\n')
+    for _ in 0..margin {
+        out.push(' ')
+    }
+}
