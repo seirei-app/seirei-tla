@@ -1,0 +1,251 @@
+// Replays what TLC 1.8.0 answered about lazy sets. README.md describes the
+// lines and how to record them again.
+namespace value
+
+priv const RECORDED_LAZY_LINES: u64 = 1487
+
+priv const PREDICATE_NAMES: [str; 4] = ["all", "none", "two", "even"]
+
+/// The predicates of the recorder, by their place in `PREDICATE_NAMES`.
+priv layer Predicates.Recorded(strings: view Strings): Predicates {
+    fn holds(mut a: Arena, predicate: u32, scope: Value, element: Value) -> bool fails { Error } {
+        match predicate {
+            0 => true,
+            1 => false,
+            2 => {
+                if !is_enumerable(a, element) {
+                    return false
+                }
+                provide { Predicates.Recorded(strings) } {
+                    size(mut a, element)? == 2
+                }
+            }
+            _ => {
+                provide { Predicates.Recorded(strings) } {
+                    std.utf16.utf8_to_utf16(print_open(mut a, element, strings)?).len() % 2 == 0
+                }
+            }
+        }
+    }
+    fn text(predicate: u32) -> PredicateText fails { Error } {
+        PredicateText { names: "x", body: PREDICATE_NAMES[predicate.to_u64()].clone() }
+    }
+}
+
+test "every recorded answer of TLC 1.8.0 about lazy sets is reproduced" {
+    let strings = Strings.new()
+    let wrong: Vec<str> = []
+    let count: u64 = 0
+    for line in RECORDED_LAZY.split("\n") {
+        if line.is_empty() {
+            continue
+        }
+        count += 1
+        let fields = line.split("\t")
+        if fields[0] == "names" {
+            strings = Strings.new()
+            for name in fields.view_of()[1..fields.len()] {
+                let _ = strings.intern(unescape(name))
+            }
+            continue
+        }
+        let split = match fields[0] {
+            "all" | "aft" | "qua" | "cho" => 2,
+            "rel" => fields.len() - 2,
+            _ => fields.len() - 1,
+        }
+        let asked = fields.view_of()[1..split].to_vec()
+        let want = fields.view_of()[split..fields.len()].to_vec()
+        let got = answers(fields[0], asked, mut strings)
+        if got != want {
+            wrong.push("$line\n  got ${std.text.join(got, " | ")}\n want ${std.text.join(want, " | ")}")
+        }
+    }
+    assert std.text.join(wrong, "\n") == ""
+    assert count == RECORDED_LAZY_LINES
+}
+
+/// The answer fields to the question in the fields `asked`. An error is the
+/// last of them.
+priv fn answers(kind: str, asked: [str], mut strings: Strings) -> Vec<str> needs { std.test.Asserts } {
+    match kind {
+        "rel" => {
+            let order = ask("order", asked, mut strings)
+            let same = ask("equal", asked, mut strings)
+            // Equal values share a normal form, unless they have none. Others
+            // never do.
+            let shared = ask("shared", asked, mut strings)
+            let contradiction = if same == "true" { "false" } else { "true" }
+            if shared == contradiction {
+                return [order, same, "same normal form: $shared"]
+            }
+            [order, same]
+        }
+        "all" => list_answers(asked[0], .Written, false, mut strings),
+        "aft" => list_answers(asked[0], .Written, true, mut strings),
+        "qua" => list_answers(asked[0], .Normal, false, mut strings),
+        "cho" => list_answers(asked[0], .Choice, false, mut strings),
+        _ => [ask(kind, asked, mut strings)],
+    }
+}
+
+priv fn list_answers(
+    notation: str,
+    order: ElementOrder,
+    size_first: bool,
+    mut strings: Strings,
+) -> Vec<str> needs { std.test.Asserts } {
+    let a = Arena.new()
+    let out: Vec<str> = []
+    try {
+        let set = build_from(mut a, notation, mut strings)?
+        provide { Predicates.Recorded(strings) } {
+            if size_first {
+                let _ = try size(mut a, set)
+            }
+            let all = elements(mut a, set, order)?
+            while all.next(mut a)? is .Some(element) {
+                out.push(escape(print_open(mut a, element, strings)?))
+            }
+        }
+    } catch {
+        e => out.push(explain(mut a, e, strings))
+    }
+    out
+}
+
+/// The answer to a question with one answer field, asked in a new arena.
+priv fn ask(kind: str, asked: [str], mut strings: Strings) -> str needs { std.test.Asserts } {
+    let limited = kind == "lim"
+    let a = if limited { Arena.with_max_set_size(integer(asked[0]).to_u32()) } else { Arena.new() }
+    try {
+        let v = build_from(mut a, asked[if limited { 1 } else { 0 }], mut strings)?
+        if kind == "mem" || kind == "order" || kind == "equal" || kind == "shared" {
+            let other = build_from(mut a, asked[1], mut strings)?
+            provide { Predicates.Recorded(strings) } {
+                return match kind {
+                    "mem" => "${member(mut a, v, other)?}",
+                    "equal" => "${equal_open(mut a, v, other)?}",
+                    "shared" => "${normalize_open(mut a, v)? == normalize_open(mut a, other)?}",
+                    _ => match compare_open(mut a, v, other)? {
+                        .Less => "-1",
+                        .Equal => "0",
+                        .Greater => "1",
+                    },
+                }
+            }
+        }
+        provide { Predicates.Recorded(strings) } {
+            if limited {
+                let count: u64 = 0
+                let all = elements(mut a, v, .Choice)?
+                while all.next(mut a)? is .Some(_) {
+                    count += 1
+                }
+                return "$count"
+            }
+            if kind == "siz" {
+                return "${size(mut a, v)?}"
+            }
+            if kind == "nrm" {
+                let _ = normalize_open(mut a, v)?
+            }
+            escape(print_open(mut a, v, strings)?)
+        }
+    } catch {
+        e => explain(mut a, e, strings)
+    }
+}
+
+priv fn explain(mut a: Arena, e: Error, strings: Strings) -> str {
+    provide { Predicates.Recorded(strings) } {
+        "!${escape(message_open(mut a, e, strings))}"
+    }
+}
+
+/// Builds a value from the prefix notation that README.md describes. Some set
+/// operators ask their operands, so this can fail.
+priv fn build_from(
+    mut a: Arena,
+    notation: str,
+    mut strings: Strings,
+) -> Value needs { std.test.Asserts } fails { Error } {
+    let words = notation.split(" ")
+    let at: u64 = 0
+    let v = read(mut a, words, mut at, mut strings)?
+    assert at == words.len()
+    v
+}
+
+priv fn read(
+    mut a: Arena,
+    words: [str],
+    mut at: u64,
+    mut strings: Strings,
+) -> Value needs { std.test.Asserts } fails { Error } {
+    let kind = next_word(words, mut at)
+    match kind {
+        "yes" => return a.bool(true),
+        "no" => return a.bool(false),
+        "int" => return a.int(integer(next_word(words, mut at))),
+        "str" => return a.string(strings.intern(unescape(next_word(words, mut at)))),
+        "mod" => return a.model(strings.intern(unescape(next_word(words, mut at))), strings),
+        "ivl" => {
+            let low = integer(next_word(words, mut at))
+            return a.interval(low, integer(next_word(words, mut at)))
+        }
+        "nats" => return a.naturals(),
+        "ints" => return a.integers(),
+        "strs" => return a.strings(),
+        "bools" => return a.booleans(),
+        "any" => return a.any(),
+        "rcd" | "rcs" => {
+            let fields: Vec<(Name, Value)> = []
+            for _ in 0..integer(next_word(words, mut at)) {
+                let name = strings.intern(unescape(next_word(words, mut at)))
+                fields.push((name, read(mut a, words, mut at, mut strings)?))
+            }
+            return if kind == "rcd" { a.record(fields) } else { a.records(fields)? }
+        }
+        _ => {}
+    }
+    let low: i32 = if kind == "ran" { integer(next_word(words, mut at)) } else { 0 }
+    let predicate: u32 = 0
+    if kind == "flt" {
+        let name = next_word(words, mut at)
+        while PREDICATE_NAMES[predicate.to_u64()] != name {
+            predicate += 1
+        }
+    }
+    let count = match kind {
+        "set" | "tup" | "prd" | "ran" => integer(next_word(words, mut at)),
+        "fcn" => 2 * integer(next_word(words, mut at)),
+        "fns" | "cup" | "cap" | "dif" => 2,
+        _ => 1,
+    }
+    let items: Vec<Value> = []
+    for _ in 0..count {
+        items.push(read(mut a, words, mut at, mut strings)?)
+    }
+    provide { Predicates.Recorded(strings) } {
+        match kind {
+            "set" => a.set(items),
+            "tup" => a.tuple(items),
+            "ran" => a.function_from(low, items),
+            "fcn" => a.function([(items[2 * i], items[2 * i + 1]) for i in 0..items.len() / 2]),
+            "pow" => a.subset(items[0]),
+            "seq" => a.sequences(items[0]),
+            "fns" => a.functions(items[0], items[1]),
+            "prd" => a.product(items),
+            "uni" => union(mut a, items[0])?,
+            "cup" => cup(mut a, items[0], items[1])?,
+            "cap" => cap(mut a, items[0], items[1])?,
+            "dif" => diff(mut a, items[0], items[1])?,
+            "flt" => filter(mut a, items[0], predicate, items[0])?,
+            _ => {
+                std.test.fail_msg("unknown notation: $kind")
+                items[0]
+            }
+        }
+    }
+}

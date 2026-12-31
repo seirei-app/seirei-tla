@@ -339,11 +339,8 @@ public final class Record {
     }
   }
 
-  public static void main(final String[] args) {
-    random = new Random(Long.parseLong(args[0]));
-    final int pairs = Integer.parseInt(args[1]);
-    FP64.Init(0);
-
+  /** Interns every name of the corpus and records the order. */
+  static void names() {
     final StringBuilder names = new StringBuilder("names");
     int last = 0;
     for (final String s : STRINGS) {
@@ -359,6 +356,13 @@ public final class Record {
       names.append('\t').append(escape(s));
     }
     System.out.println(names);
+  }
+
+  public static void main(final String[] args) {
+    random = new Random(Long.parseLong(args[0]));
+    final int pairs = Integer.parseInt(args[1]);
+    FP64.Init(0);
+    names();
 
     arithmetic();
     for (int i = 0; i < pairs; i++) {
