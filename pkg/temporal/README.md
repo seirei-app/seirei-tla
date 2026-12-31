@@ -32,6 +32,7 @@ The second search returns a `Lasso`: a `stem` that runs once and a `cycle` that 
 - `always` and `eventually` include the present. Formulas nest freely.
 - `weak_fair(e, a)` is `[]<>(~e \/ a)`, and `strong_fair(e, a)` is `<>[]~e \/ []<>a`. The caller labels the states where `e`, which is `ENABLED <<A>>_v`, is true. The graph does not derive it.
 - `all([])` is true and `any([])` is false.
+- When no behaviour meets the fairness conditions, every property holds. TLC differs here. It checks `P`, `[]P` and `[][A]_v` without fairness, so it can report a violation that only an unfair behaviour reaches. To match TLC, check those parts on the states and steps instead.
 - A predicate that the graph does not declare traps. It never reads as false.
 
 ## Cost
@@ -54,6 +55,12 @@ The tests replay every lasso with an evaluator of their own. They also compare 1
 
 ```sh
 blood test pkg/temporal/agreement_tests.blood --seeds 100:50 --release
+```
+
+`oracle/compare.sh` writes 1,000 random TLA+ modules with our verdict on each, runs TLC 1.8.0 on them, and fails on any difference. It needs a JDK 21 and the `tla2tools.jar` built from `tlaplus/tlaplus` at `7695719`. `BLOOD` and `JAVA` name the two programs when the right ones are not on your `PATH`. A plain `blood test` does not include this comparison.
+
+```sh
+pkg/temporal/oracle/compare.sh path/to/tla2tools.jar
 ```
 
 No test covers the trap for an undeclared predicate, because `std.test.expect_trap` needs the FFI capability and this package has none.

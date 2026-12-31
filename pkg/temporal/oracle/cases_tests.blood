@@ -1,0 +1,206 @@
+namespace temporal
+
+const CASES: u64 = 1000
+
+const ACTIONS: u64 = 3
+
+/// A state graph and a property, as a TLA+ module and as input for `find_violation`.
+priv struct Model {
+    priv states: u64
+    priv initial: Vec<u64>
+    priv steps: Vec<(u64, u64)>
+    priv predicates: Vec<Vec<u64>>
+    /// The pairs of states each action allows. A pair that is not in `steps` leaves the action enabled
+    /// where `Next` never takes it.
+    priv actions: Vec<Vec<(u64, u64)>>
+}
+
+priv struct Written {
+    priv text: str
+    priv formula: Formula
+}
+
+priv fn subset(mut rng: std.rand.Rng, count: u64) -> Vec<u64> {
+    [i for i in 0..count if rng.below(2) == 0]
+}
+
+priv fn pairs(mut rng: std.rand.Rng, states: u64, count: u64) -> Vec<(u64, u64)> {
+    let found: Vec<(u64, u64)> = []
+    for _ in 0..count {
+        let pair = (rng.below(states), rng.below(states))
+        if pair.0 != pair.1 && !has_pair(found, pair) { found.push(pair) }
+    }
+    found
+}
+
+priv fn has_pair(pairs: Vec<(u64, u64)>, pair: (u64, u64)) -> bool {
+    for candidate in pairs {
+        if candidate.0 == pair.0 && candidate.1 == pair.1 { return true }
+    }
+    false
+}
+
+priv fn random_model(mut rng: std.rand.Rng) -> Model {
+    let states = 1 + rng.below(5)
+    let steps = pairs(mut rng, states, rng.below(9))
+    let actions: Vec<Vec<(u64, u64)>> = []
+    for _ in 0..ACTIONS {
+        let action = [step for step in steps if rng.below(2) == 0]
+        if rng.below(4) == 0 {
+            for extra in pairs(mut rng, states, 2) {
+                if !has_pair(action, extra) { action.push(extra) }
+            }
+        }
+        actions.push(action)
+    }
+    let initial = subset(mut rng, states)
+    if initial.is_empty() { initial.push(0) }
+    Model { states, initial, steps, predicates: [subset(mut rng, states), subset(mut rng, states)], actions }
+}
+
+/// State predicates 0 and 1 are `P0` and `P1`, and `2 + i` is `ENABLED <<Ai>>_s`.
+priv fn enabled(action: u64) -> StatePredicate { StatePredicate { id: 2 + action } }
+
+/// Action predicate `i` is `<<Ai>>_s`, and `ACTIONS + i` is `<<~Ai>>_s`.
+priv fn taken(action: u64) -> ActionPredicate { ActionPredicate { id: action } }
+
+priv fn avoided(action: u64) -> ActionPredicate { ActionPredicate { id: ACTIONS + action } }
+
+priv fn Model.graph(model: Model) -> Graph {
+    let graph = Graph.new(2 + ACTIONS, 2 * ACTIONS)
+    let states: Vec<State> = []
+    for state in 0..model.states {
+        let labels: Vec<StatePredicate> = []
+        for i in 0..2 {
+            if model.predicates[i].contains(state) { labels.push(StatePredicate { id: i }) }
+        }
+        for action in 0..ACTIONS {
+            for pair in model.actions[action] {
+                if pair.0 == state && !labels.contains(enabled(action)) { labels.push(enabled(action)) }
+            }
+        }
+        states.push(graph.add_state(labels))
+    }
+    for state in model.initial { graph.add_initial(states[state]) }
+    for step in model.steps {
+        graph.add_step(states[step.0], states[step.1], [
+            if has_pair(model.actions[action], step) { taken(action) } else { avoided(action) }
+            for action in 0..ACTIONS
+        ])
+    }
+    graph
+}
+
+/// TLC accepts actions only as `[]<><<A>>_s`, `<>[][A]_s`, `WF_s(A)` and `SF_s(A)`, and only outside
+/// other temporal operators. `is_top` says that this formula is outside them.
+priv fn random_formula(mut rng: std.rand.Rng, mut formulas: Formulas, depth: u64, is_top: bool) -> Written {
+    if depth == 0 || rng.below(5) == 0 {
+        let i = rng.below(2)
+        return Written { text: "P$i", formula: formulas.state(StatePredicate { id: i }) }
+    }
+    let kind = if is_top { rng.below(12) } else { 3 + rng.below(9) }
+    let action = rng.below(ACTIONS)
+    if kind == 0 {
+        let step = formulas.action(taken(action))
+        let once = formulas.eventually(step)
+        return Written { text: "[]<><<A$action>>_s", formula: formulas.always(once) }
+    }
+    if kind == 1 {
+        let step = formulas.action(avoided(action))
+        let only = formulas.not(step)
+        let always = formulas.always(only)
+        return Written { text: "<>[][A$action]_s", formula: formulas.eventually(always) }
+    }
+    if kind == 2 { return fairness(mut rng, mut formulas) }
+    let is_inside_top = is_top && (kind == 3 || (kind >= 8 && kind <= 10))
+    let left = random_formula(mut rng, mut formulas, depth - 1, is_inside_top)
+    if kind == 3 { return Written { text: "(~${left.text})", formula: formulas.not(left.formula) } }
+    if kind < 6 { return Written { text: "([]${left.text})", formula: formulas.always(left.formula) } }
+    if kind < 8 { return Written { text: "(<>${left.text})", formula: formulas.eventually(left.formula) } }
+    let right = random_formula(mut rng, mut formulas, depth - 1, is_inside_top)
+    match kind {
+        8 => Written {
+            text: "(${left.text} /\\ ${right.text})"
+            formula: formulas.all([left.formula, right.formula])
+        },
+        9 => Written {
+            text: "(${left.text} \\/ ${right.text})"
+            formula: formulas.any([left.formula, right.formula])
+        },
+        10 => Written {
+            text: "(${left.text} => ${right.text})"
+            formula: formulas.implies(left.formula, right.formula)
+        },
+        _ => Written {
+            text: "(${left.text} ~> ${right.text})"
+            formula: formulas.leads_to(left.formula, right.formula)
+        },
+    }
+}
+
+priv fn fairness(mut rng: std.rand.Rng, mut formulas: Formulas) -> Written {
+    let action = rng.below(ACTIONS)
+    if rng.below(2) == 0 {
+        Written { text: "WF_s(A$action)", formula: formulas.weak_fair(enabled(action), taken(action)) }
+    } else {
+        Written { text: "SF_s(A$action)", formula: formulas.strong_fair(enabled(action), taken(action)) }
+    }
+}
+
+priv fn set_text(states: Vec<u64>) -> str { "s \\in {${std.text.join(["$state" for state in states], ", ")}}" }
+
+priv fn action_text(pairs: Vec<(u64, u64)>) -> str {
+    if pairs.is_empty() { return "FALSE" }
+    std.text.join(["(s = ${pair.0} /\\ s' = ${pair.1})" for pair in pairs], " \\/ ")
+}
+
+/// `<>[]FALSE` changes nothing in the meaning of `Property`. It stops TLC from checking `P` or `[]P` as
+/// an initial predicate or an invariant, because it ignores fairness when it does that.
+priv fn Model.module(model: Model, fairness: str, property: str) -> str {
+    """
+    ---- MODULE Case ----
+    VARIABLE s
+    P0 == ${set_text(model.predicates[0])}
+    P1 == ${set_text(model.predicates[1])}
+    A0 == ${action_text(model.actions[0])}
+    A1 == ${action_text(model.actions[1])}
+    A2 == ${action_text(model.actions[2])}
+    Init == ${set_text(model.initial)}
+    Next == ${action_text(model.steps)}
+    Spec == Init /\\ [][Next]_s$fairness
+    Property == <>[]FALSE \\/ $property
+    ====
+
+    """
+}
+
+@timeout(ms: 60000)
+test "write the cases for TLC" {
+    provide { std.sys.Host } {
+        let root = std.os.env("SEIREI_TEMPORAL_CASES")?
+        for seed in 0..CASES {
+            let rng = std.rand.seeded(seed)
+            let model = random_model(mut rng)
+            let formulas = Formulas.new()
+            let assumed: Vec<Formula> = []
+            let text = ""
+            for _ in 0..rng.below(4) {
+                let condition = fairness(mut rng, mut formulas)
+                text.push(" /\\ ${condition.text}")
+                assumed.push(condition.formula)
+            }
+            let property = random_formula(mut rng, mut formulas, 3, true)
+            let assumption = formulas.all(assumed)
+            let claim = formulas.implies(assumption, property.formula)
+            let verdict = if find_violation(model.graph(), formulas, claim).is_some() { "violated" } else { "holds" }
+            let folder = std.path.join(root, "case-$seed")
+            std.sys.Fs.make_dir_all(folder)?
+            std.sys.write_text(std.path.join(folder, "Case.tla"), model.module(text, property.text))?
+            std.sys.write_text(
+                std.path.join(folder, "Case.cfg"),
+                "SPECIFICATION Spec\nPROPERTY Property\nCHECK_DEADLOCK FALSE\n",
+            )?
+            std.sys.write_text(std.path.join(folder, "verdict"), verdict)?
+        }
+    }
+}
