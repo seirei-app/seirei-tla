@@ -1,0 +1,106 @@
+namespace temporal
+
+/// The behaviours of a graph that the tableau can still follow. A node is known by its place in
+/// `nodes`, which is in breadth-first order from the initial states.
+priv struct Product {
+    priv nodes: Vec<ProductNode>
+    /// The edges that leave node `n` are `edges[edge_starts[n]..edge_starts[n + 1]]`.
+    priv edge_starts: Vec<u64>
+    priv edges: Vec<ProductEdge>
+}
+
+@derive(Copy)
+priv struct ProductNode {
+    priv state: State
+    /// A node of the tableau.
+    priv duty: u64
+    /// The edge that first reached this node. An initial node has none.
+    priv arrival: Option<u64>
+}
+
+@derive(Copy)
+priv struct ProductEdge {
+    priv source: u64
+    priv target: u64
+    priv step: Option<Step>
+    /// An edge of the tableau.
+    priv via: u64
+}
+
+priv fn leaving(product: Product, node: u64) -> [ProductEdge] {
+    product.edges.view_of()[product.edge_starts[node]..product.edge_starts[node + 1]]
+}
+
+priv fn build_product(graph: Graph, tableau: Tableau) -> Product {
+    let steps = steps_by_source(graph)
+    let product = Product { nodes: [], edge_starts: [0], edges: [] }
+    let places: Map<(State, u64), ()> = Map.new()
+    for state in graph.initial { place_of(mut product, mut places, state, 0, .None) }
+    let node: u64 = 0
+    while node < product.nodes.len() {
+        let state = product.nodes[node].state
+        for step in steps.from(state) {
+            follow(graph, tableau, node, .Some(step), graph.target(step), mut product, mut places)
+        }
+        follow(graph, tableau, node, .None, state, mut product, mut places)
+        product.edge_starts.push(product.edges.len())
+        node += 1
+    }
+    product
+}
+
+/// Adds an edge for each way that the tableau can take `step` to `target`.
+priv fn follow(
+    graph: Graph, tableau: Tableau, source: u64, step: Option<Step>, target: State, mut product: Product,
+    mut places: Map<(State, u64), ()>,
+) {
+    let ProductNode { state, duty, .. } = product.nodes[source]
+    for via in tableau.edge_starts[duty]..tableau.edge_starts[duty + 1] {
+        if !tableau.edges[via].guard.view_of().all({ literal => is_met(graph, state, step, literal) }) { continue }
+        let arrival = product.edges.len()
+        let place = place_of(mut product, mut places, target, tableau.edges[via].next, .Some(arrival))
+        product.edges.push(ProductEdge { source, target: place, step, via })
+    }
+}
+
+priv fn place_of(
+    mut product: Product, mut places: Map<(State, u64), ()>, state: State, duty: u64, arrival: Option<u64>,
+) -> u64 {
+    let fresh = product.nodes.len()
+    let place = places.ensure((state, duty), ())
+    if place == fresh { product.nodes.push(ProductNode { state, duty, arrival }) }
+    place
+}
+
+priv fn is_met(graph: Graph, state: State, step: Option<Step>, literal: Literal) -> bool {
+    match literal {
+        .State { predicate, holds } => graph.holds(state, predicate) == holds
+        .Action { predicate, holds } => takes(graph, step, predicate) == holds
+    }
+}
+
+/// The stuttering step satisfies no action predicate.
+priv fn takes(graph: Graph, step: Option<Step>, predicate: ActionPredicate) -> bool {
+    if step is .Some(taken) { graph.satisfies(taken, predicate) } else { false }
+}
+
+/// The steps that leave state `s` are `steps[starts[s]..starts[s + 1]]`, in the order they were added.
+priv struct Leaving { priv starts: Vec<u64>, priv steps: Vec<Step> }
+
+priv fn Leaving.from(leaving: Leaving, state: State) -> [Step] {
+    leaving.steps.view_of()[leaving.starts[state.index]..leaving.starts[state.index + 1]]
+}
+
+priv fn steps_by_source(graph: Graph) -> Leaving {
+    let starts: Vec<u64> = Vec.filled(graph.state_count() + 1, 0)
+    for ends in graph.ends { starts[ends.source.index + 1] += 1 }
+    for state in 0..graph.state_count() { starts[state + 1] += starts[state] }
+    let free = starts.clone()
+    let steps = Vec.filled(graph.step_count(), Step { index: 0 })
+    for index in 0..graph.step_count() {
+        let source = graph.ends[index].source.index
+        steps[free[source]] = Step { index }
+        free[source] += 1
+    }
+    Leaving { starts, steps }
+}

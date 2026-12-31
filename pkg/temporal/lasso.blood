@@ -1,0 +1,134 @@
+namespace temporal
+
+/// One moment of a behaviour: a state and the step that leaves it. No step means that the behaviour
+/// stutters, so the next state is the same one.
+@derive(Copy, Eq, Show)
+pub struct Position {
+    pub state: State
+    pub step: Option<Step>
+}
+
+/// The behaviour that runs through `stem` once and then through `cycle` forever.
+///
+/// The first position is in an initial state. The last step of the stem leads to the first state of
+/// the cycle, and so does the last step of the cycle.
+@derive(Eq, Show)
+pub struct Lasso {
+    pub stem: Vec<Position>
+    /// Never empty. A behaviour that stutters forever ends in a cycle of one position.
+    pub cycle: Vec<Position>
+}
+
+/// A behaviour of `graph` that violates `formula`, or `.None` when every behaviour satisfies it.
+///
+/// Make fairness a premise of the formula, as in
+/// `implies(all([weak_fair(e, a), strong_fair(f, b)]), property)`. Conditions in that place do not
+/// make the automaton larger. The formula must come from `formulas`, and `graph` must declare each
+/// predicate in it.
+pub fn find_violation(graph: Graph, formulas: Formulas, formula: Formula) -> Option<Lasso> {
+    let violation = violation_of(formulas, formula)
+    assert_declared(graph, violation.terms)
+    let tableau = build_tableau(violation.terms, violation.conjuncts)
+    let product = build_product(graph, tableau)
+    let space = Space { graph, tableau, product }
+    let component = find_fair_component(space, goals_of(tableau, violation.fairness))?
+    let start = component.zone.nodes.view_of().fold(product.nodes.len(), { first, node => std.num.min(first, node) })
+    .Some(shortened(stem_to(product, start), fair_cycle(space, component, start)))
+}
+
+/// Reading an undeclared predicate as false could turn into a wrong verdict, even where no
+/// behaviour gets far enough to read it.
+priv fn assert_declared(graph: Graph, terms: Terms) {
+    for term in terms.known.keys_view() {
+        match term {
+            .Literal(.State { predicate, .. }) => assert predicate.id < graph.state_labels.columns
+            .Literal(.Action { predicate, .. }) => assert predicate.id < graph.step_labels.columns
+            _ => {}
+        }
+    }
+}
+
+priv fn position(product: Product, edge: ProductEdge) -> Position {
+    Position { state: product.nodes[edge.source].state, step: edge.step }
+}
+
+priv fn stem_to(product: Product, node: u64) -> Vec<Position> {
+    let stem: Vec<Position> = []
+    let at = node
+    while product.nodes[at].arrival is .Some(arrival) {
+        let edge = product.edges[arrival]
+        stem.push(position(product, edge))
+        at = edge.source
+    }
+    stem.reverse()
+    stem
+}
+
+/// A cycle from `start` through an edge for every goal of the component.
+priv fn fair_cycle(space: Space, component: FairComponent, start: u64) -> Vec<Position> {
+    let cycle: Vec<Position> = []
+    let unmet = component.goals.clone()
+    let at = start
+    while !unmet.is_empty() {
+        let path = path_to_edge(space.product, component, at, { edge => unmet.view_of().any({ goal => meets(space, edge, goal) }) })
+        for edge in path {
+            unmet.retain({ goal => !meets(space, edge, goal) })
+            cycle.push(position(space.product, edge))
+            at = edge.target
+        }
+    }
+    if at != start || cycle.is_empty() {
+        for edge in path_to_edge(space.product, component, at, { edge => edge.target == start }) {
+            cycle.push(position(space.product, edge))
+        }
+    }
+    cycle
+}
+
+/// The edges of a shortest path inside the component that starts at `from` and ends with a wanted
+/// edge. The component must have one.
+priv fn path_to_edge(product: Product, component: FairComponent, from: u64, wanted: ProductEdge -> bool) -> Vec<ProductEdge> {
+    // The keys are the nodes in breadth-first order, each with the edge that first reached it.
+    let arrivals: Map<u64, Option<ProductEdge>> = Map.new()
+    arrivals.insert(from, .None)
+    let at: u64 = 0
+    loop {
+        let node = arrivals.keys_view()[at]
+        for edge in leaving(product, node) {
+            if component.marks[edge.target] != component.zone.id { continue }
+            if wanted(edge) { return path_through(arrivals, edge) }
+            if !arrivals.contains(edge.target) { arrivals.insert(edge.target, .Some(edge)) }
+        }
+        at += 1
+    }
+}
+
+priv fn path_through(arrivals: Map<u64, Option<ProductEdge>>, last: ProductEdge) -> Vec<ProductEdge> {
+    let path: Vec<ProductEdge> = [last]
+    let node = last.source
+    while (arrivals.get_cloned(node) ?? .None) is .Some(edge) {
+        path.push(edge)
+        node = edge.source
+    }
+    path.reverse()
+    path
+}
+
+/// The same behaviour with the shortest cycle, and then with the shortest stem.
+priv fn shortened(move stem: Vec<Position>, move cycle: Vec<Position>) -> Lasso {
+    let period = shortest_period(cycle)
+    // Each position at the end of the stem that matches the cycle read backwards moves into it.
+    let shared: u64 = 0
+    while shared < stem.len() && stem[stem.len() - 1 - shared] == cycle[period - 1 - shared % period] { shared += 1 }
+    let first = (period - shared % period) % period
+    stem.truncate(stem.len() - shared)
+    Lasso { stem, cycle: [cycle[(first + at) % period] for at in 0..period] }
+}
+
+/// The length of the shortest list that `cycle` repeats a whole number of times.
+priv fn shortest_period(cycle: [Position]) -> u64 {
+    for period in 1..cycle.len() {
+        if cycle.len() % period == 0 && cycle[period..].eq(cycle[..cycle.len() - period]) { return period }
+    }
+    cycle.len()
+}
