@@ -37,7 +37,6 @@ THEOREM T == ASSUME NEW S,
     std.test.assert_eq_str("printed", parse(std.bytes.of_str(source))?.print(), want)
 }
 
-/// The text of `x == code` after a round trip through `parse` and `print`.
 priv fn reprint(code: str) -> str fails { ParseError } {
     let text = parse(module_with("x == $code"))?.print()
     let start = text.find("x == ") ?? 0
@@ -93,13 +92,10 @@ test "a membership keeps its parentheses where SANY would read bound names" {
     for case in cases { std.test.assert_eq_str(case.0, reprint(case.0)?, case.1) }
 }
 
-/// A construct that can hold itself, as `open` and `close` around the inner one.
 priv struct Nested {
     priv open: str
     priv close: str
-    /// How many nodes one pair adds around what is inside.
     priv nodes: u64
-    /// Where the first node inside starts.
     priv first: u64
 }
 
@@ -133,7 +129,6 @@ const NESTED_EXPRESSIONS: [Nested; 27] = [
     Nested { open: "/\\ ", close: "", nodes: 1, first: 3 },
 ]
 
-/// Checks that `source` parses, and that what it prints parses to the same nodes.
 priv fn expect_round_trip(label: str, source: str) needs { std.test.Asserts } {
     match try parse(std.bytes.of_str(source)) {
         .Ok(ast) => match try parse(std.bytes.of_str(ast.print())) {
@@ -155,7 +150,6 @@ priv fn expect_too_deep(label: str, source: str, offset: u64) needs { std.test.A
 
 @timeout(ms: 60000)
 test "every construct nests up to the limit, and what is inside one more is an error" {
-    // The module is around the expression, and `a` is inside.
     let room = MAX_NESTING.to_u64() - 2
     let before = "---- MODULE M ----\nx == "
     for nested in NESTED_EXPRESSIONS {
@@ -168,7 +162,6 @@ test "every construct nests up to the limit, and what is inside one more is an e
 }
 
 test "operators chain up to the limit, and one more is an error" {
-    // The module and the last `a` count too.
     let room = MAX_HEIGHT.to_u64() - 2
     let before = "---- MODULE M ----\nx == "
     for operator in [" + a", " \\cup a", "'", "[b]", ".b"] {

@@ -5,7 +5,6 @@ priv struct Rank {
     priv operators: str
     priv low: u64
     priv high: u64
-    /// Whether `a op b op c` means `(a op b) op c`. Otherwise it has no meaning.
     priv associates: bool
 }
 
@@ -93,7 +92,6 @@ priv fn postfix_operators() -> Vec<Ranked> fails { Error } {
     all
 }
 
-/// Which operator of `a left b right c` applies first.
 priv fn expected_grouping(left: Ranked, right: Ranked) -> Grouping {
     if left.low > right.high || (left.operator == right.operator && left.associates) {
         .Left
@@ -104,7 +102,6 @@ priv fn expected_grouping(left: Ranked, right: Ranked) -> Grouping {
     }
 }
 
-/// The expression with a pair of parentheses around every operator application.
 priv fn grouped(nodes: Nodes, id: Expr.Id) -> str {
     match nodes.exprs[id.index.to_u64()] {
         .Name(name) => match nodes.names[name.index.to_u64()] {
@@ -122,7 +119,6 @@ priv fn grouped(nodes: Nodes, id: Expr.Id) -> str {
     }
 }
 
-/// What `x == code` groups into, or the pair of operators that conflict, as `left ? right`.
 priv fn read_grouping(code: str) -> str {
     let source = "---- MODULE M ----\nx == $code\n===="
     match try parse(std.bytes.of_str(source)) {
@@ -187,7 +183,6 @@ test "every prefix operator groups with every infix operator" {
                 .Right => "($p (a $i b))"
                 .Conflict => "$p ? $i at `${infix.text}`"
             })
-            // A prefix operator can follow any infix one, except that `a * -b` is refused.
             let refused = p == .Negative && infix.low > prefix.high
             let want = if refused { "$i ? $p at `-`" } else { "(a $i ($p b))" }
             compare_grouping(mut mismatches, "a ${infix.text} ${prefix.text} b", want)

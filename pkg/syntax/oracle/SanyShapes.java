@@ -17,7 +17,6 @@ import tla2sany.parser.SyntaxTreeNode;
 import tla2sany.parser.TLAplusParser;
 import tla2sany.st.SyntaxTreeConstants;
 
-/** Writes what SANY's parser makes of each source: its verdict and the shape of its tree. */
 public class SanyShapes {
   record Source(String name, byte[] bytes) {
     Source(String name, String text) {
@@ -25,13 +24,6 @@ public class SanyShapes {
     }
   }
 
-  /**
-   * What SANY makes of a source.
-   *
-   * <p>`accept` and `reject` are its verdicts. `lossy` is an accepted source with a token that is not
-   * in the tree, so that the shape is wrong. `malformed` is an accepted source whose tree has a
-   * hole. `crash` is followed by the exception that escaped.
-   */
   record Verdict(String kind, String shape) {}
 
   public static void main(String[] args) throws Exception {
@@ -126,7 +118,6 @@ public class SanyShapes {
     return modules;
   }
 
-  /** quirks.txt describes its own format. */
   static List<Source> readQuirks(Path file) throws IOException {
     List<Source> quirks = new ArrayList<>();
     for (String line : Files.readAllLines(file)) {

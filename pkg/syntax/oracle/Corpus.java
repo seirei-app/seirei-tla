@@ -4,10 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
-/**
- * The vendored syntax corpus. A case is a name between two `===|||` lines, its source, a `---|||`
- * line and the tree that the corpus expects.
- */
 final class Corpus {
   record Case(SanyShapes.Source source, boolean expectsError) {}
 

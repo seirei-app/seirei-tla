@@ -4,7 +4,6 @@ priv const MODULE_HEADER: str = "---- MODULE M ----\n"
 
 priv fn module_with(code: str) -> Vec<u8> { std.bytes.of_str("$MODULE_HEADER$code\n====") }
 
-/// Checks the units of a module. See `shape_of` for the notation.
 priv fn expect_units(code: str, want: str) needs { std.test.Asserts } {
     let got = match try parse(module_with(code)) {
         .Ok(ast) => shape_of(ast)
@@ -13,13 +12,10 @@ priv fn expect_units(code: str, want: str) needs { std.test.Asserts } {
     std.test.assert_eq_str(code, got, "(module M (extends)\n$want)\n")
 }
 
-/// Checks the expression in `x == code`.
 priv fn expect_expr(code: str, want: str) needs { std.test.Asserts } {
     expect_units("x == $code", "(define x (parameters) $want)")
 }
 
-/// Checks that `code` fails at `line` and `column`, where the first line of `code` is line 1, and
-/// that it blames the text `blamed`.
 priv fn expect_failure(code: str, line: u64, column: u64, blamed: str, kind: ParseError.Kind)
     needs { std.test.Asserts }
 {
@@ -203,7 +199,6 @@ test "declarations and definitions" {
 }
 
 test "a definition starts where its `==` says, whatever comes before it" {
-    // `[] b` is the second arm of the CASE until the `==` shows up.
     expect_units("a == CASE p -> q [] b == c", "(define a (parameters) (case (arm p q)))\n(define op:[] (parameters (declare b 0)) c)")
     expect_units("USE DEF ++\na == b", "(use - (facts) (definitions op:++))\n(define a (parameters) b)")
     expect_failure("a == b +\nc == d", 1, 6, "b", missing(.Definition, .Expression))
@@ -249,7 +244,6 @@ test "assumptions and theorems" {
     expect_failure("THEOREM ASSUME a", 2, 1, "====", missing(.Sequent, .CommaOr(.Keyword(.Prove))))
 }
 
-/// Checks the proof of `THEOREM a`.
 priv fn expect_proof(proof: str, want: str) needs { std.test.Asserts } {
     expect_units("THEOREM a\n$proof", "(theorem - a $want)")
 }

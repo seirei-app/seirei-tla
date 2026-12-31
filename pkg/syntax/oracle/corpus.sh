@@ -1,5 +1,4 @@
 #!/bin/sh
-# Writes corpus/sany-shapes.txt: what SANY makes of every case of the vendored corpus.
 set -eu
 . "$(dirname "$0")/sany.sh"
 

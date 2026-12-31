@@ -47,11 +47,11 @@ priv fn parse_tokens(source: [u8], tokens: Vec<Token>) -> Ast fails { ParseError
     let p = Parser {
         source
         tokens: tokens.clone()
-        partners: outline(tokens)
+        foresight: outline(tokens)
         cursor: 0
         definition_start: .None
         definition_scan: 0
-        bullet_column: 0
+        bullet_column: .None
         proof_levels: []
         last_operator: INDEX_PRECEDENCE
         subscripts: 0
@@ -81,41 +81,32 @@ priv fn no_locations() -> Locations {
 priv struct Parser {
     priv source: [u8]
     priv tokens: Vec<Token>
-    /// See `outline`.
-    priv partners: Vec<u32>
-    /// The next token.
+    priv foresight: Vec<Foresight>
     priv cursor: u64
-    /// The first token of the next definition. No expression goes past it.
     priv definition_start: Option<u64>
-    /// Where the last search for a definition ended.
     priv definition_scan: u64
-    /// The column of the innermost bulleted list, or zero.
-    priv bullet_column: u64
-    /// The level of every open proof, from the outermost. A proof has none before its first step.
+    priv bullet_column: Option<u64>
     priv proof_levels: Vec<Option<u32>>
-    /// The operator that was read last, in whatever expression.
     priv last_operator: Precedence
-    /// How many subscripts and fairness conditions were read. See `parse_fairness`.
     priv subscripts: u64
-    /// How many unfinished nodes are around the next one.
     priv nesting: u32
-    /// The height of the highest finished tree among the children of the current node.
     priv height: u32
     priv nodes: Nodes
     priv locations: Locations
     priv text_indexes: Map<str, u32>
 }
 
-/// The kind of the next token, or `.None` at the start of a definition and at the end.
 priv fn peek(p: Parser) -> Option<Token.Kind> {
     if p.definition_start is .Some(start) && start == p.cursor { return .None }
     ahead(p, 0)
 }
 
-/// Like `peek`, but `.None` also when the token is outside the current item of a bulleted list.
-priv fn peek_inside(p: Parser) -> Option<Token.Kind> {
-    if p.cursor < p.tokens.len() && p.tokens[p.cursor].position.column <= p.bullet_column { return .None }
-    peek(p)
+priv fn peek_inside(p: Parser) -> Option<Token.Kind> { if bullet_not_passed(p).is_some() { .None } else { peek(p) } }
+
+/// The column of the bullet that the next token should be to the right of, when it is not.
+priv fn bullet_not_passed(p: Parser) -> Option<u64> {
+    let column = p.bullet_column?
+    if p.cursor < p.tokens.len() && p.tokens[p.cursor].position.column <= column { .Some(column) } else { .None }
 }
 
 priv fn ahead(p: Parser, distance: u64) -> Option<Token.Kind> {
@@ -127,11 +118,8 @@ priv fn at(p: Parser, kind: Token.Kind) -> bool { peek(p) is .Some(next) && next
 
 priv fn at_punctuation(p: Parser, punctuation: Punctuation) -> bool { at(p, .Punctuation(punctuation)) }
 
-/// Moves past the next token and returns its index.
 priv fn take(mut p: Parser) -> u64 fails { ParseError } {
-    if p.cursor < p.tokens.len() && p.tokens[p.cursor].position.column <= p.bullet_column {
-        fail blame(p, p.cursor, .NotIndented { column: p.bullet_column })
-    }
+    if bullet_not_passed(p) is .Some(column) { fail blame(p, p.cursor, .NotIndented { column }) }
     p.cursor += 1
     p.cursor - 1
 }
@@ -141,7 +129,6 @@ priv fn expect(mut p: Parser, kind: Token.Kind, construct: Construct) fails { Pa
     let _ = take(mut p)?
 }
 
-/// Takes a comma and returns true, or takes `closer` and returns false.
 priv fn take_comma_or(mut p: Parser, closer: Punctuation, construct: Construct) -> bool fails { ParseError } {
     let comma = at_punctuation(p, .Comma)
     if !comma && !at_punctuation(p, closer) {
@@ -178,7 +165,6 @@ priv fn blame(p: Parser, token: u64, kind: ParseError.Kind) -> ParseError {
     }
 }
 
-/// How many columns a text without tabs and line breaks takes. See `Position`.
 priv fn display_width(text: [u8]) -> u64 {
     let width: u64 = 0
     for byte in text {
@@ -193,7 +179,6 @@ priv fn token_bytes(p: Parser, token: u64) -> [u8] {
     p.source[span.start..span.end]
 }
 
-/// Starts a node. Its children count towards `height` until `close_node`, which needs the result.
 priv fn open_node(mut p: Parser) -> u32 fails { ParseError } {
     if p.nesting == MAX_NESTING { fail blame(p, p.cursor, .TooDeep) }
     p.nesting += 1
@@ -202,7 +187,6 @@ priv fn open_node(mut p: Parser) -> u32 fails { ParseError } {
     siblings
 }
 
-/// Returns the height of the node.
 priv fn close_node(mut p: Parser, siblings: u32) -> u32 {
     let height = p.height + 1
     p.nesting -= 1
@@ -210,7 +194,6 @@ priv fn close_node(mut p: Parser, siblings: u32) -> u32 {
     height
 }
 
-/// A node that got a parent after it was finished, as `a` in `a + b`. `operator` is to blame.
 priv fn raise(p: Parser, height: u32, operator: u64) -> u32 fails { ParseError } {
     if p.nesting + height >= MAX_HEIGHT { fail blame(p, operator, .TooDeep) }
     height + 1
@@ -228,7 +211,6 @@ priv fn append<T: std.Copy>(mut pool: Vec<T>, items: Vec<T>) -> List<T> {
     List { start, count: items.len().to_u32() }
 }
 
-/// The lexer refuses strings that are not UTF-8, and every other token is a known spelling or ASCII.
 priv fn decode(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
 
 priv fn intern(mut p: Parser, move text: str) -> Text {
@@ -250,7 +232,6 @@ priv fn push_word(mut p: Parser, token: u64) -> Name.Id {
     push_name(mut p, .Identifier(text), token)
 }
 
-/// A name that a module can declare, which `@` is not.
 priv fn take_name(mut p: Parser, construct: Construct) -> Name.Id fails { ParseError } {
     match peek(p) {
         .Some(.Identifier) => push_word(mut p, take(mut p)?)
@@ -259,7 +240,6 @@ priv fn take_name(mut p: Parser, construct: Construct) -> Name.Id fails { ParseE
     }
 }
 
-/// The name of a field or a module, which can be a reserved word.
 priv fn take_field_or_module(mut p: Parser, construct: Construct) -> Name.Id fails { ParseError } {
     if peek(p) is .Some(kind) && is_reserved_name(kind) { return push_word(mut p, take(mut p)?) }
     take_name(mut p, construct)?
@@ -280,7 +260,6 @@ priv fn take_names(mut p: Parser, construct: Construct) -> List<Name.Id> fails {
     append(mut p.nodes.name_lists, names)
 }
 
-/// Whether a list of names comes next and then `kind`.
 priv fn at_names_before(p: Parser, kind: Token.Kind) -> bool {
     let distance: u64 = 0
     while ahead(p, distance) is .Some(.Identifier) {
@@ -483,7 +462,6 @@ priv fn take_claim_name(mut p: Parser, construct: Construct) -> Option<Name.Id> 
     .Some(name)
 }
 
-/// `CONSTANT` or `RECURSIVE` with its list.
 priv fn parse_declarations(mut p: Parser, construct: Construct) -> List<Declaration> fails { ParseError } {
     take(mut p)?
     let declarations: Vec<Declaration> = []
@@ -494,7 +472,6 @@ priv fn parse_declarations(mut p: Parser, construct: Construct) -> List<Declarat
     append(mut p.nodes.declarations, declarations)
 }
 
-/// `F`, `F(_, _)`, `-. _`, `_ + _` or `_ ^+`
 priv fn parse_declaration(mut p: Parser, construct: Construct) -> Declaration fails { ParseError } {
     match peek(p) {
         .Some(.Punctuation(.Underscore)) => {
@@ -533,7 +510,6 @@ priv fn take_operator_name(mut p: Parser, operator: Operator) -> Name.Id fails {
     push_name(mut p, .Operator(operator), take(mut p)?)
 }
 
-/// Whether a definition starts here, or `LOCAL` and then a definition.
 priv fn at_definition(p: Parser) -> bool {
     let .Some(start) = p.definition_start else { return false }
     start == p.cursor || (start == p.cursor + 1 && ahead(p, 0) is .Some(.Keyword(.Local)))
@@ -585,7 +561,6 @@ priv fn parse_definition_kind(mut p: Parser) -> Definition.Kind fails { ParseErr
     .Operator { name, parameters, body: parse_child(mut p, .Definition)? }
 }
 
-/// `a + b == body` or `a ^+ == body`
 priv fn parse_operator_definition(mut p: Parser, operator: Operator) -> Definition.Kind fails { ParseError } {
     let fixity = operator.row().fixity
     let left = Declaration { name: take_name(mut p, .Definition)?, arity: 0 }
@@ -607,7 +582,6 @@ priv fn take_define(mut p: Parser) fails { ParseError } {
     find_definition(mut p)
 }
 
-/// `INSTANCE M WITH a <- b, c <- d`
 priv fn parse_instance(mut p: Parser) -> Instance fails { ParseError } {
     expect(mut p, .Keyword(.Instance), .Instance)?
     let module = take_field_or_module(mut p, .Instance)?

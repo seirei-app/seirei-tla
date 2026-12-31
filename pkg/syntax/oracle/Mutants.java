@@ -14,10 +14,6 @@ import tla2sany.parser.TokenMgrError;
 import tla2sany.st.Location;
 import tla2sany.st.SyntaxTreeConstants;
 
-/**
- * Small modules with a few random edits, most often one. They are corpus cases and pieces cut from
- * larger modules, so that an error in one place does not hide the rest.
- */
 final class Mutants implements SyntaxTreeConstants, TLAplusParserConstants {
   static final int FRAGMENTS = 6000;
   static final int LEAST_TOKENS = 5;
@@ -159,7 +155,6 @@ final class Mutants implements SyntaxTreeConstants, TLAplusParserConstants {
 
   private record Piece(int start, int end) {}
 
-  /** The place of each token after the header, or nothing when the text does not lex. */
   private static List<Piece> pieces(String text) throws ReflectiveOperationException {
     SanyTokens.forgetOpenComments();
     List<Integer> lineStarts = new ArrayList<>(List.of(0));

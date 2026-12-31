@@ -2,7 +2,6 @@
 // MIT license, see THIRD-PARTY-NOTICES.md
 namespace syntax
 
-/// `ASSUME ... PROVE ...` or an expression.
 priv fn parse_assertion(mut p: Parser, construct: Construct) -> Assertion fails { ParseError } {
     if at_sequent(p) { .Sequent(parse_sequent(mut p, .None)?) } else { .Expr(parse_child(mut p, construct)?) }
 }
@@ -60,7 +59,6 @@ priv fn parse_sequent_assumption(mut p: Parser) -> Assumption fails { ParseError
     .New { level, declaration, domain: .None }
 }
 
-/// `x \in S`, `x` or `F(_)`
 priv fn parse_new_constant(mut p: Parser) -> Assumption fails { ParseError } {
     let start = p.cursor
     let declaration = parse_declaration(mut p, .New)?
@@ -70,7 +68,6 @@ priv fn parse_new_constant(mut p: Parser) -> Assumption fails { ParseError } {
     .New { level: .Constant, declaration, domain: .Some(parse_child(mut p, .New)?) }
 }
 
-/// `BY`, `USE` or `HIDE` with everything after it.
 priv fn parse_facts(mut p: Parser) -> Facts fails { ParseError } {
     let can_be_only = !at(p, .Keyword(.Hide))
     take(mut p)?
@@ -99,7 +96,6 @@ priv fn parse_optional_proof(mut p: Parser) -> Option<Proof> fails { ParseError 
     if starts_proof(p)? { .Some(parse_proof(mut p)?) } else { .None }
 }
 
-/// `beginsProof` in SANY. A step starts a proof when it is deeper than the steps around it.
 priv fn starts_proof(p: Parser) -> bool fails { ParseError } {
     match peek(p) {
         .Some(.Keyword(.By) | .Keyword(.Proof) | .Keyword(.Obvious) | .Keyword(.Omitted)) => true
@@ -237,11 +233,8 @@ priv fn parse_step_definitions(mut p: Parser) -> List<Definition.Id> fails { Par
 
 @derive(Copy)
 priv enum WrittenLevel {
-    /// `<3>`
     Number(u32)
-    /// `<*>`
     Current
-    /// `<+>`
     Next
 }
 
@@ -259,7 +252,6 @@ priv fn written_level(p: Parser, token: u64) -> WrittenLevel fails { ParseError 
     .Number(level.to_u32())
 }
 
-/// The name in a label such as `<1>a..`.
 priv fn step_name(label: [u8]) -> [u8] {
     let start: u64 = 2
     while label[start - 1] != '>' { start += 1 }
@@ -268,7 +260,6 @@ priv fn step_name(label: [u8]) -> [u8] {
     label[start..end]
 }
 
-/// The level of the step that comes next, which the first step of a proof sets.
 priv fn enter_step_level(mut p: Parser) -> u32 fails { ParseError } {
     let last = p.proof_levels.len() - 1
     let outer: Option<u32> = if last > 0 { p.proof_levels[last - 1] } else { .None }
@@ -294,8 +285,6 @@ priv fn enter_step_level(mut p: Parser) -> u32 fails { ParseError } {
     level
 }
 
-/// The level of a step such as `<1>a` in an expression. The facts after `BY` belong to a proof that
-/// has no level, so `<*>` stands for the level around it.
 priv fn level_of_named_step(p: Parser) -> u32 fails { ParseError } {
     let depth = p.proof_levels.len()
     let innermost: Option<u32> = if depth > 0 { p.proof_levels[depth - 1] } else { .None }

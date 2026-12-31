@@ -1,6 +1,3 @@
-# The part that compare.sh and corpus.sh share. After `use_sany JAR`, `sany CLASS ARGS` runs a class
-# of this folder with that jar, and `out` is a scratch folder that goes away on exit.
-
 sany_revision=76957193632dfd942458f266b907ed32d591e4fd
 oracle=$(cd "$(dirname "$0")" && pwd)
 

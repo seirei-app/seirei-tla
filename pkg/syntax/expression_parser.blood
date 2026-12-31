@@ -3,28 +3,21 @@
 // MIT license, see THIRD-PARTY-NOTICES.md
 namespace syntax
 
-/// A finished expression with the tokens `start..end`, which include its parentheses.
 @derive(Copy)
 priv struct Operand {
     priv expr: Expr.Id
     priv start: u64
     priv end: u64
     priv height: u32
-    /// The token of an infix or postfix operator at the root, or zero. Parentheses hide it.
-    priv operator: u64
+    priv root_operator: Option<u64>
 }
 
-/// Something that waits for the expression after it.
 @derive(Copy)
 priv enum Pending {
-    /// Prefix operators have no `left`.
     Operator { operator: Operator, left: Option<Operand>, token: u64 }
-    /// A `(`. Its entry is on this stack, and not on the native one, so parentheses can nest without
-    /// a limit.
     Parenthesis { token: u64 }
 }
 
-/// The operator just before the next operand.
 priv fn last_pending(pending: Vec<Pending>) -> Option<Operator> {
     if pending.len() == 0 { return .None }
     if pending[pending.len() - 1] is .Operator { operator, .. } { .Some(operator) } else { .None }
@@ -34,7 +27,6 @@ priv fn parse_child(mut p: Parser, construct: Construct) -> Expr.Id fails { Pars
     parse_expression(mut p, construct)?.expr
 }
 
-/// `construct` is what lacks an expression when none comes next.
 priv fn parse_expression(mut p: Parser, construct: Construct) -> Operand fails { ParseError } {
     let siblings = p.height
     let pending: Vec<Pending> = []
@@ -63,7 +55,6 @@ priv fn parse_expression(mut p: Parser, construct: Construct) -> Operand fails {
 
 priv fn at_label_sign(p: Parser) -> bool { peek_inside(p) is .Some(.Punctuation(.ColonColon)) }
 
-/// Takes prefix operators and `(`. Returns what lacks an expression after them, if there were any.
 priv fn take_prefixes(mut p: Parser, mut pending: Vec<Pending>) -> Option<Construct> fails { ParseError } {
     let parent: Option<Construct> = .None
     loop {
@@ -88,7 +79,6 @@ priv fn take_prefixes(mut p: Parser, mut pending: Vec<Pending>) -> Option<Constr
     }
 }
 
-/// `'`, `^+`, `^*`, `^#`, `.field`, `[x]` and `)` after an operand.
 priv fn take_suffixes(mut p: Parser, mut pending: Vec<Pending>, first: Operand) -> Operand
     fails { ParseError }
 {
@@ -123,7 +113,7 @@ priv fn take_suffixes(mut p: Parser, mut pending: Vec<Pending>, first: Operand) 
         }
         operand.height = raise(p, operand.height, token)?
         operand.end = p.cursor
-        operand.operator = if expr is .Postfix { .. } { token } else { 0 }
+        operand.root_operator = if expr is .Postfix { .. } { .Some(token) } else { .None }
         operand.expr = push_expr(mut p, expr, operand.start, operand.end)
     }
     operand
@@ -143,16 +133,14 @@ priv fn close_parenthesis(mut p: Parser, mut pending: Vec<Pending>, last: Operan
     let .Parenthesis { token } = pending[pending.len() - 1] else { return inner }
     pending.truncate(pending.len() - 1)
     take(mut p)?
-    Operand { start: token, end: p.cursor, operator: 0, ..inner }
+    Operand { start: token, end: p.cursor, root_operator: .None, ..inner }
 }
 
-/// Finishes every pending operator that binds `operand` more tightly than the next one does.
 priv fn settle(mut p: Parser, mut pending: Vec<Pending>, operand: Operand, next: Operator) -> Operand
     fails { ParseError }
 {
     let settled = operand
     while last_pending(pending) is .Some(left) {
-        // The factors of `A \X B \X C` stay pending, because they make one product.
         if left == .Times && next == .Times { break }
         match left.group(next) {
             .Left => settled = reduce(mut p, mut pending, settled)?
@@ -163,29 +151,26 @@ priv fn settle(mut p: Parser, mut pending: Vec<Pending>, operand: Operand, next:
     settled
 }
 
-/// Finishes the pending operators back to the last `(`.
 priv fn reduce_all(mut p: Parser, mut pending: Vec<Pending>, operand: Operand) -> Operand fails { ParseError } {
     let reduced = operand
     while last_pending(pending).is_some() { reduced = reduce(mut p, mut pending, reduced)? }
     reduced
 }
 
-/// Gives the last pending operator its right operand.
 priv fn reduce(mut p: Parser, mut pending: Vec<Pending>, right: Operand) -> Operand fails { ParseError } {
     let .Operator { operator, left: first, token } = pending[pending.len() - 1] else { return right }
     pending.truncate(pending.len() - 1)
     let .Some(left) = first else {
         let height = raise(p, right.height, token)?
         let expr = push_expr(mut p, .Prefix { operator, operand: right.expr }, token, right.end)
-        return Operand { expr, start: token, end: right.end, height, operator: 0 }
+        return Operand { expr, start: token, end: right.end, height, root_operator: .None }
     }
     if operator == .Times { return reduce_product(mut p, mut pending, left, right, token)? }
     let height = raise(p, std.num.max(left.height, right.height), token)?
     let expr = push_expr(mut p, .Infix { operator, left: left.expr, right: right.expr }, left.start, right.end)
-    Operand { expr, start: left.start, end: right.end, height, operator: token }
+    Operand { expr, start: left.start, end: right.end, height, root_operator: .Some(token) }
 }
 
-/// `A \X B \X C`, of which `last` is the last factor and `before` the one before it.
 priv fn reduce_product(mut p: Parser, mut pending: Vec<Pending>, before: Operand, last: Operand, token: u64) -> Operand
     fails { ParseError }
 {
@@ -202,7 +187,7 @@ priv fn reduce_product(mut p: Parser, mut pending: Vec<Pending>, before: Operand
     factors.reverse()
     height = raise(p, height, token)?
     let list = append(mut p.nodes.expr_lists, factors)
-    Operand { expr: push_expr(mut p, .Product(list), start, last.end), start, end: last.end, height, operator: 0 }
+    Operand { expr: push_expr(mut p, .Product(list), start, last.end), start, end: last.end, height, root_operator: .None }
 }
 
 priv fn push_expr(mut p: Parser, expr: Expr, start: u64, end: u64) -> Expr.Id {
@@ -211,8 +196,6 @@ priv fn push_expr(mut p: Parser, expr: Expr, start: u64, end: u64) -> Expr.Id {
     Expr.Id { index: (p.nodes.exprs.len() - 1).to_u32() }
 }
 
-/// An expression up to its first operator, unless it starts with `(` or a prefix operator. It can
-/// also be a whole `IF`, `\E` or `/\` list.
 priv fn parse_primary(mut p: Parser, construct: Construct) -> Operand fails { ParseError } {
     let start = p.cursor
     let .Some(kind) = peek_inside(p) else { fail missing_expression(p, construct) }
@@ -245,22 +228,20 @@ priv fn parse_primary(mut p: Parser, construct: Construct) -> Operand fails { Pa
 
 priv fn finish_primary(mut p: Parser, expr: Expr, start: u64, siblings: u32) -> Operand {
     let height = close_node(mut p, siblings)
-    Operand { expr: push_expr(mut p, expr, start, p.cursor), start, end: p.cursor, height, operator: 0 }
+    Operand { expr: push_expr(mut p, expr, start, p.cursor), start, end: p.cursor, height, root_operator: .None }
 }
 
 priv fn missing_expression(p: Parser, construct: Construct) -> ParseError {
-    if peek(p).is_some() && peek_inside(p).is_none() && !is_bullet(p) {
-        return blame(p, p.cursor, .NotIndented { column: p.bullet_column })
+    if bullet_not_passed(p) is .Some(column) && peek(p).is_some() && !is_bullet(p) {
+        return blame(p, p.cursor, .NotIndented { column })
     }
     unexpected(p, construct, .Expression)
 }
 
-/// What can start a path. An operator gets here only when it is not a prefix of an expression.
 priv fn is_name(kind: Token.Kind) -> bool {
     kind is .Identifier | .Punctuation(.At) | .Operator(_) | .StepLabel(.Named) | .StepLabel(.NamedImplicit)
 }
 
-/// What SANY's grammar accepts as the first token of an expression.
 priv fn starts_expression(kind: Token.Kind) -> bool {
     is_name(kind) || (kind is .String | .Integer(_) | .Decimal | .Punctuation(.LeftParen) | .Punctuation(.LeftBrace)
         | .Punctuation(.LeftBracket) | .Punctuation(.LeftAngle) | .Punctuation(.ForAll) | .Punctuation(.Exists)
@@ -268,7 +249,6 @@ priv fn starts_expression(kind: Token.Kind) -> bool {
         | .Keyword(.StrongFairness) | .Keyword(.If) | .Keyword(.Case) | .Keyword(.Let) | .Keyword(.Choose))
 }
 
-/// Expressions up to `closer`, which it takes.
 priv fn parse_children(mut p: Parser, closer: Punctuation, construct: Construct) -> List<Expr.Id>
     fails { ParseError }
 {
@@ -291,7 +271,7 @@ priv fn parse_junctions(mut p: Parser) -> Expr fails { ParseError } {
     let items: Vec<Expr.Id> = []
     loop {
         p.cursor += 1
-        p.bullet_column = bullet.position.column
+        p.bullet_column = .Some(bullet.position.column)
         items.push(parse_child(mut p, .Expression)?)
         if !is_bullet(p) { break }
         let next = p.tokens[p.cursor]
@@ -302,7 +282,6 @@ priv fn parse_junctions(mut p: Parser) -> Expr fails { ParseError } {
     if bullet.kind == .Operator(.And) { .Conjunction(list) } else { .Disjunction(list) }
 }
 
-/// `x`, `F(a)`, `+(a, b)`, `@`, `<1>a` or one of them with selectors, as in `I(x)!F(y)!<<`.
 priv fn parse_path(mut p: Parser) -> Expr fails { ParseError } {
     let name = take_symbol(mut p)?
     let arguments: Option<List<Expr.Id>> = .None
@@ -356,7 +335,6 @@ priv fn parse_selector(mut p: Parser) -> Selector fails { ParseError } {
     }
 }
 
-/// The name of an operator or a step, or `@`.
 priv fn take_symbol(mut p: Parser) -> Name.Id fails { ParseError } {
     match peek(p) {
         .Some(.Punctuation(.At)) => push_name(mut p, .At, take(mut p)?)
@@ -381,7 +359,6 @@ priv fn parse_arguments(mut p: Parser) -> List<Expr.Id> fails { ParseError } {
     append(mut p.nodes.expr_lists, arguments)
 }
 
-/// `OpOrExpr` in SANY: an operator name, a `LAMBDA` or an expression.
 priv fn parse_argument(mut p: Parser, construct: Construct) -> Expr.Id fails { ParseError } {
     let start = p.cursor
     match peek_inside(p) {
@@ -418,11 +395,14 @@ priv fn ends_operator_argument(p: Parser) -> bool {
 priv fn at_label(p: Parser) -> bool {
     let .Some(kind) = peek_inside(p) else { return false }
     if !is_name(kind) || is_bullet(p) { return false }
-    let last = if ahead(p, 1) is .Some(.Punctuation(.LeftParen)) { p.partners[p.cursor + 1].to_u64() } else { p.cursor }
+    let last = p.cursor
+    if ahead(p, 1) is .Some(.Punctuation(.LeftParen)) {
+        let .ParenthesisClosesAt(close) = p.foresight[p.cursor + 1] else { return false }
+        last = close.to_u64()
+    }
     last + 1 < p.tokens.len() && p.tokens[last + 1].kind == .Punctuation(.ColonColon)
 }
 
-/// `name(x, y) :: body` after the operator `before`.
 priv fn parse_label(mut p: Parser, before: Option<Operator>) -> Operand fails { ParseError } {
     let start = p.cursor
     let siblings = open_node(mut p)?
@@ -441,7 +421,7 @@ priv fn parse_label(mut p: Parser, before: Option<Operator>) -> Operand fails { 
     let parameters = append(mut p.nodes.name_lists, names)
     expect(mut p, .Punctuation(.ColonColon), .Label)?
     let body = parse_expression(mut p, .Label)?
-    if before is .Some(operator) && body.operator > 0 {
+    if before is .Some(operator) && body.root_operator.is_some() {
         // SANY compares with infix minus here, even when the minus is a prefix.
         let outer: Operator = if operator == .Negative { .Minus } else { operator }
         // SANY takes the operator it read last for the root of the body.
@@ -475,7 +455,6 @@ priv fn parse_number(mut p: Parser, radix: Radix) -> Expr fails { ParseError } {
 
 priv fn digits_of(token: [u8], radix: Radix) -> [u8] { if radix == .Decimal { token } else { token[2..] } }
 
-/// The text of a string token, without its quotes and escapes.
 priv fn unescape(token: [u8]) -> Vec<u8> {
     let text: Vec<u8> = []
     let at: u64 = 1
@@ -500,7 +479,7 @@ priv fn unescape(token: [u8]) -> Vec<u8> {
 /// `matchFcnConst` in SANY: whether `x, y \in` or `<<x, y>> \in` comes next. SANY never reads that as
 /// the start of an expression after `{` or `[`, so it refuses `{a, b \in S}` and `f[x \in S]`.
 priv fn at_bound(p: Parser) -> bool {
-    if at_punctuation(p, .LeftAngle) { return p.partners[p.cursor] > 0 }
+    if at_punctuation(p, .LeftAngle) { return p.foresight[p.cursor] is .BindingTupleClosesAt(_) }
     peek(p).is_some() && at_names_before(p, .Operator(.In))
 }
 
@@ -519,7 +498,6 @@ priv fn parse_bounds(mut p: Parser, construct: Construct) -> List<Bound> fails {
     append(mut p.nodes.bounds, bounds)
 }
 
-/// `<<x, y>>`
 priv fn take_name_tuple(mut p: Parser) -> List<Name.Id> fails { ParseError } {
     take(mut p)?
     let names: Vec<Name.Id> = []
@@ -532,7 +510,6 @@ priv fn take_name_tuple(mut p: Parser) -> List<Name.Id> fails { ParseError } {
     append(mut p.nodes.name_lists, names)
 }
 
-/// One name, or a tuple of names.
 priv fn take_single_binder(mut p: Parser, construct: Construct) -> Binder fails { ParseError } {
     if at_punctuation(p, .LeftAngle) { return .Tuple(take_name_tuple(mut p)?) }
     let name = take_name(mut p, construct)?
@@ -540,7 +517,7 @@ priv fn take_single_binder(mut p: Parser, construct: Construct) -> Binder fails 
 }
 
 priv fn parse_braces(mut p: Parser) -> Expr fails { ParseError } {
-    let splits = p.partners[p.cursor] > 0
+    let splits = p.foresight[p.cursor] is .ColonSplitsSetAt(_)
     take(mut p)?
     if take_if(mut p, .Punctuation(.RightBrace))? { return .Set(List { start: 0, count: 0 }) }
     let first = if at_bound(p) {
@@ -561,7 +538,6 @@ priv fn parse_braces(mut p: Parser) -> Expr fails { ParseError } {
     .Set(append(mut p.nodes.expr_lists, items))
 }
 
-/// `x \in S : condition}`
 priv fn parse_set_filter(mut p: Parser) -> Expr fails { ParseError } {
     let binder = take_single_binder(mut p, .Set)?
     expect(mut p, .Operator(.In), .Set)?
@@ -583,17 +559,16 @@ priv fn parse_membership(mut p: Parser) -> Operand fails { ParseError } {
     let height = raise(p, std.num.max(left.height, right.height), token)?
     p.height = std.num.max(p.height, height)
     let expr = push_expr(mut p, .Infix { operator: .In, left: left.expr, right: right.expr }, left.start, right.end)
-    Operand { expr, start: left.start, end: right.end, height, operator: token }
+    Operand { expr, start: left.start, end: right.end, height, root_operator: .Some(token) }
 }
 
-/// Fails unless one name comes next, or a tuple of names.
 priv fn expect_binder(p: Parser) fails { ParseError } {
     if peek(p) is .Some(.Identifier) {
         if ahead(p, 1) == .Some(.Operator(.In)) { return }
         fail blame(p, p.cursor, .MembershipNeedsParentheses)
     }
-    let last = p.partners[p.cursor].to_u64()
-    for token in p.cursor + 1..last {
+    let .BindingTupleClosesAt(last) = p.foresight[p.cursor] else { return }
+    for token in p.cursor + 1..last.to_u64() {
         let wants_name = (token - p.cursor) % 2 == 1
         let kind = p.tokens[token].kind
         if wants_name && kind != .Identifier {
@@ -607,7 +582,7 @@ priv fn expect_binder(p: Parser) fails { ParseError } {
 
 /// `a \in b` before the `:` of a set. SANY looks for the ASCII spelling only.
 priv fn is_bare_membership(p: Parser, operand: Operand) -> bool {
-    operand.operator > 0 && token_bytes(p, operand.operator) == b"\\in"
+    operand.root_operator is .Some(token) && token_bytes(p, token) == b"\\in"
 }
 
 priv fn parse_brackets(mut p: Parser, before_action: bool) -> Expr fails { ParseError } {
@@ -689,10 +664,6 @@ priv fn parse_angles(mut p: Parser, before_action: bool) -> Expr fails { ParseEr
     .Tuple(append(mut p.nodes.expr_lists, items))
 }
 
-/// `ReducedExpression` in SANY: what `]_`, `>>_`, `WF_` and `SF_` take without parentheses.
-///
-/// In `[A]_f(x)` the parentheses belong to the subscript, though SANY's tree drops them. With
-/// `before_action` they hold the action, as in `WF_v(A)` and `WF_[B]_v(A)`.
 priv fn parse_subscript(mut p: Parser, before_action: bool) -> Operand fails { ParseError } {
     let start = p.cursor
     let subscript = match peek(p) {
@@ -700,7 +671,7 @@ priv fn parse_subscript(mut p: Parser, before_action: bool) -> Operand fails { P
             take(mut p)?
             let inner = parse_expression(mut p, .Parentheses)?
             expect(mut p, .Punctuation(.RightParen), .Parentheses)?
-            Operand { start, end: p.cursor, operator: 0, ..inner }
+            Operand { start, end: p.cursor, root_operator: .None, ..inner }
         }
         .Some(.Punctuation(.LeftBrace)) => parse_primary(mut p, .Subscript)?
         .Some(.Punctuation(.LeftBracket)) => {
@@ -745,11 +716,11 @@ priv fn parse_subscript_path(mut p: Parser, before_action: bool) -> Expr fails {
 priv fn at_subscript_arguments(p: Parser, before_action: bool) -> bool {
     if !at_punctuation(p, .LeftParen) { return false }
     if !before_action { return true }
-    let after = p.partners[p.cursor].to_u64() + 1
+    let .ParenthesisClosesAt(close) = p.foresight[p.cursor] else { return false }
+    let after = close.to_u64() + 1
     after < p.tokens.len() && (p.tokens[after].kind is .Punctuation(.LeftParen) | .Punctuation(.Bang))
 }
 
-/// `WF_v(A)`
 priv fn parse_fairness(mut p: Parser) -> Expr fails { ParseError } {
     let strength: Fairness = if at(p, .Keyword(.WeakFairness)) { .Weak } else { .Strong }
     take(mut p)?

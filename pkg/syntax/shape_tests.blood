@@ -1,7 +1,5 @@
 namespace syntax
 
-/// The tree as an S-expression that shows every grouping and everything that `Nodes` stores, except
-/// which pool entry holds it. oracle/SanyShape.java prints SANY's tree in the same form.
 priv fn shape_of(ast: Ast) -> str {
     let out = ""
     shape_module(ast.nodes, ast.root, mut out)
@@ -9,9 +7,6 @@ priv fn shape_of(ast: Ast) -> str {
     out
 }
 
-/// What our parser does differently from SANY, or `.None`. oracle/SanyShapes.java describes the
-/// verdicts. A `crash` of SANY asks nothing of us. An accepted module must also print to text that
-/// parses to the same nodes.
 priv fn differs(source: [u8], verdict: str, shape: str) -> Option<str> {
     let must_accept = verdict == "accept" || verdict == "lossy"
     let must_refuse = verdict == "reject" || verdict == "malformed"
@@ -41,7 +36,6 @@ priv fn differs(source: [u8], verdict: str, shape: str) -> Option<str> {
     }
 }
 
-/// The part of `text` near the first byte that differs from `other`.
 priv fn around_difference(text: str, other: str) -> str {
     let at: u64 = 0
     while at < text.len() && at < other.len() && text.byte(at) == other.byte(at) { at += 1 }

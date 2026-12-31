@@ -20,7 +20,6 @@ test "mutants match SANY" {
     provide { std.sys.Host } { compare_cases("mutants.cases")? }
 }
 
-/// One source and what SANY makes of it, as oracle/SanyShapes.java writes them.
 priv struct SanyCase {
     priv name: str
     priv verdict: str
@@ -33,7 +32,6 @@ priv struct Difference {
     priv text: str
 }
 
-/// The lines of quirks.txt where we differ from SANY on purpose. The package README has the reasons.
 priv const DELIBERATE: [str; 9] = [
     "x == a -|- b",
     r"x == \b1.5",
@@ -53,7 +51,6 @@ priv fn compare_cases(file: str)
     needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.test.Asserts }
     fails { std.sys.IoError, NotFound, std.Malformed, std.Overflow }
 {
-    // A trap in our parser ends the run. With this set, the last line names the case.
     let traces = std.sys.Env.var("SEIREI_TRACE_CASES").is_some()
     let cases = std.sys.Fs.read(std.path.join(std.os.env("SEIREI_SANY_CASES")?, file))?
     let verdicts: Map<str, u64> = Map.new()

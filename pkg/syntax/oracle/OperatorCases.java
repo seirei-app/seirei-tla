@@ -5,7 +5,6 @@ import tla2sany.parser.Operator;
 import tla2sany.parser.Operators;
 import util.UniqueString;
 
-/** One module for each way that two operators can meet. */
 final class OperatorCases {
   static List<SanyShapes.Source> all() throws ReflectiveOperationException {
     List<String> prefix = new ArrayList<>();

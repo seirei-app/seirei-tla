@@ -2,16 +2,19 @@
 // MIT license, see THIRD-PARTY-NOTICES.md
 namespace syntax
 
-/// What the parser has to know about a bracket before it reads the text inside. It is found in one
-/// pass, so the parser never tries a reading and gives it up.
-///
-/// The entry of a token depends on its kind, and is zero when there is nothing to know:
-/// - `(` has the index of its `)`.
-/// - `{` has the index of the `:` that splits it, as in `{x \in S : P}`.
-/// - `<<` has the index of its `>>` when SANY takes the tuple for a list of names that the `\in`
-///   after it binds.
-priv fn outline(tokens: [Token]) -> Vec<u32> {
-    let partners: Vec<u32> = Vec.filled(tokens.len(), 0)
+/// One pass finds these for every token, so the parser never tries a reading and gives it up.
+@derive(Copy)
+priv enum Foresight {
+    Nothing
+    ParenthesisClosesAt(u32)
+    /// `{x \in S : P}`
+    ColonSplitsSetAt(u32)
+    /// `<<x, y>> \in S`
+    BindingTupleClosesAt(u32)
+}
+
+priv fn outline(tokens: [Token]) -> Vec<Foresight> {
+    let foresight: Vec<Foresight> = Vec.filled(tokens.len(), .Nothing)
     let brackets: Vec<OpenBracket> = []
     let tuples: Vec<OpenTuple> = []
     let at_signs: u64 = 0
@@ -23,7 +26,7 @@ priv fn outline(tokens: [Token]) -> Vec<u32> {
             }
             .Punctuation(.RightParen) => {
                 if close(mut brackets, tokens, .Punctuation(.LeftParen)) is .Some(open) {
-                    partners[open] = i.to_u32()
+                    foresight[open] = .ParenthesisClosesAt(i.to_u32())
                 }
             }
             .Punctuation(.RightBrace) => {
@@ -44,7 +47,7 @@ priv fn outline(tokens: [Token]) -> Vec<u32> {
                     if brackets[last].unread_colons > 0 {
                         brackets[last].unread_colons -= 1
                     } else if tokens[brackets[last].at].kind is .Punctuation(.LeftBrace) {
-                        partners[brackets[last].at] = i.to_u32()
+                        foresight[brackets[last].at] = .ColonSplitsSetAt(i.to_u32())
                     }
                 }
             }
@@ -54,26 +57,24 @@ priv fn outline(tokens: [Token]) -> Vec<u32> {
             .Punctuation(.RightAngle) => {
                 if (try tuples.pop()).ok() is .Some(tuple) {
                     let binds = i + 1 < tokens.len() && tokens[i + 1].kind == .Operator(.In)
-                    if binds && tuple.at_signs == at_signs { partners[tuple.at] = i.to_u32() }
+                    if binds && tuple.at_signs == at_signs { foresight[tuple.at] = .BindingTupleClosesAt(i.to_u32()) }
                 }
             }
             _ => {}
         }
     }
-    partners
+    foresight
 }
 
 @derive(Copy)
 priv struct OpenBracket {
     priv at: u64
-    /// The quantifiers directly inside whose `:` has not come yet.
     priv unread_colons: u64
 }
 
 @derive(Copy)
 priv struct OpenTuple {
     priv at: u64
-    /// How many `@` came before it.
     priv at_signs: u64
 }
 

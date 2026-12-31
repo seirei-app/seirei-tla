@@ -1,6 +1,5 @@
 namespace syntax
 
-/// `blood test` runs in this package by hand and at the workspace root in the gate.
 priv const CORPUS_PLACES: [str; 2] = ["corpus", "pkg/syntax/corpus"]
 
 priv const SANY_ANSWERS: str = "sany-shapes.txt"
@@ -47,8 +46,6 @@ priv fn find_corpus() -> str needs { std.sys.Fs } fails { NotFound } {
     fail NotFound {}
 }
 
-/// Each answer is a `=== file: name` line, the verdict the corpus expects, SANY's verdict, and the
-/// shape if SANY accepts.
 priv fn read_answers(text: str) -> Map<str, Answer> fails { NotFound } {
     let answers: Map<str, Answer> = Map.new()
     let parts = text.split("\n=== ")
@@ -65,7 +62,6 @@ priv fn read_answers(text: str) -> Map<str, Answer> fails { NotFound } {
     answers
 }
 
-/// The name and the source of each case. oracle/Corpus.java describes the format.
 priv fn read_cases(text: str) -> Vec<(str, str)> {
     let cases: Vec<(str, str)> = []
     let lines = text.split("\n")

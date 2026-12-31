@@ -1,6 +1,4 @@
 #!/bin/sh
-# Compares our lexer and our parser with SANY's, on every tlaplus/Examples module, on every pair of
-# operators and on random modules.
 set -eu
 . "$(dirname "$0")/sany.sh"
 

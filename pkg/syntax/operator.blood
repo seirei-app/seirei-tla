@@ -34,7 +34,6 @@ pub struct OperatorRow {
     pub associates_left: bool
 }
 
-/// `f[x]`
 const INDEX_PRECEDENCE: Precedence = Precedence { low: 160, high: 160 }
 
 pub fn Operator.group(left: Operator, right: Operator) -> Grouping {

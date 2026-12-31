@@ -7,10 +7,6 @@ import tla2sany.parser.TLAplusParserConstants;
 import tla2sany.st.SyntaxTreeConstants;
 import util.UniqueString;
 
-/**
- * Prints the tree of SANY's parser as an S-expression that shows every grouping. shape_tests.blood
- * prints our tree in the same form.
- */
 final class SanyShape implements SyntaxTreeConstants, TLAplusParserConstants {
   static final String ABSENT = "-";
 
@@ -22,7 +18,6 @@ final class SanyShape implements SyntaxTreeConstants, TLAplusParserConstants {
     return shape.out.append('\n').toString();
   }
 
-  /** The children of a node, read from left to right. */
   private static final class Heirs {
     final SyntaxTreeNode parent;
     final SyntaxTreeNode[] nodes;

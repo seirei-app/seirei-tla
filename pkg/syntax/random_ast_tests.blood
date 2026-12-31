@@ -1,7 +1,5 @@
 namespace syntax
 
-/// Builds random trees that `parse` can return. The rules it follows are SANY's: for instance, only
-/// an argument can be a `LAMBDA`, and a step can be named only inside a proof.
 priv struct Maker {
     priv random: std.rand.Rng
     priv nodes: Nodes
@@ -20,7 +18,6 @@ const PREFIX_OPERATORS: [Operator; 9] = [
     .Negative, .Not, .Always, .Eventually, .Enabled, .Unchanged, .PowerSet, .BigUnion, .Domain,
 ]
 const POSTFIX_OPERATORS: [Operator; 4] = [.Prime, .CaretPlus, .CaretAsterisk, .CaretHash]
-/// Among them every one that joins another symbol when no space separates them.
 const INFIX_OPERATORS: [Operator; 28] = [
     .And, .Or, .Implies, .Equiv, .LeadsTo, .Equal, .NotEqual, .In, .Less, .Greater, .LessEq, .Minus, .MinusMinus,
     .Plus, .PlusPlus, .Asterisk, .Slash, .Caret, .Bar, .BangBang, .DotDot, .AtAt, .ColonGreater, .Assign,
@@ -61,7 +58,6 @@ priv fn make_identifier(mut m: Maker) -> Name.Id {
     add_name(mut m, .Identifier(text))
 }
 
-/// The name of a field or a module.
 priv fn make_loose_name(mut m: Maker) -> Name.Id {
     if !one_in(mut m, 3) { return make_identifier(mut m) }
     let word = RESERVED_WORDS[pick(mut m, RESERVED_WORDS.len())]
@@ -75,7 +71,6 @@ priv fn make_postfix_operator(mut m: Maker) -> Operator { POSTFIX_OPERATORS[pick
 
 priv fn make_prefix_operator(mut m: Maker) -> Operator { PREFIX_OPERATORS[pick(mut m, PREFIX_OPERATORS.len())] }
 
-/// An operator that is an expression of its own. A prefix operator would need an operand.
 priv fn make_nominal_operator(mut m: Maker) -> Operator {
     match pick(mut m, 4) {
         0 => make_postfix_operator(mut m)
@@ -100,7 +95,6 @@ priv fn make_step_symbol(mut m: Maker) -> Symbol {
     .Step { level, name: make_text(mut m, if one_in(mut m, 2) { "a_1" } else { "2" }) }
 }
 
-/// What can stand before `(` in an expression.
 priv fn make_functor(mut m: Maker) -> Name.Id {
     match pick(mut m, 6) {
         0 => add_name(mut m, .At)
@@ -134,7 +128,6 @@ priv fn make_arguments(mut m: Maker, depth: u64) -> List<Expr.Id> {
     append(mut m.nodes.expr_lists, arguments)
 }
 
-/// `takes_any` says whether the text after it lets a prefix operator stand alone.
 priv fn make_argument(mut m: Maker, depth: u64, takes_any: bool) -> Expr.Id {
     match pick(mut m, 6) {
         0 => {
@@ -511,7 +504,6 @@ priv fn make_assertion(mut m: Maker, depth: u64) -> Assertion {
     if one_in(mut m, 3) { .Sequent(make_sequent(mut m, .None, depth)) } else { .Expr(make_expr(mut m, depth)) }
 }
 
-/// `outer` is the level of the step it proves.
 priv fn make_proof(mut m: Maker, outer: Option<u32>, depth: u64) -> Proof {
     let choice = pick(mut m, 6)
     if choice == 0 { return .Obvious }
@@ -611,7 +603,6 @@ priv fn make_module(mut m: Maker, depth: u64) -> Module.Id {
     Module.Id { index: (m.nodes.modules.len() - 1).to_u32() }
 }
 
-/// What goes wrong when a random tree is printed and parsed again.
 priv fn round_trip_failure(made: Ast) -> Option<str> {
     let text = made.print()
     let parsed = parse(std.bytes.of_str(text)) catch { error => return .Some("$error\n$text") }
@@ -625,7 +616,6 @@ priv fn round_trip_failure(made: Ast) -> Option<str> {
     .None
 }
 
-/// Adds `Expr.If` for the value that shows as `Expr.If { condition: ... }`.
 priv fn note_variant(mut seen: Set<str>, shown: str) {
     let end: u64 = 0
     while end < shown.len() && shown.byte(end) != ' ' && shown.byte(end) != '(' { end += 1 }

@@ -13,9 +13,7 @@ pub fn Ast.print(ast: Ast) -> str {
 
 priv struct Output {
     priv text: str
-    /// The column of the next character.
     priv column: u64
-    /// The text ends with a symbol that would join the next one, as `=` and `>>` do.
     priv wants_space: bool
     /// SANY miscounts `<<` and `>>` around `<<A>>_v`. See `outline`.
     priv has_angle_actions: bool
@@ -31,8 +29,6 @@ priv fn write(mut out: Output, text: str) {
     out.column += display_width(text)
 }
 
-/// Starts a line at `column`. A bulleted list needs its bullets in one column, and everything inside
-/// an item to the right of them.
 priv fn write_line(mut out: Output, column: u64) {
     out.wants_space = false
     out.text.push("\n")
@@ -40,24 +36,18 @@ priv fn write_line(mut out: Output, column: u64) {
     out.column = column
 }
 
-/// An operator or another symbol that stands alone, with space on both sides where it needs some.
 priv fn write_symbol(mut out: Output, symbol: str) {
     if !(out.text.ends_with(" ") || out.text.ends_with("\n")) { write(mut out, " ") }
     write(mut out, symbol)
     out.wants_space = true
 }
 
-/// What comes right after an expression.
 @derive(Copy, Eq)
 priv enum After {
-    /// Something that ends every expression.
     Nothing
     Operator(Operator)
-    /// `[x]`
     Index
-    /// `.field`
     Field
-    /// `[]` before another arm of a `CASE`.
     Arm
 }
 
@@ -92,7 +82,6 @@ priv fn needs_parentheses(nodes: Nodes, expr: Expr, sides: Sides) -> bool {
             clashes || !groups_before(operator, sides.after)
         }
         .Infix { operator, .. } => !groups_after(sides.before, operator) || !groups_before(operator, sides.after)
-        // Without them `(A \X B) \X C` would be one product.
         .Product(_) => {
             !groups_after(sides.before, .Times) || sides.after == .Operator(.Times)
                 || !groups_before(.Times, sides.after)
@@ -224,7 +213,6 @@ priv fn print_bare(nodes: Nodes, expr: Expr, sides: Sides, mut out: Output) {
         }
         .Fairness { strength, subscript, action } => {
             write(mut out, if strength == .Weak { "WF_" } else { "SF_" })
-            // See `SubscriptLosesArguments`.
             if ends_with_arguments(nodes, subscript) {
                 print_in_parentheses(nodes, subscript, mut out)
             } else {
@@ -392,7 +380,6 @@ priv fn print_arguments(nodes: Nodes, arguments: List<Expr.Id>, mut out: Output)
     write(mut out, ")")
 }
 
-/// An argument, a substitution or a fact, where an operator name stands without parentheses.
 priv fn print_argument(nodes: Nodes, id: Expr.Id, mut out: Output) {
     if operator_named(nodes, id) is .Some(operator) && operator != .Times {
         write_symbol(mut out, operator_name(operator))
@@ -465,7 +452,6 @@ priv fn print_indexes(nodes: Nodes, items: List<Expr.Id>, mut out: Output) {
     }
 }
 
-/// The first expression after a `[`.
 priv fn print_after_bracket(nodes: Nodes, id: Expr.Id, mut out: Output) {
     if reads_as_bound(nodes, id, out.has_angle_actions) {
         print_in_parentheses(nodes, id, mut out)
@@ -474,7 +460,6 @@ priv fn print_after_bracket(nodes: Nodes, id: Expr.Id, mut out: Output) {
     }
 }
 
-/// The expression after which nothing but operators and suffixes comes, as `a` in `a[b] + c`.
 priv fn leftmost(nodes: Nodes, id: Expr.Id) -> Expr {
     let at = id
     loop {
@@ -504,8 +489,6 @@ priv fn is_misread_assumption(nodes: Nodes, id: Expr.Id) -> bool {
     nodes.names[name.index.to_u64()] is .Operator(_)
 }
 
-/// Whether the text of an expression can start with `x \in` or `<<x>> \in`. With `any_tuple` it is
-/// enough that it starts with `<<`.
 priv fn reads_as_bound(nodes: Nodes, id: Expr.Id, any_tuple: bool) -> bool {
     let at = id
     loop {
@@ -679,7 +662,6 @@ priv fn print_case(nodes: Nodes, arms: List<Arm>, other: Option<Expr.Id>, mut ou
     }
 }
 
-/// `LET ... IN `
 priv fn print_let_items(nodes: Nodes, items: List<LetItem>, mut out: Output) {
     let start = out.column
     write(mut out, "LET ")
@@ -787,7 +769,6 @@ priv fn print_instance(nodes: Nodes, instance: Instance, mut out: Output) {
     }
 }
 
-/// Whether the name of a field or a module is also a prefix operator.
 priv fn is_operator_word(nodes: Nodes, name: Name.Id) -> bool {
     let .Identifier(text) = nodes.names[name.index.to_u64()] else { return false }
     match nodes.texts[text.index.to_u64()] {
@@ -796,8 +777,6 @@ priv fn is_operator_word(nodes: Nodes, name: Name.Id) -> bool {
     }
 }
 
-/// Whether the text ends with an operator that needs a token such as `----` after it. See
-/// `ends_operator_argument` and `operand_start`.
 priv fn ends_with_prefix_operator(nodes: Nodes, instance: Instance) -> bool {
     if instance.substitutions.count == 0 { return is_operator_word(nodes, instance.module) }
     let last = nodes.substitutions.items(instance.substitutions)[instance.substitutions.count.to_u64() - 1]
