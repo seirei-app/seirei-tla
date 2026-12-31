@@ -1,0 +1,300 @@
+// Laws of the order, checked on random values. A value is drawn as a `Tree`
+// and then spelled as one of the representations that TLA+ takes for equal.
+namespace value
+
+priv const TRIALS: u64 = 60
+
+priv enum Tree {
+    Bool { value: bool },
+    Int { value: i32 },
+    Str { index: u64 },
+    Model { index: u64 },
+    Set { items: Vec<Tree> },
+    /// A function on the integers from `low` on.
+    Sequence { low: i32, items: Vec<Tree> },
+    /// A function on distinct strings.
+    Fields { names: Vec<u64>, items: Vec<Tree> },
+    /// A function on distinct model values.
+    Table { models: Vec<u64>, items: Vec<Tree> },
+}
+
+/// The kinds a tree can have, down to its leaves.
+priv enum Shape {
+    Bool,
+    Int,
+    Str,
+    Model,
+    SetOf { item: Shape },
+    SequenceOf { item: Shape },
+    FieldsOf { item: Shape },
+    TableOf { item: Shape },
+}
+
+priv struct World {
+    strings: Strings,
+    arena: Arena,
+    texts: Vec<Name>,
+    models: Vec<Name>,
+}
+
+priv fn new_world() -> World {
+    let strings = Strings.new()
+    let texts = [strings.intern(text) for text in ["zq", "b", "a", "x y"]]
+    let models = [strings.intern(text) for text in ["m", "k", "n", "x_1", "x_2", "y_1"]]
+    World { strings, arena: Arena.new(), texts, models }
+}
+
+priv fn draw_shape(mut t: std.Tape, depth: u64) -> Shape {
+    match t.pick(if depth == 0 { 4 } else { 9 }) {
+        0 => .Bool,
+        1 => .Int,
+        2 => .Str,
+        3 => .Model,
+        4 | 5 => .SetOf { item: draw_shape(mut t, depth - 1) },
+        6 => .SequenceOf { item: draw_shape(mut t, depth - 1) },
+        7 => .FieldsOf { item: draw_shape(mut t, depth - 1) },
+        _ => .TableOf { item: draw_shape(mut t, depth - 1) },
+    }
+}
+
+/// A value of this shape. It uses untyped model values only, so that any two
+/// values of one shape have an order.
+priv fn draw_tree(mut t: std.Tape, shape: Shape) -> Tree {
+    match shape {
+        .Bool => .Bool { value: t.bool() },
+        .Int => .Int { value: t.pick(4).to_i32() },
+        .Str => .Str { index: t.pick(4) },
+        .Model => .Model { index: t.pick(3) },
+        .SetOf { item } => .Set { items: draw_trees(mut t, item, t.pick(4)) },
+        .SequenceOf { item } => {
+            let low = t.pick(3).to_i32()
+            .Sequence { low, items: draw_trees(mut t, item, t.pick(4)) }
+        }
+        .FieldsOf { item } => {
+            let names = draw_distinct(mut t, 4)
+            let count = names.len()
+            .Fields { names, items: draw_trees(mut t, item, count) }
+        }
+        .TableOf { item } => {
+            let models = draw_distinct(mut t, 3)
+            let count = models.len()
+            .Table { models, items: draw_trees(mut t, item, count) }
+        }
+    }
+}
+
+priv fn draw_trees(mut t: std.Tape, shape: Shape, count: u64) -> Vec<Tree> {
+    [draw_tree(mut t, shape) for _ in 0..count]
+}
+
+/// Some of the numbers below `limit`, in any order.
+priv fn draw_distinct(mut t: std.Tape, limit: u64) -> Vec<u64> {
+    let order = draw_order(mut t, limit)
+    order.truncate(t.pick(limit + 1))
+    order
+}
+
+/// The numbers below `count` in any order.
+priv fn draw_order(mut t: std.Tape, count: u64) -> Vec<u64> {
+    let order = [i for i in 0..count]
+    for i in 1..count {
+        order.swap(i, t.pick(i + 1))
+    }
+    order
+}
+
+/// One of the ways to write `tree`.
+priv fn World.spell(mut w: World, mut t: std.Tape, tree: Tree) -> Value {
+    match tree {
+        .Bool { value } => w.arena.bool(value),
+        .Int { value } => w.arena.int(value),
+        .Str { index } => w.arena.string(w.texts[index]),
+        .Model { index } => w.arena.model(w.models[index], w.strings),
+        .Set { items } => {
+            if run_of(items) is .Some(run) && t.bool() {
+                return w.arena.interval(run.0, run.1)
+            }
+            let spelled = [w.spell(mut t, items[i]) for i in draw_order(mut t, items.len())]
+            if items.len() > 0 && t.bool() {
+                spelled.push(w.spell(mut t, items[0]))
+            }
+            w.arena.set(spelled)
+        }
+        .Sequence { low, items } => {
+            if t.pick(3) == 0 {
+                let pairs: Vec<(Value, Value)> = []
+                for i in draw_order(mut t, items.len()) {
+                    let key = w.arena.int(low + i.to_i32())
+                    pairs.push((key, w.spell(mut t, items[i])))
+                }
+                return w.arena.function(pairs)
+            }
+            let spelled = [w.spell(mut t, item) for item in items]
+            if low == 1 && t.bool() { w.arena.tuple(spelled) } else { w.arena.function_from(low, spelled) }
+        }
+        .Fields { names, items } => {
+            let as_record = t.bool()
+            let fields: Vec<(Name, Value)> = []
+            let pairs: Vec<(Value, Value)> = []
+            for i in draw_order(mut t, items.len()) {
+                let name = w.texts[names[i]]
+                let item = w.spell(mut t, items[i])
+                fields.push((name, item))
+                pairs.push((w.arena.string(name), item))
+            }
+            if as_record { w.arena.record(fields) } else { w.arena.function(pairs) }
+        }
+        .Table { models, items } => {
+            let pairs: Vec<(Value, Value)> = []
+            for i in draw_order(mut t, items.len()) {
+                let key = w.arena.model(w.models[models[i]], w.strings)
+                pairs.push((key, w.spell(mut t, items[i])))
+            }
+            w.arena.function(pairs)
+        }
+    }
+}
+
+/// One spelling of a random value of this shape.
+priv fn World.draw(mut w: World, mut t: std.Tape, shape: Shape) -> Value {
+    let tree = draw_tree(mut t, shape)
+    w.spell(mut t, tree)
+}
+
+/// The bounds of a set that is an integer interval, perhaps the empty one.
+priv fn run_of(items: [Tree]) -> Option<(i32, i32)> {
+    let found: Vec<i32> = []
+    for item in items {
+        let .Int { value } = item else { return .None }
+        if !found.contains(value) {
+            found.push(value)
+        }
+    }
+    found.sort()
+    if found.is_empty() {
+        return .Some((3, 2))
+    }
+    let low = found[0]
+    let high = found[found.len() - 1]
+    if (high - low + 1).to_u64() == found.len() { .Some((low, high)) } else { .None }
+}
+
+test "two spellings of one value are equal and share a normal form" (seed: u64, mut t: std.Tape) {
+    for _ in 0..TRIALS {
+        let w = new_world()
+        let tree = draw_tree(mut t, draw_shape(mut t, 3))
+        let x = w.spell(mut t, tree)
+        let y = w.spell(mut t, tree)
+        if t.bool() {
+            assert compare(mut w.arena, x, y)? == .Equal
+            assert equal(mut w.arena, x, y)?
+        }
+        assert normalize(mut w.arena, x)? == normalize(mut w.arena, y)?
+        assert compare(mut w.arena, x, y)? == .Equal
+        assert equal(mut w.arena, x, y)?
+        assert compare(mut w.arena, x, x)? == .Equal
+    }
+}
+
+test "normalize is idempotent" (seed: u64, mut t: std.Tape) {
+    for _ in 0..TRIALS {
+        let w = new_world()
+        let shape = draw_shape(mut t, 3)
+        let x = w.draw(mut t, shape)
+        let normal = normalize(mut w.arena, x)?
+        assert normalize(mut w.arena, normal)? == normal
+        assert normalize(mut w.arena, x)? == normal
+        assert equal(mut w.arena, x, normal)?
+    }
+}
+
+test "values of one shape are totally ordered" (seed: u64, mut t: std.Tape) {
+    let equals: u64 = 0
+    for _ in 0..TRIALS {
+        let w = new_world()
+        let shape = draw_shape(mut t, 2)
+        let x = w.draw(mut t, shape)
+        let y = w.draw(mut t, shape)
+        let z = w.draw(mut t, shape)
+        let xy = compare(mut w.arena, x, y)?
+        let yz = compare(mut w.arena, y, z)?
+        let xz = compare(mut w.arena, x, z)?
+        assert compare(mut w.arena, y, x)? == xy.reverse()
+        if xy != .Greater && yz != .Greater {
+            assert xz == xy.then(yz)
+        }
+        if xy != .Less && yz != .Less {
+            assert xz == xy.then(yz)
+        }
+        assert equal(mut w.arena, x, y)? == (xy == .Equal)
+        assert (normalize(mut w.arena, x)? == normalize(mut w.arena, y)?) == (xy == .Equal)
+        if xy == .Equal {
+            equals += 1
+        }
+    }
+    assert equals > 0
+}
+
+/// Any value at all: mixed kinds, typed model values, duplicate keys and
+/// oversized intervals.
+priv fn World.draw_any(mut w: World, mut t: std.Tape, depth: u64) -> Value {
+    match t.pick(if depth == 0 { 5 } else { 11 }) {
+        0 => w.arena.bool(t.bool()),
+        1 => w.arena.int(t.pick(3).to_i32()),
+        2 => w.arena.string(w.texts[t.pick(4)]),
+        3 => w.arena.model(w.models[t.pick(6)], w.strings),
+        4 => {
+            let low = if t.pick(6) == 0 { std.i32.MIN } else { t.pick(3).to_i32() }
+            w.arena.interval(low, t.pick(4).to_i32())
+        }
+        5 | 6 => {
+            let items = w.draw_anys(mut t, depth)
+            w.arena.set(items)
+        }
+        7 => {
+            let items = w.draw_anys(mut t, depth)
+            w.arena.tuple(items)
+        }
+        8 => {
+            let items = w.draw_anys(mut t, depth)
+            w.arena.function_from(std.i32.MAX - 3, items)
+        }
+        9 => {
+            let items = w.draw_anys(mut t, depth)
+            w.arena.record([(w.texts[t.pick(4)], item) for item in items])
+        }
+        _ => {
+            let keys = w.draw_anys(mut t, depth)
+            let items = w.draw_anys(mut t, depth)
+            let count = std.num.min(keys.len(), items.len())
+            w.arena.function([(keys[i], items[i]) for i in 0..count])
+        }
+    }
+}
+
+priv fn World.draw_anys(mut w: World, mut t: std.Tape, depth: u64) -> Vec<Value> {
+    [w.draw_any(mut t, depth - 1) for _ in 0..t.pick(4)]
+}
+
+test "ill-typed values give an answer or a typed error" (seed: u64, mut t: std.Tape) {
+    let errors: u64 = 0
+    for _ in 0..TRIALS {
+        let w = new_world()
+        let x = w.draw_any(mut t, 3)
+        let y = w.draw_any(mut t, 3)
+        let outcome = try {
+            let _ = equal(mut w.arena, x, y)?
+            let _ = compare(mut w.arena, x, y)?
+            let _ = normalize(mut w.arena, x)?
+            print(mut w.arena, y, w.strings)?
+        } catch {
+            e => {
+                errors += 1
+                message(mut w.arena, e, w.strings)
+            }
+        }
+        assert outcome != ""
+        assert wrap(outcome, 10) != ""
+    }
+    assert errors > 0 && errors < TRIALS
+}

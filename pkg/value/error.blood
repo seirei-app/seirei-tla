@@ -1,0 +1,138 @@
+// Ported from tlaplus/tlaplus at revision 76957193632dfd942458f266b907ed32d591e4fd,
+// the message texts of tlatools/org.lamport.tlatools/src/tlc2/value/impl/:
+//   BoolValue.java, IntValue.java, StringValue.java, ModelValue.java, IntervalValue.java,
+//   SetEnumValue.java, RecordValue.java, FcnRcdValue.java
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT License, see LICENSE.tlaplus.
+namespace value
+
+/// The question that two values were asked. Only the messages, and a pair of
+/// intervals, depend on it.
+@derive(Copy, Eq, Show)
+pub enum Check {
+    Order,
+    Equality,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// Why two values cannot be compared, or why one has no normal form.
+@derive(Copy, Eq)
+pub enum Error {
+    /// Two kinds that do not mix, such as an integer and a string.
+    KindMismatch { check: Check, left: Value, right: Value },
+    /// A typed model value on the left of something that is not a model value.
+    TypedModelLeft { check: Check, model: Value, other: Value },
+    /// The same, with the model value on the right.
+    TypedModelRight { check: Check, model: Value, other: Value },
+    ModelTypeMismatch { check: Check, left: Value, right: Value },
+    /// A key met the integer domain of a tuple or of a function on a range.
+    KeyNotInteger { check: Check, key: Value, side: Side },
+    RepeatedKey { key: Value },
+    RepeatedField { name: Name },
+    /// An interval with more than 2147483647 elements.
+    OversizedInterval { low: i32, high: i32 },
+}
+
+/// An interval on the left of a comparison is converted to a set first, and
+/// the messages show that set. Beyond this many elements they show the
+/// interval instead, because the text alone would exhaust the memory.
+priv const LARGEST_SPELLED_OUT: i64 = 1000000
+
+/// The text of `e`. Printing an operand sorts the sets in it. If that fails,
+/// the text is that of the new failure.
+pub fn message(mut a: Arena, e: Error, strings: Strings) -> str {
+    describe(mut a, e, strings) catch { inner => message(mut a, inner, strings) }
+}
+
+priv fn describe(mut a: Arena, e: Error, strings: Strings) -> str fails { Error } {
+    match e {
+        .KindMismatch { check, left, right } => {
+            let (before, between) = mismatch_text(node_at(a, left), check)
+            let shown = shown_as_set(mut a, left, strings)?
+            "$before$shown$between${shown_as_is(mut a, right, strings)?}"
+        }
+        .TypedModelLeft { check, model, other } => {
+            let intro = match check {
+                .Order => "Attempted to compare the typed model value ",
+                .Equality => "Attempted to check equality of typed model value ",
+            }
+            let shown = shown_as_is(mut a, model, strings)?
+            "$intro$shown and non-model value\n${shown_as_is(mut a, other, strings)?}"
+        }
+        .TypedModelRight { check, model, other } => {
+            let intro = match check {
+                .Order => "Attempted to compare",
+                .Equality => "Attempted to check equality of",
+            }
+            let shown = shown_as_is(mut a, model, strings)?
+            "$intro the typed model value $shown and the non-model value\n${shown_as_set(mut a, other, strings)?}"
+        }
+        .ModelTypeMismatch { check, left, right } => {
+            let intro = match check {
+                .Order => "Attempted to compare",
+                .Equality => "Attempted to check equality of",
+            }
+            let shown = shown_as_is(mut a, left, strings)?
+            "$intro the differently-typed model values $shown and ${shown_as_is(mut a, right, strings)?}"
+        }
+        .KeyNotInteger { check, key, side } => {
+            let intro = match (check, side) {
+                (.Equality, _) => "Attempted to compare an integer with non-integer:",
+                (.Order, .Right) => "Attempted to compare integer with non-integer:",
+                (.Order, .Left) => "Attempted to compare integer with non-integer",
+            }
+            "$intro\n${shown_as_is(mut a, key, strings)?}."
+        }
+        .RepeatedKey { key } => {
+            "The value\n${print(mut a, key, strings)?}\noccurs multiple times in the function domain."
+        }
+        .RepeatedField { name } => {
+            "Field name ${strings.text(name)} occurs multiple times in record."
+        }
+        .OversizedInterval { low, high } => {
+            let shown = wrap("$low..$high", DEFAULT_WIDTH)
+            "Size of interval value exceeds the maximum representable size (32bits): $shown."
+        }
+    }
+}
+
+/// What stands before the left operand and between the operands, by the kind
+/// of the left one. A model value on the left has its own errors.
+priv fn mismatch_text(left: Node, check: Check) -> (str, str) {
+    match (left, check) {
+        (.Bool { .. }, .Order) => ("Attempted to compare boolean ", " with non-boolean:\n"),
+        (.Bool { .. }, .Equality) => ("Attempted to compare equality of boolean ", " with non-boolean:\n"),
+        (.Int { .. }, .Order) => ("Attempted to compare integer ", " with non-integer:\n"),
+        (.Int { .. }, .Equality) => ("Attempted to check equality of integer ", " with non-integer:\n"),
+        (.Str { .. }, .Order) => ("Attempted to compare string ", " with non-string:\n"),
+        (.Str { .. }, .Equality) => ("Attempted to check equality of string ", " with non-string:\n"),
+        (.Record { .. }, .Order) => ("Attempted to compare record:\n", "\nwith non-record\n"),
+        (.Record { .. }, .Equality) => ("Attempted to check equality of record:\n", "\nwith non-record\n"),
+        (.Set { .. } | .Interval { .. }, .Order) => ("Attempted to compare the set ", " with the value:\n"),
+        (.Set { .. } | .Interval { .. }, .Equality) => {
+            ("Attempted to check equality of the set ", " with the value:\n")
+        }
+        (_, .Order) => ("Attempted to compare the function ", " with the value:\n"),
+        (_, .Equality) => ("Attempted to check equality of the function ", " with the value:\n"),
+    }
+}
+
+priv fn shown_as_is(mut a: Arena, v: Value, strings: Strings) -> str fails { Error } {
+    wrap(print(mut a, v, strings)?, DEFAULT_WIDTH)
+}
+
+/// Like `shown_as_is`, but with the elements of an interval spelled out.
+priv fn shown_as_set(mut a: Arena, v: Value, strings: Strings) -> str fails { Error } {
+    if node_at(a, v) is .Interval { low, high } && high.to_i64() - low.to_i64() < LARGEST_SPELLED_OUT {
+        let elements = ["$i" for i in low.to_i64()..high.to_i64() + 1]
+        return wrap("{${std.text.join(elements, ", ")}}", DEFAULT_WIDTH)
+    }
+    shown_as_is(mut a, v, strings)?
+}

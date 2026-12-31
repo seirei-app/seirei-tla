@@ -1,0 +1,255 @@
+// Replays what TLC 1.8.0 answered. README.md describes the lines and how to
+// record them again.
+namespace value
+
+priv const RECORDED_LINES: u64 = 1065
+
+/// The values of one line are built in the arena, which starts over at a
+/// `names` line.
+priv struct Session {
+    strings: Strings,
+    arena: Arena,
+}
+
+test "every recorded answer of TLC 1.8.0 is reproduced" {
+    let session = Session { strings: Strings.new(), arena: Arena.new() }
+    let wrong: Vec<str> = []
+    let count: u64 = 0
+    for line in RECORDED.split("\n") {
+        if line.is_empty() {
+            continue
+        }
+        count += 1
+        replay(mut session, line, mut wrong)
+    }
+    assert std.text.join(wrong, "\n") == ""
+    assert count == RECORDED_LINES
+}
+
+priv fn replay(mut s: Session, line: str, mut wrong: Vec<str>) needs { std.test.Asserts } {
+    let fields = line.split("\t")
+    if fields[0] == "names" {
+        s.strings = Strings.new()
+        s.arena = Arena.new()
+        for name in fields.view_of()[1..fields.len()] {
+            let _ = s.strings.intern(unescape(name))
+        }
+        return
+    }
+    let got: Vec<str> = match fields[0] {
+        "rel" => replay_relation(mut s, fields[1], fields[2]),
+        "tlc" | "raw" | "nrm" | "fit" => {
+            let text = replay_text(mut s, fields[0], fields[1])
+            [text]
+        }
+        operation => {
+            let text = replay_arithmetic(operation, integer(fields[1]), integer(fields[2]))
+            [text]
+        }
+    }
+    let want = fields.view_of()[fields.len() - got.len()..fields.len()].to_vec()
+    if got != want {
+        wrong.push("$line\n  got ${std.text.join(got, " | ")}\n want ${std.text.join(want, " | ")}")
+    }
+    if fields[0] == "rel" {
+        check_normal_forms(mut s, line, fields[1], fields[2], want[1] == "true", mut wrong)
+    }
+}
+
+priv fn replay_text(mut s: Session, kind: str, notation: str) -> str needs { std.test.Asserts } {
+    let v = s.build(notation)
+    let text = try {
+        if kind == "tlc" || kind == "nrm" {
+            let _ = normalize(mut s.arena, v)?
+        }
+        print(mut s.arena, v, s.strings)?
+    } catch {
+        e => return "!${escape(message(mut s.arena, e, s.strings))}"
+    }
+    escape(if kind == "tlc" || kind == "fit" { wrap(text, DEFAULT_WIDTH) } else { text })
+}
+
+/// The order and the equality, each asked about values that nothing sorted yet.
+priv fn replay_relation(mut s: Session, left: str, right: str) -> Vec<str> needs { std.test.Asserts } {
+    let l = s.build(left)
+    let r = s.build(right)
+    let order = try {
+        match compare(mut s.arena, l, r)? {
+            .Less => "-1",
+            .Equal => "0",
+            .Greater => "1",
+        }
+    } catch {
+        e => "!${escape(message(mut s.arena, e, s.strings))}"
+    }
+    let x = s.build(left)
+    let y = s.build(right)
+    let same = try {
+        if equal(mut s.arena, x, y)? { "true" } else { "false" }
+    } catch {
+        e => "!${escape(message(mut s.arena, e, s.strings))}"
+    }
+    [order, same]
+}
+
+/// Equal values share a normal form. Others have two, or none.
+priv fn check_normal_forms(
+    mut s: Session,
+    line: str,
+    left: str,
+    right: str,
+    same: bool,
+    mut wrong: Vec<str>,
+) needs { std.test.Asserts } {
+    let l = s.build(left)
+    let r = s.build(right)
+    let shared = match (try normalize(mut s.arena, l), try normalize(mut s.arena, r)) {
+        (.Ok(x), .Ok(y)) => x == y,
+        _ => false,
+    }
+    if shared != same {
+        wrong.push("$line\n  got the same normal form: $shared")
+    }
+}
+
+priv fn replay_arithmetic(operation: str, x: i32, y: i32) -> str {
+    try {
+        let result = match operation {
+            "add" => add(x, y)?,
+            "sub" => subtract(x, y)?,
+            "mul" => multiply(x, y)?,
+            "div" => divide(x, y)?,
+            "mod" => modulo(x, y)?,
+            "pow" => power(x, y)?,
+            "neg" => negate(x)?,
+            _ => return "unknown operation",
+        }
+        "$result"
+    } catch {
+        e => "!${escape(e.message())}"
+    }
+}
+
+priv fn integer(text: str) -> i32 needs { std.test.Asserts } {
+    std.num.parse_i32(text) catch {
+        _ => {
+            std.test.fail_msg("not an integer: $text")
+            0
+        }
+    }
+}
+
+/// Builds a value from the prefix notation that README.md describes.
+priv fn Session.build(mut s: Session, notation: str) -> Value needs { std.test.Asserts } {
+    let words = notation.split(" ")
+    let at: u64 = 0
+    let v = s.build_at(words, mut at)
+    assert at == words.len()
+    v
+}
+
+priv fn Session.build_at(mut s: Session, words: [str], mut at: u64) -> Value needs { std.test.Asserts } {
+    let kind = next_word(words, mut at)
+    match kind {
+        "yes" => s.arena.bool(true),
+        "no" => s.arena.bool(false),
+        "int" => s.arena.int(integer(next_word(words, mut at))),
+        "str" => {
+            let name = s.strings.intern(unescape(next_word(words, mut at)))
+            s.arena.string(name)
+        }
+        "mod" => {
+            let name = s.strings.intern(unescape(next_word(words, mut at)))
+            s.arena.model(name, s.strings)
+        }
+        "ivl" => {
+            let low = integer(next_word(words, mut at))
+            s.arena.interval(low, integer(next_word(words, mut at)))
+        }
+        "set" => {
+            let items = s.build_items(words, mut at)
+            s.arena.set(items)
+        }
+        "tup" => {
+            let items = s.build_items(words, mut at)
+            s.arena.tuple(items)
+        }
+        "ran" => {
+            let low = integer(next_word(words, mut at))
+            let items = s.build_items(words, mut at)
+            s.arena.function_from(low, items)
+        }
+        "rcd" => {
+            let fields: Vec<(Name, Value)> = []
+            for _ in 0..integer(next_word(words, mut at)) {
+                let name = s.strings.intern(unescape(next_word(words, mut at)))
+                let item = s.build_at(words, mut at)
+                fields.push((name, item))
+            }
+            s.arena.record(fields)
+        }
+        "fcn" => {
+            let pairs: Vec<(Value, Value)> = []
+            for _ in 0..integer(next_word(words, mut at)) {
+                let key = s.build_at(words, mut at)
+                let item = s.build_at(words, mut at)
+                pairs.push((key, item))
+            }
+            s.arena.function(pairs)
+        }
+        _ => {
+            std.test.fail_msg("unknown notation: $kind")
+            s.arena.bool(false)
+        }
+    }
+}
+
+priv fn Session.build_items(mut s: Session, words: [str], mut at: u64) -> Vec<Value> needs { std.test.Asserts } {
+    let items: Vec<Value> = []
+    for _ in 0..integer(next_word(words, mut at)) {
+        items.push(s.build_at(words, mut at))
+    }
+    items
+}
+
+priv fn next_word(words: [str], mut at: u64) -> str {
+    at += 1
+    words[at - 1].clone()
+}
+
+/// Undoes the escapes of a name. A lone `%` is the empty string.
+priv fn unescape(text: str) -> str needs { std.test.Asserts } {
+    if text == "%" {
+        return ""
+    }
+    let parts = text.split("%")
+    let out = parts[0].clone()
+    for part in parts.view_of()[1..parts.len()] {
+        let code = std.num.parse_i64_radix(part[0..2], 16) catch {
+            _ => {
+                std.test.fail_msg("bad escape: $text")
+                0
+            }
+        }
+        out.push(std.text.from_scalar(code.to_u32()))
+        out.push(part[2..part.len()])
+    }
+    out
+}
+
+/// Escapes an answer the way it was recorded.
+priv fn escape(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let code: u32 = c
+        if code < 0x20 || code == '%' {
+            out.push("%")
+            for digit in [code / 16, code % 16] {
+                out.push("0123456789ABCDEF"[digit.to_u64()..digit.to_u64() + 1])
+            }
+        } else {
+            out.push_char(c)
+        }
+    }
+    out
+}

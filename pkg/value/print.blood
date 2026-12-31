@@ -1,0 +1,181 @@
+// Ported from tlaplus/tlaplus at revision 76957193632dfd942458f266b907ed32d591e4fd,
+// toString of tlatools/org.lamport.tlatools/src/tlc2/value/impl/:
+//   BoolValue.java, IntValue.java, StringValue.java, ModelValue.java, IntervalValue.java,
+//   SetEnumValue.java, TupleValue.java, RecordValue.java, FcnRcdValue.java
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT License, see LICENSE.tlaplus.
+namespace value
+
+/// `v` as TLA+ text on one line. This sorts every set in `v`, and fails if
+/// the elements of one do not compare. Records and functions keep their order.
+pub fn print(mut a: Arena, v: Value, strings: Strings) -> str fails { Error } {
+    let out = ""
+    write(mut a, v, strings, mut out)?
+    out
+}
+
+priv fn write(mut a: Arena, v: Value, strings: Strings, mut out: str) fails { Error } {
+    match node_at(a, v) {
+        .Bool { value } => out.push(if value { "TRUE" } else { "FALSE" }),
+        .Int { value } => out.push("$value"),
+        .Str { name } => write_quoted(strings.text(name), mut out),
+        .Model { name, .. } => out.push(strings.text(name)),
+        .Interval { low, high } => out.push(if low <= high { "$low..$high" } else { "{}" }),
+        .Set { .. } => {
+            settle(mut a, v)?
+            write_items(mut a, v, strings, "{", "}", mut out)?
+        }
+        .Tuple { .. } => write_items(mut a, v, strings, "<<", ">>", mut out)?,
+        .Range { low, items } => {
+            if low == 1 || items.words == 0 {
+                return write_items(mut a, v, strings, "<<", ">>", mut out)?
+            }
+            for i in 0..items.words {
+                out.push(if i == 0 { "(" } else { " @@ " })
+                out.push("${low.to_i64() + i.to_i64()} :> ")
+                write(mut a, a.item(v, i), strings, mut out)?
+            }
+            out.push(")")
+        }
+        .Record { pairs, .. } => write_record(mut a, words_of(a, pairs), strings, mut out)?,
+        .Function { pairs, sorted } => write_function(mut a, words_of(a, pairs), sorted, strings, mut out)?,
+    }
+}
+
+/// The items of a set, tuple or range between `open` and `close`.
+priv fn write_items(
+    mut a: Arena,
+    v: Value,
+    strings: Strings,
+    open: str,
+    close: str,
+    mut out: str,
+) fails { Error } {
+    out.push(open)
+    for i in 0..span_of(node_at(a, v)).words {
+        if i > 0 {
+            out.push(", ")
+        }
+        write(mut a, a.item(v, i), strings, mut out)?
+    }
+    out.push(close)
+}
+
+/// Pairs of a name token and a value. Names are written without quotes.
+priv fn write_record(mut a: Arena, pairs: [u32], strings: Strings, mut out: str) fails { Error } {
+    out.push("[")
+    for i in 0..pairs.len() / 2 {
+        if i > 0 {
+            out.push(", ")
+        }
+        out.push(strings.text(Name { token: pairs[2 * i] }))
+        out.push(" |-> ")
+        write(mut a, Value { id: pairs[2 * i + 1] }, strings, mut out)?
+    }
+    out.push("]")
+}
+
+/// A function prints as a record or a tuple if it is one. Otherwise its pairs
+/// print in their current order, except that integer keys get sorted.
+priv fn write_function(
+    mut a: Arena,
+    move pairs: Vec<u32>,
+    sorted: bool,
+    strings: Strings,
+    mut out: str,
+) fails { Error } {
+    if pairs.is_empty() {
+        out.push("<<>>")
+        return
+    }
+    if a.field_tokens(pairs, strings) is .Some(fields) {
+        return write_record(mut a, fields, strings, mut out)?
+    }
+    let integers = a.has_integer_keys(pairs)
+    if integers && !sorted {
+        sort_pairs(mut a, mut pairs, .Values)?
+    }
+    let sequence = integers && a.counts_from_one(pairs)
+    out.push(if sequence { "<<" } else { "(" })
+    for i in 0..pairs.len() / 2 {
+        if i > 0 {
+            out.push(if sequence { ", " } else { " @@ " })
+        }
+        if !sequence {
+            write(mut a, Value { id: pairs[2 * i] }, strings, mut out)?
+            out.push(" :> ")
+        }
+        write(mut a, Value { id: pairs[2 * i + 1] }, strings, mut out)?
+    }
+    out.push(if sequence { ">>" } else { ")" })
+}
+
+/// The pairs with name tokens as keys, if every key is a string that can be
+/// a field name.
+priv fn Arena.field_tokens(a: Arena, pairs: [u32], strings: Strings) -> Option<Vec<u32>> {
+    let fields = pairs.to_vec()
+    for i in 0..pairs.len() / 2 {
+        let .Str { name } = node_at(a, Value { id: pairs[2 * i] }) else { return .None }
+        if !is_field_name(strings.text(name)) {
+            return .None
+        }
+        fields[2 * i] = name.token
+    }
+    .Some(fields)
+}
+
+priv fn Arena.has_integer_keys(a: Arena, pairs: [u32]) -> bool {
+    for i in 0..pairs.len() / 2 {
+        if as_integer(a, Value { id: pairs[2 * i] }) is .None {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether the keys are the integers 1, 2 and so on, in this order.
+priv fn Arena.counts_from_one(a: Arena, pairs: [u32]) -> bool {
+    for i in 0..pairs.len() / 2 {
+        if as_integer(a, Value { id: pairs[2 * i] }) != .Some((i + 1).to_i32()) {
+            return false
+        }
+    }
+    true
+}
+
+/// Letters, digits and `_`, with at least one letter. `WF_x` and `SF_x` are
+/// not names, but `WF_` is.
+priv fn is_field_name(text: str) -> bool {
+    let has_letter = false
+    for unit in std.utf16.utf8_to_utf16(text) {
+        if is_letter(unit) {
+            has_letter = true
+        } else if unit != '_' && !is_digit(unit) {
+            return false
+        }
+    }
+    has_letter && (text.len() < 4 || !(text.starts_with("WF_") || text.starts_with("SF_")))
+}
+
+priv fn write_quoted(text: str, mut out: str) {
+    out.push("\"")
+    let start: u64 = 0
+    for i in 0..text.len() {
+        let escaped = match text.byte(i) {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\t' => "\\t",
+            '\n' => "\\n",
+            0x0C => "\\f",
+            '\r' => "\\r",
+            _ => continue,
+        }
+        out.push(text[start..i])
+        out.push(escaped)
+        start = i + 1
+    }
+    out.push(text[start..text.len()])
+    out.push("\"")
+}

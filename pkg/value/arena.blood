@@ -1,0 +1,221 @@
+// Ported from tlaplus/tlaplus at revision 76957193632dfd942458f266b907ed32d591e4fd,
+// tlatools/org.lamport.tlatools/src/tlc2/value/impl/:
+//   BoolValue.java, IntValue.java, StringValue.java, ModelValue.java, IntervalValue.java,
+//   SetEnumValue.java, TupleValue.java, RecordValue.java, FcnRcdValue.java
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT License, see LICENSE.tlaplus.
+namespace value
+
+/// A value, as an index into the `Arena` that built it or into a clone of that
+/// arena. Two ids can stand for equal values: ask `equal`, or compare what
+/// `normalize` returns, since `==` looks at nothing but the id.
+@derive(Copy, Eq, Hash)
+pub struct Value {
+    priv id: u32,
+}
+
+/// The values of one worker. A clone keeps every id valid.
+pub struct Arena {
+    priv nodes: Vec<Node>,
+    /// The children of every node, as value ids or name tokens.
+    priv pool: Vec<u32>,
+    /// The normal form of the node at the same index, or `UNKNOWN`.
+    priv normal: Vec<u32>,
+    /// The normal forms by hash. See `Arena.share`.
+    priv shared: Map<u64, u32>,
+    /// A stack of the children `normalize` has seen but not stored yet.
+    priv pending: Vec<u32>,
+}
+
+/// Consecutive words of the pool. Pairs take two words each: key, then value.
+@derive(Copy, Eq)
+priv struct Span {
+    start: u32,
+    words: u32,
+}
+
+/// `sorted` tells whether the node went through `settle`.
+@derive(Copy)
+priv enum Node {
+    Bool { value: bool },
+    Int { value: i32 },
+    Str { name: Name },
+    /// `family` is the UTF-16 unit before the `_` of a typed model value, else 0.
+    Model { name: Name, family: u16 },
+    Interval { low: i32, high: i32 },
+    Set { items: Span, sorted: bool },
+    Tuple { items: Span },
+    Record { pairs: Span, sorted: bool },
+    Function { pairs: Span, sorted: bool },
+    /// A function on the integers from `low` on, one for each item.
+    Range { low: i32, items: Span },
+}
+
+/// What a value is at the top. A length counts what was given to the
+/// constructor until something sorts the value and drops duplicates.
+@derive(Copy, Eq)
+pub enum View {
+    Bool { value: bool },
+    Int { value: i32 },
+    Str { name: Name },
+    Model { name: Name },
+    Interval { low: i32, high: i32 },
+    Set { len: u32 },
+    Tuple { len: u32 },
+    Record { len: u32 },
+    Function { len: u32 },
+    Range { low: i32, len: u32 },
+}
+
+priv const UNKNOWN: u32 = std.u32.MAX
+
+pub fn Arena.new() -> Arena {
+    Arena { nodes: [], pool: [], normal: [], shared: Map.new(), pending: [] }
+}
+
+pub fn Arena.bool(mut a: Arena, value: bool) -> Value {
+    add_node(mut a, .Bool { value })
+}
+
+pub fn Arena.int(mut a: Arena, value: i32) -> Value {
+    add_node(mut a, .Int { value })
+}
+
+pub fn Arena.string(mut a: Arena, name: Name) -> Value {
+    add_node(mut a, .Str { name })
+}
+
+/// A model value. One named `t_x` has type `t` and compares only with untyped
+/// model values and those of its own type.
+pub fn Arena.model(mut a: Arena, name: Name, strings: Strings) -> Value {
+    add_node(mut a, .Model { name, family: family_of(strings.text(name)) })
+}
+
+/// `low..high`, which is empty when `high < low`.
+pub fn Arena.interval(mut a: Arena, low: i32, high: i32) -> Value {
+    add_node(mut a, .Interval { low, high })
+}
+
+/// A set of `items`, in any order and with any duplicates.
+pub fn Arena.set(mut a: Arena, items: [Value]) -> Value {
+    let span = a.add_items(items)
+    add_node(mut a, .Set { items: span, sorted: false })
+}
+
+pub fn Arena.tuple(mut a: Arena, items: [Value]) -> Value {
+    let span = a.add_items(items)
+    add_node(mut a, .Tuple { items: span })
+}
+
+pub fn Arena.record(mut a: Arena, fields: [(Name, Value)]) -> Value {
+    let start = narrow(a.pool.len())
+    for field in fields {
+        a.pool.push(field.0.token)
+        a.pool.push(field.1.id)
+    }
+    add_node(mut a, .Record { pairs: span_from(a, start), sorted: false })
+}
+
+/// A function that maps the first of each pair to the second.
+pub fn Arena.function(mut a: Arena, pairs: [(Value, Value)]) -> Value {
+    let start = narrow(a.pool.len())
+    for pair in pairs {
+        a.pool.push(pair.0.id)
+        a.pool.push(pair.1.id)
+    }
+    add_node(mut a, .Function { pairs: span_from(a, start), sorted: false })
+}
+
+/// A function that maps `low`, `low + 1` and so on to `items`. The last key
+/// has to be an integer that TLA+ values can hold.
+pub fn Arena.function_from(mut a: Arena, low: i32, items: [Value]) -> Value
+requires items.len() <= (std.i32.MAX.to_i64() - low.to_i64() + 1).to_u64()
+{
+    let span = a.add_items(items)
+    add_node(mut a, .Range { low, items: span })
+}
+
+pub fn Arena.view(a: Arena, v: Value) -> View {
+    match node_at(a, v) {
+        .Bool { value } => .Bool { value },
+        .Int { value } => .Int { value },
+        .Str { name } => .Str { name },
+        .Model { name, .. } => .Model { name },
+        .Interval { low, high } => .Interval { low, high },
+        .Set { items, .. } => .Set { len: items.words },
+        .Tuple { items } => .Tuple { len: items.words },
+        .Record { pairs, .. } => .Record { len: pairs.words / 2 },
+        .Function { pairs, .. } => .Function { len: pairs.words / 2 },
+        .Range { low, items } => .Range { low, len: items.words },
+    }
+}
+
+/// Item `i` of a set, tuple, record or function, counted from 0. For the last
+/// two it is what key `i` maps to.
+pub fn Arena.item(a: Arena, v: Value, i: u32) -> Value {
+    let node = node_at(a, v)
+    let place = if node is .Record { .. } | .Function { .. } { 2 * i + 1 } else { i }
+    Value { id: word_at(a, span_of(node), place) }
+}
+
+/// Key `i` of a function whose view is `Function`.
+pub fn Arena.key(a: Arena, v: Value, i: u32) -> Value
+requires node_at(a, v) is .Function { .. }
+{
+    Value { id: word_at(a, span_of(node_at(a, v)), 2 * i) }
+}
+
+/// Field name `i` of a record.
+pub fn Arena.field(a: Arena, v: Value, i: u32) -> Name
+requires node_at(a, v) is .Record { .. }
+{
+    Name { token: word_at(a, span_of(node_at(a, v)), 2 * i) }
+}
+
+priv fn node_at(a: Arena, v: Value) -> Node {
+    a.nodes[v.id.to_u64()]
+}
+
+priv fn add_node(mut a: Arena, node: Node) -> Value {
+    let id = narrow(a.nodes.len())
+    a.nodes.push(node)
+    a.normal.push(UNKNOWN)
+    Value { id }
+}
+
+priv fn Arena.add_items(mut a: Arena, items: [Value]) -> Span {
+    let start = narrow(a.pool.len())
+    for item in items {
+        a.pool.push(item.id)
+    }
+    span_from(a, start)
+}
+
+priv fn span_from(a: Arena, start: u32) -> Span {
+    Span { start, words: narrow(a.pool.len()) - start }
+}
+
+/// Word `i` of `span`.
+priv fn word_at(a: Arena, span: Span, i: u32) -> u32
+requires i < span.words
+{
+    a.pool[(span.start + i).to_u64()]
+}
+
+/// The children of a node. A node without children has an empty span.
+priv fn span_of(node: Node) -> Span {
+    match node {
+        .Set { items, .. } | .Tuple { items } | .Range { items, .. } => items,
+        .Record { pairs, .. } | .Function { pairs, .. } => pairs,
+        _ => Span { start: 0, words: 0 },
+    }
+}
+
+/// The type of a model value: the first UTF-16 unit of a name that goes on
+/// with `_` and at least one more unit.
+priv fn family_of(name: str) -> u16 {
+    let units = std.utf16.utf8_to_utf16(name)
+    if units.len() > 2 && units[1] == '_' { units[0] } else { 0 }
+}
