@@ -39,6 +39,7 @@ priv fn random_condition(mut random: std.rand.Rng) -> Condition {
 }
 
 priv fn random_claim(mut random: std.rand.Rng, mut claims: Claims, depth: u64) -> u64 {
+    if claims.nodes.len() > 0 && random.below(8) == 0 { return random.below(claims.nodes.len()) }
     if depth == 0 {
         return claim(mut claims, match random.below(5) {
             0 | 1 | 2 => .State(random.below(3))

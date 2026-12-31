@@ -85,6 +85,16 @@ test "every initial state counts" {
     assert route(verdict(Problem { model, claims, fairness: [], property })) == "(1)"
 }
 
+test "a formula can be both the premise and the conclusion" {
+    for state in [label([]), label([P])] {
+        let found = check_model([state], [], { claims =>
+            let p = claim(mut claims, .State(P))
+            claim(mut claims, .Implies(p, p))
+        })
+        assert found is .None
+    }
+}
+
 test "TRUE holds and FALSE does not" {
     assert route(check_model([0], [], { claims => claim(mut claims, .All([])) })) == "none"
     assert route(check_model([0], [], { claims => claim(mut claims, .Any([])) })) == "(0)"
