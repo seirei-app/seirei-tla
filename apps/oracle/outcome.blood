@@ -1,0 +1,223 @@
+namespace oracle
+
+@derive(Eq, Show)
+pub enum Outcome {
+    Finished { verdict: Verdict, counts: Option<Counts>, trace: Option<Trace> },
+    TimedOut,
+    Crashed { reason: str },
+}
+
+@derive(Eq)
+pub enum Verdict {
+    Success,
+    Failure { kind: FailureKind, properties: Vec<str> },
+}
+
+@derive(Copy, Eq)
+pub enum FailureKind {
+    Assumption,
+    Deadlock,
+    Safety,
+    Liveness,
+    Assert,
+    SpecEvaluation,
+    SafetyEvaluation,
+    LivenessEvaluation,
+    SpecParse,
+    ConfigParse,
+    StateSpaceTooLarge,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Counts {
+    pub generated: u64
+    pub distinct: u64
+    pub depth: Option<u64>
+}
+
+@derive(Copy, Eq)
+pub struct Trace {
+    pub states: u64
+    pub end: TraceEnd
+}
+
+@derive(Copy, Eq)
+pub enum TraceEnd { Finite, Stuttering, BackTo { state: u64 } }
+
+impl std.Show for FailureKind {
+    fn show(x: Self, mut s: str) {
+        s.push(match x {
+            .Assumption => "assumption failure",
+            .Deadlock => "deadlock failure",
+            .Safety => "safety failure",
+            .Liveness => "liveness failure",
+            .Assert => "assert failure",
+            .SpecEvaluation => "spec evaluation failure",
+            .SafetyEvaluation => "safety evaluation failure",
+            .LivenessEvaluation => "liveness evaluation failure",
+            .SpecParse => "spec parse failure",
+            .ConfigParse => "config parse failure",
+            .StateSpaceTooLarge => "state space too large",
+        })
+    }
+}
+
+impl std.Show for Verdict {
+    fn show(x: Self, mut s: str) {
+        s.push(x.result())
+        if x is .Failure { properties, .. } && !properties.is_empty() { s.push(" of ${std.text.join(properties, ", ")}") }
+    }
+}
+
+impl std.Show for Trace {
+    fn show(x: Self, mut s: str) {
+        s.push("${x.states} states")
+        match x.end {
+            .Finite => {},
+            .Stuttering => s.push(" then stuttering"),
+            .BackTo { state } => s.push(" then back to state $state"),
+        }
+    }
+}
+
+pub fn Verdict.result(v: Verdict) -> str {
+    match v {
+        .Success => "success",
+        .Failure { kind, .. } => "$kind",
+    }
+}
+
+priv fn failure_kind(code: u8) -> Option<FailureKind> {
+    match code {
+        10 => .Some(.Assumption),
+        11 => .Some(.Deadlock),
+        12 => .Some(.Safety),
+        13 => .Some(.Liveness),
+        14 => .Some(.Assert),
+        75 => .Some(.SpecEvaluation),
+        76 => .Some(.SafetyEvaluation),
+        77 => .Some(.LivenessEvaluation),
+        150 => .Some(.SpecParse),
+        151 => .Some(.ConfigParse),
+        152 => .Some(.StateSpaceTooLarge),
+        _ => .None,
+    }
+}
+
+pub fn outcome_of(output: std.sys.Output) -> Outcome {
+    if output.timed_out { return .TimedOut }
+    let code = match output.status {
+        .Code { code } => code,
+        .Signal { number } => return .Crashed { reason: "killed by signal $number" },
+        .Unknown => return .Crashed { reason: "did not start" },
+    }
+    let messages = messages_of(output.stdout)
+    let counts = counts_of(messages)
+    if code == 0 {
+        if counts.is_none() { return .Crashed { reason: "exited 0 without state counts" } }
+        for message in messages {
+            if message.is_error { return .Crashed { reason: "exited 0 but reported a failure" } }
+        }
+        return .Finished { verdict: .Success, counts, trace: .None }
+    }
+    let .Some(kind) = failure_kind(code) else {
+        let said = output.stderr.trim().lines()
+        return .Crashed { reason: if said.is_empty() { "exited $code" } else { "exited $code: ${said[0]}" } }
+    }
+    .Finished { verdict: .Failure { kind, properties: violated_properties(messages) }, counts, trace: trace_of(messages) }
+}
+
+priv struct Message {
+    priv code: u64
+    priv is_error: bool
+    priv text: str
+}
+
+/// The messages between `STARTMSG CODE:CLASS` and `ENDMSG CODE` lines. Class 1 is an error. One
+/// message can sit inside another.
+priv fn messages_of(output: str) -> Vec<Message> {
+    let closed: Vec<Message> = []
+    let open: Vec<Message> = []
+    for line in output.lines() {
+        if line.starts_with("@!@!@STARTMSG ") {
+            let header = line["@!@!@STARTMSG ".len()..line.len()]
+            open.push(Message { code: leading_number(header) ?? 0, is_error: header.contains(":1 "), text: "" })
+        } else if line.starts_with("@!@!@ENDMSG ") {
+            let message: Option<Message> = try open.pop()
+            if message is .Some(done) { closed.push(done.clone()) }
+        } else if !open.is_empty() {
+            let last = open.len() - 1
+            open[last].text.push("$line\n")
+        }
+    }
+    closed
+}
+
+priv fn leading_number(text: str) -> Option<u64> {
+    let digits = ""
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if std.text.is_ascii_digit(c) { digits.push_byte(c) } else if c != ',' { break }
+    }
+    let number: Option<u64> = try std.num.parse_u64(digits)
+    number
+}
+
+priv fn counts_of(messages: [Message]) -> Option<Counts> {
+    let totals: Option<(u64, u64)> = .None
+    let depth: Option<u64> = .None
+    for message in messages {
+        if message.code == 2199 {
+            let parts = message.text.split(", ")
+            if parts.len() < 2 { continue }
+            if leading_number(parts[0]) is .Some(generated) && leading_number(parts[1]) is .Some(distinct) {
+                totals = .Some((generated, distinct))
+            }
+        } else if message.code == 2194 {
+            let words = std.text.split_whitespace(message.text)
+            depth = leading_number(words[words.len() - 1])
+        }
+    }
+    let .Some(found) = totals else { return .None }
+    .Some(Counts { generated: found.0, distinct: found.1, depth })
+}
+
+priv fn violated_properties(messages: [Message]) -> Vec<str> {
+    let names: Vec<str> = []
+    for message in messages {
+        let text = message.text
+        match message.code {
+            2107 | 2110 => names.push(between(text, "Invariant ", " is violated")),
+            2108 => names.push(between(text, "Property ", " is violated")),
+            2112 => names.push(between(text, "Action property ", " is violated")),
+            2116 => if text.starts_with("Temporal properties ") {
+                let list = between(text, "Temporal properties ", " were violated")
+                for name in list.replace(", and ", ", ").replace(" and ", ", ").split(", ") { names.push(name.clone()) }
+            } else {
+                names.push(between(text, "Temporal property ", " was violated"))
+            },
+            _ => {},
+        }
+    }
+    names.sort()
+    names
+}
+
+priv fn between(text: str, start: str, end: str) -> str {
+    let stop = text.find(end) ?? text.len()
+    if text.starts_with(start) && start.len() <= stop { text[start.len()..stop].clone() } else { text.trim() }
+}
+
+priv fn trace_of(messages: [Message]) -> Option<Trace> {
+    let states: u64 = 0
+    let end = TraceEnd.Finite
+    for message in messages {
+        match message.code {
+            2107 | 2108 | 2217 => states += 1,
+            2218 => end = .Stuttering,
+            2122 => end = .BackTo { state: leading_number(message.text) ?? 0 },
+            _ => {},
+        }
+    }
+    if states == 0 { .None } else { .Some(Trace { states, end }) }
+}

@@ -1,0 +1,54 @@
+namespace oracle
+
+priv const MANIFEST: str = """
+{"sources": [], "authors": [], "tags": [], "modules": [
+  {"path": "specifications/A/A.tla", "features": ["pluscal"], "models": [
+    {"path": "specifications/A/Fast.cfg", "runtime": "00:00:05", "mode": "exhaustive search", "result": "success",
+     "distinctStates": 14, "totalStates": 73, "stateDepth": 7},
+    {"path": "specifications/A/Slow.cfg", "runtime": "00:00:06", "mode": "exhaustive search", "result": "success"},
+    {"path": "specifications/A/Unknown.cfg", "runtime": "unknown", "mode": "exhaustive search", "result": "unknown"},
+    {"path": "specifications/A/Simulated.cfg", "runtime": "00:00:01", "mode": {"simulate": {"traceCount": 5}}, "result": "success"},
+    {"path": "specifications/A/Symbolic.cfg", "runtime": "00:00:01", "mode": "symbolic", "result": "success"}]},
+  {"path": "specifications/A/B.tla", "features": [], "models": [
+    {"path": "specifications/A/B.cfg", "runtime": "00:00:01", "mode": "exhaustive search", "result": "safety failure"}]}]}
+"""
+
+test "the fast set is the exhaustive models of at most five seconds" {
+    let models = fast_models(MANIFEST)?
+    assert [m.config.clone() for m in models] == ["specifications/A/Fast.cfg", "specifications/A/B.cfg"]
+    assert models[0].module == "specifications/A/A.tla"
+    assert models[0].expected.result == "success"
+    assert models[0].expected.distinct == .Some(14)
+    assert models[0].expected.generated == .Some(73)
+    assert models[0].expected.depth == .Some(7)
+    assert models[1].module == "specifications/A/B.tla"
+    assert models[1].expected.distinct == .None
+}
+
+priv fn expected(distinct: Option<u64>) -> Expected {
+    Expected { result: "success", distinct, generated: .Some(73), depth: .Some(7) }
+}
+
+priv fn success(generated: u64, distinct: u64, depth: u64) -> Outcome {
+    .Finished { verdict: .Success, counts: .Some(Counts { generated, distinct, depth: .Some(depth) }), trace: .None }
+}
+
+test "equal counts reproduce the manifest and another depth is a note" {
+    assert reproduction(expected(.Some(14)), success(73, 14, 7)) == .Reproduced
+    assert depth_note(expected(.Some(14)), success(73, 14, 7)) == .None
+    assert reproduction(expected(.Some(14)), success(73, 14, 6)) == .Reproduced
+    assert depth_note(expected(.Some(14)), success(73, 14, 6)).is_some()
+}
+
+test "a model without a recorded count is listed with what was found" {
+    assert reproduction(expected(.None), success(73, 14, 7)) == Reproduction.Listed {
+        reason: "no distinctStates in the manifest; expected success, found success with 14 distinct states"
+    }
+}
+
+test "another count, another result or no answer is a mismatch" {
+    let failed = Outcome.Finished { verdict: .Failure { kind: .Safety, properties: ["Inv"] }, counts: .None, trace: .None }
+    let unanswered: Vec<Outcome> = [success(73, 15, 7), success(74, 14, 7), failed.clone(), .TimedOut, .Crashed { reason: "exited 1" }]
+    for outcome in unanswered { assert reproduction(expected(.Some(14)), outcome) is .Mismatched { .. } }
+    assert reproduction(expected(.None), failed) is .Mismatched { .. }
+}

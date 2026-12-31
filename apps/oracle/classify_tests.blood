@@ -1,0 +1,72 @@
+namespace oracle
+
+priv fn answer(verdict: Verdict, distinct: u64, trace: Option<Trace>) -> Outcome {
+    .Finished { verdict: verdict.clone(), counts: .Some(Counts { generated: 73, distinct, depth: .Some(7) }), trace }
+}
+
+priv fn unsafe_verdict(property: str) -> Verdict { .Failure { kind: .Safety, properties: [property.clone()] } }
+
+priv const SEVEN: Trace = Trace { states: 7, end: TraceEnd.Finite }
+
+priv const EIGHT: Trace = Trace { states: 8, end: TraceEnd.Finite }
+
+priv fn kinds(oracle: Outcome, second: Outcome) -> Vec<DifferenceKind> { [d.kind for d in classify(oracle, second)] }
+
+test "equal answers have no difference" {
+    let same = answer(unsafe_verdict("NotSolved"), 14, .Some(SEVEN))
+    assert classify(same, same).is_empty()
+}
+
+test "a different count or trace is each reported" {
+    let oracle = answer(unsafe_verdict("NotSolved"), 14, .Some(SEVEN))
+    assert classify(oracle, answer(unsafe_verdict("NotSolved"), 15, .Some(SEVEN))) == [
+        Difference { kind: .Count, detail: "distinct: oracle 14, second command 15" },
+    ]
+    assert kinds(oracle, answer(unsafe_verdict("NotSolved"), 14, .Some(EIGHT))) == [DifferenceKind.Trace]
+    assert kinds(oracle, answer(unsafe_verdict("NotSolved"), 15, .Some(EIGHT))) == [DifferenceKind.Count, DifferenceKind.Trace]
+    let lasso = Trace { states: 7, end: .BackTo { state: 2 } }
+    assert kinds(oracle, answer(unsafe_verdict("NotSolved"), 14, .Some(lasso))) == [DifferenceKind.Trace]
+}
+
+test "counts that one side did not print are a count difference" {
+    let oracle = answer(.Success, 14, .None)
+    let silent = Outcome.Finished { verdict: .Success, counts: .None, trace: .None }
+    assert kinds(oracle, silent) == [DifferenceKind.Count]
+    assert kinds(silent, oracle) == [DifferenceKind.Count]
+}
+
+test "a different verdict or property hides its consequences" {
+    let oracle = answer(unsafe_verdict("NotSolved"), 14, .Some(SEVEN))
+    assert kinds(oracle, answer(.Success, 16, .None)) == [DifferenceKind.Verdict]
+    assert kinds(oracle, answer(unsafe_verdict("TypeOK"), 15, .Some(EIGHT))) == [DifferenceKind.Verdict]
+}
+
+test "a side without an answer is always reported" {
+    let answered = answer(.Success, 14, .None)
+    let crashed = Outcome.Crashed { reason: "killed by signal 11" }
+    assert kinds(answered, crashed) == [DifferenceKind.Crash]
+    assert kinds(crashed, answered) == [DifferenceKind.Crash]
+    assert kinds(crashed, crashed) == [DifferenceKind.Crash, DifferenceKind.Crash]
+    assert kinds(answered, .TimedOut) == [DifferenceKind.Timeout]
+    assert kinds(.TimedOut, crashed) == [DifferenceKind.Timeout, DifferenceKind.Crash]
+}
+
+priv fn model(config: str, distinct: Option<u64>) -> Model {
+    Model {
+        module: "M.tla"
+        config: config.clone()
+        expected: Expected { result: "success", distinct, generated: .None, depth: .None }
+    }
+}
+
+test "a known divergence is printed and does not fail the run" {
+    let config = "specifications/SpanningTree/SpanTreeRandom.cfg"
+    let rows = [Row { oracle: answer(.Success, 14, .None), second: .Some(answer(.Success, 15, .None)) }]
+    let known = report_of([model(config, .None)], rows)
+    assert known.clean
+    assert known.text.contains("known divergence count $config: distinct: oracle 14, second command 15 (")
+    assert known.text.contains("0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 1 known")
+    assert !report_of([model("specifications/Other/Other.cfg", .None)], rows).clean
+    let wrong_verdict = [Row { oracle: answer(.Success, 14, .None), second: .Some(answer(unsafe_verdict("Inv"), 14, .None)) }]
+    assert !report_of([model(config, .None)], wrong_verdict).clean
+}

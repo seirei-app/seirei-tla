@@ -1,0 +1,92 @@
+namespace oracle
+
+@derive(Copy, Eq)
+pub enum DifferenceKind { Count, Verdict, Trace, Timeout, Crash }
+
+impl std.Show for DifferenceKind {
+    fn show(x: Self, mut s: str) {
+        s.push(match x {
+            .Count => "count",
+            .Verdict => "verdict",
+            .Trace => "trace",
+            .Timeout => "timeout",
+            .Crash => "crash",
+        })
+    }
+}
+
+@derive(Eq, Show)
+pub struct Difference {
+    pub kind: DifferenceKind
+    pub detail: str
+}
+
+pub fn classify(oracle: Outcome, second: Outcome) -> Vec<Difference> {
+    let found: Vec<Difference> = []
+    push_missing_answer("oracle", oracle, mut found)
+    push_missing_answer("second command", second, mut found)
+    let .Finished { verdict, counts, trace } = oracle else { return found }
+    let .Finished { verdict: other_verdict, counts: other_counts, trace: other_trace } = second else { return found }
+    if verdict != other_verdict {
+        found.push(Difference { kind: .Verdict, detail: versus(verdict, other_verdict) })
+        return found
+    }
+    if counts != other_counts {
+        found.push(Difference { kind: .Count, detail: count_detail(counts, other_counts) })
+    }
+    if trace != other_trace {
+        found.push(Difference { kind: .Trace, detail: versus(trace_text(trace), trace_text(other_trace)) })
+    }
+    found
+}
+
+priv fn push_missing_answer(side: str, outcome: Outcome, mut found: Vec<Difference>) {
+    match outcome {
+        .Finished { .. } => {},
+        .TimedOut => found.push(Difference { kind: .Timeout, detail: "$side timed out" }),
+        .Crashed { reason } => found.push(Difference { kind: .Crash, detail: "$side: $reason" }),
+    }
+}
+
+priv fn versus<T: std.Show>(oracle: T, second: T) -> str { "oracle $oracle, second command $second" }
+
+priv fn count_detail(oracle: Option<Counts>, second: Option<Counts>) -> str {
+    let (a, b) = match (oracle, second) {
+        (.Some(a), .Some(b)) => (a, b),
+        (.Some(_), .None) => return "only the oracle printed state counts",
+        _ => return "only the second command printed state counts",
+    }
+    let parts: Vec<str> = []
+    if a.generated != b.generated { parts.push("generated: ${versus(a.generated, b.generated)}") }
+    if a.distinct != b.distinct { parts.push("distinct: ${versus(a.distinct, b.distinct)}") }
+    if a.depth != b.depth { parts.push("depth: ${versus(shown(a.depth), shown(b.depth))}") }
+    std.text.join(parts, "; ")
+}
+
+priv fn trace_text(trace: Option<Trace>) -> str {
+    match trace {
+        .Some(t) => "$t",
+        .None => "no trace",
+    }
+}
+
+pub struct KnownDivergence {
+    pub config: str
+    pub kind: DifferenceKind
+    pub reason: str
+}
+
+pub const KNOWN_DIVERGENCES: [KnownDivergence; 1] = [
+    KnownDivergence {
+        config: "specifications/SpanningTree/SpanTreeRandom.cfg"
+        kind: DifferenceKind.Count
+        reason: "the spec checks a graph drawn with RandomElement, so the counts depend on the random generator"
+    },
+]
+
+pub fn known_reason(known: [KnownDivergence], config: str, kind: DifferenceKind) -> Option<str> {
+    for entry in known {
+        if entry.config == config && entry.kind == kind { return .Some(entry.reason.clone()) }
+    }
+    .None
+}

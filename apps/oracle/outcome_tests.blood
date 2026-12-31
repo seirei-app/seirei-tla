@@ -1,0 +1,132 @@
+namespace oracle
+
+priv fn recorded(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(package_file("fixtures/$name.out")?)?
+}
+
+priv fn exited(code: u8, stdout: str) -> std.sys.Output {
+    std.sys.Output { status: .Code { code }, stdout: stdout.clone(), stderr: "" }
+}
+
+priv fn finished(name: str, code: u8) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    outcome_of(exited(code, recorded(name)?))
+}
+
+priv fn failure(kind: FailureKind, properties: Vec<str>) -> Verdict { .Failure { kind, properties: properties.clone() } }
+
+test "a success has counts and no trace" {
+    provide { std.sys.Host } {
+        assert finished("hour-clock", 0)? == Outcome.Finished {
+            verdict: .Success
+            counts: .Some(Counts { generated: 24, distinct: 12, depth: .Some(1) })
+            trace: .None
+        }
+    }
+}
+
+test "a violated invariant has its name and a finite trace" {
+    provide { std.sys.Host } {
+        assert finished("die-hard", 12)? == Outcome.Finished {
+            verdict: failure(.Safety, ["NotSolved"])
+            counts: .Some(Counts { generated: 73, distinct: 14, depth: .Some(7) })
+            trace: .Some(Trace { states: 7, end: .Finite })
+        }
+    }
+}
+
+test "exit 13 is a liveness failure in each of its forms" {
+    provide { std.sys.Host } {
+        assert finished("lasso", 13)? == Outcome.Finished {
+            verdict: failure(.Liveness, ["InSync"])
+            counts: .Some(Counts { generated: 271, distinct: 37, depth: .Some(4) })
+            trace: .Some(Trace { states: 6, end: .BackTo { state: 2 } })
+        }
+        assert finished("stuttering", 13)? == Outcome.Finished {
+            verdict: failure(.Liveness, ["ErrorTemporal"])
+            counts: .Some(Counts { generated: 696, distinct: 216, depth: .Some(2) })
+            trace: .Some(Trace { states: 3, end: .Stuttering })
+        }
+        assert finished("action-property", 13)? == Outcome.Finished {
+            verdict: failure(.Liveness, ["line 28, col 17 to line 28, col 29 of module abstract"])
+            counts: .Some(Counts { generated: 13, distinct: 12, depth: .Some(5) })
+            trace: .Some(Trace { states: 5, end: .Finite })
+        }
+        assert finished("initial-property", 13)? == Outcome.Finished {
+            verdict: failure(.Liveness, ["BadInit"])
+            counts: .None
+            trace: .Some(Trace { states: 1, end: .Finite })
+        }
+    }
+}
+
+test "an invariant violated by the initial state has a trace of one state" {
+    provide { std.sys.Host } {
+        assert finished("initial-invariant", 12)? == Outcome.Finished {
+            verdict: failure(.Safety, ["Bad"])
+            counts: .None
+            trace: .Some(Trace { states: 1, end: .Finite })
+        }
+    }
+}
+
+test "a deadlock names no property" {
+    provide { std.sys.Host } {
+        assert finished("deadlock", 11)? == Outcome.Finished {
+            verdict: failure(.Deadlock, [])
+            counts: .Some(Counts { generated: 3, distinct: 3, depth: .Some(3) })
+            trace: .Some(Trace { states: 3, end: .Finite })
+        }
+    }
+}
+
+test "a message inside another message does not hide the rest" {
+    provide { std.sys.Host } {
+        assert finished("assert", 76)? == Outcome.Finished {
+            verdict: failure(.SafetyEvaluation, [])
+            counts: .Some(Counts { generated: 3, distinct: 3, depth: .Some(3) })
+            trace: .Some(Trace { states: 3, end: .Finite })
+        }
+    }
+}
+
+test "several temporal properties are separate names in one order" {
+    let one = "@!@!@STARTMSG 2116:1 @!@!@\nTemporal properties Live and Fair were violated.\n\n@!@!@ENDMSG 2116 @!@!@\n"
+    let two = "@!@!@STARTMSG 2116:1 @!@!@\nTemporal properties C, B, and A were violated.\n\n@!@!@ENDMSG 2116 @!@!@\n"
+    assert outcome_of(exited(13, one)) == Outcome.Finished { verdict: failure(.Liveness, ["Fair", "Live"]), counts: .None, trace: .None }
+    assert outcome_of(exited(13, two)) == Outcome.Finished { verdict: failure(.Liveness, ["A", "B", "C"]), counts: .None, trace: .None }
+}
+
+test "counts may group their digits" {
+    let text = "@!@!@STARTMSG 2199:0 @!@!@\n1,302,999 states generated, 88,152 distinct states found, 0 states left on queue.\n@!@!@ENDMSG 2199 @!@!@\n"
+    assert outcome_of(exited(0, text)) == Outcome.Finished {
+        verdict: .Success
+        counts: .Some(Counts { generated: 1302999, distinct: 88152, depth: .None })
+        trace: .None
+    }
+}
+
+test "every exit status that states a verdict is one" {
+    let cases: Vec<(u8, FailureKind)> = [
+        (10, .Assumption), (14, .Assert), (75, .SpecEvaluation), (76, .SafetyEvaluation), (77, .LivenessEvaluation),
+        (150, .SpecParse), (151, .ConfigParse), (152, .StateSpaceTooLarge),
+    ]
+    for case in cases {
+        assert outcome_of(exited(case.0, "")) == Outcome.Finished { verdict: failure(case.1, []), counts: .None, trace: .None }
+    }
+}
+
+test "exit 0 with a reported violation is a crash and not a success" {
+    provide { std.sys.Host } {
+        for name in ["die-hard", "lasso", "deadlock", "assert"] {
+            assert finished(name, 0)? == Outcome.Crashed { reason: "exited 0 but reported a failure" }
+        }
+    }
+}
+
+test "an answer without a verdict is a crash" {
+    assert outcome_of(exited(0, "")) == Outcome.Crashed { reason: "exited 0 without state counts" }
+    let codes: Vec<u8> = [1, 9, 15, 127, 153, 255]
+    for code in codes { assert outcome_of(exited(code, "")) == Outcome.Crashed { reason: "exited $code" } }
+    let noisy = std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "no such class\nmore\n" }
+    assert outcome_of(noisy) == Outcome.Crashed { reason: "exited 1: no such class" }
+}

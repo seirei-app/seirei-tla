@@ -1,0 +1,57 @@
+namespace oracle
+
+pub struct Report {
+    pub text: str
+    pub clean: bool
+}
+
+pub fn report_of(models: [Model], rows: [Row]) -> Report {
+    let text = ""
+    let reproduced: u64 = 0
+    let listed: u64 = 0
+    let mismatched: u64 = 0
+    for i in 0..models.len() {
+        let model = models[i]
+        match reproduction(model.expected, rows[i].oracle) {
+            .Reproduced => reproduced += 1,
+            .Listed { reason } => { listed += 1; text.push("listed ${model.config}: $reason\n") },
+            .Mismatched { detail } => { mismatched += 1; text.push("MISMATCH ${model.config}: $detail\n") },
+        }
+        if depth_note(model.expected, rows[i].oracle) is .Some(note) { text.push("note ${model.config}: $note\n") }
+    }
+    let summary = "manifest: ${models.len()} models, $reproduced reproduced, $listed listed, $mismatched mismatched\n"
+    let clean = mismatched == 0
+    if rows[0].second.is_some() {
+        let (lines, totals, same) = differences(models, rows)
+        text.push(lines)
+        summary.push(totals)
+        clean = clean && same
+    }
+    text.push(summary)
+    Report { text, clean }
+}
+
+priv fn differences(models: [Model], rows: [Row]) -> (str, str, bool) {
+    let lines = ""
+    let agree: u64 = 0
+    let known: u64 = 0
+    let kinds: Vec<DifferenceKind> = []
+    for i in 0..models.len() {
+        let config = models[i].config.clone()
+        let .Some(second) = rows[i].second else { continue }
+        let found = classify(rows[i].oracle, second)
+        if found.is_empty() { agree += 1 }
+        for difference in found {
+            let described = "${difference.kind} $config: ${difference.detail}"
+            match known_reason(KNOWN_DIVERGENCES, config, difference.kind) {
+                .Some(reason) => { known += 1; lines.push("known divergence $described ($reason)\n") },
+                .None => { kinds.push(difference.kind); lines.push("DIFFERENCE $described\n") },
+            }
+        }
+    }
+    let totals = "compare: ${models.len()} models, $agree agree"
+    let all: [DifferenceKind; 5] = [.Count, .Verdict, .Trace, .Timeout, .Crash]
+    for kind in all { totals.push(", ${kinds.filter({ k => k == kind }).len()} $kind") }
+    totals.push(", $known known\n")
+    (lines, totals, kinds.is_empty())
+}

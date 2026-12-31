@@ -1,0 +1,262 @@
+namespace oracle
+
+priv struct World {
+    priv dir: str
+    priv pins: Pins
+}
+
+priv const DIE_HARD_MANIFEST: str = """
+{"modules": [{"path": "specifications/DieHard/DieHard.tla", "models": [
+  {"path": "specifications/DieHard/DieHard.cfg", "runtime": "00:00:01", "mode": "exhaustive search", "result": "safety failure"},
+  {"path": "specifications/DieHard/Wrong.cfg", "runtime": "00:00:01", "mode": "exhaustive search", "result": "success", "distinctStates": 14}]}]}
+"""
+
+priv fn shell(script: str) needs { std.sys.Process } fails { Refused } {
+    let _ = run_tool(["sh", "-ec", script.clone()])?
+}
+
+priv fn pinned(path: str) -> Artifact needs { std.sys.Fs } fails { std.sys.IoError } {
+    let sha256 = std.enc.hex_str(std.crypto.sha256(std.sys.Fs.read(path)?))
+    Artifact { name: "input", sha256, source: .Local { path: path.clone() } }
+}
+
+priv fn world(dir: str, java_version: str) -> World needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let specs = "$dir/$EXAMPLES_ROOT/specifications/DieHard"
+    let library = "$dir/$TLAPM_ROOT/library"
+    let fixtures = package_file("fixtures")?
+    for made in [specs.clone(), library.clone(), "$dir/tmp"] { std.sys.Fs.make_dir_all(made)? }
+    std.sys.write_text("$specs/manifest.json", DIE_HARD_MANIFEST)?
+    for name in ["DieHard.tla", "DieHard.cfg", "Wrong.cfg"] { std.sys.write_text("$specs/$name", "spec\n")? }
+    std.sys.write_text("$library/TLAPS.tla", "library\n")?
+    std.sys.write_text("$dir/tools.jar", "tools\n")?
+    std.sys.write_text("$dir/java", """
+        #!/bin/sh
+        echo "$$*" >> '$dir/java.log'
+        case "$$*" in
+        -version) echo 'openjdk version "$java_version" 2026-10-20 LTS' >&2 ;;
+        *Startup.tla) cat '$fixtures/hour-clock.out' ;;
+        *) cat '$fixtures/die-hard.out'; exit 12 ;;
+        esac
+        """)?
+    shell("cd '$dir'; chmod +x java; tar -czf examples.tar.gz $EXAMPLES_ROOT; tar -czf tlapm.tar.gz $TLAPM_ROOT")?
+    World {
+        dir: dir.clone()
+        pins: Pins {
+            tools: pinned("$dir/tools.jar")?
+            community_modules: pinned("$fixtures/community-modules.jar")?
+            examples: pinned("$dir/examples.tar.gz")?
+            tlapm: pinned("$dir/tlapm.tar.gz")?
+        }
+    }
+}
+
+priv struct Ran {
+    priv code: u8
+    priv out: str
+    priv err: str
+}
+
+priv fn run_in(w: World, words: Vec<str>) -> Ran needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.Malformed } {
+    let patch = std.sys.EnvPatch.new().set("XDG_CACHE_HOME", "${w.dir}/cache")?.set("TMPDIR", "${w.dir}/tmp")?
+    provide { std.sys.Env.Overlay(move patch), std.sys.Stdio.Capture } {
+        let code = run(words, w.pins)
+        Ran { code, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()? }
+    }
+}
+
+priv fn against(w: World, only: str, command: Vec<str>) -> Ran needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.Malformed } {
+    let words: Vec<str> = ["compare", "--only", only.clone(), "--timeout", "1", "--java", "${w.dir}/java", "--"]
+    for word in command { words.push(word.clone()) }
+    run_in(w, words)?
+}
+
+priv fn java_log(w: World) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if std.sys.Fs.exists("${w.dir}/java.log")? { std.sys.Fs.read_text("${w.dir}/java.log")? } else { "" }
+}
+
+test "a changed input is refused before Java starts and an intact one is not" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("oracle-test-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let w = world(t.path(), "21.0.13")?
+        std.sys.write_text("${w.dir}/changed.jar", "tools!")?
+        let words: Vec<str> = ["compare", "--self", "--only", "DieHard.cfg", "--java", "${w.dir}/java"]
+
+        let changed = words.clone()
+        changed.push("--jar")
+        changed.push("${w.dir}/changed.jar")
+        let refused = run_in(w, changed)?
+        assert refused.code == 2
+        assert refused.err.contains("${w.dir}/changed.jar")
+        assert refused.err.contains(w.pins.tools.sha256)
+        assert refused.err.contains(pinned("${w.dir}/changed.jar")?.sha256)
+        assert java_log(w)? == ""
+
+        let intact = run_in(w, words)?
+        assert intact.code == 0
+        assert intact.out.contains("compare: 1 models, 1 agree, 0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 0 known")
+        assert java_log(w)?.starts_with("-version\n")
+        assert java_log(w)?.count("tlc2.TLC") == 2
+        assert std.sys.Fs.list("${w.dir}/tmp")?.is_empty()
+
+        shell("printf x >> '${w.dir}/tlapm.tar.gz'; rm '${w.dir}/java.log'")?
+        assert run_in(w, words)?.code == 2
+        assert java_log(w)? == ""
+    }
+}
+
+test "a Java that is not 21 is refused before any check" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("oracle-test-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let w = world(t.path(), "17.0.2")?
+        let ran = run_in(w, ["manifest", "--java", "${w.dir}/java"])?
+        assert ran.code == 2
+        assert ran.err.contains("17.0.2")
+        assert java_log(w)? == "-version\n"
+        assert std.sys.Fs.list("${w.dir}/tmp")?.is_empty()
+    }
+}
+
+test "a second command is classified by what it does" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("oracle-test-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let w = world(t.path(), "21.0.13")?
+        let checker = package_file("fake/checker.sh")?
+        let same = against(w, "DieHard.cfg", ["sh", checker.clone(), "same"])?
+        assert same.code == 0
+        assert same.out.contains("1 agree")
+        let cases: Vec<(str, str)> = [
+            ("count", "DIFFERENCE count specifications/DieHard/DieHard.cfg: distinct: oracle 14, second command 15\n"),
+            ("verdict", "DIFFERENCE verdict specifications/DieHard/DieHard.cfg: oracle safety failure of NotSolved, second command success\n"),
+            ("crash", "DIFFERENCE crash specifications/DieHard/DieHard.cfg: second command: killed by signal 11\n"),
+            ("hang", "DIFFERENCE timeout specifications/DieHard/DieHard.cfg: second command timed out\n"),
+        ]
+        for case in cases {
+            let ran = against(w, "DieHard.cfg", ["sh", checker.clone(), case.0.clone()])?
+            assert ran.code == 1
+            assert ran.out.contains(case.1)
+            assert ran.out.count("DIFFERENCE") == 1
+        }
+        let missing = against(w, "DieHard.cfg", ["${w.dir}/no-such-checker"])?
+        assert missing.code == 1
+        assert missing.out.contains("DIFFERENCE crash specifications/DieHard/DieHard.cfg: second command: did not start\n")
+        let silent = against(w, "DieHard.cfg", ["true"])?
+        assert silent.code == 1
+        assert silent.out.contains("second command: exited 0 without state counts\n")
+    }
+}
+
+test "a second command gets the documented arguments, directory and libraries" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("oracle-test-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let w = world(t.path(), "21.0.13")?
+        std.sys.write_text("${w.dir}/checker.sh", """
+            test "$$1" = own-argument || exit 90
+            shift
+            test "$$1 $$2 $$3 $$4 $$5 $$6 $$7 $$8" = "-tool -workers 1 -noGenerateSpecTE -seed 1 -fp 0" || exit 91
+            test "$$9" = -metadir || exit 92
+            shift 10
+            test "$$1 $$2 $$3" = "-config $$(pwd)/specifications/DieHard/DieHard.cfg $$(pwd)/specifications/DieHard/DieHard.tla" || exit 93
+            test -f "$$2" && test -f "$$3" || exit 94
+            test -f "$${TLA_LIBRARY%%:*}/TLAPS.tla" && test -f "$${TLA_LIBRARY##*:}/Empty.tla" || exit 95
+            exec sh '${package_file("fake/checker.sh")?}' same
+            """)?
+        let ran = against(w, "DieHard.cfg", ["sh", "${w.dir}/checker.sh", "own-argument"])?
+        assert ran.out.contains("1 agree")
+        assert ran.code == 0
+    }
+}
+
+test "a result that differs from the manifest fails the run" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("oracle-test-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let w = world(t.path(), "21.0.13")?
+        let java = "${w.dir}/java"
+        let listed = run_in(w, ["manifest", "--only", "DieHard.cfg", "--java", java.clone()])?
+        assert listed.code == 0
+        assert listed.out.contains("manifest: 1 models, 0 reproduced, 1 listed, 0 mismatched")
+        let wrong = run_in(w, ["manifest", "--java", java.clone()])?
+        assert wrong.code == 1
+        assert wrong.out.contains("MISMATCH specifications/DieHard/Wrong.cfg: expected success, found safety failure of NotSolved\n")
+        assert wrong.out.contains("manifest: 2 models, 0 reproduced, 1 listed, 1 mismatched")
+    }
+}
+
+test "startup times only the startup spec" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("oracle-test-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let w = world(t.path(), "21.0.13")?
+        let ran = run_in(w, ["startup", "--runs", "3", "--java", "${w.dir}/java"])?
+        assert ran.code == 0
+        assert ran.out.starts_with("startup: 3 runs, median ")
+        assert java_log(w)?.count("tlc2.TLC") == 3
+        assert java_log(w)?.count("Startup.tla") == 3
+    }
+}
+
+test "a command line that cannot compare anything is refused" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("oracle-test-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let w = world(t.path(), "21.0.13")?
+        let java = "${w.dir}/java"
+        assert run_in(w, ["compare", "--self", "--only", "NoSuchModel", "--java", java.clone()])?.code == 2
+        assert run_in(w, ["compare", "--java", java.clone()])?.code == 2
+        assert run_in(w, ["compare", "--self", "--java", java.clone(), "--", "true"])?.code == 2
+        assert run_in(w, ["compare", "--self", "--jobs", "0", "--java", java.clone()])?.code == 2
+        assert run_in(w, ["startup", "--runs", "0", "--java", java.clone()])?.code == 2
+        assert !java_log(w)?.contains("tlc2.TLC")
+    }
+}
+
+test "fetch fills the cache once and refuses a download that does not match" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("oracle-test-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let w = world(t.path(), "21.0.13")?
+        let origin = "${w.dir}/examples.tar.gz"
+        w.pins.examples.source = .Download { url: "file://$origin" }
+        let before = run_in(w, ["manifest", "--java", "${w.dir}/java"])?
+        assert before.code == 2
+        assert before.err.contains("oracle fetch")
+
+        assert run_in(w, ["fetch"])?.code == 0
+        std.sys.write_text(origin, "changed upstream\n")?
+        assert run_in(w, ["fetch"])?.code == 0
+        let cached = "${w.dir}/cache/seirei-tla/oracle/input"
+        assert pinned(cached)?.sha256 == w.pins.examples.sha256
+
+        std.sys.Fs.remove(cached)?
+        let refused = run_in(w, ["fetch"])?
+        assert refused.code == 2
+        assert refused.err.contains("file://$origin does not match its pin")
+        assert refused.err.contains(w.pins.examples.sha256)
+        assert std.sys.Fs.list("${w.dir}/cache/seirei-tla/oracle")?.is_empty()
+    }
+}
+
+test "a rebuilt tools jar is refused after the other inputs are fetched and a kept copy still works" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("oracle-test-")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let w = world(t.path(), "21.0.13")?
+        std.sys.write_text("${w.dir}/rebuilt.jar", "rebuilt upstream\n")?
+        w.pins.tools.name = "tools.jar"
+        w.pins.tools.source = .Download { url: "file://${w.dir}/rebuilt.jar" }
+        w.pins.examples.source = .Download { url: "file://${w.dir}/examples.tar.gz" }
+        let fetched = run_in(w, ["fetch"])?
+        assert fetched.code == 2
+        assert fetched.err.contains("file://${w.dir}/rebuilt.jar does not match its pin")
+        let words: Vec<str> = ["compare", "--self", "--only", "DieHard.cfg", "--java", "${w.dir}/java"]
+        assert run_in(w, words)?.code == 2
+        assert java_log(w)? == ""
+        words.push("--jar")
+        words.push("${w.dir}/tools.jar")
+        assert run_in(w, words)?.code == 0
+    }
+}

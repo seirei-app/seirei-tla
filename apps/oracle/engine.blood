@@ -1,0 +1,133 @@
+namespace oracle
+
+pub struct Setup {
+    pub dir: str
+    pub java: str
+    pub artifacts: Verified
+    pub tlapm_library: str
+    pub community_modules: str
+}
+
+pub fn prepare(pins: Pins, java: str, dir: str) -> Setup needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let artifacts = verify(pins)?
+    require_java_21(java)?
+    for name in ["tmp", "states", "tlapm", "community-modules"] { std.sys.Fs.make_dir_all(std.path.join(dir, name))? }
+    let tlapm = std.path.join(dir, "tlapm")
+    let community_modules = std.path.join(dir, "community-modules")
+    unpack(artifacts.tlapm, "$TLAPM_ROOT/library", tlapm)?
+    run_tool(["unzip", "-q", artifacts.community_modules.clone(), "*.tla", "-d", community_modules.clone()])?
+    Setup { dir: dir.clone(), java: java.clone(), artifacts, tlapm_library: std.path.join(tlapm, "library"), community_modules }
+}
+
+priv fn require_java_21(java: str) needs { std.sys.Process } fails { Refused } {
+    let banner = run_tool([java.clone(), "-version"])?.stderr
+    let quoted = banner.split("version \"")
+    let version = if quoted.len() > 1 { quoted[1].split("\"")[0].clone() } else { banner.trim() }
+    if version.split(".")[0] != "21" { fail Refused { reason: "Java 21 is required; `$java` is version $version" } }
+}
+
+priv fn unpack(archive: str, member: str, into: str) needs { std.sys.Process } fails { Refused } {
+    let _ = run_tool(["tar", "-xzf", archive.clone(), "-C", into.clone(), "--strip-components=1", member.clone()])?
+}
+
+/// Each side has its own `tree`, because some specs write files into the working directory.
+pub struct Engine {
+    pub name: str
+    pub argv: Vec<str>
+    pub env: Vec<str>
+    pub tree: str
+}
+
+pub fn oracle_engine(setup: Setup, name: str) -> Engine needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let classpath = "${setup.artifacts.tools}:${setup.artifacts.community_modules}"
+    // TLC reads the cdot property only where a spec composes actions, and refuses such specs without it.
+    let argv: Vec<str> = [
+        setup.java.clone(), "-Xmx2g", "-XX:+UseParallelGC", "-Djava.io.tmpdir=${setup.dir}/tmp",
+        "-DTLA-Library=${setup.tlapm_library}", "-Dtlc2.tool.impl.Tool.cdot=true", "-cp", classpath, "tlc2.TLC",
+    ]
+    Engine { name: name.clone(), argv, env: [], tree: examples_tree(setup, name)? }
+}
+
+pub fn second_engine(setup: Setup, move command: Vec<str>) -> Engine needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let library = "TLA_LIBRARY=${setup.tlapm_library}:${setup.community_modules}"
+    Engine { name: "second", argv: command, env: [library], tree: examples_tree(setup, "second")? }
+}
+
+priv fn examples_tree(setup: Setup, name: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let tree = std.path.join(setup.dir, "examples-$name")
+    std.sys.Fs.make_dir_all(tree)?
+    unpack(setup.artifacts.examples, "$EXAMPLES_ROOT/specifications", tree)?
+    tree
+}
+
+pub fn fast_set(tree: str) -> Vec<Model> needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let models: Vec<Model> = []
+    let specifications = std.path.join(tree, "specifications")
+    for entry in std.sys.Fs.list(specifications)? {
+        let path = "$specifications/${entry.name}/manifest.json"
+        if !std.sys.Fs.exists(path)? { continue }
+        let found = try { fast_models(std.sys.Fs.read_text(path)?)? } catch {
+            std.json.Bad { .. } | std.Malformed { .. } => fail Refused { reason: "$path is not a manifest" },
+            _ => ?,
+        }
+        for model in found { models.push(model.clone()) }
+    }
+    models
+}
+
+/// The working directory is the root of the tree because some specs open files relative to it. The
+/// spec's own paths are absolute because TLC ignores its library path when the module path is
+/// relative.
+pub fn check_command(engine: Engine, module: str, config: str, states: str, timeout_s: u32) -> std.sys.Command needs { std.sys.Env } {
+    let command = std.sys.argv_command(engine.argv)
+    command.stdout = .Capture
+    command.cwd = engine.tree.clone()
+    for word in ["-tool", "-workers", "1", "-noGenerateSpecTE", "-seed", "1", "-fp", "0", "-metadir", states.clone(), "-config"] {
+        std.sys.arg(mut command, word)
+    }
+    std.sys.arg(mut command, std.path.join(engine.tree, config))
+    std.sys.arg(mut command, std.path.join(engine.tree, module))
+    let env = [entry.clone() for entry in engine.env]
+    for pair in std.sys.Env.vars() { if pair.0 != "TLA_LIBRARY" { env.push("${pair.0}=${pair.1}") } }
+    command.env = .Some(env)
+    std.sys.timeout(mut command, timeout_s.to_u64() * 1000000000)
+    command
+}
+
+pub struct Row {
+    pub oracle: Outcome
+    pub second: Option<Outcome>
+}
+
+pub fn check_models(
+    setup: Setup, oracle: Engine, second: Option<Engine>, models: [Model], jobs: u64, timeout_s: u32,
+) -> Vec<Row> needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let engines: Vec<Engine> = [oracle.clone()]
+    if second is .Some(engine) { engines.push(engine.clone()) }
+    let commands: Vec<std.sys.Command> = []
+    let labels: Vec<str> = []
+    for model in models {
+        for engine in engines {
+            let states = "${setup.dir}/states/${commands.len()}"
+            commands.push(check_command(engine, model.module, model.config, states, timeout_s))
+            labels.push("${engine.name} ${model.config}")
+        }
+    }
+    let outputs: Vec<std.sys.Output> = []
+    let progress = std.sys.batch_progress()
+    let failure = std.sys.run_batch_each(commands, jobs, mut outputs, mut progress) { p, output =>
+        std.sys.Stdio.eprintln("[${p.completed}/${p.total}] ${output.elapsed_ms} ms ${labels[p.last_index]}")
+        true
+    }
+    // A command that could not start still has its output slot, which reads as a crash.
+    if outputs.len() != commands.len() { fail failure ?? std.sys.io(.Invalid, "the batch") }
+    let rows: Vec<Row> = []
+    for i in 0..models.len() {
+        let at = i * engines.len()
+        rows.push(Row {
+            oracle: outcome_of(outputs[at])
+            second: if second.is_some() { .Some(outcome_of(outputs[at + 1])) } else { .None }
+        })
+    }
+    rows
+}
