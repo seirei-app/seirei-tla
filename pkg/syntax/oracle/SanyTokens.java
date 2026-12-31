@@ -79,11 +79,16 @@ public class SanyTokens implements TLAplusParserConstants {
     Files.writeString(dumps.resolve(written++ + ".tokens"), text);
   }
 
-  static int operatorCase() throws Exception {
+  static TreeSet<String> operatorSpellings() throws ReflectiveOperationException {
     Field table = Operators.class.getDeclaredField("DefinitionTable");
     table.setAccessible(true);
     TreeSet<String> spellings = new TreeSet<>();
     for (Object spelling : ((Map<?, ?>) table.get(null)).keySet()) spellings.add(spelling.toString());
+    return spellings;
+  }
+
+  static int operatorCase() throws Exception {
+    TreeSet<String> spellings = operatorSpellings();
     String source = "---- MODULE Operators ----\n" + String.join("\n", spellings) + "\n====\n";
     Dump dump = dump(source.getBytes(StandardCharsets.UTF_8));
     long lines = dump.text().lines().count();
@@ -115,12 +120,30 @@ public class SanyTokens implements TLAplusParserConstants {
     return source.toByteArray();
   }
 
-  static Dump dump(byte[] source) throws Exception {
-    // A comment left open by an earlier file would otherwise change how this one nests.
+  /** A comment left open by an earlier file would otherwise change how the next one nests. */
+  static void forgetOpenComments() throws ReflectiveOperationException {
     Field brackets = TLAplusParserTokenManager.class.getDeclaredField("bracketCount");
     brackets.setAccessible(true);
     brackets.setInt(null, 0);
+  }
 
+  static int countInFirstModule(byte[] source) throws ReflectiveOperationException {
+    forgetOpenComments();
+    TLAplusParserTokenManager manager =
+        new TLAplusParserTokenManager(new SimpleCharStream(new ByteArrayInputStream(source)));
+    int depth = 0;
+    int found = 0;
+    do {
+      Token token = manager.getNextToken();
+      if (token.kind == _BM0 || token.kind == _BM1 || token.kind == _BM2) depth++;
+      if (depth > 0) found++;
+      if (token.kind == END_MODULE) depth--;
+    } while (found == 0 || depth > 0);
+    return found;
+  }
+
+  static Dump dump(byte[] source) throws Exception {
+    forgetOpenComments();
     TLAplusParserTokenManager manager =
         new TLAplusParserTokenManager(
             new SimpleCharStream(new ByteArrayInputStream(source), "UTF-8", 1, 1));

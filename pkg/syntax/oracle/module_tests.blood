@@ -1,0 +1,98 @@
+namespace syntax
+
+@timeout(ms: 120000)
+test "examples match SANY" {
+    provide { std.sys.Host } { compare_cases("examples.cases")? }
+}
+
+@timeout(ms: 120000)
+test "operators match SANY" {
+    provide { std.sys.Host } { compare_cases("operators.cases")? }
+}
+
+@timeout(ms: 120000)
+test "quirks match SANY" {
+    provide { std.sys.Host } { compare_cases("quirks.cases")? }
+}
+
+@timeout(ms: 120000)
+test "mutants match SANY" {
+    provide { std.sys.Host } { compare_cases("mutants.cases")? }
+}
+
+/// One source and what SANY makes of it, as oracle/SanyShapes.java writes them.
+priv struct SanyCase {
+    priv name: str
+    priv verdict: str
+    priv source: Vec<u8>
+    priv shape: str
+}
+
+priv struct Difference {
+    priv size: u64
+    priv text: str
+}
+
+/// The lines of quirks.txt where we differ from SANY on purpose. The package README has the reasons.
+priv const DELIBERATE: [str; 9] = [
+    "x == a -|- b",
+    r"x == \b1.5",
+    r"x == 1.\b1",
+    r"x == \b1.\o7",
+    r"x == \b1 . \o7",
+    r"x == \h1F.\hff",
+    "x == WF_v!@(a)(b)",
+    "x == WF_f(a)(WF_g(z))",
+    "x == WF_f(a)([A]_g(z))",
+]
+
+priv const REPORTED_DIFFERENCES: u64 = 20
+priv const LONGEST_REPORTED_SOURCE: u64 = 4000
+
+priv fn compare_cases(file: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.test.Asserts }
+    fails { std.sys.IoError, NotFound, std.Malformed, std.Overflow }
+{
+    // A trap in our parser ends the run. With this set, the last line names the case.
+    let traces = std.sys.Env.var("SEIREI_TRACE_CASES").is_some()
+    let cases = std.sys.Fs.read(std.path.join(std.os.env("SEIREI_SANY_CASES")?, file))?
+    let verdicts: Map<str, u64> = Map.new()
+    let differences: Vec<Difference> = []
+    let at: u64 = 0
+    while at < cases.len() {
+        let case = read_case(cases, mut at)?
+        if traces { std.sys.Stdio.eprintln(case.name) }
+        verdicts.insert(case.verdict.clone(), (verdicts.lookup(case.verdict) ?? 0) + 1)
+        let found = differs(case.source, case.verdict, case.shape)
+        if std.slice.any(DELIBERATE, { name => name == case.name }) {
+            found = if found.is_some() { .None } else { .Some("DELIBERATE lists this, but it matches SANY") }
+        }
+        if found is .Some(difference) {
+            let size = case.source.len()
+            let source = if size <= LONGEST_REPORTED_SOURCE { std.text.from_utf8_lossy(case.source) } else { "" }
+            differences.push(Difference { size, text: "== ${case.name}\n$source$difference" })
+        }
+    }
+    differences.sort_by { a, b => a.size.cmp(b.size) }
+    for i in 0..std.num.min(differences.len(), REPORTED_DIFFERENCES) {
+        std.sys.Stdio.eprintln(differences[i].text)
+    }
+    let counts = ["${verdicts.lookup(verdict) ?? 0} $verdict" for verdict in verdicts.keys()]
+    std.sys.Stdio.eprintln("$file: ${std.text.join(counts, ", ")}; ${differences.len()} differences")
+    assert !verdicts.is_empty()
+    assert differences.is_empty()
+}
+
+priv fn read_case(cases: [u8], mut at: u64) -> SanyCase fails { std.Malformed, std.Overflow } {
+    let line_end = cases.find_byte(at, cases.len(), '\n')
+    let header = std.text.from_utf8_slice(cases[at..line_end])?.split("\t")
+    let source = line_end + 1
+    let shape = source + std.num.parse_u64(header[2])?
+    at = shape + std.num.parse_u64(header[3])?
+    SanyCase {
+        name: header[0].clone()
+        verdict: header[1].clone()
+        source: cases[source..shape].to_vec()
+        shape: std.text.from_utf8_slice(cases[shape..at])?
+    }
+}

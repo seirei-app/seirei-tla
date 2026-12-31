@@ -1,0 +1,1001 @@
+\* Sources that probe the corners of SANY's grammar, one per line. `¶` stands for a line break.
+\* A line is the body of a module. A line that starts with `¶` is a whole file.
+x == r.IF
+x == r.DOMAIN.SUBSET
+x == r.NEW
+x == r.DEFINE
+x == r.WF_
+x == r.WF_x
+x == r._
+x == r.@
+x == r.1
+x == r.1a
+x == r.\in
+x == r.ENABLED'
+x == [IF |-> 1]
+x == [a |-> 1, IF |-> 2]
+x == [IF |-> 1, a |-> 2]
+x == [IF : 1]
+x == [UNION |-> 1]
+x == [ENABLED |-> 1]
+x == [f EXCEPT !.IF = 1]
+x == [f EXCEPT !.a.b[1, 2].c = @ + 1, ![1][2] = 3]
+x == [f EXCEPT !.@ = 1]
+x == [f EXCEPT ! = 1]
+x == [f EXCEPT !.a = 1,]
+x == [x \in S, y |-> 1]
+x == [x, y \in S, <<a, b>> \in T |-> 1]
+x == [x \in S]
+x == [x \in S -> T]
+x == [x \in S]_v
+x == [(x \in S)]_v
+x == [<<a, b>> \in S -> T]
+x == [<<a, @>> \in S -> T]
+x == [@ \in S -> T]
+x == [a.b |-> 1]
+x == [a : S, b : T]
+x == [a : S, b |-> T]
+x == [a, b -> c]
+x == [a, b]_c
+x == f[]
+x == f[a, b][c]
+x == f [a |-> 1]
+x == f[a -> b]
+x == {}
+x == {,}
+x == {a, b \in S}
+x == {a, b \in S : c}
+x == {a \in S, b}
+x == {a \in S : b, c}
+x == {(a \in S) : b \in T}
+x == {(a) \in S : b}
+x == {(a) \in S : b \in T}
+x == {1 \in S : b \in T}
+x == {F(a) \in S : b \in T}
+x == {a \in S \cup T : b}
+x == {a \in S = T : b}
+x == {a \in S \in T}
+x == {a \in S : b : c \in d}
+x == {a : b \in S}
+x == {a : b}
+x == {a : b, c \in S, <<d, e>> \in T}
+x == {a, b : c \in S}
+x == {<<a>> : a \in S}
+x == {<<a, b>>, c}
+x == {<<a, b>> \in S, c}
+x == {<<>> \in S : a}
+x == {<<>> \in S}
+x == {<<a, 1>> \in S : a}
+x == {<<a, 1>> \in S}
+x == {<<a, <<b>>>> \in S : a}
+x == {@ \in S : a \in T}
+x == {@ \in S}
+x == {a' \in S : a \in T}
+x == {a = b : a \in T}
+x == {a ∈ S : b ∈ T}
+x == {1 ∈ S : b \in T}
+x == {F(a) ∈ S : b \in T}
+x == {a \notin S : b \in T}
+x == {-a \in S : b \in T}
+x == {a \in S /\ b : c \in T}
+x == {b /\ a \in S : c \in T}
+x == {b + a \in S : c \in T}
+x == {{a \in S : b} \in T : c \in U}
+x == {[a |-> 1] : a \in S}
+x == {\A a \in S : b : c \in T}
+x == {LAMBDA a : b}
+x == {lab :: a}
+x == {lab :: a : a \in S}
+x == {lab(a) :: a \in S : a \in S}
+x == <<a, b>>_c
+x == <<a>>_c
+x == <<a>>_<<b, c>>
+x == <<a>>_[b]_c
+x == <<a>>_c.d
+x == <<a>>_c'
+x == <<a>>_c[1]
+x == <<a>>_(c)[1]
+x == <<a>>_c!d
+x == <<a>>_c(d)!e
+x == <<a>>_c!d(e)
+x == <<a>>_c!1
+x == <<a>>_c!<<
+x == <<a>>_c!@
+x == <<a>>_{c}
+x == <<a>>_1
+x == <<a>>_"s"
+x == <<a>>_-c
+x == <<a>>_@
+x == <<a>>_<1>a
+x == [a]_c + d
+x == [][a]_c
+x == [] [a]_c
+x == <><<a>>_c
+x == WF_v(a)
+x == WF_ v (a)
+x == WF_<<v, w>>(a)
+x == WF_(v)(a)
+x == WF_v(a) /\ SF_v(b)
+x == WF_v(a)'
+x == WF_v(a)(b)(c)
+x == WF_v(a, b)
+x == WF_v(a, b)(c)
+x == WF_v()
+x == WF_v!w(a)
+x == WF_v!w(a)(b)
+x == WF_v(a)!w(b)
+x == WF_v!w
+x == WF_[a |-> b](c)
+x == WF_{a}(b)
+x == WF_f[1](a)
+x == WF_v.w(a)
+x == WF_v(+)
+x == WF_v(LAMBDA a : b)
+x == WF_v(a)(LAMBDA a : b)
+x == WF_[a]_b(c)
+x == WF_[a]_v(B)
+x == WF_f(a)([A]_v)
+THEOREM ASSUME + !a PROVE b
+x == WF_[a]_b(c)(d)
+x == WF_<<a>>_b(c)
+x == WF_WF_a(b)(c)
+x == WF_f(a)([A]_g)
+x == WF_f(a)(<<A>>_g)
+x == WF_f(a)(WF_g(z))
+x == WF_f(a)([A]_g(z))
+x == WF_f(a)(b)
+x == WF_f([A]_g)
+x == WF_f([A]_g(z))
+x == WF_(f)([A]_g)
+x == WF_@(a)
+x == WF_v!@(a)
+x == WF_v!@(a)(b)
+x == [A]_v!@
+x == F(+)
+x == F(-)
+x == F(-.)
+x == F(~)
+x == F([])
+x == F(<>)
+x == F(ENABLED)
+x == F(')
+x == F(^+)
+x == F(\X)
+x == F(\times)
+x == F(×)
+x == F(a, ×)
+x == F((×))
+x == ×
+x == \X
+x == F(+ , -)
+x == F(+ a)
+x == F(+ (a, b))
+x == F(+!a)
+x == F((+))
+x == F(-(a, b))
+x == F(-.(a))
+x == F(LAMBDA a : a)
+x == F(LAMBDA a, b : a, c)
+x == F(LAMBDA a(_) : a)
+x == F((LAMBDA a : a))
+x == F(LAMBDA : a)
+x == LAMBDA a : a
+x == F()
+x == F
+x == F(a)(b)
+x == F(a)[b]
+x == F(a).b
+x == F(a)'
+x == F(a)!b
+x == F(a)!b(c)!d
+x == F!(a)
+x == F!(a, b)!c
+x == F!(a)(b)
+x == F!1!2
+x == F!1(a)
+x == F!1.5
+x == F!\b1
+x == F!<<!>>!:!@
+x == F!<<(a)
+x == F!:(a)
+x == F!@(a)
+x == F!+(a, b)
+x == F!+
+x == F!-.(a)
+x == F!-(a)
+x == F!~(a)
+x == F!'(a)
+x == F!!a
+x == F! !a
+x == F!a.b
+x == F!a[b]
+x == F!a'
+x == F!\X(a, b)
+x == F!IF
+x == F!"s"
+x == F!<1>a
+x == @!a
+x == @
+x == @(a)
+x == @.a
+x == +!a
+x == +(a, b)
+x == + (a, b)
+x == +(a, b) + c
+x == +
+x == a + +
+x == a + + + b
+x == -
+x == -.
+x == -. a
+x == -.(a)
+x == - a
+x == -a - -b
+x == a - - b
+x == a -- b
+x == -(a)
+x == -(a, b)
+x == - . a
+x == -a'
+x == -a^b
+x == a^-b
+x == a * -b
+x == a + -b
+x == a - -b * c
+x == -a * b
+x == -a + b
+x == ~a = b
+x == a = ~b
+x == a /\ ~b
+x == ~~a
+x == []<>a
+x == []a = b
+x == [](a = b)
+x == []a /\ b
+x == ENABLED a'
+x == UNCHANGED a + b
+x == UNCHANGED <<a, b>>
+x == SUBSET UNION a
+x == SUBSET a \cup b
+x == DOMAIN f[a]
+x == DOMAIN f \cup g
+x == a \cup SUBSET b
+x == a'[b]
+x == a'.b[c]'
+x == a''
+x == a^+^*
+x == a ^ + b
+x == a^+ + b
+x == a^+b
+x == a \X b
+x == a \X b \X c
+x == (a \X b) \X c
+x == a \X (b \X c)
+x == a \X b + c
+x == a + b \X c
+x == a \X b \cup c
+x == a × b \X c \times d
+x == ×(a, b)
+x == \X(a, b)
+x == a .. b
+x == a ... b
+x == 1..2
+x == 1...2
+x == 1 .. 2
+x == 1.2
+x == 1 .2
+x == 1. 2
+x == 1.2.3
+x == 1.a
+x == 1.2a
+x == \b1.5
+x == 1.\b1
+x == \b1 . \o7
+x == \b1.\o7
+x == \h1F.\hff
+x == 1.2 . 3
+x == 1.5 .. 2.5
+x == 1a
+x == 01
+x == \b102
+x == "a" "b"
+x == "a\n\t\r\f\\\"b"
+x == ""
+x == "é"
+x == "s".a
+x == "s"[1]
+x == "s"(1)
+x == 1(2)
+x == a b
+x == a (b)
+x == (a) b
+x == (a)(b)
+x == (a)
+x == ((a))
+x == ()
+x == (a, b)
+x == (a \in b)
+x == a => b => c
+x == a => (b => c)
+x == a <=> b <=> c
+x == a = b = c
+x == a \in b \in c
+x == a ~> b ~> c
+x == a /\ b \/ c
+x == (a /\ b) \/ c
+x == a \land b \lor c
+x == a \/ b \/ c
+x == a \cdot b
+x == a' \cdot b'
+x == []a \cdot b
+x == IF a THEN b ELSE c
+x == IF a THEN b ELSE c + d
+x == IF a THEN b
+x == 1 + IF a THEN b ELSE c + d
+x == IF a THEN b ELSE c /\ d
+x == (IF a THEN b ELSE c)[d]
+x == IF a THEN b ELSE c[d]
+x == a + \A b \in c : d
+x == \A b \in c : d /\ e
+x == \A b : c
+x == \A b, c : d
+x == \A b, c \in d : e
+x == \A b, c \in d, e : f
+x == \A b, c \in d, e \in f, <<g, h>> \in i : j
+x == \A <<b>> : c
+x == \A <<>> \in S : c
+x == \A <<b, c>>, d \in S : c
+x == \A @ \in S : c
+x == \A @ : c
+x == \A b' \in S : c
+x == \A \in S : c
+x == \E b \in S c
+x == \AA b, c : d
+x == \AA b \in S : d
+x == \EE b : d
+x == ∀ b ∈ c : ∃ d : e
+x == CHOOSE a : b
+x == CHOOSE a \in S : b
+x == CHOOSE <<a, b>> : c
+x == CHOOSE <<a, b>> \in S : c
+x == CHOOSE <<>> : c
+x == CHOOSE a, b : c
+x == CHOOSE a, b \in S : c
+x == CHOOSE (a) : c
+x == CASE a -> b
+x == CASE a -> b [] c -> d
+x == CASE a -> b [] c -> d [] OTHER -> e
+x == CASE a -> b [] OTHER -> e [] c -> d
+x == CASE OTHER -> e
+x == CASE a -> b [] []c -> d
+x == CASE a -> [] b [] c -> d
+x == CASE a -> b □ c -> d
+x == CASE a -> CASE b -> c [] d -> e [] f -> g
+x == CASE a -> (CASE b -> c) [] d -> e
+x == CASE a -> b []
+x == CASE a -> b + []c
+x == CASE a -> b + [] c -> d
+x == CASE a -> b []c
+x == LET y == 1 IN y
+x == LET y == 1 z == 2 IN y
+x == LET IN y
+x == LET y == 1 IN y + LET z == 2 IN z
+x == LET RECURSIVE f(_) f(a) == a IN f
+x == LET RECURSIVE f(_), g, _+_ IN f
+x == LET f[a \in S] == a IN f
+x == LET I == INSTANCE M IN f
+x == LET INSTANCE M IN f
+x == LET LOCAL y == 1 IN f
+x == LET y == LET z == 1 IN z IN y
+x == LET y == 1, z == 2 IN y
+x == LET a + b == 1 IN y
+x == LET VARIABLE y IN y
+x == lab :: a
+x == lab:: a + b
+x == a + lab :: b
+x == a + lab :: b * c
+x == a * lab :: b + c
+x == a + lab :: b + c
+x == a + lab :: (b + c)
+x == a = lab :: b + c
+x == a + lab :: b'
+x == a' + lab :: b'
+x == ~ lab :: b'
+x == ~ lab :: b /\ c
+x == - lab :: a + b
+x == a + lab :: -b
+x == a + lab :: IF b THEN c ELSE d * e
+x == a * lab :: IF b THEN c ELSE d + e
+x == a * l1 :: l2 :: b + c
+x == lab(a) :: b
+x == lab(a, b) :: c
+x == lab(a, 1) :: c
+x == lab(a') :: c
+x == lab(@) :: c
+x == @ :: c
+x == lab((a)) :: c
+x == lab(+) :: c
+x == lab(F(a)) :: c
+x == lab(a!b) :: c
+x == a!b :: c
+x == a!b(c) :: c
+x == (lab) :: c
+x == lab.a :: c
+x == lab' :: c
+x == lab[a] :: c
+x == 1 :: c
+x == "s" :: c
+x == l1 :: l2 :: c
+x == lab(a)(b) :: c
+x == + :: c
+x == \cup :: c
+x == - :: c
+x == -. :: c
+x == \land :: c
+x == \lor :: c
+x == ∧ :: c
+x == /\ :: c
+x == \/ :: c
+x == F(/\ :: c)
+x == F(/\, \/)
+x == F(∧, ∨)
+x == /\(a, b)
+x == a /\ /\(b, c)
+x == a + /\ b
+x == a + /\ b /\ c
+x == /\
+x == a /\
+x == /\ a \/ b
+x == \land a
+x == a \land /\ b
+x == \/ /\ a
+x == /\ a ::
+x == lab(a) :: /\ b /\ c
+x == lab ∷ a
+x ≜ a
+x == a \* comment
+x == a (* c (* d *) e *) + b
+x == a -|- b
+x == a ; b
+x == a ? b
+x == a # b
+x == a =< b
+x == a =|b
+x == ~ + a
+x == ' a
+x == a ' b
+x == + '
+x == +'
+x == + [a]
+x == +.a
+x == '.a
+x == '[a]
+x == a.b.c
+x == a . b
+x == a .b
+x == a.b(c)
+x == a.b!c
+x == .a
+x == ..
+x == a . b . c'
+x == ~a.b
+x == ~.b
+x == a + .b
+x == [a]
+x == [a, b]
+x == [a][b]
+x == a + [b]
+x == a[b]_c
+x == a[b][c]_d
+x == [a]_[b]
+x == [a]_f[b]
+x == [a]_[b |-> c]
+x == [a]_[f EXCEPT !.a = b]
+x == [a]_<<b>>_c
+x == [a]_f(b)
+x == [a]_(f(b))
+x == [a]_f(b)!c
+x == [a]_f!c(b)
+x == TRUE
+x == ℕ \cup ℤ
+x == STRING
+x(a) == b
+x(a, b) == c
+x(a(_), _+_, -._, _^+) == c
+x(a(_, _)) == c
+x() == c
+x(1) == c
+x(a \in S) == c
+x(@) == c
+x(-_) == c
+x(~_, []_, ENABLED _) == c
+x(_ -. ) == c
+x(_\X_) == c
+x[a \in S] == c
+x[a, b \in S, <<c, d>> \in T] == c
+x[a] == c
+x[a \in S, b] == c
+x[a \in S][b \in S] == c
+x[] == c
+a + b == c
+a \X b == c
+a × b == c
+a - b == c
+- a == c
+-. a == c
+~ a == c
+¬a == c
+[] a == c
+ENABLED a == c
+a ' == c
+a ^+ == c
+a ^+ b == c
+a + 1 == c
+a + b + c == d
+(a + b) == c
+a.b == c
+LOCAL a == b
+LOCAL a + b == c
+LOCAL a[x \in S] == c
+LOCAL I == INSTANCE M
+LOCAL INSTANCE M
+LOCAL LOCAL a == b
+LOCAL VARIABLE a
+LOCAL THEOREM a
+a == b == c
+a = b == c
+a == b c == d
+a == b c(d) == e
+a == b c[d \in e] == f
+a == b c + d == e
+a == b + c d == e
+a == b + c == e
+a == - c == e
+a == b - c == e
+a == b ' == e
+a == b c ' == e
+a == F(b) c == d
+a == F(b) == d
+a == b (c) == d
+a == \in b == c
+a == {b} c == d
+a == ~ b == c
+a == b ~ c == d
+a == b @ == d
+a == b @@ c == d
+INSTANCE M
+INSTANCE M WITH a <- b
+INSTANCE M WITH a <- b, c <- d
+INSTANCE M WITH a <- b, c == d
+INSTANCE M WITH a <- b c == d
+INSTANCE M WITH + <- -, - <- +, -. <- ~, ' <- ^+
+INSTANCE M WITH a <- + LOCAL b == c
+INSTANCE M WITH a <- + VARIABLE b
+INSTANCE M WITH a <- + b == c
+INSTANCE M WITH a <- + THEOREM b
+INSTANCE M WITH a <- + LEMMA b
+INSTANCE M WITH a <- + USE b
+INSTANCE M WITH a <- + ----
+INSTANCE M WITH a <- + RECURSIVE b
+INSTANCE M WITH a <- + AXIOM b
+INSTANCE M WITH a <- + INSTANCE N
+INSTANCE M WITH a <- \X
+INSTANCE M WITH a <- ×
+INSTANCE M WITH × <- a
+INSTANCE M WITH \X <- a
+INSTANCE M WITH a <- LAMBDA b : c
+INSTANCE M WITH a <- LAMBDA b : c, d <- e
+INSTANCE M WITH a <- b,
+INSTANCE M WITH
+INSTANCE M WITH a
+INSTANCE M WITH @ <- a
+INSTANCE M WITH a(b) <- c
+INSTANCE M, N
+INSTANCE IF
+INSTANCE DOMAIN WITH a <- b
+INSTANCE 1a
+INSTANCE @
+I == INSTANCE M
+I(a) == INSTANCE M WITH b <- a
+I[a \in S] == INSTANCE M
+a + b == INSTANCE M
+CONSTANT a
+CONSTANTS a, b(_), c(_, _), _+_, -._, _', ~_
+CONSTANT a,
+CONSTANT
+CONSTANT -_
+CONSTANT _-_
+CONSTANT _ + _
+CONSTANT a()
+CONSTANT a(b)
+CONSTANT @
+CONSTANT _\X_
+CONSTANT a b
+CONSTANT a \in S
+VARIABLE a
+VARIABLES a, b
+VARIABLE a(_)
+VARIABLE @
+VARIABLE _
+RECURSIVE a, b(_), _+_
+RECURSIVE a a == b
+ASSUME a
+ASSUME a == b
+ASSUME a == b == c
+ASSUME a = b
+ASSUME a /\ b
+ASSUME ASSUME a PROVE b
+ASSUMPTION a
+AXIOM a == b
+AXIOM a b == c
+ASSUME a b == c
+ASSUME a == b c == d
+ASSUME @ == b
+ASSUME (a) == b
+THEOREM a
+THEOREM a == b
+THEOREM a == b c == d
+THEOREM a b == c
+THEOREM @ == b
+THEOREM a == ASSUME b PROVE c
+THEOREM ASSUME b, c PROVE d
+THEOREM []ASSUME b PROVE d
+THEOREM ASSUME b []PROVE d
+THEOREM []ASSUME b []PROVE d
+THEOREM ASSUME PROVE d
+THEOREM lab :: ASSUME b PROVE d
+THEOREM ASSUME lab :: ASSUME b PROVE c PROVE d
+THEOREM ASSUME lab(a) :: ASSUME b PROVE c PROVE d
+THEOREM ASSUME @ :: ASSUME b PROVE c PROVE d
+THEOREM ASSUME l1 :: l2 :: ASSUME b PROVE c PROVE d
+THEOREM ASSUME lab :: b PROVE d
+THEOREM ASSUME a PROVE lab :: b
+THEOREM ASSUME a PROVE ASSUME b PROVE c
+THEOREM ASSUME (ASSUME a PROVE b) PROVE c
+THEOREM ASSUME NEW a PROVE b
+THEOREM ASSUME NEW a \in S, NEW b PROVE b
+THEOREM ASSUME NEW a(_) PROVE b
+THEOREM ASSUME NEW a(_) \in S PROVE b
+THEOREM ASSUME NEW _+_ PROVE b
+THEOREM ASSUME NEW _+_ \in S PROVE b
+THEOREM ASSUME NEW -._ PROVE b
+THEOREM ASSUME NEW CONSTANT a \in S PROVE b
+THEOREM ASSUME CONSTANT a \in S PROVE b
+THEOREM ASSUME CONSTANT a, b PROVE b
+THEOREM ASSUME CONSTANT a(_) \in S PROVE b
+THEOREM ASSUME NEW VARIABLE a PROVE b
+THEOREM ASSUME VARIABLE a PROVE b
+THEOREM ASSUME VARIABLE a \in S PROVE b
+THEOREM ASSUME VARIABLE a(_) PROVE b
+THEOREM ASSUME NEW STATE a PROVE b
+THEOREM ASSUME STATE a(_) PROVE b
+THEOREM ASSUME NEW ACTION _+_ PROVE b
+THEOREM ASSUME TEMPORAL a PROVE b
+THEOREM ASSUME STATE a \in S PROVE b
+THEOREM ASSUME NEW NEW a PROVE b
+THEOREM ASSUME CONSTANT NEW a PROVE b
+THEOREM ASSUME NEW a = b PROVE b
+THEOREM ASSUME NEW a \in S = T PROVE b
+THEOREM ASSUME NEW a ∈ S PROVE b
+THEOREM ASSUME NEW a + b PROVE b
+THEOREM a BY b
+THEOREM a PROOF BY b
+THEOREM a BY ONLY b
+THEOREM a BY
+THEOREM a BY ONLY
+THEOREM a BY DEF b
+THEOREM a BY DEFS b, c, +, MODULE M
+THEOREM a BY b, MODULE M, c DEF d
+THEOREM a BY MODULE IF
+THEOREM a BY MODULE M DEF MODULE N
+THEOREM a BY DEF
+THEOREM a BY b,
+THEOREM a BY DEF b DEF c
+THEOREM a BY b c == d
+THEOREM a BY DEF ++ c == d
+THEOREM a BY DEF b ++ c == d
+THEOREM a BY DEF b, ++ c == d
+THEOREM a BY DEF ++, b c == d
+THEOREM a BY DEF -. c == d
+THEOREM a BY DEF ' c == d
+THEOREM a BY <1>1
+THEOREM a OBVIOUS
+THEOREM a OMITTED
+THEOREM a PROOF OBVIOUS
+THEOREM a PROOF PROOF OBVIOUS
+THEOREM a PROOF
+THEOREM a OBVIOUS OBVIOUS
+THEOREM a OBVIOUS BY b
+THEOREM a QED
+THEOREM a <1> QED
+THEOREM a PROOF <1> QED
+THEOREM a <1>1 QED
+THEOREM a <1>1. QED
+THEOREM a <1>1... QED
+THEOREM a <1>. QED
+THEOREM a <1>* QED
+THEOREM a <1>*. QED
+THEOREM a <1>- QED
+THEOREM a <1>-- QED
+THEOREM a <01>01 QED
+THEOREM a <0>1 QED
+THEOREM a <*> QED
+THEOREM a <*>1 QED
+THEOREM a <+> QED
+THEOREM a <+>1 QED
+THEOREM a <+>1. QED
+THEOREM a <+>a_b. QED
+THEOREM a <+>a_b QED
+THEOREM a <+>. QED
+THEOREM a <1>1 QED <1>2 QED
+THEOREM a <1>1 b <1>2 QED
+THEOREM a <1>1 b <1>2 c
+THEOREM a <1>1 b <2>1 QED <1>2 QED
+THEOREM a <1>1 b <2>1 c <1>2 QED
+THEOREM a <2>1 b <1>1 QED
+THEOREM a <1>1 b <+>1 QED <1>2 QED
+THEOREM a <1>1 b <+>1 c <+>2 QED <1>2 QED
+THEOREM a <1>1 b <*>1 QED
+THEOREM a <*>1 b <+>1 c <*>2 QED <*>2 QED
+THEOREM a <5>1 b <7>1 QED <5>2 QED
+THEOREM a <5>1 b PROOF <7>1 QED <5>2 QED
+THEOREM a <5>1 b PROOF <3>1 QED <5>2 QED
+THEOREM a <5>1 b PROOF <5>1 QED <5>2 QED
+THEOREM a <1>1 b PROOF <*>1 QED <1>2 QED
+THEOREM a <1>1 b PROOF <+>1 QED <1>2 QED
+THEOREM a <1>1 b OBVIOUS <1>2 QED OBVIOUS
+THEOREM a <1>1 b BY c <1>2 QED BY <1>1
+THEOREM a <1>1 b <1>2 QED BY <1>1, <*>1, <1>1!a
+THEOREM a <1>1 b <1>2 QED BY <+>1
+THEOREM a <1>1 b <1>2 QED BY <1>1.
+THEOREM a <1>1 b <1>2 QED BY <2>1
+THEOREM a <1>1 b <1>2 QED BY <1>
+THEOREM a <1>1 b <1>2 QED BY <01>1
+THEOREM a <1>1 b <1>2 QED BY DEF <1>1
+THEOREM a <1>1 b <2>1 QED BY <*>1 <1>2 QED
+THEOREM a <1>1 <*>1 <1>2 QED
+THEOREM a <1>1 b + <1>3 <1>2 QED
+THEOREM a <1> <1>1 <1>2 QED
+THEOREM a <1>1(b) <1>2 QED
+THEOREM a <1>1 c /\ <1>1(b) <1>2 QED
+THEOREM a <1>1 <1>3 :: b <1>2 QED
+THEOREM a <1>1 a < 1 <1>2 QED
+THEOREM a <1>1 a <1>2 QED
+THEOREM a <1>1 a <1 <1>2 QED
+THEOREM a <1>1 b == c <1>2 QED
+THEOREM a <1>1 b == c d == e <1>2 QED
+THEOREM a <1>1 DEFINE b == c d == e <1>2 QED
+THEOREM a <1>1 DEFINE b[x \in S] == c <1>2 QED
+THEOREM a <1>1 DEFINE LOCAL b == c <1>2 QED
+THEOREM a <1>1 LOCAL b == c <1>2 QED
+THEOREM a <1>1 DEFINE <1>2 QED
+THEOREM a <1>1 DEFINE I == INSTANCE M <1>2 QED
+THEOREM a <1>1 DEFINE a + b == c <1>2 QED
+THEOREM a <1>1 a + b == c <1>2 QED
+THEOREM a <1>1 I == INSTANCE M WITH a <- b <1>2 QED
+THEOREM a <1>1 DEFINE b == c BY d <1>2 QED
+THEOREM a <1>1 DEFINE b == c OBVIOUS <1>2 QED
+THEOREM a <1>1 DEFINE RECURSIVE b <1>2 QED
+THEOREM a <1>1 INSTANCE M <1>2 QED
+THEOREM a <1>1 INSTANCE M WITH a <- b, c <- d <1>2 QED
+THEOREM a <1>1 INSTANCE M WITH a <- + <1>2 QED
+THEOREM a <1>1 INSTANCE M BY b <1>2 QED
+THEOREM a <1>1 USE b <1>2 QED
+THEOREM a <1>1 USE ONLY b <1>2 QED
+THEOREM a <1>1 HIDE ONLY b <1>2 QED
+THEOREM a <1>1 USE <1>2 QED
+THEOREM a <1>1 USE DEF b, c <1>2 QED
+THEOREM a <1>1 HIDE b, MODULE M DEF c <1>2 QED
+THEOREM a <1>1 USE b OBVIOUS <1>2 QED
+THEOREM a <1>1 HAVE b <1>2 QED
+THEOREM a <1>1 HAVE b BY c <1>2 QED
+THEOREM a <1>1 TAKE b <1>2 QED
+THEOREM a <1>1 TAKE b, c <1>2 QED
+THEOREM a <1>1 TAKE b \in S <1>2 QED
+THEOREM a <1>1 TAKE b, c \in S, d \in T <1>2 QED
+THEOREM a <1>1 TAKE b, c \in S, d <1>2 QED
+THEOREM a <1>1 TAKE <<b, c>> \in S <1>2 QED
+THEOREM a <1>1 TAKE <<b, c>> <1>2 QED
+THEOREM a <1>1 TAKE @ <1>2 QED
+THEOREM a <1>1 WITNESS b <1>2 QED
+THEOREM a <1>1 WITNESS b, c \in S <1>2 QED
+THEOREM a <1>1 WITNESS <1>2 QED
+THEOREM a <1>1 PICK b : c <1>2 QED
+THEOREM a <1>1 PICK b, c : d BY e <1>2 QED
+THEOREM a <1>1 PICK b \in S : d <1>2 QED
+THEOREM a <1>1 PICK b, c \in S, <<e, f>> \in T : d <1>2 QED
+THEOREM a <1>1 PICK <<e, f>> : d <1>2 QED
+THEOREM a <1>1 PICK b \in S <1>2 QED
+THEOREM a <1>1 CASE b <1>2 QED
+THEOREM a <1>1 CASE b BY c <1>2 QED
+THEOREM a <1>1 CASE b -> c <1>2 QED
+THEOREM a <1>1 SUFFICES CASE b -> c <1>2 QED
+THEOREM a <1>1 SUFFICES b <1>2 QED
+THEOREM a <1>1 SUFFICES ASSUME b PROVE c BY d <1>2 QED
+THEOREM a <1>1 SUFFICES SUFFICES b <1>2 QED
+THEOREM a <1>1 SUFFICES lab :: ASSUME b PROVE c <1>2 QED
+THEOREM a <1>1 ASSUME NEW b PROVE c <1>2 QED
+THEOREM a <1>1 []ASSUME b []PROVE c <1>2 QED
+THEOREM a <1>1 lab :: b <1>2 QED
+THEOREM a <1>1 PROOF OBVIOUS <1>2 QED
+THEOREM a <1>1 @ <1>2 QED
+THEOREM a <1>1 <1>2 QED
+THEOREM a <1>1 b <1>2 QED x == 1
+THEOREM a <1>1 b <1>2 QED BY c x == 1
+THEOREM a <1>1 b <1>2 QED y == 2 x == 1
+THEOREM a x == 1
+THEOREM a USE b
+THEOREM a BY b USE c
+THEOREM a <1> QED USE c
+USE a
+USE ONLY a
+USE a, MODULE M DEF b, MODULE N, +
+USE DEF a
+USE
+HIDE a
+HIDE
+HIDE DEF a
+HIDE ONLY a
+BY a
+USE a b == c
+USE DEF a b == c
+OBVIOUS
+PROOF OBVIOUS
+QED
+x == 1 ---- y == 2
+---- ----
+x == 1 ;
+,
+1
+x
+x y == 1
+x == 1 VARIABLE y CONSTANT z
+x ==
+== 1
+x == 1 y ==
+x = 1
+f(x) = 1
+x == /\ a /\ b
+x == /\ a¶     /\ b
+x == /\ a¶     /\ b¶     /\ c
+x == /\ a¶      /\ b
+x == /\ a¶    /\ b
+x == /\ a¶     \/ b
+x == /\ a¶     \/ b¶     /\ c
+x == /\ a¶   \/ b¶     /\ c
+x == /\ \/ a¶        \/ b¶     /\ c
+x == /\ \/ a¶        /\ b¶     /\ c
+x == /\ \/ a¶     \/ b¶     /\ c
+x == /\ a¶     + b
+x == /\ a¶     b
+x == /\ a¶+ b
+x == /\ a¶     ' /\ b
+x == /\ a¶     .b
+x == /\ a.¶b
+x == /\ a¶     [b]
+x == /\ a[¶b]
+x == /\ a[b¶]
+x == /\ (a¶)
+x == /\ (¶a)
+x == /\ F(¶a)
+x == /\ F(a¶, b)
+x == /\ F¶(a)
+x == /\ F(¶+)
+x == /\ F(¶       +)
+x == /\ F(¶LAMBDA y : y)
+x == /\ F(¶       LAMBDA y : y)
+x == /\ {a,¶b}
+x == /\ {a¶, b}
+x == /\ <<a,¶       b>>
+x == /\ <<a¶>>
+x == /\ [a |->¶b]
+x == /\ [a |-> b,¶c |-> d]
+x == /\ [f EXCEPT !.a¶= b]
+x == /\ [f EXCEPT¶!.a = b]
+x == /\ a!¶b
+x == /\ a¶!b
+x == /\ IF a¶THEN b¶ELSE c
+x == /\ IF a THEN¶b ELSE c
+x == /\ LET y == 1¶IN y
+x == /\ LET y ==¶1 IN y
+x == /\ LET y == 1¶z == 2 IN y
+x == /\ LET y == 1¶         z == 2 IN y
+x == /\ \A y¶\in S : z
+x == /\ \A y \in S¶: z
+x == /\ \A¶y \in S : z
+x == /\ CASE a -> b¶     [] c -> d
+x == /\ CASE a -> b¶       [] c -> d
+x == /\ CASE a¶-> b
+x == /\ CASE a -> b¶       [] OTHER¶-> d
+x == /\ lab¶:: a
+x == /\ lab ::¶a
+x == /\ lab¶       :: a¶     /\ b
+x == /\ a \/¶b
+x == /\ a \/¶       b
+x == /\ ¶     a
+x == /\ ¶a
+x == /\ ¶       a
+x == /\ ¶     /\ a
+x == /\ ¶       /\ a¶     /\ b
+x == /\ a =>¶     /\ b
+x == /\ a =>¶       /\ b¶       /\ c¶     /\ d
+x == (/\ a¶      /\ b)
+x == (/\ a¶      /\ b) /\ c
+x == F(/\ a¶       /\ b, c)
+x == /\ a¶     /\ b => c
+x == /\ a¶     /\ b¶     => c
+x == /\ a¶     /\ b¶=> c
+x == a /\ /\ b¶          /\ c
+x == a /\ b¶     /\ c
+x == ¶ /\ a¶       /\ b
+x == [] /\ a¶        /\ b
+x == \land a¶     \land b
+x == /\ a¶     \land b
+x == /\ a¶       \land b
+x == /\ a \land b¶     /\ c
+x == ∧ a¶     /\ b
+x == ∧ a¶     ∧ b
+x == /\ a¶     /\ y == 1
+x == /\ a¶y == 1
+x == /\ a¶     y == 1
+x == /\ a¶       y == 1
+x == /\ WF_v¶(a)
+x == /\ WF_¶v(a)
+x == /\ [a]_¶v
+x == /\ [a]_v¶     /\ b
+x == /\ 1¶.5
+x == /\ 1.¶5
+x == /\ "a"¶     /\ -¶1
+x == /\ -¶       1
+x == /\ {y \in¶S : z}
+x == /\ {y¶\in S : z}
+x == /\ CHOOSE¶y : z
+x == /\ UNCHANGED¶v
+x == /\ UNCHANGED¶       v
+x == \/ a¶       /\ b
+x == \/ a¶     \/ b¶   \/ c
+x == \/ /\ a¶        /\ b¶     \/ /\ c¶        /\ d
+THEOREM /\ a¶        /\ b¶<1>1 /\ c¶     /\ d¶<1>2 QED
+THEOREM a¶<1>1 /\ c¶BY /\ d¶   /\ e¶<1>2 QED
+THEOREM a¶<1>1 /\ <1>3¶     /\ d¶<1>2 QED
+THEOREM a¶<1>1 /\ c¶          <1>2 QED
+ASSUME /\ a¶       /\ b == c
+x == a¶---- MODULE N ----¶y == 1¶====¶z == 2
+---- MODULE N ----¶y == 1¶====¶z == 2
+---- MODULE N ----¶y == 1¶====¶a + b == 2
+---- MODULE N ----¶====¶---- MODULE O ----¶---- MODULE P ----¶====¶====
+---- MODULE IF ----¶====
+---- MODULE N ----¶EXTENDS A, IF, DOMAIN¶====
+EXTENDS A
+x == 1¶EXTENDS A
+x == 1¶\* c
+x == /\ a¶     (* c *) /\ b
+x ==	/\ a¶	/\ b
+x == /\ a¶	/\ b
+x == /\ "😀" /\ c¶     /\ b
+(* 😀 *) x == /\ a¶              /\ b
+¶---- MODULE IF ----¶====¶
+¶---- MODULE @ ----¶====¶
+¶---- MODULE M ----¶EXTENDS A, B¶====¶
+¶---- MODULE M ----¶EXTENDS IF, DOMAIN¶====¶
+¶---- MODULE M ----¶EXTENDS A,¶====¶
+¶---- MODULE M ----¶EXTENDS¶====¶
+¶---- MODULE M ----¶EXTENDS @¶====¶
+¶---- MODULE M ----¶EXTENDS A x == 1¶====¶
+¶
+¶x
+¶---- MODULE M ----¶
+¶---- MODULE M¶====¶
+¶---- MODULE M ----¶====
+¶---- MODULE M ----¶====¶---- MODULE N ----¶x = ¶====¶
+¶text¶---- MODULE M ----¶x == 1¶====¶trailing (*
+¶---->¶foo¶---- MODULE M ----¶x == 1¶====¶
+¶--->¶foo 1¶---- MODULE M ----¶x == 1¶====¶
+¶---- MODULE M ----¶x == 1¶
+¶---- MODULE M ----¶x == 1 \* c
+¶---- MODULE 1 ----¶====¶
+¶---- MODULE 1a ----¶====¶
+¶----MODULE M----¶====¶
+¶---- MODULE WF_ ----¶====¶
+¶---- MODULE WF_a ----¶====¶
+¶---- MODULE M ----¶---- MODULE N ----¶====¶
