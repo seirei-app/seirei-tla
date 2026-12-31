@@ -1,0 +1,99 @@
+namespace temporal
+
+/// A state in the `Graph` that made it.
+@derive(Copy, Eq, Hash, Show)
+pub struct State { priv index: u64 }
+
+/// A step in the `Graph` that made it. Two steps can join the same states with different labels.
+@derive(Copy, Eq, Hash, Show)
+pub struct Step { priv index: u64 }
+
+/// The states and steps that a behaviour can take. Every state also has a stuttering step to itself
+/// that satisfies no action predicate. It is implicit, so do not add it.
+pub struct Graph {
+    priv state_labels: Labels
+    priv step_labels: Labels
+    priv initial: Vec<State>
+    priv ends: Vec<Ends>
+}
+
+@derive(Copy)
+priv struct Ends { priv source: State, priv target: State }
+
+/// A graph with no states. Its labels are the predicates with an `id` below `state_predicates` and
+/// below `action_predicates`. Any use of another `id` traps, because reading it as false could turn
+/// into a wrong verdict.
+pub fn Graph.new(state_predicates: u64, action_predicates: u64) -> Graph {
+    Graph {
+        state_labels: new_labels(state_predicates)
+        step_labels: new_labels(action_predicates)
+        initial: []
+        ends: []
+    }
+}
+
+/// Adds a state where exactly `holding` are true. States are numbered from 0 in this order.
+pub fn Graph.add_state(mut graph: Graph, holding: [StatePredicate]) -> State {
+    State { index: graph.state_labels.add([predicate.id for predicate in holding]) }
+}
+
+pub fn Graph.add_initial(mut graph: Graph, state: State) {
+    graph.initial.push(known_state(graph, state))
+}
+
+/// Adds a step that satisfies exactly `satisfied`. Steps are numbered from 0 in this order.
+pub fn Graph.add_step(mut graph: Graph, source: State, target: State, satisfied: [ActionPredicate]) -> Step {
+    graph.ends.push(Ends { source: known_state(graph, source), target: known_state(graph, target) })
+    Step { index: graph.step_labels.add([predicate.id for predicate in satisfied]) }
+}
+
+pub fn Graph.state_count(graph: Graph) -> u64 { graph.state_labels.rows }
+
+pub fn Graph.step_count(graph: Graph) -> u64 { graph.ends.len() }
+
+pub fn Graph.source(graph: Graph, step: Step) -> State { graph.ends[step.index].source }
+
+pub fn Graph.target(graph: Graph, step: Step) -> State { graph.ends[step.index].target }
+
+pub fn Graph.holds(graph: Graph, state: State, predicate: StatePredicate) -> bool {
+    graph.state_labels.contains(state.index, predicate.id)
+}
+
+pub fn Graph.satisfies(graph: Graph, step: Step, predicate: ActionPredicate) -> bool {
+    graph.step_labels.contains(step.index, predicate.id)
+}
+
+/// The position of `state` in the order that `add_state` was called.
+pub fn State.number(state: State) -> u64 { state.index }
+
+/// The position of `step` in the order that `add_step` was called.
+pub fn Step.number(step: Step) -> u64 { step.index }
+
+priv fn known_state(graph: Graph, state: State) -> State requires state.index < graph.state_labels.rows { state }
+
+/// A bit matrix with one row for each state or step and one column for each predicate.
+priv struct Labels {
+    priv columns: u64
+    priv rows: u64
+    priv words: Vec<u64>
+}
+
+priv fn new_labels(columns: u64) -> Labels { Labels { columns, rows: 0, words: [] } }
+
+priv fn Labels.stride(labels: Labels) -> u64 { (labels.columns + 63) / 64 }
+
+priv fn Labels.add(mut labels: Labels, columns: [u64]) -> u64 {
+    let start = labels.words.len()
+    for _ in 0..labels.stride() { labels.words.push(0) }
+    for column in columns {
+        assert column < labels.columns
+        labels.words[start + column / 64] |= 1 << (column % 64)
+    }
+    labels.rows += 1
+    labels.rows - 1
+}
+
+priv fn Labels.contains(labels: Labels, row: u64, column: u64) -> bool {
+    assert row < labels.rows && column < labels.columns
+    labels.words[row * labels.stride() + column / 64] >> (column % 64) & 1 == 1
+}
