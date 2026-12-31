@@ -1,0 +1,8 @@
+/// The manifest of the scratch package that `compare.sh` builds. It also keeps the corpus tests
+/// out of the `syntax` package, because they need files from outside the repository.
+Package {
+    name: "syntax"
+    src: "."
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+}
