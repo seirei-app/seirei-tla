@@ -120,7 +120,12 @@ priv fn expect_counterexample(problem: Problem, whole: u64, lasso: Lasso) needs 
             assert next == state
         }
     }
+    // Neither the stem nor the cycle can be shorter.
     assert loop_start == 0 || positions[loop_start - 1] != positions[positions.len() - 1]
+    for period in 1..lasso.cycle.len() {
+        if lasso.cycle.len() % period != 0 { continue }
+        assert lasso.cycle.view_of()[period..] != lasso.cycle.view_of()[..lasso.cycle.len() - period]
+    }
 
     let states = [model.states[position.state.number()] for position in positions]
     let actions = [action_label(model, position) for position in positions]

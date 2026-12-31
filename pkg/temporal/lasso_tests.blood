@@ -49,6 +49,25 @@ test "weak fairness of an enabled action forbids stuttering" {
     assert found is .None
 }
 
+test "a violation can satisfy the longer of two alternatives" {
+    // `~([]P \/ (P /\ Q /\ READY_A))`. The behaviour satisfies the second part and leaves P.
+    let claims = Claims { nodes: [] }
+    let p = claim(mut claims, .State(P))
+    let onwards = claim(mut claims, .Always(p))
+    let q = claim(mut claims, .State(Q))
+    let ready = claim(mut claims, .State(READY_A))
+    let now = claim(mut claims, .All([p, q, ready]))
+    let either = claim(mut claims, .Any([onwards, now]))
+    let property = claim(mut claims, .Not(either))
+    let found = verdict(Problem {
+        model: one_step([P, Q, READY_A], [])
+        claims
+        fairness: [Condition { strong: false, enabled: READY_A, action: A }]
+        property
+    })
+    assert route(found) == "0-0 (1)"
+}
+
 test "a model with no initial state violates nothing" {
     let model = Model { states: [label([P])], initial: [], steps: [edge(0, 0, [A])] }
     let claims = Claims { nodes: [] }
