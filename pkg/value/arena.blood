@@ -33,7 +33,12 @@ pub struct Arena {
     priv shared: Map<u64, u32>,
     /// A stack of the children `normalize` has seen but not stored yet.
     priv pending: Vec<u32>,
+    priv max_set_size: u32,
 }
+
+/// The most elements that listing a lazy set may give, unless
+/// `Arena.with_max_set_size` says otherwise.
+pub const DEFAULT_MAX_SET_SIZE: u32 = 1000000
 
 /// Consecutive words of the pool. Pairs take two words each: key, then value.
 @derive(Copy, Eq)
@@ -57,6 +62,45 @@ priv enum Node {
     Function { pairs: Span, sorted: bool },
     /// A function on the integers from `low` on, one for each item.
     Range { low: i32, items: Span },
+    /// `built` is the sorted set of the elements once something needed all of
+    /// them, else `UNKNOWN`. A record set has pairs of a name token and a set.
+    Lazy { form: LazyForm, parts: Span, built: u32 },
+    Endless { which: Endless },
+}
+
+/// How a set that is not built yet is written. The comments name its parts.
+@derive(Copy, Eq)
+pub enum LazyForm {
+    /// `SUBSET S`: S.
+    Subset,
+    /// `[S -> T]`: S and T.
+    Functions,
+    /// `[a : S, b : T]`: a set for each field name.
+    Records,
+    /// `S \X T`: the sets.
+    Product,
+    /// `UNION S`: S.
+    Union,
+    /// `S \cup T`: S and T.
+    Cup,
+    /// `S \cap T`: S and T.
+    Cap,
+    /// `S \ T`: S and T.
+    Diff,
+    /// `{x \in S : P}`: S and the scope that the predicate gets.
+    Filter { predicate: u32 },
+}
+
+/// A set that nothing can enumerate.
+@derive(Copy, Eq)
+pub enum Endless {
+    Naturals,
+    Integers,
+    Strings,
+    /// The set `ANY`, which every value is in.
+    Any,
+    /// `Seq(range)`.
+    Sequences { range: Value },
 }
 
 /// What a value is at the top. A length counts what was given to the
@@ -73,12 +117,23 @@ pub enum View {
     Record { len: u32 },
     Function { len: u32 },
     Range { low: i32, len: u32 },
+    /// `len` counts the parts of the form, not the elements.
+    Lazy { form: LazyForm, len: u32 },
+    Endless { which: Endless },
 }
 
 priv const UNKNOWN: u32 = std.u32.MAX
 
 pub fn Arena.new() -> Arena {
-    Arena { nodes: [], pool: [], normal: [], shared: Map.new(), pending: [] }
+    Arena.with_max_set_size(DEFAULT_MAX_SET_SIZE)
+}
+
+/// An arena where listing a lazy set, or a set operator that builds its result
+/// at once, fails beyond `limit` elements, duplicates included. As in TLC, a
+/// limit below 10 acts like 10, and sets whose size is known beforehand are
+/// exempt: explicit sets, intervals and the subsets of a set.
+pub fn Arena.with_max_set_size(limit: u32) -> Arena {
+    Arena { nodes: [], pool: [], normal: [], shared: Map.new(), pending: [], max_set_size: limit }
 }
 
 pub fn Arena.bool(mut a: Arena, value: bool) -> Value {
@@ -106,12 +161,12 @@ pub fn Arena.interval(mut a: Arena, low: i32, high: i32) -> Value {
 
 /// A set of `items`, in any order and with any duplicates.
 pub fn Arena.set(mut a: Arena, items: [Value]) -> Value {
-    let span = a.add_items(items)
+    let span = add_items(mut a, items)
     add_node(mut a, .Set { items: span, sorted: false })
 }
 
 pub fn Arena.tuple(mut a: Arena, items: [Value]) -> Value {
-    let span = a.add_items(items)
+    let span = add_items(mut a, items)
     add_node(mut a, .Tuple { items: span })
 }
 
@@ -139,7 +194,7 @@ pub fn Arena.function(mut a: Arena, pairs: [(Value, Value)]) -> Value {
 pub fn Arena.function_from(mut a: Arena, low: i32, items: [Value]) -> Value
 requires items.len() <= (std.i32.MAX.to_i64() - low.to_i64() + 1).to_u64()
 {
-    let span = a.add_items(items)
+    let span = add_items(mut a, items)
     add_node(mut a, .Range { low, items: span })
 }
 
@@ -155,14 +210,18 @@ pub fn Arena.view(a: Arena, v: Value) -> View {
         .Record { pairs, .. } => .Record { len: pairs.words / 2 },
         .Function { pairs, .. } => .Function { len: pairs.words / 2 },
         .Range { low, items } => .Range { low, len: items.words },
+        .Lazy { form, parts, .. } => {
+            .Lazy { form, len: if form == .Records { parts.words / 2 } else { parts.words } }
+        }
+        .Endless { which } => .Endless { which },
     }
 }
 
-/// Item `i` of a set, tuple, record or function, counted from 0. For the last
-/// two it is what key `i` maps to.
+/// Item `i` of a set, tuple, record or function, or part `i` of a lazy set,
+/// counted from 0. With keys or field names it is what the one at `i` maps to.
 pub fn Arena.item(a: Arena, v: Value, i: u32) -> Value {
     let node = node_at(a, v)
-    let place = if node is .Record { .. } | .Function { .. } { 2 * i + 1 } else { i }
+    let place = if node is .Record { .. } | .Function { .. } | .Lazy { form: .Records, .. } { 2 * i + 1 } else { i }
     Value { id: word_at(a, span_of(node), place) }
 }
 
@@ -173,9 +232,9 @@ requires node_at(a, v) is .Function { .. }
     Value { id: word_at(a, span_of(node_at(a, v)), 2 * i) }
 }
 
-/// Field name `i` of a record.
+/// Field name `i` of a record or of a lazy set of records.
 pub fn Arena.field(a: Arena, v: Value, i: u32) -> Name
-requires node_at(a, v) is .Record { .. }
+requires node_at(a, v) is .Record { .. } | .Lazy { form: .Records, .. }
 {
     Name { token: word_at(a, span_of(node_at(a, v)), 2 * i) }
 }
@@ -191,10 +250,18 @@ priv fn add_node(mut a: Arena, node: Node) -> Value {
     Value { id }
 }
 
-priv fn Arena.add_items(mut a: Arena, items: [Value]) -> Span {
+priv fn add_items(mut a: Arena, items: [Value]) -> Span {
     let start = narrow(a.pool.len())
     for item in items {
         a.pool.push(item.id)
+    }
+    span_from(a, start)
+}
+
+priv fn add_words(mut a: Arena, words: [u32]) -> Span {
+    let start = narrow(a.pool.len())
+    for word in words {
+        a.pool.push(word)
     }
     span_from(a, start)
 }
@@ -215,6 +282,7 @@ priv fn span_of(node: Node) -> Span {
     match node {
         .Set { items, .. } | .Tuple { items } | .Range { items, .. } => items,
         .Record { pairs, .. } | .Function { pairs, .. } => pairs,
+        .Lazy { parts, .. } => parts,
         _ => Span { start: 0, words: 0 },
     }
 }

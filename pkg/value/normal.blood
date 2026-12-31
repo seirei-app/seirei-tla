@@ -3,6 +3,7 @@
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/TupleValue.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnRcdValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/Value.java
 // Revision 76957193632dfd942458f266b907ed32d591e4fd, the order of fingerPrint only.
 // Copyright (c) 2003 Compaq Corporation.  All rights reserved.
 // Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
@@ -15,24 +16,48 @@ namespace value
 ///
 /// Use the result only to tell values apart. It has lost how `v` was written,
 /// so `{1, 2}` comes back as `1..2` and a record as a function: print `v`.
+///
+/// A lazy set gets built, and has the id of the built set. A set without end
+/// has no normal form.
 pub fn normalize(mut a: Arena, v: Value) -> Value fails { Error } {
-    a.pending.clear()
-    normalize_below(mut a, v)?
+    provide { Predicates.None } {
+        normalize_open(mut a, v)?
+    }
 }
 
-priv fn normalize_below(mut a: Arena, v: Value) -> Value fails { Error } {
+/// `normalize` for any value. A predicate may call it too.
+pub fn normalize_open(mut a: Arena, v: Value) -> Value needs { Predicates } fails { Error } {
+    let base = a.pending.len()
+    normalize_below(mut a, v) catch {
+        e => {
+            a.pending.truncate(base)
+            fail e
+        }
+    }
+}
+
+priv fn normalize_below(mut a: Arena, v: Value) -> Value needs { Predicates } fails { Error } {
     let known = a.normal[v.id.to_u64()]
     if known != UNKNOWN {
         return Value { id: known }
     }
     check_size(node_at(a, v))?
+    let node = node_at(a, v)
+    if node is .Endless { .. } {
+        fail .NoNormalForm { set: v }
+    }
+    if node is .Lazy { .. } {
+        let result = normalize_below(mut a, build(mut a, v)?)?
+        a.normal[v.id.to_u64()] = result.id
+        return result
+    }
     settle(mut a, v)?
     let base = a.pending.len()
-    let node = node_at(a, v)
+    node = node_at(a, v)
     for i in 0..span_of(node).words {
         let word = word_at(a, span_of(node), i)
         let child = if node is .Record { .. } && i % 2 == 0 {
-            a.share_scalar(.Str { name: Name { token: word } })
+            share_scalar(mut a, .Str { name: Name { token: word } })
         } else {
             normalize_below(mut a, Value { id: word })?
         }
@@ -51,7 +76,7 @@ priv fn Arena.normal_shape(mut a: Arena, node: Node, base: u64) -> Node {
     match node {
         .Interval { low, high } if low >= high => {
             if low == high {
-                let only = a.share_scalar(.Int { value: low })
+                let only = share_scalar(mut a, .Int { value: low })
                 a.pending.push(only.id)
             }
             .Set { items: a.pending_span(base), sorted: true }
@@ -113,7 +138,7 @@ priv fn Arena.pending_span(a: Arena, base: u64) -> Span {
     Span { start: 0, words: narrow(a.pending.len() - base) }
 }
 
-priv fn Arena.share_scalar(mut a: Arena, node: Node) -> Value {
+priv fn share_scalar(mut a: Arena, node: Node) -> Value {
     a.share(node, a.pending.len())
 }
 
@@ -189,5 +214,7 @@ priv fn Node.head(node: Node) -> (u64, u64) {
         .Range { low, .. } => (8, low.to_u32().to_u64()),
         .Record { .. } => (9, 0),
         .Function { .. } => (10, 0),
+        // `normalize_below` has replaced or refused these.
+        .Lazy { .. } | .Endless { .. } => (0, 0),
     }
 }

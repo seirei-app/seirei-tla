@@ -1,0 +1,486 @@
+// Random lazy sets of every form that can be enumerated, checked against a
+// naive model: the list of the elements, computed on trees that know nothing
+// about arenas. Two trees are equal if their keys are the same text.
+namespace value
+
+priv const LAZY_TRIALS: u64 = 40
+
+/// The most elements of a set that others are made from.
+priv const FEW: u64 = 4
+
+priv enum Plain {
+    Int { value: i32 },
+    Set { items: Vec<Plain> },
+    /// A function on distinct integers. On 1, 2 and so on it is a tuple.
+    Table { keys: Vec<i32>, items: Vec<Plain> },
+    /// A function on distinct names.
+    Fields { names: Vec<u64>, items: Vec<Plain> },
+}
+
+priv enum Kind {
+    Int,
+    SetOf { item: Kind },
+    /// Functions on 1, 2 up to `width`.
+    Row { width: u64, item: Kind },
+    FieldsOf { item: Kind },
+}
+
+/// A set in the arena next to the list of what is in it, without duplicates.
+priv struct Drawn {
+    set: Value,
+    items: Vec<Plain>,
+}
+
+priv struct Lab {
+    strings: Strings,
+    names: Vec<Name>,
+    arena: Arena,
+}
+
+priv const DIFFERS_FROM_SCOPE: u32 = 0
+priv const BELONGS_TO_SCOPE: u32 = 1
+
+priv layer Predicates.Model: Predicates {
+    fn holds(mut a: Arena, predicate: u32, scope: Value, element: Value) -> bool fails { Error } {
+        provide { Predicates.Model } {
+            if predicate == DIFFERS_FROM_SCOPE {
+                return !equal_open(mut a, element, scope)?
+            }
+            member(mut a, scope, element)?
+        }
+    }
+    fn text(predicate: u32) -> PredicateText fails { Error } {
+        PredicateText { names: "x", body: "P$predicate" }
+    }
+}
+
+priv fn new_lab() -> Lab {
+    let strings = Strings.new()
+    let names = [strings.intern(text) for text in ["q", "b", "a"]]
+    Lab { strings, names, arena: Arena.new() }
+}
+
+/// The same text for equal trees only.
+priv fn Plain.key(p: Plain) -> str {
+    match p {
+        .Int { value } => "$value",
+        .Set { items } => {
+            let keys = keys_of_all(items)
+            keys.sort()
+            "{${std.text.join(keys, ",")}}"
+        }
+        .Table { keys, items } => {
+            let parts = ["${keys[i]}:${items[i].key()}" for i in 0..items.len()]
+            parts.sort()
+            "(${std.text.join(parts, ",")})"
+        }
+        .Fields { names, items } => {
+            let parts = ["n${names[i]}:${items[i].key()}" for i in 0..items.len()]
+            parts.sort()
+            "(${std.text.join(parts, ",")})"
+        }
+    }
+}
+
+priv fn keys_of_all(items: [Plain]) -> Vec<str> {
+    [item.key() for item in items]
+}
+
+priv fn holds_key(items: [Plain], wanted: Plain) -> bool {
+    keys_of_all(items).contains(wanted.key())
+}
+
+/// Those of `items` that differ from all before them.
+priv fn distinct(items: [Plain]) -> Vec<Plain> {
+    let kept: Vec<Plain> = []
+    for item in items {
+        if !holds_key(kept, item) {
+            kept.push(item.clone())
+        }
+    }
+    kept
+}
+
+priv fn draw_kind(mut t: std.Tape, depth: u64) -> Kind {
+    if depth == 0 {
+        return .Int
+    }
+    match t.pick(5) {
+        0 => .Int,
+        1 | 2 => .SetOf { item: draw_kind(mut t, depth - 1) },
+        3 => .Row { width: 1 + t.pick(2), item: draw_kind(mut t, depth - 1) },
+        _ => .FieldsOf { item: draw_kind(mut t, depth - 1) },
+    }
+}
+
+/// An element of this kind.
+priv fn draw_plain(mut t: std.Tape, kind: Kind) -> Plain {
+    match kind {
+        .Int => .Int { value: t.pick(4).to_i32() },
+        .SetOf { item } => .Set { items: distinct([draw_plain(mut t, item) for _ in 0..t.pick(3)]) },
+        .Row { width, item } => .Table {
+            keys: [(i + 1).to_i32() for i in 0..width],
+            items: [draw_plain(mut t, item) for _ in 0..width],
+        },
+        .FieldsOf { item } => .Fields { names: [0, 1], items: [draw_plain(mut t, item) for _ in 0..2] },
+    }
+}
+
+/// An explicit value for `plain`, its parts in any order.
+priv fn Lab.write(mut lab: Lab, mut t: std.Tape, plain: Plain) -> Value {
+    match plain {
+        .Int { value } => lab.arena.int(value),
+        .Set { items } => lab.write_set(mut t, items),
+        .Table { keys, items } => {
+            let written = [lab.write(mut t, item) for item in items]
+            if t.bool() {
+                return lab.arena.tuple(written)
+            }
+            let pairs: Vec<(Value, Value)> = []
+            for i in draw_order(mut t, items.len()) {
+                pairs.push((lab.arena.int(keys[i]), written[i]))
+            }
+            lab.arena.function(pairs)
+        }
+        .Fields { names, items } => {
+            let fields: Vec<(Name, Value)> = []
+            for i in draw_order(mut t, items.len()) {
+                fields.push((lab.names[names[i]], lab.write(mut t, items[i])))
+            }
+            lab.arena.record(fields)
+        }
+    }
+}
+
+priv fn Lab.write_set(mut lab: Lab, mut t: std.Tape, items: [Plain]) -> Value {
+    let written = [lab.write(mut t, items[i]) for i in draw_order(mut t, items.len())]
+    if items.len() > 0 && t.bool() {
+        written.push(lab.write(mut t, items[0]))
+    }
+    lab.arena.set(written)
+}
+
+priv fn Lab.draw_explicit(mut lab: Lab, mut t: std.Tape, kind: Kind, limit: u64) -> Drawn {
+    let items = distinct([draw_plain(mut t, kind) for _ in 0..t.pick(limit + 1)])
+    Drawn { set: lab.write_set(mut t, items), items }
+}
+
+/// Like `draw`, but with a few elements at most.
+priv fn Lab.draw_few(
+    mut lab: Lab,
+    mut t: std.Tape,
+    kind: Kind,
+    depth: u64,
+) -> Drawn needs { Predicates } fails { Error } {
+    let drawn = lab.draw(mut t, kind, depth)?
+    if drawn.items.len() <= FEW { drawn } else { lab.draw_explicit(mut t, kind, 2) }
+}
+
+/// A set of elements of this kind, written in one of the ways of TLA+.
+priv fn Lab.draw(
+    mut lab: Lab,
+    mut t: std.Tape,
+    kind: Kind,
+    depth: u64,
+) -> Drawn needs { Predicates } fails { Error } {
+    if depth == 0 {
+        return lab.draw_explicit(mut t, kind, 3)
+    }
+    match t.pick(8) {
+        0 => {
+            let l = lab.draw(mut t, kind, depth - 1)?
+            let r = lab.draw(mut t, kind, depth - 1)?
+            let items = l.items.clone()
+            items.append_cloned(r.items)
+            Drawn { set: cup(mut lab.arena, l.set, r.set)?, items: distinct(items) }
+        }
+        1 | 2 => {
+            let l = lab.draw(mut t, kind, depth - 1)?
+            let r = lab.draw(mut t, kind, depth - 1)?
+            let wanted = t.bool()
+            let set = if wanted { cap(mut lab.arena, l.set, r.set)? } else { diff(mut lab.arena, l.set, r.set)? }
+            Drawn { set, items: [x.clone() for x in l.items if holds_key(r.items, x) == wanted] }
+        }
+        3 => {
+            let sets = lab.draw_few(mut t, .SetOf { item: kind.clone() }, depth - 1)?
+            let items: Vec<Plain> = []
+            for inner in sets.items {
+                if inner is .Set { items: more } {
+                    items.append_cloned(more)
+                }
+            }
+            Drawn { set: union(mut lab.arena, sets.set)?, items: distinct(items) }
+        }
+        4 => {
+            let base = lab.draw(mut t, kind, depth - 1)?
+            if t.bool() {
+                let scope = lab.draw(mut t, kind, depth - 1)?
+                let set = filter(mut lab.arena, base.set, BELONGS_TO_SCOPE, scope.set)?
+                return Drawn { set, items: [x.clone() for x in base.items if holds_key(scope.items, x)] }
+            }
+            let other = draw_plain(mut t, kind)
+            let scope = lab.write(mut t, other)
+            let set = filter(mut lab.arena, base.set, DIFFERS_FROM_SCOPE, scope)?
+            Drawn { set, items: [x.clone() for x in base.items if x.key() != other.key()] }
+        }
+        _ => lab.draw_native(mut t, kind, depth)?,
+    }
+}
+
+/// A set of all sets, functions or records over smaller sets.
+priv fn Lab.draw_native(
+    mut lab: Lab,
+    mut t: std.Tape,
+    kind: Kind,
+    depth: u64,
+) -> Drawn needs { Predicates } fails { Error } {
+    match kind {
+        .Int => lab.draw_explicit(mut t, kind, 3),
+        .SetOf { item } => {
+            let base = lab.draw_few(mut t, item, depth - 1)?
+            let items: Vec<Plain> = []
+            for mask in 0..1u64 << base.items.len() {
+                let chosen = [base.items[i].clone() for i in 0..base.items.len() if (mask >> i) % 2 == 1]
+                items.push(.Set { items: chosen })
+            }
+            Drawn { set: lab.arena.subset(base.set), items }
+        }
+        .Row { width, item } => {
+            let keys = [(i + 1).to_i32() for i in 0..width]
+            if t.bool() {
+                let range = lab.draw_few(mut t, item, depth - 1)?
+                let domain = if t.bool() {
+                    lab.arena.interval(1, width.to_i32())
+                } else {
+                    lab.arena.set([lab.arena.int(key) for key in keys])
+                }
+                let choices = [range.items.clone() for _ in 0..width]
+                let items = [Plain.Table { keys: keys.clone(), items: row.clone() } for row in combine(choices)]
+                return Drawn { set: lab.arena.functions(domain, range.set), items }
+            }
+            let parts = [lab.draw_few(mut t, item, depth - 1)? for _ in 0..width]
+            let sets = [part.set for part in parts]
+            let rows = combine([part.items.clone() for part in parts])
+            Drawn {
+                set: lab.arena.product(sets),
+                items: [Plain.Table { keys: keys.clone(), items: row.clone() } for row in rows],
+            }
+        }
+        .FieldsOf { item } => {
+            let first = lab.draw_few(mut t, item, depth - 1)?
+            let second = lab.draw_few(mut t, item, depth - 1)?
+            let set = lab.arena.records([(lab.names[1], second.set), (lab.names[0], first.set)])?
+            let rows = combine([first.items.clone(), second.items.clone()])
+            Drawn { set, items: [Plain.Fields { names: [0, 1], items: row.clone() } for row in rows] }
+        }
+    }
+}
+
+/// Every way to take one item of each list.
+priv fn combine(lists: [Vec<Plain>]) -> Vec<Vec<Plain>> {
+    let rows: Vec<Vec<Plain>> = [[]]
+    for list in lists {
+        let longer: Vec<Vec<Plain>> = []
+        for row in rows {
+            for item in list {
+                let next = row.clone()
+                next.push(item.clone())
+                longer.push(next)
+            }
+        }
+        rows = longer
+    }
+    rows
+}
+
+test "a lazy set agrees with the built set of the same elements" (seed: u64, mut t: std.Tape) {
+    let lazy: u64 = 0
+    for _ in 0..LAZY_TRIALS {
+        let lab = new_lab()
+        let kind = draw_kind(mut t, 2)
+        provide { Predicates.Model } {
+            let drawn = lab.draw(mut t, kind, 3)?
+            let set = drawn.set
+            let full = lab.write_set(mut t, drawn.items)
+            if lab.arena.view(set) is .Lazy { .. } {
+                lazy += 1
+            }
+            // Each question gets a clone, where nothing is built or sorted yet.
+            let a = lab.arena.clone()
+            assert equal_open(mut a, set, full)?
+            a = lab.arena.clone()
+            assert equal_open(mut a, full, set)?
+            a = lab.arena.clone()
+            assert compare_open(mut a, set, full)? == .Equal
+            a = lab.arena.clone()
+            assert compare_open(mut a, full, set)? == .Equal
+            a = lab.arena.clone()
+            assert normalize_open(mut a, set)? == normalize_open(mut a, full)?
+            a = lab.arena.clone()
+            assert size(mut a, set)?.to_u64() == drawn.items.len()
+        }
+    }
+    assert lazy > 0
+}
+
+test "a lazy set has the members of the model and no others" (seed: u64, mut t: std.Tape) {
+    let inside: u64 = 0
+    let outside: u64 = 0
+    for _ in 0..LAZY_TRIALS {
+        let lab = new_lab()
+        let kind = draw_kind(mut t, 2)
+        provide { Predicates.Model } {
+            let drawn = lab.draw(mut t, kind, 3)?
+            let candidates = [draw_plain(mut t, kind) for _ in 0..4]
+            for _ in 0..std.num.min(drawn.items.len(), 4) {
+                candidates.push(drawn.items[t.pick(drawn.items.len())].clone())
+            }
+            for candidate in candidates {
+                let expected = holds_key(drawn.items, candidate)
+                let element = lab.write(mut t, candidate)
+                let a = lab.arena.clone()
+                assert member(mut a, drawn.set, element)? == expected
+                // The answer stays the same once the set is built.
+                let _ = normalize_open(mut a, drawn.set)?
+                assert member(mut a, drawn.set, element)? == expected
+                if expected {
+                    inside += 1
+                } else {
+                    outside += 1
+                }
+            }
+        }
+    }
+    assert inside > 0 && outside > 0
+}
+
+test "every order gives the elements of the model" (seed: u64, mut t: std.Tape) {
+    for _ in 0..LAZY_TRIALS {
+        let lab = new_lab()
+        let kind = draw_kind(mut t, 2)
+        provide { Predicates.Model } {
+            let drawn = lab.draw(mut t, kind, 3)?
+            let full = lab.write_set(mut t, drawn.items)
+            for order in [ElementOrder.Written, ElementOrder.Normal, ElementOrder.Choice] {
+                let a = lab.arena.clone()
+                let all = elements(mut a, drawn.set, order)?
+                let found: Vec<Value> = []
+                while all.next(mut a)? is .Some(element) {
+                    if order != .Written && found.len() > 0 {
+                        assert compare_open(mut a, found[found.len() - 1], element)? == .Less
+                    }
+                    found.push(element)
+                }
+                if order != .Written {
+                    assert found.len() == drawn.items.len()
+                }
+                assert equal_open(mut a, a.set(found), full)?
+            }
+        }
+    }
+}
+
+test "a lazy set differs from the built set without one element" (seed: u64, mut t: std.Tape) {
+    let checked: u64 = 0
+    for _ in 0..LAZY_TRIALS {
+        let lab = new_lab()
+        let kind = draw_kind(mut t, 2)
+        provide { Predicates.Model } {
+            let drawn = lab.draw(mut t, kind, 3)?
+            if drawn.items.is_empty() {
+                continue
+            }
+            let skipped = t.pick(drawn.items.len())
+            let rest = [drawn.items[i].clone() for i in 0..drawn.items.len() if i != skipped]
+            let smaller = lab.write_set(mut t, rest)
+            assert !equal_open(mut lab.arena, drawn.set, smaller)?
+            assert !equal_open(mut lab.arena, smaller, drawn.set)?
+            assert normalize_open(mut lab.arena, drawn.set)? != normalize_open(mut lab.arena, smaller)?
+            checked += 1
+        }
+    }
+    assert checked > 0
+}
+
+/// Any value at all, most often a lazy set over parts that may not be sets.
+/// The sets at the bottom are tiny, or walking a set of subsets of functions
+/// would take forever.
+priv fn Lab.draw_wild(
+    mut lab: Lab,
+    mut t: std.Tape,
+    depth: u64,
+) -> Value needs { Predicates } fails { Error } {
+    if depth == 0 {
+        return match t.pick(9) {
+            0 => lab.arena.int(t.pick(3).to_i32()),
+            1 => lab.arena.string(lab.names[t.pick(3)]),
+            2 => lab.arena.model(lab.strings.intern(if t.bool() { "m" } else { "t_1" }), lab.strings),
+            3 => lab.arena.naturals(),
+            4 => lab.arena.any(),
+            5 => lab.arena.tuple([lab.arena.int(t.pick(3).to_i32())]),
+            6 => lab.arena.booleans(),
+            7 => lab.arena.set([lab.arena.int(1), lab.arena.string(lab.names[0])]),
+            _ => {
+                let low = t.pick(3).to_i32()
+                lab.arena.interval(low, low + t.pick(3).to_i32() - 1)
+            }
+        }
+    }
+    let x = lab.draw_wild(mut t, depth - 1)?
+    let y = lab.draw_wild(mut t, depth - 1)?
+    match t.pick(12) {
+        0 | 1 => lab.arena.subset(x),
+        2 => lab.arena.functions(x, y),
+        3 => lab.arena.product([x, y]),
+        4 => lab.arena.records([(lab.names[t.pick(3)], x), (lab.names[t.pick(3)], y)])?,
+        5 => lab.arena.sequences(x),
+        6 => lab.arena.set([x, y]),
+        7 => cup(mut lab.arena, x, y)?,
+        8 => cap(mut lab.arena, x, y)?,
+        9 => diff(mut lab.arena, x, y)?,
+        10 => union(mut lab.arena, x)?,
+        _ => filter(mut lab.arena, x, t.pick(2).to_u32(), y)?,
+    }
+}
+
+test "ill-typed lazy sets give an answer or a typed error" (seed: u64, mut t: std.Tape) {
+    let errors: u64 = 0
+    let asked: u64 = 0
+    for _ in 0..LAZY_TRIALS {
+        let lab = new_lab()
+        lab.arena = Arena.with_max_set_size(50)
+        provide { Predicates.Model } {
+            for question in 0..6 {
+                let deep = 1 + t.pick(3)
+                let shallow = t.pick(3)
+                let outcome = try {
+                    let x = lab.draw_wild(mut t, deep)?
+                    let y = lab.draw_wild(mut t, shallow)?
+                    match question {
+                        0 => "${member(mut lab.arena, x, y)?}",
+                        1 => "${equal_open(mut lab.arena, x, y)?}",
+                        2 => "${compare_open(mut lab.arena, x, y)? == .Less}",
+                        3 => "${size(mut lab.arena, x)?}",
+                        4 => {
+                            let all = elements(mut lab.arena, x, .Written)?
+                            let count: u64 = 0
+                            while count < 100 && all.next(mut lab.arena)? is .Some(_) {
+                                count += 1
+                            }
+                            "$count"
+                        }
+                        _ => print_open(mut lab.arena, x, lab.strings)?,
+                    }
+                } catch {
+                    e => {
+                        errors += 1
+                        message_open(mut lab.arena, e, lab.strings)
+                    }
+                }
+                asked += 1
+                assert outcome != ""
+            }
+        }
+    }
+    assert errors > 0 && errors < asked
+}

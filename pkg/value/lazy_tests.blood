@@ -1,0 +1,308 @@
+// The acceptance criteria for lazy sets by name, and what the recorded answers
+// leave out.
+namespace value
+
+priv const IS_EVEN: u32 = 0
+priv const IS_IN_SCOPE: u32 = 1
+priv const OVERFLOWS: u32 = 2
+
+/// A small evaluator: `x % 2 = 0`, `x \in scope`, and a predicate that fails.
+priv layer Predicates.Small: Predicates {
+    fn holds(mut a: Arena, predicate: u32, scope: Value, element: Value) -> bool fails { Error } {
+        match predicate {
+            IS_EVEN => a.view(element) is .Int { value } && value % 2 == 0,
+            IS_IN_SCOPE => {
+                provide { Predicates.Small } {
+                    member(mut a, scope, element)?
+                }
+            }
+            _ => fail .Evaluator { number: 7, undecided: true },
+        }
+    }
+    fn text(predicate: u32) -> PredicateText fails { Error } {
+        PredicateText { names: "x", body: "P$predicate" }
+    }
+}
+
+/// `UNION SUBSET (low..high)`, an integer set that is not built yet.
+priv fn lazy_integers(mut a: Arena, low: i32, high: i32) -> Value {
+    let interval = a.interval(low, high)
+    let powerset = a.subset(interval)
+    provide { Predicates.None } {
+        union(mut a, powerset) ?? powerset
+    }
+}
+
+/// The first `count` elements of `set` as text.
+priv fn first_elements(
+    mut a: Arena,
+    set: Value,
+    order: ElementOrder,
+    count: u64,
+) -> str needs { Predicates } fails { Error } {
+    let strings = Strings.new()
+    let all = elements(mut a, set, order)?
+    let out: Vec<str> = []
+    while out.len() < count {
+        let .Some(element) = all.next(mut a)? else { break }
+        out.push(print_open(mut a, element, strings)?)
+    }
+    std.text.join(out, " ")
+}
+
+test "sets without end have members without enumeration" {
+    let a = Arena.new()
+    let one = a.int(1)
+    let two = a.int(2)
+    let singleton = a.set([one])
+    let pair = a.tuple([one, two])
+    let naturals = a.naturals()
+    let subsets = a.subset(naturals)
+    let sequences = a.sequences(naturals)
+    provide { Predicates.None } {
+        assert member(mut a, subsets, singleton)?
+        assert member(mut a, sequences, pair)?
+        assert !member(mut a, naturals, a.int(-1))?
+    }
+}
+
+test "quantifying over Nat is a typed error" {
+    let a = Arena.new()
+    let naturals = a.naturals()
+    provide { Predicates.None } {
+        for order in [ElementOrder.Written, ElementOrder.Normal, ElementOrder.Choice] {
+            let refused = try {
+                let _ = elements(mut a, naturals, order)?
+                false
+            } catch { e => e == .NotEnumerable { value: naturals } }
+            assert refused
+        }
+        assert (try size(mut a, naturals)) == .Err(.NoSize { value: naturals })
+    }
+}
+
+test "membership in SUBSET (1..50) does not build it" {
+    let a = Arena.new()
+    let powerset = a.subset(a.interval(1, 50))
+    let inside = a.interval(1, 40)
+    let outside = a.interval(1, 51)
+    let nodes = a.nodes.len()
+    provide { Predicates.None } {
+        assert (try size(mut a, powerset)) == .Err(.SizeOverflow { set: powerset })
+        assert member(mut a, powerset, inside)?
+        assert !member(mut a, powerset, outside)?
+    }
+    assert a.nodes.len() == nodes
+}
+
+test "the first subsets of a large set come without the rest" {
+    let a = Arena.new()
+    let powerset = a.subset(a.interval(1, 30))
+    let nodes = a.nodes.len()
+    provide { Predicates.None } {
+        assert first_elements(mut a, powerset, .Normal, 4)? == "{} {1} {2} {3}"
+        assert first_elements(mut a, powerset, .Choice, 33)?.ends_with("{30} {1, 2} {1, 3}")
+    }
+    assert a.nodes.len() < nodes + 200
+}
+
+test "a set may grow up to the size limit" {
+    let cases: [(u32, i32); 4] = [(12, 12), (12, 13), (3, 10), (3, 11)]
+    for (limit, count) in cases {
+        let a = Arena.with_max_set_size(limit)
+        let range = a.interval(1, count)
+        let singles = a.product([range])
+        provide { Predicates.None } {
+            let result = try size_by_listing(mut a, singles)
+            if count.to_u32() <= std.num.max(limit, 10) {
+                assert result == .Ok(count.to_u64())
+            } else {
+                assert result == .Err(.SetTooLarge { limit })
+            }
+        }
+    }
+    let strings = Strings.new()
+    let a = Arena.new()
+    assert message(mut a, .SetTooLarge { limit: DEFAULT_MAX_SET_SIZE }, strings)
+        == "Attempted to construct a set with too many elements (>1000000)."
+}
+
+priv fn size_by_listing(mut a: Arena, set: Value) -> u64 needs { Predicates } fails { Error } {
+    let all = elements(mut a, set, .Normal)?
+    let count: u64 = 0
+    while all.next(mut a)? is .Some(_) {
+        count += 1
+    }
+    count
+}
+
+test "listing more subsets than the arena can hold is a typed error" {
+    let a = Arena.new()
+    let powerset = a.subset(a.interval(1, 30))
+    assert (try normalize(mut a, powerset)) == .Err(.SetTooLarge { limit: (1 << 30) - 1 })
+}
+
+test "asking for the size of a union changes its written order" {
+    let a = Arena.new()
+    let left = lazy_integers(mut a, 3, 3)
+    let right = lazy_integers(mut a, 1, 1)
+    provide { Predicates.None } {
+        let both = cup(mut a, left, right)?
+        assert first_elements(mut a, both, .Written, 9)? == "3 1"
+        assert first_elements(mut a, both, .Normal, 9)? == "1 3"
+        assert first_elements(mut a, both, .Written, 9)? == "3 1"
+        assert size(mut a, both)? == 2
+        assert first_elements(mut a, both, .Written, 9)? == "1 3"
+    }
+}
+
+// Checked against the classes of TLC 1.8.0. The recorded answers miss it.
+test "building a set sorts the records in it, but a filter does not" {
+    let strings = Strings.new()
+    let b = strings.intern("b")
+    let c = strings.intern("c")
+    for filtered in [false, true] {
+        let a = Arena.new()
+        let record = a.record([(c, a.int(1)), (b, a.int(2))])
+        provide { Predicates.Small } {
+            let base = union(mut a, a.subset(a.set([record])))?
+            let set = if filtered { filter(mut a, base, IS_IN_SCOPE, a.any())? } else { base }
+            assert print_open(mut a, set, strings)? == "{[c |-> 1, b |-> 2]}"
+            assert size(mut a, set)? == 1
+            let after = if filtered { "{[c |-> 1, b |-> 2]}" } else { "{[b |-> 2, c |-> 1]}" }
+            assert print_open(mut a, set, strings)? == after
+        }
+    }
+}
+
+test "only CHOOSE sorts the parts of an empty product" {
+    let a = Arena.new()
+    let empty = a.interval(2, 1)
+    let mixed = a.set([a.tuple([a.int(1)]), a.int(3)])
+    let product = a.product([empty, mixed])
+    provide { Predicates.None } {
+        assert first_elements(mut a, product, .Normal, 1)? == ""
+        assert (try first_elements(mut a, product, .Choice, 1)) is .Err(.KindMismatch { .. })
+    }
+}
+
+test "a predicate may meet a filtered set" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    provide { Predicates.Small } {
+        let one_to_six = lazy_integers(mut a, 1, 6)
+        let even = filter(mut a, one_to_six, IS_EVEN, one_to_six)?
+        let two_to_five = lazy_integers(mut a, 2, 5)
+        let both = filter(mut a, two_to_five, IS_IN_SCOPE, even)?
+        assert a.view(both) == .Lazy { form: .Filter { predicate: IS_IN_SCOPE }, len: 2 }
+        assert member(mut a, both, a.int(4))?
+        assert !member(mut a, both, a.int(6))?
+        assert print_open(mut a, both, strings)? == "{2, 4}"
+        assert equal_open(mut a, both, a.set([a.int(4), a.int(2)]))?
+        // Normalizing `both` normalizes `even` in the middle of it.
+        let nested = a.tuple([both, even])
+        assert normalize_open(mut a, nested)? == normalize_open(mut a, a.tuple([both, even]))?
+    }
+}
+
+test "a filtered set in a function without needs is a typed error" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let base = lazy_integers(mut a, 1, 4)
+    let even = provide { Predicates.Small } { filter(mut a, base, IS_EVEN, base)? }
+    let missing = Error.NoEvaluator { predicate: IS_EVEN }
+    assert (try compare(mut a, even, base)) == .Err(missing)
+    assert (try equal(mut a, base, even)) == .Err(missing)
+    assert (try normalize(mut a, even)) == .Err(missing)
+    assert (try print(mut a, even, strings)) == .Err(missing)
+    assert message(mut a, .NoSize { value: even }, strings).contains("without an evaluator")
+    provide { Predicates.Small } {
+        assert size(mut a, even)? == 2
+    }
+    assert print(mut a, even, strings)? == "{2, 4}"
+}
+
+test "a failing predicate is reported by membership and passed on by enumeration" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let naturals = a.naturals()
+    provide { Predicates.Small } {
+        let broken = filter(mut a, naturals, OVERFLOWS, naturals)?
+        let one = a.int(1)
+        let undecided = Error.Undecided { set: broken, element: one }
+        assert (try member(mut a, broken, one)) == .Err(undecided)
+        assert message_open(mut a, undecided, strings)
+            == "Cannot decide if element:\n1\n is element of:\nNat\nand satisfies the predicate P2"
+        assert !member(mut a, broken, a.int(-1))?
+        let base = lazy_integers(mut a, 1, 2)
+        let listed_one = filter(mut a, base, OVERFLOWS, base)?
+        assert (try size(mut a, listed_one)) == .Err(.Evaluator { number: 7, undecided: true })
+    }
+}
+
+test "lazy sets stay valid in a clone of the arena" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    provide { Predicates.Small } {
+        let base = lazy_integers(mut a, 1, 6)
+        let even = filter(mut a, base, IS_EVEN, base)?
+        let subsets = a.subset(even)
+        let all = elements(mut a, subsets, .Written)?
+        let _ = all.next(mut a)?
+        let b = a.clone()
+        let rest = all.clone()
+        assert size(mut b, even)? == 3
+        assert b.view(even) == a.view(even)
+        let first = rest.next(mut b)?
+        assert first is .Some(_)
+        assert print_open(mut b, first.unwrap_or(even), strings)? == "{2}"
+        assert print_open(mut a, subsets, strings)? == print_open(mut b, subsets, strings)?
+    }
+}
+
+test "a lazy set shares its normal form with the built one" {
+    let a = Arena.new()
+    let pairs = a.product([a.interval(1, 2), a.interval(1, 2)])
+    let functions = a.functions(a.interval(1, 2), a.interval(1, 2))
+    let items: Vec<Value> = []
+    let spelled: [(i32, i32); 4] = [(2, 1), (1, 1), (2, 2), (1, 2)]
+    for (x, y) in spelled {
+        items.push(a.tuple([a.int(x), a.int(y)]))
+    }
+    let explicit = a.set(items)
+    let normal = normalize(mut a, explicit)?
+    assert normalize(mut a, pairs)? == normal
+    assert normalize(mut a, functions)? == normal
+}
+
+test "a union that cannot be listed has a message that ends" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let one = a.int(1)
+    let model = a.model(strings.intern("m"), strings)
+    // Written order: {1}, then the model value, which is not a set.
+    provide { Predicates.None } {
+        let sets = cup(mut a, a.subset(a.set([one])), a.product([a.set([model])]))?
+        let whole = union(mut a, sets)?
+        let failure = (try size_by_listing(mut a, whole)).err()
+        let e = failure.unwrap_or(.NoSize { value: whole })
+        assert e is .UnionElement { first: false, .. }
+        assert message_open(mut a, e, strings).contains("when enumerating:\nUNION(")
+    }
+}
+
+test "a view shows the form and the parts of a lazy set" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let b = strings.intern("b")
+    let c = strings.intern("c")
+    let yes_or_no = a.booleans()
+    let naturals = a.naturals()
+    let records = a.records([(c, naturals), (b, yes_or_no)])?
+    assert a.view(records) == .Lazy { form: .Records, len: 2 }
+    assert a.field(records, 0) == b
+    assert a.item(records, 0) == yes_or_no
+    assert a.item(records, 1) == naturals
+    assert a.view(a.sequences(naturals)) == .Endless { which: .Sequences { range: naturals } }
+    assert (try a.records([(b, naturals), (b, naturals)])) == .Err(.RepeatedSetField { name: b })
+}
