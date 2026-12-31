@@ -1,0 +1,190 @@
+namespace temporal
+
+/// How many cases one seed runs. `blood test` runs seeds 0 to 7.
+const CASES: u64 = 1500
+
+/// The brute force tries every lasso with at most this many positions.
+const LONGEST: u64 = 6
+
+test "the search agrees with every short lasso" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let violated: u64 = 0
+    for number in 0..CASES {
+        let problem = random_problem(mut random)
+        let whole = whole_claim(mut problem)
+        let found = solve(problem, whole) is .Some(_)
+        let expected = any_short_lasso_violates(problem.model, problem.claims, whole)
+        std.test.assert_msg(found == expected, "seed $seed case $number: the search says $found, the brute force says $expected")
+        if expected { violated += 1 }
+    }
+    dbg((seed, violated))
+    assert violated > CASES / 4 && CASES - violated > CASES / 4
+}
+
+priv fn random_problem(mut random: std.rand.Rng) -> Problem {
+    let count = random.range_u64(1, 4)
+    let model = Model { states: [], initial: [], steps: [] }
+    for _ in 0..count { model.states.push(random.below(8)) }
+    for state in 0..count {
+        if state == random.below(count) { model.initial.push(state) }
+    }
+    for _ in 0..random.below(5) {
+        model.steps.push(Edge { source: random.below(count), target: random.below(count), label: random.below(4) })
+    }
+    let problem = Problem { model, claims: Claims { nodes: [] }, fairness: [], property: 0 }
+    problem.property = random_claim(mut random, mut problem.claims, 3)
+    for _ in 0..random.below(3) { problem.fairness.push(random_condition(mut random)) }
+    problem
+}
+
+priv fn random_condition(mut random: std.rand.Rng) -> Condition {
+    Condition { strong: random.below(2) == 0, enabled: random.below(3), action: random.below(2) }
+}
+
+priv fn random_claim(mut random: std.rand.Rng, mut claims: Claims, depth: u64) -> u64 {
+    if depth == 0 {
+        return claim(mut claims, match random.below(5) {
+            0 | 1 | 2 => .State(random.below(3))
+            3 => .Action(random.below(2))
+            _ => .Fair(random_condition(mut random))
+        })
+    }
+    let kind = random.below(11)
+    if kind == 0 { return random_claim(mut random, mut claims, 0) }
+    if kind == 1 { return claim(mut claims, .Fair(random_condition(mut random))) }
+    if kind == 2 || kind == 3 {
+        let parts = [random_claim(mut random, mut claims, depth - 1) for _ in 0..random.below(4)]
+        return claim(mut claims, if kind == 2 { .All(parts) } else { .Any(parts) })
+    }
+    let part = random_claim(mut random, mut claims, depth - 1)
+    match kind {
+        4 => claim(mut claims, .Not(part))
+        5 | 6 => claim(mut claims, .Always(part))
+        7 | 8 => claim(mut claims, .Eventually(part))
+        9 => {
+            let conclusion = random_claim(mut random, mut claims, depth - 1)
+            claim(mut claims, .Implies(part, conclusion))
+        }
+        _ => {
+            let effect = random_claim(mut random, mut claims, depth - 1)
+            claim(mut claims, .LeadsTo(part, effect))
+        }
+    }
+}
+
+/// A path through the model. Position `i` has the bits of its state and of the step that leaves it.
+priv struct Path {
+    priv states: Vec<u64>
+    priv state_labels: Vec<u64>
+    priv action_labels: Vec<u64>
+}
+
+priv fn any_short_lasso_violates(model: Model, claims: Claims, whole: u64) -> bool {
+    model.initial.view_of().any({ state =>
+        let path = Path { states: [], state_labels: [], action_labels: [] }
+        extends_to_violation(model, claims, whole, mut path, state)
+    })
+}
+
+/// Tries every step from `state`, which comes after the last position of `path`.
+priv fn extends_to_violation(model: Model, claims: Claims, whole: u64, mut path: Path, state: u64) -> bool {
+    if path.states.len() == LONGEST { return false }
+    if leaves_by_violation(model, claims, whole, mut path, state, state, 0) { return true }
+    for edge in model.steps {
+        if edge.source == state && leaves_by_violation(model, claims, whole, mut path, state, edge.target, edge.label) {
+            return true
+        }
+    }
+    false
+}
+
+/// Adds one position to `path`, closes every cycle that it allows, and goes on from its target.
+priv fn leaves_by_violation(
+    model: Model, claims: Claims, whole: u64, mut path: Path, state: u64, target: u64, action_label: u64,
+) -> bool {
+    path.states.push(state)
+    path.state_labels.push(model.states[state])
+    path.action_labels.push(action_label)
+    let violated = false
+    for loop_start in 0..path.states.len() {
+        if !violated && path.states[loop_start] == target { violated = !is_true_on(claims, whole, path, loop_start) }
+    }
+    if !violated { violated = extends_to_violation(model, claims, whole, mut path, target) }
+    let length = path.states.len() - 1
+    path.states.truncate(length)
+    path.state_labels.truncate(length)
+    path.action_labels.truncate(length)
+    violated
+}
+
+/// The truth of a claim at the start of a lasso, straight from the definitions. Bit `i` of a truth
+/// value is the truth at position `i`.
+priv fn is_true_on(claims: Claims, whole: u64, path: Path, loop_start: u64) -> bool {
+    let length = path.states.len()
+    let everywhere: u64 = (1 << length) - 1
+    let cycle = everywhere >> loop_start << loop_start
+    let truth: Vec<u64> = Vec.with_capacity(claims.nodes.len())
+    for node in claims.nodes {
+        truth.push(match node {
+            .State(id) => positions_with(path.state_labels, id)
+            .Action(id) => positions_with(path.action_labels, id)
+            .Not(part) => everywhere & ~truth[part]
+            .All(parts) => {
+                let value = everywhere
+                for part in parts { value &= truth[part] }
+                value
+            }
+            .Any(parts) => {
+                let value: u64 = 0
+                for part in parts { value |= truth[part] }
+                value
+            }
+            .Implies(premise, conclusion) => everywhere & ~truth[premise] | truth[conclusion]
+            .Always(part) => always_true(truth[part], everywhere, loop_start)
+            .Eventually(part) => eventually_true(truth[part], everywhere, loop_start)
+            .LeadsTo(cause, effect) => {
+                let answered = eventually_true(truth[effect], everywhere, loop_start)
+                always_true(everywhere & ~truth[cause] | answered, everywhere, loop_start)
+            }
+            .Fair(condition) => {
+                let enabled = positions_with(path.state_labels, condition.enabled) & cycle
+                let taken = positions_with(path.action_labels, condition.action) & cycle
+                let idle = if condition.strong { enabled == 0 } else { enabled != cycle }
+                if taken != 0 || idle { everywhere } else { 0 }
+            }
+        })
+    }
+    truth[whole] & 1 == 1
+}
+
+priv fn positions_with(labels: [u64], id: u64) -> u64 {
+    let positions: u64 = 0
+    for at in 0..labels.len() { positions |= (labels[at] >> id & 1) << at }
+    positions
+}
+
+/// The positions that a behaviour visits from `at` on: the later ones, and all of the cycle.
+priv fn visited_from(at: u64, everywhere: u64, loop_start: u64) -> u64 {
+    let first = std.num.min(at, loop_start)
+    everywhere >> first << first
+}
+
+priv fn always_true(truth: u64, everywhere: u64, loop_start: u64) -> u64 {
+    let result: u64 = 0
+    let at: u64 = 0
+    while everywhere >> at != 0 {
+        if visited_from(at, everywhere, loop_start) & ~truth == 0 { result |= 1 << at }
+        at += 1
+    }
+    result
+}
+
+priv fn eventually_true(truth: u64, everywhere: u64, loop_start: u64) -> u64 {
+    let result: u64 = 0
+    let at: u64 = 0
+    while everywhere >> at != 0 {
+        if visited_from(at, everywhere, loop_start) & truth != 0 { result |= 1 << at }
+        at += 1
+    }
+    result
+}

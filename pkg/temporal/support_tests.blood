@@ -1,0 +1,189 @@
+namespace temporal
+
+/// The tests describe a problem in their own types, which know nothing about the package. `solve`
+/// translates it with the public constructors, and the evaluators below read only these types.
+priv struct Problem {
+    priv model: Model
+    priv claims: Claims
+    priv fairness: Vec<Condition>
+    /// A place in `claims`.
+    priv property: u64
+}
+
+/// Bit `i` of a label is the predicate with `id` `i`.
+priv struct Model {
+    priv states: Vec<u64>
+    priv initial: Vec<u64>
+    priv steps: Vec<Edge>
+}
+
+@derive(Copy)
+priv struct Edge { priv source: u64, priv target: u64, priv label: u64 }
+
+@derive(Copy)
+priv struct Condition { priv strong: bool, priv enabled: u64, priv action: u64 }
+
+/// Formulas as a list. The parts of a claim come before it.
+priv struct Claims { priv nodes: Vec<Claim> }
+
+priv enum Claim {
+    State(u64)
+    Action(u64)
+    Not(u64)
+    All(Vec<u64>)
+    Any(Vec<u64>)
+    Implies(u64, u64)
+    Always(u64)
+    Eventually(u64)
+    LeadsTo(u64, u64)
+    Fair(Condition)
+}
+
+const PREDICATES: u64 = 8
+
+priv fn claim(mut claims: Claims, move node: Claim) -> u64 {
+    claims.nodes.push(node)
+    claims.nodes.len() - 1
+}
+
+/// The property, with the fairness conditions as its premise.
+priv fn whole_claim(mut problem: Problem) -> u64 {
+    if problem.fairness.is_empty() { return problem.property }
+    let conditions: Vec<u64> = []
+    for condition in problem.fairness { conditions.push(claim(mut problem.claims, .Fair(condition))) }
+    let premise = claim(mut problem.claims, .All(conditions))
+    claim(mut problem.claims, .Implies(premise, problem.property))
+}
+
+priv fn bits(label: u64) -> Vec<u64> { [bit for bit in 0..PREDICATES if has(label, bit)] }
+
+priv fn has(label: u64, bit: u64) -> bool { label >> bit & 1 == 1 }
+
+priv fn to_graph(model: Model) -> Graph {
+    let graph = Graph.new(PREDICATES, PREDICATES)
+    let states: Vec<State> = []
+    for label in model.states { states.push(graph.add_state([StatePredicate { id } for id in bits(label)])) }
+    for state in model.initial { graph.add_initial(states[state]) }
+    for edge in model.steps {
+        graph.add_step(states[edge.source], states[edge.target], [ActionPredicate { id } for id in bits(edge.label)])
+    }
+    graph
+}
+
+priv fn to_formulas(claims: Claims) -> (Formulas, Vec<Formula>) {
+    let formulas = Formulas.new()
+    let made: Vec<Formula> = []
+    for node in claims.nodes {
+        made.push(match node {
+            .State(id) => formulas.state(StatePredicate { id })
+            .Action(id) => formulas.action(ActionPredicate { id })
+            .Not(part) => formulas.not(made[part])
+            .All(parts) => formulas.all([made[part] for part in parts])
+            .Any(parts) => formulas.any([made[part] for part in parts])
+            .Implies(premise, conclusion) => formulas.implies(made[premise], made[conclusion])
+            .Always(part) => formulas.always(made[part])
+            .Eventually(part) => formulas.eventually(made[part])
+            .LeadsTo(cause, effect) => formulas.leads_to(made[cause], made[effect])
+            .Fair(condition) => {
+                let enabled = StatePredicate { id: condition.enabled }
+                let action = ActionPredicate { id: condition.action }
+                if condition.strong { formulas.strong_fair(enabled, action) } else { formulas.weak_fair(enabled, action) }
+            }
+        })
+    }
+    (formulas, made)
+}
+
+/// Runs the search on the claim `whole` and replays the lasso that it returns.
+priv fn solve(problem: Problem, whole: u64) -> Option<Lasso> needs { std.test.Asserts } {
+    let graph = to_graph(problem.model)
+    let (formulas, made) = to_formulas(problem.claims)
+    let found = find_violation(graph, formulas, made[whole])
+    if found is .Some(lasso) { expect_counterexample(problem, whole, lasso) }
+    found
+}
+
+priv fn expect_counterexample(problem: Problem, whole: u64, lasso: Lasso) needs { std.test.Asserts } {
+    let model = problem.model
+    let positions = lasso.stem.clone()
+    positions.append_copy(lasso.cycle)
+    let loop_start = lasso.stem.len()
+    assert lasso.cycle.len() > 0
+    assert model.initial.contains(positions[0].state.number())
+    for at in 0..positions.len() {
+        let state = positions[at].state.number()
+        let next = positions[if at + 1 == positions.len() { loop_start } else { at + 1 }].state.number()
+        if positions[at].step is .Some(step) {
+            let edge = model.steps[step.number()]
+            assert edge.source == state && edge.target == next
+        } else {
+            assert next == state
+        }
+    }
+    assert loop_start == 0 || positions[loop_start - 1] != positions[positions.len() - 1]
+
+    let states = [model.states[position.state.number()] for position in positions]
+    let actions = [action_label(model, position) for position in positions]
+    assert !holds_on(problem.claims, whole, states, actions, loop_start)
+    for condition in problem.fairness {
+        let ever_enabled = false
+        let ever_disabled = false
+        let ever_taken = false
+        for at in loop_start..positions.len() {
+            if has(states[at], condition.enabled) { ever_enabled = true } else { ever_disabled = true }
+            if has(actions[at], condition.action) { ever_taken = true }
+        }
+        assert ever_taken || (if condition.strong { !ever_enabled } else { ever_disabled })
+    }
+}
+
+priv fn action_label(model: Model, position: Position) -> u64 {
+    if position.step is .Some(step) { model.steps[step.number()].label } else { 0 }
+}
+
+/// Whether a claim is true at the start of the behaviour that goes back from its last position to
+/// `loop_start`. It takes time in proportion to the behaviour, for lassos of any length.
+priv fn holds_on(claims: Claims, root: u64, states: [u64], actions: [u64], loop_start: u64) -> bool {
+    let truth: Vec<Vec<bool>> = []
+    for node in claims.nodes {
+        truth.push(match node {
+            .State(id) => [has(label, id) for label in states]
+            .Action(id) => [has(label, id) for label in actions]
+            .Not(part) => [!value for value in truth[part]]
+            .All(parts) => [parts.view_of().all({ part => truth[part][at] }) for at in 0..states.len()]
+            .Any(parts) => [parts.view_of().any({ part => truth[part][at] }) for at in 0..states.len()]
+            .Implies(premise, conclusion) => implication(truth[premise], truth[conclusion])
+            .Always(part) => from_here_on(truth[part], loop_start, true)
+            .Eventually(part) => from_here_on(truth[part], loop_start, false)
+            .LeadsTo(cause, effect) => {
+                from_here_on(implication(truth[cause], from_here_on(truth[effect], loop_start, false)), loop_start, true)
+            }
+            .Fair(condition) => {
+                let cycle = loop_start..states.len()
+                let ready = [at for at in cycle if has(states[at], condition.enabled)].len()
+                let taken = [at for at in cycle if has(actions[at], condition.action)].len()
+                let fair = taken > 0 || (if condition.strong { ready == 0 } else { ready < states.len() - loop_start })
+                Vec.filled(states.len(), fair)
+            }
+        })
+    }
+    truth[root][0]
+}
+
+priv fn implication(premise: [bool], conclusion: [bool]) -> Vec<bool> {
+    [!premise[at] || conclusion[at] for at in 0..premise.len()]
+}
+
+/// For each position, whether every (`all`) or some later or present position is true.
+priv fn from_here_on(truth: [bool], loop_start: u64, all: bool) -> Vec<bool> {
+    let cycle = truth[loop_start..]
+    let result = if all { cycle.all({ value => value }) } else { cycle.any({ value => value }) }
+    let results = Vec.filled(truth.len(), result)
+    let at = loop_start
+    while at > 0 {
+        at -= 1
+        result = if all { result && truth[at] } else { result || truth[at] }
+        results[at] = result
+    }
+    results
+}
