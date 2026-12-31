@@ -1,0 +1,62 @@
+namespace config
+
+/// Why a file was refused, and where.
+@derive(Eq)
+pub struct Error {
+    pub position: Position
+    pub kind: Error.Kind
+}
+
+@derive(Eq)
+pub enum Error.Kind {
+    /// Blames the `(*` that opened the outermost comment.
+    UnterminatedComment
+    /// Blames the opening quote.
+    UnterminatedString
+    /// Blames the backslash.
+    EscapeInString
+    /// Malformed UTF-8 outside a comment.
+    InvalidUtf8
+    /// A character that starts no token.
+    UnexpectedCharacter(str)
+    /// `found` is `.None` at the end of the file.
+    UnexpectedToken { expected: str, found: Option<str> }
+    /// A number after `-`, which TLC never accepts. Blames the `-`.
+    NegativeNumber(str)
+    /// A number above 2147483647.
+    NumberTooLarge(str)
+    /// A binary, octal or hexadecimal number.
+    NumberNotDecimal(str)
+    /// Blames the brace that opens set 1001 inside 1000 others.
+    TooManyOpenSets
+    /// Blames the second use of a keyword that a file can use once.
+    RepeatedKeyword(str)
+    /// `SPECIFICATION` together with `INIT` or `NEXT`. Blames the later keyword.
+    ConflictingKeyword(str)
+}
+
+impl std.Show for Error {
+    fn show(x: Self, mut s: str) {
+        s.push("${x.position.line}:${x.position.column}: ")
+        match x.kind {
+            .UnterminatedComment => s.push("this comment has no closing `*)`"),
+            .UnterminatedString => s.push("this string has no closing quote on its line"),
+            .EscapeInString => s.push("a string cannot contain a backslash"),
+            .InvalidUtf8 => s.push("the file is not valid UTF-8 here"),
+            .UnexpectedCharacter(text) => s.push("the character `$text` cannot start a token"),
+            .UnexpectedToken { expected, found } => match found {
+                .Some(text) => s.push("expected $expected, found `$text`"),
+                .None => s.push("expected $expected, found the end of the file"),
+            },
+            .NegativeNumber(text) => s.push("the number $text is negative, and a configuration cannot hold one"),
+            .NumberTooLarge(text) => s.push("the number $text is above 2147483647"),
+            .NumberNotDecimal(text) => s.push("the number $text is not decimal"),
+            .TooManyOpenSets => s.push("a set cannot be nested more than 1000 deep"),
+            .RepeatedKeyword(text) => s.push("$text is already set"),
+            .ConflictingKeyword(text) => {
+                let other = if text == "SPECIFICATION" { "INIT or NEXT" } else { "SPECIFICATION" }
+                s.push("$text cannot be used together with $other")
+            },
+        }
+    }
+}
