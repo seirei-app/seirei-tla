@@ -1,0 +1,382 @@
+namespace syntax
+
+priv const MODULE_HEADER: str = "---- MODULE M ----\n"
+
+priv fn module_with(code: str) -> Vec<u8> { std.bytes.of_str("$MODULE_HEADER$code\n====") }
+
+/// Checks the units of a module. See `shape_of` for the notation.
+priv fn expect_units(code: str, want: str) needs { std.test.Asserts } {
+    let got = match try parse(module_with(code)) {
+        .Ok(ast) => shape_of(ast)
+        .Err(error) => "$error"
+    }
+    std.test.assert_eq_str(code, got, "(module M (extends)\n$want)\n")
+}
+
+/// Checks the expression in `x == code`.
+priv fn expect_expr(code: str, want: str) needs { std.test.Asserts } {
+    expect_units("x == $code", "(define x (parameters) $want)")
+}
+
+/// Checks that `code` fails at `line` and `column`, where the first line of `code` is line 1, and
+/// that it blames the text `blamed`.
+priv fn expect_failure(code: str, line: u64, column: u64, blamed: str, kind: ParseError.Kind)
+    needs { std.test.Asserts }
+{
+    let source = module_with(code)
+    match try parse(source) {
+        .Ok(ast) => std.test.fail_msg("`$code` parsed as ${shape_of(ast)}")
+        .Err(error) => {
+            let text = std.text.from_utf8_lossy(source[error.span.start..error.span.end])
+            let got = "${error.position.line - 1}:${error.position.column} `$text` ${error.kind}"
+            std.test.assert_eq_str(code, got, "$line:$column `$blamed` $kind")
+        }
+    }
+}
+
+priv fn missing(construct: Construct, expected: Expected) -> ParseError.Kind { .Unexpected { construct, expected } }
+
+test "a list item holds what is to the right of its bullet" {
+    expect_expr("\n  /\\ a\n  /\\ b", "(conjunction a b)")
+    expect_expr("\n  /\\ a\n     /\\ b", "(conjunction (infix op:\\land a b))")
+    expect_expr("\n  /\\ a\n /\\ b", "(infix op:\\land (conjunction a) b)")
+    expect_expr("\n  /\\ a\n  \\/ b", "(infix op:\\lor (conjunction a) b)")
+    expect_expr("\n  /\\ \\/ a\n     \\/ b\n  /\\ c", "(conjunction (disjunction a b) c)")
+    expect_expr("\n  \\/ /\\ a\n  \\/ b", "(disjunction (conjunction a) b)")
+    expect_expr("\n/\\ IF a THEN /\\ b\n             /\\ c\n   ELSE d", "(conjunction (if a (conjunction b c) d))")
+}
+
+test "a list ends before a token that is not to the right of its bullets" {
+    expect_expr("\n  /\\ a\n  /\\ b\n  => c", "(infix op:=> (conjunction a b) c)")
+    expect_expr("\n  /\\ a\n  '", "(postfix op:' (conjunction a))")
+    expect_expr("\n  /\\ a\n  [b]", "(index (conjunction a) b)")
+    expect_expr("\n  /\\ a\n  .b", "(member (conjunction a) b)")
+    expect_expr("CASE a -> /\\ b\n       [] c -> d", "(case (arm a (conjunction b)) (arm c d))")
+}
+
+test "only a symbol starts a list, not its name" {
+    expect_expr("\n  /\\ a\n  \\land b", "(infix op:\\land (conjunction a) b)")
+    expect_expr("\n  ∧ a\n  ∧ b", "(conjunction a b)")
+    expect_expr("\\land(a, b)", "(apply op:\\land a b)")
+}
+
+test "a tab and a wide character count for the column of a bullet as in SANY" {
+    expect_units("x ==\n\t/\\ a\n        /\\ b", "(define x (parameters) (conjunction a b))")
+    expect_units("x ==\n\t/\\ a\n       /\\ b", "(define x (parameters) (infix op:\\land (conjunction a) b))")
+    expect_expr("\n\"😀\" = /\\ a\n       /\\ b", "(infix op:= \"😀\" (conjunction a b))")
+}
+
+test "names, literals and applications" {
+    expect_expr("a", "a")
+    expect_expr("@", "@")
+    expect_expr("F(a, b)", "(apply F a b)")
+    expect_expr("+(a, b)", "(apply op:+ a b)")
+    expect_expr("-.(a)", "(apply op:-. a)")
+    expect_expr("F( + , SUBSET, -., -)", "(apply F op:+ op:SUBSET op:-. op:-)")
+    expect_expr("F(LAMBDA y, z : y)", "(apply F (lambda (names y z) y))")
+    expect_expr("F(×)", "(apply F op:\\times)")
+    expect_expr("42", "(integer 10 42)")
+    expect_expr("\\b10 + \\O17 + \\hfF", "(infix op:+ (infix op:+ (integer 2 10) (integer 8 17)) (integer 16 fF))")
+    expect_expr("1.5", "(decimal 1.5)")
+    expect_expr("1 . 5", "(decimal 1.5)")
+    expect_expr(r#""a\"b\\c\n""#, r#""a\"b\\c\n""#)
+}
+
+test "paths with every kind of selector" {
+    expect_expr("a!b", "(select (name a) (name b))")
+    expect_expr("I(a)!F(b, +)", "(select (call I a) (call F b op:+))")
+    expect_expr("a!<<!>>!:!@!2!(b)", "(select (name a) (at <<) (at >>) (at :) (at @) (at (integer 10 2)) (arguments b))")
+    expect_expr("a!+!-(b, c)!SUBSET", "(select (name a) (name op:+) (call op:- b c) (name op:SUBSET))")
+    expect_expr("a!1.b", "(member (select (name a) (at (integer 10 1))) b)")
+}
+
+test "tuples and sets" {
+    expect_expr("<<>>", "(tuple)")
+    expect_expr("<<a, <<b>>>>", "(tuple a (tuple b))")
+    expect_expr("{}", "(set)")
+    expect_expr("{a, b}", "(set a b)")
+    expect_expr("{a \\in b : c}", "(filter (in (names a) b) c)")
+    expect_expr("{<<a, b>> \\in c : d}", "(filter (in (tuple-names a b) c) d)")
+    expect_expr("{a : b \\in c, <<d>> \\in e}", "(map a (in (names b) c) (in (tuple-names d) e))")
+    expect_expr("{\\E a : b : c \\in d}", "(map (unbounded exists (names a) b) (in (names c) d))")
+    expect_expr("{a \\in \\E b : c : d}", "(filter (in (names a) (unbounded exists (names b) c)) d)")
+    expect_expr("{(a \\in b) : c \\in d}", "(map (infix op:\\in a b) (in (names c) d))")
+}
+
+test "a set can start with a membership, which takes everything up to the comma" {
+    expect_expr("{a \\in b}", "(set (infix op:\\in a b))")
+    expect_expr("{a \\in b, c}", "(set (infix op:\\in a b) c)")
+    expect_expr("{<<a>> \\in b}", "(set (infix op:\\in (tuple a) b))")
+    expect_expr("{a \\in b /\\ c}", "(set (infix op:\\in a (infix op:\\land b c)))")
+    expect_expr("{(a \\in b) /\\ c}", "(set (infix op:\\land (infix op:\\in a b) c))")
+}
+
+test "functions and records" {
+    expect_expr("[a, b \\in c, <<d>> \\in e |-> f]", "(function (in (names a b) c) (in (tuple-names d) e) f)")
+    expect_expr("[a -> b]", "(function-set a b)")
+    expect_expr("a[b, c][d]", "(index (index a b c) d)")
+    expect_expr("[a |-> b, c |-> d]", "(record (field a b) (field c d))")
+    expect_expr("[a : b, c : d]", "(record-set (field a b) (field c d))")
+    expect_expr("a.b.c", "(member (member a b) c)")
+    expect_expr("a'.b", "(member (postfix op:' a) b)")
+    let updated = "(update (at-field b) (at-index c d) (infix op:+ @ (integer 10 1)))"
+    expect_expr("[a EXCEPT !.b[c, d] = @ + 1, ![e] = f]", "(except a $updated (update (at-index e) f))")
+}
+
+test "a reserved word can name a field or a module where SANY lets it" {
+    expect_expr("a.STATE", "(member a STATE)")
+    expect_expr("a._", "(member a _)")
+    expect_expr("[a EXCEPT !.IF = b]", "(except a (update (at-field IF) b))")
+    expect_expr("[IF |-> a, b |-> c]", "(record (field IF a) (field b c))")
+    expect_units("LOCAL INSTANCE STATE", "(local (instance STATE))")
+    expect_units("x == INSTANCE STATE", "(define-instance x (parameters) (instance STATE))")
+    expect_failure("x == [a |-> b, IF |-> c]", 1, 16, "IF", missing(.Brackets, .Name))
+    expect_failure("x == [IF : a]", 1, 10, ":", missing(.If, .Expression))
+    expect_failure("INSTANCE STATE", 1, 10, "STATE", missing(.Instance, .Name))
+    expect_failure("STATE == 1", 1, 1, "STATE", missing(.Definition, .Name))
+}
+
+test "actions and fairness" {
+    expect_expr("[a]_b", "(box a b)")
+    expect_expr("<<a>>_<<b, c>>", "(angle a (tuple b c))")
+    expect_expr("[a]_b!c", "(box a (select (name b) (name c)))")
+    expect_expr("[a]_(b')", "(box a (postfix op:' b))")
+    expect_expr("[a]_f(b)", "(box a (apply f b))")
+    expect_expr("[a]_b[c]", "(index (box a b) c)")
+    expect_expr("WF_a(b)", "(fair weak a b)")
+    expect_expr("SF_<<a, b>>(c)", "(fair strong (tuple a b) c)")
+    expect_expr("WF_f(a)(b)", "(fair weak (apply f a) b)")
+    expect_expr("WF_a!f(b)", "(fair weak (select (name a) (name f)) b)")
+    expect_expr("WF_a!f(b)(c)", "(fair weak (select (name a) (call f b)) c)")
+    expect_expr("WF_(a')(b)", "(fair weak (postfix op:' a) b)")
+    expect_expr("WF_[a]_b(c)", "(fair weak (box a b) c)")
+    expect_expr("WF_(f(a))([b]_c)", "(fair weak (apply f a) (box b c))")
+    expect_failure("x == WF_f(a)([b]_c)", 1, 9, "f", .SubscriptLosesArguments)
+    expect_failure("x == WF_a", 2, 1, "====", missing(.Fairness, .Token(.Punctuation(.LeftParen))))
+    expect_failure("x == WF_a(b, c)", 1, 12, ",", missing(.Fairness, .Token(.Punctuation(.RightParen))))
+}
+
+test "expressions that start with a keyword" {
+    expect_expr("IF a THEN b ELSE c + d", "(if a b (infix op:+ c d))")
+    expect_expr("CASE a -> b [] c -> d [] OTHER -> e", "(case (arm a b) (arm c d) (other e))")
+    expect_expr("CASE a -> CASE b -> c [] d -> e", "(case (arm a (case (arm b c) (arm d e))))")
+    expect_expr("\\A a, b \\in c, <<d>> \\in e : f", "(quantified forall (in (names a b) c) (in (tuple-names d) e) f)")
+    expect_expr("\\E a, b : c", "(unbounded exists (names a b) c)")
+    expect_expr("\\EE a : \\AA b : c", "(temporal exists (names a) (temporal forall (names b) c))")
+    expect_expr("CHOOSE a : b", "(choose (names a) - b)")
+    expect_expr("CHOOSE <<a, b>> \\in c : d", "(choose (tuple-names a b) c d)")
+    expect_expr("a + CHOOSE b : c + d", "(infix op:+ a (choose (names b) - (infix op:+ c d)))")
+}
+
+test "LET with every kind of definition" {
+    let first = "(define f (parameters (declare a 0) (declare g 2) (declare op:+ 2) (declare op:-. 1)) a)"
+    let second = "(define-function h (in (names b) c) d)"
+    let source = "LET f(a, g(_, _), _ + _, -. _) == a\n RECURSIVE k(_)\n h[b \\in c] == d IN e"
+    expect_expr(source, "(let (items $first (recursive (declare k 1)) $second) e)")
+    expect_expr("LET LOCAL a == b IN a", "(let (items (local (define a (parameters) b))) a)")
+    expect_expr("LET a == INSTANCE M WITH b <- c IN a", "(let (items (define-instance a (parameters) (instance M (substitute b c)))) a)")
+}
+
+test "labels" {
+    expect_expr("a :: b + c", "(label a (names) (infix op:+ b c))")
+    expect_expr("a(b, c) :: d", "(label a (names b c) d)")
+    expect_expr("a + b :: c * d", "(infix op:+ a (label b (names) (infix op:* c d)))")
+    expect_expr("a * b :: (c + d)", "(infix op:* a (label b (names) (infix op:+ c d)))")
+    expect_failure("x == a * b :: c + d", 1, 10, "b", .LabelChangesGrouping)
+    // SANY compares with the operator it read last, though it is inside parentheses here.
+    expect_failure("x == a + b :: c * (d = e)", 1, 10, "b", .LabelChangesGrouping)
+    expect_failure("x == a' :: b", 1, 9, "::", .NotALabel)
+    expect_failure("x == f(1) :: b", 1, 8, "1", .NotALabel)
+    expect_failure("x == @ :: b", 1, 6, "@", .AtIsNotAName)
+}
+
+test "declarations and definitions" {
+    let constants = "(constants (declare a 0) (declare f 2) (declare op:+ 2) (declare op:-. 1) (declare op:^+ 1))"
+    expect_units("CONSTANTS a, f(_, _), _ + _, -. _, _ ^+", constants)
+    expect_units("VARIABLES a, b", "(variables a b)")
+    expect_units("RECURSIVE f(_)", "(recursive (declare f 1))")
+    expect_units("a + b == a", "(define op:+ (parameters (declare a 0) (declare b 0)) a)")
+    expect_units("-. a == a", "(define op:-. (parameters (declare a 0)) a)")
+    expect_units("a ^+ == a", "(define op:^+ (parameters (declare a 0)) a)")
+    expect_units("LOCAL f[a \\in b] == a", "(local (define-function f (in (names a) b) a))")
+    expect_units("a == b\n\\lnot c == d", "(define a (parameters) b)\n(define op:\\lnot (parameters (declare c 0)) d)")
+}
+
+test "a definition starts where its `==` says, whatever comes before it" {
+    // `[] b` is the second arm of the CASE until the `==` shows up.
+    expect_units("a == CASE p -> q [] b == c", "(define a (parameters) (case (arm p q)))\n(define op:[] (parameters (declare b 0)) c)")
+    expect_units("USE DEF ++\na == b", "(use - (facts) (definitions op:++))\n(define a (parameters) b)")
+    expect_failure("a == b +\nc == d", 1, 6, "b", missing(.Definition, .Expression))
+    expect_failure("f[x \\in LET y == 1 IN y] == 2", 1, 1, "f", missing(.Module, .Unit))
+}
+
+test "instances" {
+    expect_units("INSTANCE M", "(instance M)")
+    expect_units("INSTANCE M WITH a <- b, + <- SUBSET, SUBSET <- LAMBDA c : c",
+        "(instance M (substitute a b) (substitute op:+ op:SUBSET) (substitute op:SUBSET (lambda (names c) c)))")
+    expect_units("f(a) == INSTANCE M", "(define-instance f (parameters (declare a 0)) (instance M))")
+    expect_units("INSTANCE M WITH a <- SUBSET\n----\nUSE b", "(instance M (substitute a op:SUBSET))\n(use - (facts b) (definitions))")
+    expect_failure("INSTANCE M WITH a <- SUBSET\nUSE b", 2, 1, "USE", missing(.Expression, .Expression))
+    expect_failure("INSTANCE M WITH a <- b, c", 1, 23, ",", missing(.Module, .Unit))
+}
+
+test "nested modules and the text around them" {
+    let source = std.bytes.of_str("before ---- MODULE A ----\nEXTENDS B, STATE\n---- MODULE C ----\n====\na == b\n==== after ---- MODULE D ----")
+    std.test.assert_eq_str("shape", shape_of(parse(source)?), "(module A (extends B STATE)\n(module C (extends))\n(define a (parameters) b))\n")
+}
+
+test "an error after the first module does not matter" {
+    let source = std.bytes.of_str("---- MODULE A ----\n====\n---- MODULE B ----\n\"")
+    std.test.assert_eq_str("shape", shape_of(parse(source)?), "(module A (extends))\n")
+}
+
+test "assumptions and theorems" {
+    expect_units("ASSUME a", "(assume - a)")
+    expect_units("AXIOM n == a", "(assume n a)")
+    expect_units("a == b\nASSUME n == a", "(define a (parameters) b)\n(assume n a)")
+    expect_units("LEMMA n == a", "(theorem n a -)")
+    let news = "(new constant (declare a 0) b) (new constant (declare f 1) -) (new variable (declare c 0) -)"
+    let nested = "(sequent l (assume d) (prove e))"
+    expect_units("THEOREM ASSUME NEW a \\in b, CONSTANT f(_), VARIABLE c, l :: ASSUME d PROVE e PROVE g",
+        "(theorem - (sequent - (assume $news $nested) (prove g)) -)")
+    expect_units("THEOREM []ASSUME NEW STATE a, ACTION b, NEW TEMPORAL c []PROVE d",
+        "(theorem - (sequent - (box-assume (new state (declare a 0) -) (new action (declare b 0) -) (new temporal (declare c 0) -)) (box-prove d)) -)")
+    expect_failure("THEOREM ASSUME NEW f(_) \\in a PROVE b", 1, 20, "f", .DomainOfOperator)
+    expect_units("THEOREM ASSUME a, + !b PROVE c",
+        "(theorem - (sequent - (assume a (select (name op:+) (name b))) (prove c)) -)")
+    expect_failure("THEOREM ASSUME + !a PROVE b", 1, 18, "!", missing(.Sequent, .Expression))
+    expect_failure("THEOREM ASSUME [STATE |-> a] PROVE b", 1, 17, "STATE", missing(.Sequent, .Expression))
+    expect_failure("THEOREM ASSUME a", 2, 1, "====", missing(.Sequent, .CommaOr(.Keyword(.Prove))))
+}
+
+/// Checks the proof of `THEOREM a`.
+priv fn expect_proof(proof: str, want: str) needs { std.test.Asserts } {
+    expect_units("THEOREM a\n$proof", "(theorem - a $want)")
+}
+
+test "proofs without steps" {
+    let nothing = "(facts) (definitions)"
+    expect_proof("OBVIOUS", "obvious")
+    expect_proof("PROOF OMITTED", "omitted")
+    expect_proof("BY", "(by - $nothing)")
+    expect_proof("PROOF BY ONLY b, MODULE M DEF c, MODULE N", "(by only (facts b (module M)) (definitions c (module N)))")
+}
+
+test "every kind of step" {
+    let steps = [
+        ("DEFINE b == c d == e", "(definitions (define b (parameters) c) (define d (parameters) e))"),
+        ("b == c", "(definitions (define b (parameters) c))"),
+        ("INSTANCE M", "(instance M)"),
+        ("USE ONLY b DEF c", "(use only (facts b) (definitions c))"),
+        ("HIDE b", "(hide - (facts b) (definitions))"),
+        ("HAVE b", "(have b)"),
+        ("TAKE b \\in c", "(take (in (names b) c))"),
+        ("TAKE b, c", "(take (names b c))"),
+        ("WITNESS b, c", "(witness b c)"),
+        ("PICK b \\in c : d", "(pick (in (names b) c) d)"),
+        ("PICK b, c : d", "(pick (names b c) d)"),
+        ("CASE b", "(case-step b)"),
+        ("b", "(assert b)"),
+        ("SUFFICES ASSUME b PROVE c", "(suffices (sequent - (assume b) (prove c)))"),
+        ("SUFFICES CASE b -> c", "(suffices (case (arm b c)))"),
+    ]
+    for step in steps {
+        expect_proof("<1>1. ${step.0}\n<1> QED", "(steps\n(step 1 1 ${step.1} -)\n(step 1 - qed -))")
+    }
+}
+
+test "the levels of steps" {
+    let inner = "(steps\n(step 3 - (assert c) -)\n(step 3 b qed obvious))"
+    expect_proof("<1>a b\n<3> c\n<3>b. QED OBVIOUS\n<1> QED", "(steps\n(step 1 a (assert b) $inner)\n(step 1 - qed -))")
+    expect_proof("<*> b\n<+> c\n<*> QED\n<0> QED", "(steps\n(step 0 - (assert b) (steps\n(step 1 - (assert c) -)\n(step 1 - qed -)))\n(step 0 - qed -))")
+    expect_proof("<02>a. b\n<2>c. QED BY <2>a, <*>a",
+        "(steps\n(step 2 a (assert b) -)\n(step 2 c qed (by - (facts <2>a <2>a) (definitions))))")
+}
+
+test "errors in proofs name the step" {
+    expect_failure("THEOREM a\n<1> QED\n<1> b", 3, 1, "<1>", missing(.Module, .Unit))
+    expect_failure("THEOREM a\n<2> b\n<1> QED", 3, 1, "<1>", .WrongStepLevel { found: 1, expected: 2 })
+    expect_failure("THEOREM a\n<1> b PROOF <1> QED", 2, 13, "<1>", .ShallowStepLevel { found: 1, outer: 1 })
+    expect_failure("THEOREM a\n<1> b OBVIOUS\n<+> QED", 3, 1, "<+>", .NextLevelStepInsideProof)
+    expect_failure("THEOREM a\n<1> HAVE b\n<2> QED", 3, 1, "<2>", .ProofOfNothing)
+    expect_failure("THEOREM a\n<1> CASE b -> c\n<1> QED", 2, 12, "->", missing(.Proof, .StepLabel))
+    expect_failure("THEOREM a\n<1>b. c", 3, 1, "====", missing(.Proof, .StepLabel))
+    expect_failure("THEOREM a\n<9999999999> QED", 2, 1, "<9999999999>", .StepLevelTooLarge)
+    expect_failure("x == <1>a", 1, 6, "<1>a", .StepOutsideProof)
+    expect_failure("THEOREM a BY <1>a", 1, 14, "<1>a", .StepOutsideProof)
+    expect_failure("THEOREM a\n<1> b BY <+>c\n<1> QED", 2, 10, "<+>c", .NextLevelStepInExpression)
+}
+
+test "errors say what is missing and where" {
+    expect_failure("x == (a + b", 2, 1, "====", missing(.Parentheses, .Token(.Punctuation(.RightParen))))
+    expect_failure("x == a +", 2, 1, "====", missing(.Expression, .Expression))
+    expect_failure("x == F(a b)", 1, 10, "b", missing(.Arguments, .CommaOr(.Punctuation(.RightParen))))
+    expect_failure("x == <<a, >>", 1, 11, ">>", missing(.Tuple, .Expression))
+    expect_failure("x == {a, b", 2, 1, "====", missing(.Set, .CommaOr(.Punctuation(.RightBrace))))
+    expect_failure("x == [a]", 1, 8, "]", missing(.Brackets, .BracketForm))
+    expect_failure("x == IF a THEN b", 2, 1, "====", missing(.If, .Token(.Keyword(.Else))))
+    expect_failure("x == CASE a", 2, 1, "====", missing(.Case, .Token(.Punctuation(.RightArrow))))
+    expect_failure("x == LET IN a", 1, 10, "IN", missing(.Let, .Definition))
+    expect_failure("x == \\A a \\in b", 2, 1, "====", missing(.Quantifier, .Token(.Punctuation(.Colon))))
+    expect_failure("x == [a EXCEPT b]", 1, 16, "b", missing(.Except, .Token(.Punctuation(.Bang))))
+    expect_failure("x == a!", 2, 1, "====", missing(.Selection, .Selector))
+    expect_failure("x == [a]_1", 1, 10, "1", missing(.Subscript, .Subscript))
+    expect_failure("CONSTANT", 2, 1, "====", missing(.Constants, .Declaration))
+    expect_failure("VARIABLE a, 1", 1, 13, "1", missing(.Variables, .Name))
+    expect_failure("a b == c", 1, 1, "a", missing(.Module, .Unit))
+}
+
+test "other errors" {
+    expect_failure("x == \n  /\\ a = b = c", 2, 12, "=", .PrecedenceConflict { left: .Equal, right: .Equal })
+    expect_failure("x == \n   /\\ (a\n   )", 3, 4, ")", .NotIndented { column: 4 })
+    expect_failure("x == \n   /\\\n  a", 3, 3, "a", .NotIndented { column: 4 })
+    expect_failure("x == F( \\X )", 1, 9, "\\X", .TimesIsNotAnArgument)
+    expect_failure("x == \\E @ : a", 1, 9, "@", .AtIsNotAName)
+    expect_failure("x == a.@", 1, 8, "@", .AtIsNotAName)
+    expect_failure("x == f[a \\in b]", 1, 8, "a", .MembershipNeedsParentheses)
+    expect_failure("x == {a, b \\in c}", 1, 7, "a", .MembershipNeedsParentheses)
+    expect_failure("x == {1 \\in a : b \\in c}", 1, 7, "1", .MembershipNeedsParentheses)
+    expect_failure("x == \"a", 1, 6, "\"", .Lexical(.UnterminatedString))
+}
+
+test "a source without a whole module" {
+    for source in ["", "no module here"] {
+        match try parse(std.bytes.of_str(source)) {
+            .Ok(_) => std.test.fail_msg("`$source` parsed")
+            .Err(error) => std.test.assert_eq_str(source, "$error", "1:1: expected `---- MODULE` in a module")
+        }
+    }
+    match try parse(std.bytes.of_str("---- MODULE M ----\nx == \"é\" ")) {
+        .Ok(_) => std.test.fail_msg("a module without an end parsed")
+        .Err(error) => {
+            std.test.assert_eq_str("no end", "$error", "2:9: expected a unit or `====` in a module")
+            assert error.span == (Span { start: 28, end: 28 })
+        }
+    }
+}
+
+test "an error reads as a sentence" {
+    let cases = [
+        ("x == a = b = c", "2:12: `=` and `=` need parentheses to show which one binds first"),
+        ("x == IF a", "3:1: expected `THEN` in `IF`"),
+        ("x == \"a", "2:6: this string is not closed on its line"),
+        ("THEOREM a\n<2> b\n<1> QED", "4:1: step <1> is in a proof whose steps are <2>"),
+    ]
+    for case in cases {
+        match try parse(module_with(case.0)) {
+            .Ok(_) => std.test.fail_msg("`${case.0}` parsed")
+            .Err(error) => std.test.assert_eq_str(case.0, "$error", case.1)
+        }
+    }
+}
+
+test "locations cover the tokens of a node, but not the parentheses around it" {
+    let source = "---- MODULE M ----\nx == ((a) + b) * c\n===="
+    let ast = parse(std.bytes.of_str(source))?
+    let texts = [source[place.span.start..place.span.end].clone() for place in ast.locations.exprs]
+    std.test.assert_eq_str("exprs", std.text.join(texts, " | "), "a | b | (a) + b | c | ((a) + b) * c")
+    let definition = ast.locations.definitions[0]
+    std.test.assert_eq_str("definition", source[definition.span.start..definition.span.end], "x == ((a) + b) * c")
+    assert definition.position == (Position { line: 2, column: 1 })
+    assert ast.locations.units[0] == definition
+}

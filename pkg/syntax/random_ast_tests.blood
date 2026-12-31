@@ -1,0 +1,744 @@
+namespace syntax
+
+/// Builds random trees that `parse` can return. The rules it follows are SANY's: for instance, only
+/// an argument can be a `LAMBDA`, and a step can be named only inside a proof.
+priv struct Maker {
+    priv random: std.rand.Rng
+    priv nodes: Nodes
+    priv text_indexes: Map<str, u32>
+    priv names_steps: bool
+}
+
+const WORDS_TO_DECLARE: [str; 13] =
+    ["x", "y", "Foo", "a_b", "_x", "1a", "e1", "WF", "S", "TRUE", "ASSUMED", "PROVEN", "ℕ"]
+/// `LEMMA` is not here, because SANY does not find the next definition after a field with that name.
+const RESERVED_WORDS: [str; 9] =
+    ["STATE", "CASE", "SUBSET", "_", "WF_", "[]ASSUME", "LET", "THEN", "CHOOSE"]
+const STRINGS: [str; 7] =
+    ["", "a b", "é∧😀", "\t\"\\\n\r\u{c}", "(* x *)", "\\* c", "==== ---- MODULE"]
+const PREFIX_OPERATORS: [Operator; 9] = [
+    .Negative, .Not, .Always, .Eventually, .Enabled, .Unchanged, .PowerSet, .BigUnion, .Domain,
+]
+const POSTFIX_OPERATORS: [Operator; 4] = [.Prime, .CaretPlus, .CaretAsterisk, .CaretHash]
+/// Among them every one that joins another symbol when no space separates them.
+const INFIX_OPERATORS: [Operator; 28] = [
+    .And, .Or, .Implies, .Equiv, .LeadsTo, .Equal, .NotEqual, .In, .Less, .Greater, .LessEq, .Minus, .MinusMinus,
+    .Plus, .PlusPlus, .Asterisk, .Slash, .Caret, .Bar, .BangBang, .DotDot, .AtAt, .ColonGreater, .Assign,
+    .Dollar, .Cdot, .SetMinus, .Union,
+]
+
+priv fn new_maker(seed: u64) -> Maker {
+    Maker { random: std.rand.seeded(seed), nodes: no_nodes(), text_indexes: Map.new(), names_steps: false }
+}
+
+priv fn pick(mut m: Maker, count: u64) -> u64 { m.random.below(count) }
+
+priv fn one_in(mut m: Maker, count: u64) -> bool { pick(mut m, count) == 0 }
+
+priv fn some(mut m: Maker, least: u64) -> u64 { least + pick(mut m, 3) }
+
+priv fn make_text(mut m: Maker, text: str) -> Text {
+    if m.text_indexes.lookup(text) is .Some(index) { return Text { index } }
+    let index = m.nodes.texts.len().to_u32()
+    m.nodes.texts.push(text.clone())
+    m.text_indexes.insert(text.clone(), index)
+    Text { index }
+}
+
+priv fn add_name(mut m: Maker, symbol: Symbol) -> Name.Id {
+    m.nodes.names.push(symbol)
+    Name.Id { index: (m.nodes.names.len() - 1).to_u32() }
+}
+
+priv fn add_expr(mut m: Maker, expr: Expr) -> Expr.Id {
+    m.nodes.exprs.push(expr)
+    Expr.Id { index: (m.nodes.exprs.len() - 1).to_u32() }
+}
+
+priv fn make_identifier(mut m: Maker) -> Name.Id {
+    let word = WORDS_TO_DECLARE[pick(mut m, WORDS_TO_DECLARE.len())]
+    let text = make_text(mut m, word)
+    add_name(mut m, .Identifier(text))
+}
+
+/// The name of a field or a module.
+priv fn make_loose_name(mut m: Maker) -> Name.Id {
+    if !one_in(mut m, 3) { return make_identifier(mut m) }
+    let word = RESERVED_WORDS[pick(mut m, RESERVED_WORDS.len())]
+    let text = make_text(mut m, word)
+    add_name(mut m, .Identifier(text))
+}
+
+priv fn make_infix_operator(mut m: Maker) -> Operator { INFIX_OPERATORS[pick(mut m, INFIX_OPERATORS.len())] }
+
+priv fn make_postfix_operator(mut m: Maker) -> Operator { POSTFIX_OPERATORS[pick(mut m, POSTFIX_OPERATORS.len())] }
+
+priv fn make_prefix_operator(mut m: Maker) -> Operator { PREFIX_OPERATORS[pick(mut m, PREFIX_OPERATORS.len())] }
+
+/// An operator that is an expression of its own. A prefix operator would need an operand.
+priv fn make_nominal_operator(mut m: Maker) -> Operator {
+    match pick(mut m, 4) {
+        0 => make_postfix_operator(mut m)
+        1 => if one_in(mut m, 2) { .Negative } else { .Times }
+        _ => {
+            let operator = make_infix_operator(mut m)
+            if operator == .Minus { .Plus } else { operator }
+        }
+    }
+}
+
+priv fn make_any_operator(mut m: Maker) -> Operator {
+    match pick(mut m, 3) {
+        0 => make_prefix_operator(mut m)
+        1 => make_infix_operator(mut m)
+        _ => make_nominal_operator(mut m)
+    }
+}
+
+priv fn make_step_symbol(mut m: Maker) -> Symbol {
+    let level = pick(mut m, 12).to_u32()
+    .Step { level, name: make_text(mut m, if one_in(mut m, 2) { "a_1" } else { "2" }) }
+}
+
+/// What can stand before `(` in an expression.
+priv fn make_functor(mut m: Maker) -> Name.Id {
+    match pick(mut m, 6) {
+        0 => add_name(mut m, .At)
+        1 | 2 => {
+            let operator = make_nominal_operator(mut m)
+            add_name(mut m, .Operator(operator))
+        }
+        3 if m.names_steps => {
+            let step = make_step_symbol(mut m)
+            add_name(mut m, step)
+        }
+        _ => make_identifier(mut m)
+    }
+}
+
+priv fn make_names(mut m: Maker, least: u64) -> List<Name.Id> {
+    let names: Vec<Name.Id> = []
+    for _ in 0..some(mut m, least) { names.push(make_identifier(mut m)) }
+    append(mut m.nodes.name_lists, names)
+}
+
+priv fn make_exprs(mut m: Maker, least: u64, depth: u64) -> List<Expr.Id> {
+    let exprs: Vec<Expr.Id> = []
+    for _ in 0..some(mut m, least) { exprs.push(make_expr(mut m, depth)) }
+    append(mut m.nodes.expr_lists, exprs)
+}
+
+priv fn make_arguments(mut m: Maker, depth: u64) -> List<Expr.Id> {
+    let arguments: Vec<Expr.Id> = []
+    for _ in 0..some(mut m, 1) { arguments.push(make_argument(mut m, depth, true)) }
+    append(mut m.nodes.expr_lists, arguments)
+}
+
+/// `takes_any` says whether the text after it lets a prefix operator stand alone.
+priv fn make_argument(mut m: Maker, depth: u64, takes_any: bool) -> Expr.Id {
+    match pick(mut m, 6) {
+        0 => {
+            let operator = if takes_any { make_any_operator(mut m) } else { make_nominal_operator(mut m) }
+            let name = add_name(mut m, .Operator(operator))
+            add_expr(mut m, .Name(name))
+        }
+        1 => {
+            let parameters = make_names(mut m, 1)
+            let body = make_expr(mut m, depth)
+            add_expr(mut m, .Lambda { parameters, body })
+        }
+        _ => make_expr(mut m, depth)
+    }
+}
+
+priv fn make_binder(mut m: Maker, is_single: bool) -> Binder {
+    if one_in(mut m, 3) { return .Tuple(make_names(mut m, 0)) }
+    if !is_single { return .Names(make_names(mut m, 1)) }
+    let name = make_identifier(mut m)
+    .Names(append(mut m.nodes.name_lists, [name]))
+}
+
+priv fn make_bounds(mut m: Maker, depth: u64) -> List<Bound> {
+    let bounds: Vec<Bound> = []
+    for _ in 0..some(mut m, 1) {
+        let binder = make_binder(mut m, false)
+        bounds.push(Bound { binder, domain: make_expr(mut m, depth) })
+    }
+    append(mut m.nodes.bounds, bounds)
+}
+
+priv fn make_quantifier(mut m: Maker) -> Quantifier { if one_in(mut m, 2) { .ForAll } else { .Exists } }
+
+priv fn make_leaf(mut m: Maker) -> Expr {
+    match pick(mut m, 8) {
+        0 => .Name(make_functor(mut m))
+        1 => {
+            let (radix, digits): (Radix, str) = match pick(mut m, 4) {
+                0 => (.Binary, "101")
+                1 => (.Octal, "17")
+                2 => (.Hexadecimal, "fF0")
+                _ => (.Decimal, "007")
+            }
+            .Integer { radix, digits: make_text(mut m, digits) }
+        }
+        2 => .Decimal(make_text(mut m, "1.50"))
+        3 => {
+            let index = pick(mut m, STRINGS.len())
+            .String(make_text(mut m, STRINGS[index]))
+        }
+        _ => .Name(make_identifier(mut m))
+    }
+}
+
+priv fn make_expr(mut m: Maker, depth: u64) -> Expr.Id {
+    let expr = if depth == 0 || one_in(mut m, 6) { make_leaf(mut m) } else { make_node(mut m, depth - 1) }
+    add_expr(mut m, expr)
+}
+
+priv fn make_node(mut m: Maker, depth: u64) -> Expr {
+    match pick(mut m, 34) {
+        0 => {
+            let operator = make_functor(mut m)
+            .Apply { operator, arguments: make_arguments(mut m, depth) }
+        }
+        1 | 2 => make_select(mut m, depth)
+        3 | 4 => {
+            let operator = make_prefix_operator(mut m)
+            .Prefix { operator, operand: make_expr(mut m, depth) }
+        }
+        5 | 6 | 7 | 8 => {
+            let operator = make_infix_operator(mut m)
+            let left = make_expr(mut m, depth)
+            .Infix { operator, left, right: make_expr(mut m, depth) }
+        }
+        9 => {
+            let operator = make_postfix_operator(mut m)
+            .Postfix { operator, operand: make_expr(mut m, depth) }
+        }
+        10 => .Product(make_exprs(mut m, 2, depth))
+        11 => .Conjunction(make_exprs(mut m, 1, depth))
+        12 => .Disjunction(make_exprs(mut m, 1, depth))
+        13 => .Tuple(make_exprs(mut m, 0, depth))
+        14 => .Set(make_exprs(mut m, 0, depth))
+        15 => {
+            let binder = make_binder(mut m, true)
+            let domain = make_expr(mut m, depth)
+            .SetFilter { bound: Bound { binder, domain }, condition: make_expr(mut m, depth) }
+        }
+        16 => {
+            let body = make_expr(mut m, depth)
+            .SetMap { body, bounds: make_bounds(mut m, depth) }
+        }
+        17 => {
+            let bounds = make_bounds(mut m, depth)
+            .Function { bounds, body: make_expr(mut m, depth) }
+        }
+        18 => {
+            let domain = make_expr(mut m, depth)
+            .FunctionSet { domain, range: make_expr(mut m, depth) }
+        }
+        19 => {
+            let function = make_expr(mut m, depth)
+            .Index { function, arguments: make_exprs(mut m, 1, depth) }
+        }
+        20 => .Record(make_fields(mut m, true, depth))
+        21 => .RecordSet(make_fields(mut m, false, depth))
+        22 => {
+            let record = make_expr(mut m, depth)
+            .Member { record, field: make_loose_name(mut m) }
+        }
+        23 => make_except(mut m, depth)
+        24 => {
+            let action = make_expr(mut m, depth)
+            .BoxAction { action, subscript: make_expr(mut m, depth) }
+        }
+        25 => {
+            let action = make_expr(mut m, depth)
+            .AngleAction { action, subscript: make_expr(mut m, depth) }
+        }
+        26 => {
+            let subscript = make_expr(mut m, depth)
+            let strength: Fairness = if one_in(mut m, 2) { .Weak } else { .Strong }
+            let takes_argument = is_identifier_expr(m.nodes, subscript)
+            let action = if takes_argument { make_argument(mut m, depth, true) } else { make_expr(mut m, depth) }
+            .Fairness { strength, subscript, action }
+        }
+        27 => {
+            let condition = make_expr(mut m, depth)
+            let yes = make_expr(mut m, depth)
+            .If { condition, yes, no: make_expr(mut m, depth) }
+        }
+        28 => make_case(mut m, depth)
+        29 => make_let(mut m, depth)
+        30 => {
+            let quantifier = make_quantifier(mut m)
+            let bounds = make_bounds(mut m, depth)
+            .Quantified { quantifier, bounds, body: make_expr(mut m, depth) }
+        }
+        31 => {
+            let quantifier = make_quantifier(mut m)
+            let names = make_names(mut m, 1)
+            let body = make_expr(mut m, depth)
+            if one_in(mut m, 2) { .Unbounded { quantifier, names, body } } else { .Temporal { quantifier, names, body } }
+        }
+        32 => {
+            let binder = make_binder(mut m, true)
+            let domain: Option<Expr.Id> = if one_in(mut m, 2) { .Some(make_expr(mut m, depth)) } else { .None }
+            .Choose { binder, domain, body: make_expr(mut m, depth) }
+        }
+        _ => {
+            let name = make_functor(mut m)
+            if m.nodes.names[name.index.to_u64()] is .At { name = make_identifier(mut m) }
+            let parameters = make_names(mut m, 0)
+            .Label { name, parameters, body: make_expr(mut m, depth) }
+        }
+    }
+}
+
+priv fn make_select(mut m: Maker, depth: u64) -> Expr {
+    let first = make_functor(mut m)
+    let selectors: Vec<Selector> = []
+    if one_in(mut m, 2) {
+        selectors.push(.Call { name: first, arguments: make_arguments(mut m, depth) })
+    } else {
+        selectors.push(.Name(first))
+    }
+    for _ in 0..some(mut m, 1) {
+        selectors.push(match pick(mut m, 9) {
+            0 => .First
+            1 => .Last
+            2 => .Colon
+            3 => .At
+            4 => .Number { radix: .Decimal, digits: make_text(mut m, "3") }
+            5 => .Arguments(make_arguments(mut m, depth))
+            6 => {
+                let operator = make_any_operator(mut m)
+                .Name(add_name(mut m, .Operator(operator)))
+            }
+            7 => {
+                let name = make_identifier(mut m)
+                .Call { name, arguments: make_arguments(mut m, depth) }
+            }
+            _ => .Name(make_identifier(mut m))
+        })
+    }
+    .Select(append(mut m.nodes.selectors, selectors))
+}
+
+priv fn make_fields(mut m: Maker, starts_loose: bool, depth: u64) -> List<Field> {
+    let fields: Vec<Field> = []
+    for i in 0..some(mut m, 1) {
+        let name = if i == 0 && starts_loose { make_loose_name(mut m) } else { make_identifier(mut m) }
+        fields.push(Field { name, value: make_expr(mut m, depth) })
+    }
+    append(mut m.nodes.fields, fields)
+}
+
+priv fn make_except(mut m: Maker, depth: u64) -> Expr {
+    let function = make_expr(mut m, depth)
+    let updates: Vec<Update> = []
+    for _ in 0..some(mut m, 1) {
+        let steps: Vec<Update.Step> = []
+        for _ in 0..some(mut m, 1) {
+            steps.push(if one_in(mut m, 2) {
+                .Field(make_loose_name(mut m))
+            } else {
+                .Index(make_exprs(mut m, 1, depth))
+            })
+        }
+        let path = append(mut m.nodes.update_steps, steps)
+        updates.push(Update { path, value: make_expr(mut m, depth) })
+    }
+    .Except { function, updates: append(mut m.nodes.updates, updates) }
+}
+
+priv fn make_case(mut m: Maker, depth: u64) -> Expr {
+    let arms: Vec<Arm> = []
+    for _ in 0..some(mut m, 1) {
+        let condition = make_expr(mut m, depth)
+        arms.push(Arm { condition, value: make_expr(mut m, depth) })
+    }
+    let other: Option<Expr.Id> = if one_in(mut m, 2) { .Some(make_expr(mut m, depth)) } else { .None }
+    .Case { arms: append(mut m.nodes.arms, arms), other }
+}
+
+priv fn make_let(mut m: Maker, depth: u64) -> Expr {
+    let items: Vec<LetItem> = []
+    for _ in 0..some(mut m, 1) {
+        items.push(if one_in(mut m, 4) {
+            .Recursive(make_declarations(mut m))
+        } else {
+            .Definition(make_definition(mut m, depth))
+        })
+    }
+    let list = append(mut m.nodes.let_items, items)
+    .Let { items: list, body: make_expr(mut m, depth) }
+}
+
+priv fn make_declaration(mut m: Maker) -> Declaration {
+    match pick(mut m, 6) {
+        0 => {
+            let operator = make_prefix_operator(mut m)
+            Declaration { name: add_name(mut m, .Operator(operator)), arity: 1 }
+        }
+        1 => {
+            let operator = make_infix_operator(mut m)
+            Declaration { name: add_name(mut m, .Operator(operator)), arity: 2 }
+        }
+        2 => {
+            let operator = make_postfix_operator(mut m)
+            Declaration { name: add_name(mut m, .Operator(operator)), arity: 1 }
+        }
+        _ => {
+            let name = make_identifier(mut m)
+            Declaration { name, arity: pick(mut m, 3).to_u32() }
+        }
+    }
+}
+
+priv fn make_declarations(mut m: Maker) -> List<Declaration> {
+    let declarations: Vec<Declaration> = []
+    for _ in 0..some(mut m, 1) { declarations.push(make_declaration(mut m)) }
+    append(mut m.nodes.declarations, declarations)
+}
+
+priv fn make_definition(mut m: Maker, depth: u64) -> Definition.Id {
+    let kind: Definition.Kind = match pick(mut m, 6) {
+        0 => {
+            let name = make_identifier(mut m)
+            // SANY refuses `]_` and `LET` between the brackets, so the domains are plain names.
+            let bounds = make_bounds(mut m, 0)
+            .Function { name, bounds, body: make_expr(mut m, depth) }
+        }
+        1 => {
+            let name = make_identifier(mut m)
+            let parameters = make_declarations(mut m)
+            .Instance { name, parameters, instance: make_instance(mut m, false, depth) }
+        }
+        2 => {
+            let operator = make_any_operator(mut m)
+            let arity: u64 = if operator.row().fixity == .Infix { 2 } else { 1 }
+            let operands = [Declaration { name: make_identifier(mut m), arity: 0 } for _ in 0..arity]
+            let name = add_name(mut m, .Operator(operator))
+            let parameters = append(mut m.nodes.declarations, operands)
+            .Operator { name, parameters, body: make_expr(mut m, depth) }
+        }
+        3 => {
+            let name = make_identifier(mut m)
+            let parameters = make_declarations(mut m)
+            .Operator { name, parameters, body: make_expr(mut m, depth) }
+        }
+        _ => {
+            let name = make_identifier(mut m)
+            .Operator { name, parameters: List { start: 0, count: 0 }, body: make_expr(mut m, depth) }
+        }
+    }
+    m.nodes.definitions.push(Definition { local: one_in(mut m, 4), kind })
+    Definition.Id { index: (m.nodes.definitions.len() - 1).to_u32() }
+}
+
+/// Between definitions, SANY takes the `SUBSET` of `INSTANCE SUBSET` for part of the next one.
+priv fn make_instance(mut m: Maker, is_unit: bool, depth: u64) -> Instance {
+    let module = if is_unit { make_loose_name(mut m) } else { make_identifier(mut m) }
+    let substitutions: Vec<Substitution> = []
+    let count = pick(mut m, 3)
+    for i in 0..count {
+        let target = if one_in(mut m, 2) {
+            let operator = make_any_operator(mut m)
+            add_name(mut m, .Operator(operator))
+        } else {
+            make_identifier(mut m)
+        }
+        substitutions.push(Substitution { target, value: make_argument(mut m, depth, i + 1 < count) })
+    }
+    Instance { module, substitutions: append(mut m.nodes.substitutions, substitutions) }
+}
+
+priv fn make_facts(mut m: Maker, can_be_only: bool, depth: u64) -> Facts {
+    let only = can_be_only && one_in(mut m, 3)
+    let facts = make_fact_list(mut m, depth)
+    Facts { only, facts, definitions: make_fact_list(mut m, depth) }
+}
+
+priv fn make_fact_list(mut m: Maker, depth: u64) -> List<Fact> {
+    let facts: Vec<Fact> = []
+    for _ in 0..pick(mut m, 3) {
+        facts.push(if one_in(mut m, 4) { .Module(make_identifier(mut m)) } else { .Expr(make_expr(mut m, depth)) })
+    }
+    append(mut m.nodes.facts, facts)
+}
+
+priv fn make_sequent(mut m: Maker, label: Option<Name.Id>, depth: u64) -> Sequent.Id {
+    let assumptions: Vec<Assumption> = []
+    for _ in 0..some(mut m, 1) { assumptions.push(make_assumption(mut m, depth)) }
+    let list = append(mut m.nodes.assumptions, assumptions)
+    let goal = make_expr(mut m, depth)
+    let boxed_assume = one_in(mut m, 3)
+    let boxed_prove = one_in(mut m, 3)
+    m.nodes.sequents.push(Sequent { label, boxed_assume, assumptions: list, boxed_prove, goal })
+    Sequent.Id { index: (m.nodes.sequents.len() - 1).to_u32() }
+}
+
+priv fn make_assumption(mut m: Maker, depth: u64) -> Assumption {
+    match pick(mut m, 7) {
+        0 if depth > 0 => {
+            let label: Option<Name.Id> = if one_in(mut m, 2) { .Some(make_identifier(mut m)) } else { .None }
+            .Sequent(make_sequent(mut m, label, depth - 1))
+        }
+        1 | 2 => {
+            let name = make_identifier(mut m)
+            let domain: Option<Expr.Id> = if one_in(mut m, 2) { .Some(make_expr(mut m, depth)) } else { .None }
+            .New { level: .Constant, declaration: Declaration { name, arity: 0 }, domain }
+        }
+        3 => {
+            let name = make_identifier(mut m)
+            .New { level: .Variable, declaration: Declaration { name, arity: 0 }, domain: .None }
+        }
+        4 => {
+            let level: Level = match pick(mut m, 4) {
+                0 => .State
+                1 => .Action
+                2 => .Temporal
+                _ => .Constant
+            }
+            .New { level, declaration: make_declaration(mut m), domain: .None }
+        }
+        _ => .Expr(make_expr(mut m, depth))
+    }
+}
+
+priv fn make_assertion(mut m: Maker, depth: u64) -> Assertion {
+    if one_in(mut m, 3) { .Sequent(make_sequent(mut m, .None, depth)) } else { .Expr(make_expr(mut m, depth)) }
+}
+
+/// `outer` is the level of the step it proves.
+priv fn make_proof(mut m: Maker, outer: Option<u32>, depth: u64) -> Proof {
+    let choice = pick(mut m, 6)
+    if choice == 0 { return .Obvious }
+    if choice == 1 { return .Omitted }
+    if choice == 2 || depth == 0 { return .By(make_facts(mut m, true, depth)) }
+    let named_steps = m.names_steps
+    m.names_steps = true
+    let least: u32 = if outer is .Some(level) { level + 1 } else { 0 }
+    let level = least + pick(mut m, 2).to_u32()
+    let steps: Vec<Step> = []
+    for _ in 0..some(mut m, 0) {
+        let kind = make_step_kind(mut m, depth - 1)
+        steps.push(make_step(mut m, level, kind, depth - 1))
+    }
+    steps.push(make_step(mut m, level, .Qed, depth - 1))
+    m.names_steps = named_steps
+    .Steps(append(mut m.nodes.steps, steps))
+}
+
+priv fn make_step(mut m: Maker, level: u32, kind: Step.Kind, depth: u64) -> Step {
+    let name: Option<Text> = if one_in(mut m, 2) { .Some(make_text(mut m, "b_2")) } else { .None }
+    let takes_proof = kind is .Pick { .. } | .PickNames { .. } | .Case(_) | .Assert(_) | .Suffices(_) | .Qed
+    let has_proof = takes_proof && one_in(mut m, 2)
+    let proof: Option<Proof> = if has_proof { .Some(make_proof(mut m, .Some(level), depth)) } else { .None }
+    Step { level, name, kind, proof }
+}
+
+priv fn make_step_kind(mut m: Maker, depth: u64) -> Step.Kind {
+    match pick(mut m, 13) {
+        0 => {
+            let definitions = [make_definition(mut m, depth) for _ in 0..2u64]
+            .Define(append(mut m.nodes.definition_lists, definitions))
+        }
+        1 => .Instance(make_instance(mut m, false, depth))
+        2 => .Use(make_facts(mut m, true, depth))
+        3 => .Hide(make_facts(mut m, false, depth))
+        4 => .Have(make_expr(mut m, depth))
+        5 => .Take(make_bounds(mut m, depth))
+        6 => .TakeNames(make_names(mut m, 1))
+        7 => .Witness(make_exprs(mut m, 1, depth))
+        8 => {
+            let bounds = make_bounds(mut m, depth)
+            .Pick { bounds, body: make_expr(mut m, depth) }
+        }
+        9 => {
+            let names = make_names(mut m, 1)
+            .PickNames { names, body: make_expr(mut m, depth) }
+        }
+        10 => .Case(make_expr(mut m, depth))
+        11 => .Suffices(make_assertion(mut m, depth))
+        _ => .Assert(make_assertion(mut m, depth))
+    }
+}
+
+priv fn make_claim_name(mut m: Maker) -> Option<Name.Id> {
+    if one_in(mut m, 2) { .Some(make_identifier(mut m)) } else { .None }
+}
+
+priv fn make_unit(mut m: Maker, depth: u64) -> Unit {
+    match pick(mut m, 14) {
+        0 => .Constants(make_declarations(mut m))
+        1 => .Variables(make_names(mut m, 1))
+        2 => .Recursive(make_declarations(mut m))
+        3 => {
+            let local = one_in(mut m, 2)
+            let instance = make_instance(mut m, true, depth)
+            if !local {
+                let module = make_identifier(mut m)
+                instance = Instance { module, substitutions: instance.substitutions }
+            }
+            .Instance { local, instance }
+        }
+        4 => {
+            let name = make_claim_name(mut m)
+            .Assumption { name, body: make_expr(mut m, depth) }
+        }
+        5 | 6 | 7 => {
+            let name = make_claim_name(mut m)
+            let assertion = make_assertion(mut m, depth)
+            let proof: Option<Proof> = if one_in(mut m, 4) { .None } else { .Some(make_proof(mut m, .None, depth + 1)) }
+            .Theorem { name, assertion, proof }
+        }
+        8 if depth > 0 => .Module(make_module(mut m, depth - 1))
+        9 => .Use(make_facts(mut m, false, depth))
+        10 => .Hide(make_facts(mut m, false, depth))
+        _ => .Definition(make_definition(mut m, depth))
+    }
+}
+
+priv fn make_module(mut m: Maker, depth: u64) -> Module.Id {
+    let name = make_loose_name(mut m)
+    let extended = [make_loose_name(mut m) for _ in 0..pick(mut m, 3)]
+    let extends = append(mut m.nodes.name_lists, extended)
+    let units: Vec<Unit> = []
+    for _ in 0..some(mut m, 1) { units.push(make_unit(mut m, depth)) }
+    m.nodes.modules.push(Module { name, extends, units: append(mut m.nodes.units, units) })
+    Module.Id { index: (m.nodes.modules.len() - 1).to_u32() }
+}
+
+/// What goes wrong when a random tree is printed and parsed again.
+priv fn round_trip_failure(made: Ast) -> Option<str> {
+    let text = made.print()
+    let parsed = parse(std.bytes.of_str(text)) catch { error => return .Some("$error\n$text") }
+    let want = shape_of(made)
+    let got = shape_of(parsed)
+    if got != want {
+        return .Some("another tree\ngot:  ${around_difference(got, want)}\nwant: ${around_difference(want, got)}\n$text")
+    }
+    let again = parse(std.bytes.of_str(parsed.print())) catch { error => return .Some("second time: $error\n$text") }
+    if again.nodes != parsed.nodes { return .Some("the order of the nodes depends on the text\n$text") }
+    .None
+}
+
+/// Adds `Expr.If` for the value that shows as `Expr.If { condition: ... }`.
+priv fn note_variant(mut seen: Set<str>, shown: str) {
+    let end: u64 = 0
+    while end < shown.len() && shown.byte(end) != ' ' && shown.byte(end) != '(' { end += 1 }
+    let _ = seen.insert(shown[..end].clone())
+}
+
+priv fn note_variants(mut seen: Set<str>, nodes: Nodes) {
+    for name in nodes.names { note_variant(mut seen, "$name") }
+    for expr in nodes.exprs {
+        note_variant(mut seen, "$expr")
+        if expr is .Integer { radix, .. } { note_variant(mut seen, "$radix") }
+        if expr is .Fairness { strength, .. } { note_variant(mut seen, "$strength") }
+        if expr is .Quantified { quantifier, .. } | .Unbounded { quantifier, .. } | .Temporal { quantifier, .. } {
+            note_variant(mut seen, "$quantifier")
+        }
+    }
+    for definition in nodes.definitions { note_variant(mut seen, "Definition.${definition.kind}") }
+    for bound in nodes.bounds { note_variant(mut seen, "${bound.binder}") }
+    for selector in nodes.selectors { note_variant(mut seen, "$selector") }
+    for step in nodes.update_steps { note_variant(mut seen, "Update.$step") }
+    for item in nodes.let_items { note_variant(mut seen, "$item") }
+    for assumption in nodes.assumptions {
+        note_variant(mut seen, "$assumption")
+        if assumption is .New { level, .. } { note_variant(mut seen, "$level") }
+    }
+    for fact in nodes.facts { note_variant(mut seen, "$fact") }
+    for unit in nodes.units {
+        note_variant(mut seen, "$unit")
+        if unit is .Theorem { assertion, proof, .. } {
+            note_variant(mut seen, "$assertion")
+            if proof is .Some(steps) { note_variant(mut seen, "$steps") }
+        }
+    }
+    for step in nodes.steps { note_variant(mut seen, "Step.${step.kind}") }
+}
+
+priv const EVERY_VARIANT: str = "
+Symbol.Identifier Symbol.Operator Symbol.Step Symbol.At
+Unit.Constants Unit.Variables Unit.Recursive Unit.Definition Unit.Instance Unit.Assumption Unit.Theorem Unit.Module
+Unit.Use Unit.Hide
+Definition.Kind.Operator Definition.Kind.Function Definition.Kind.Instance
+Expr.Name Expr.Apply Expr.Select Expr.Integer Expr.Decimal Expr.String Expr.Prefix Expr.Infix Expr.Postfix
+Expr.Product Expr.Conjunction Expr.Disjunction Expr.Tuple Expr.Set Expr.SetFilter Expr.SetMap Expr.Function
+Expr.FunctionSet Expr.Index Expr.Record Expr.RecordSet Expr.Member Expr.Except Expr.BoxAction Expr.AngleAction
+Expr.Fairness Expr.If Expr.Case Expr.Let Expr.Quantified Expr.Unbounded Expr.Temporal Expr.Choose Expr.Lambda
+Expr.Label
+Radix.Decimal Radix.Binary Radix.Octal Radix.Hexadecimal
+Quantifier.ForAll Quantifier.Exists Fairness.Weak Fairness.Strong Binder.Names Binder.Tuple
+Selector.Name Selector.Call Selector.Arguments Selector.Number Selector.First Selector.Last Selector.Colon Selector.At
+Update.Step.Field Update.Step.Index LetItem.Definition LetItem.Recursive
+Assertion.Expr Assertion.Sequent Assumption.Expr Assumption.Sequent Assumption.New
+Level.Constant Level.Variable Level.State Level.Action Level.Temporal
+Proof.Obvious Proof.Omitted Proof.By Proof.Steps Fact.Expr Fact.Module
+Step.Kind.Define Step.Kind.Instance Step.Kind.Use Step.Kind.Hide Step.Kind.Have Step.Kind.Take Step.Kind.TakeNames
+Step.Kind.Witness Step.Kind.Pick Step.Kind.PickNames Step.Kind.Case Step.Kind.Assert Step.Kind.Suffices Step.Kind.Qed
+"
+
+@timeout(ms: 60000)
+test "random trees of every kind survive printing and parsing" {
+    let seen: Set<str> = Set.new()
+    for seed in 0..1500u64 {
+        let maker = new_maker(seed)
+        let root = make_module(mut maker, 1 + seed % 4)
+        note_variants(mut seen, maker.nodes)
+        let made = Ast { nodes: maker.nodes, locations: no_locations(), root }
+        if round_trip_failure(made) is .Some(failure) {
+            std.test.fail_msg("seed $seed: $failure")
+            return
+        }
+    }
+    for line in EVERY_VARIANT.lines() {
+        for variant in line.split(" ") {
+            if !variant.is_empty() && !seen.contains(variant) { std.test.fail_msg("no tree has $variant") }
+        }
+    }
+    assert seen.contains("Expr.If")
+}
+
+const RANDOM_PIECES: [str; 96] = [
+    "x", "y", "1", "1.5", "\\b1", "\"s\"", "@", "(", "(", ")", ")", "[", "[", "]", "]", "]_", "{", "{", "}", "}", "<<", ">>", ">>_",
+    ",", ",", ":", "::", "==", "==", "!", ".", "_", "->", "<-", "|->", "+", "-", "-.", "=", "\\in", "\\in", "\\X", "/\\", "\n/\\",
+    "\n  /\\", "\\/", "\n \\/", "\\land", "'", "^+", "~", "[]", "SUBSET", "\\A", "\\E", "\\EE", "CHOOSE", "LAMBDA", "IF", "THEN",
+    "ELSE", "CASE", "OTHER", "LET", "IN", "EXCEPT", "WF_", "INSTANCE", "WITH", "LOCAL", "RECURSIVE", "CONSTANT", "VARIABLE",
+    "ASSUME", "PROVE", "NEW", "THEOREM", "AXIOM", "PROOF", "BY", "DEF", "ONLY", "OBVIOUS", "USE", "HIDE", "DEFINE", "TAKE",
+    "PICK", "QED", "<1>", "<1>a", "<2>b.", "<*>", "<+>", "----", "---- MODULE N ----",
+]
+
+test "random tokens never stop the parser, and what it accepts survives printing" {
+    let accepted: u64 = 0
+    for seed in 0..20000u64 {
+        let random = std.rand.seeded(seed)
+        let source = "---- MODULE M ---- x == y "
+        for _ in 0..1 + random.below(12) {
+            source.push(RANDOM_PIECES[random.below(RANDOM_PIECES.len())])
+            source.push(" ")
+        }
+        source.push("\n====\n====")
+        match try parse(std.bytes.of_str(source)) {
+            .Ok(ast) => {
+                accepted += 1
+                let again = parse(std.bytes.of_str(ast.print())) catch {
+                    error => {
+                        std.test.fail_msg("seed $seed: $error\n$source\n${ast.print()}")
+                        return
+                    }
+                }
+                if again.nodes != ast.nodes {
+                    std.test.fail_msg("seed $seed prints to other nodes\n$source\n${ast.print()}")
+                    return
+                }
+            }
+            .Err(error) => if error.span.end > source.len() { std.test.fail_msg("seed $seed: $error\n$source") }
+        }
+    }
+    assert accepted > 100
+}

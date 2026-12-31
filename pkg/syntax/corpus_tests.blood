@@ -1,0 +1,99 @@
+namespace syntax
+
+/// `blood test` runs in this package by hand and at the workspace root in the gate.
+priv const CORPUS_PLACES: [str; 2] = ["corpus", "pkg/syntax/corpus"]
+
+priv const SANY_ANSWERS: str = "sany-shapes.txt"
+
+priv struct Answer {
+    priv verdict: str
+    priv shape: str
+}
+
+@timeout(ms: 60000)
+test "every corpus case has SANY's verdict and shape" {
+    provide { std.sys.Host } {
+        let corpus = find_corpus()?
+        let answers = read_answers(std.sys.Fs.read_text(std.path.join(corpus, SANY_ANSWERS))?)?
+        let cases: u64 = 0
+        let differences: Vec<str> = []
+        for entry in std.fs_ops.walk_dir(corpus)? {
+            if !entry.path.ends_with(".txt") || entry.path.ends_with(SANY_ANSWERS) { continue }
+            let file = std.path.relative(corpus, entry.path)
+            for case in read_cases(std.sys.Fs.read_text(entry.path)?) {
+                cases += 1
+                let name = "$file: ${case.0}"
+                match answers.get_view(name) {
+                    .Some(answer) => match differs(std.bytes.of_str(case.1), answer.verdict, answer.shape) {
+                        .Some(difference) => differences.push("$name\n${case.1}$difference"),
+                        .None => {},
+                    },
+                    .None => differences.push("$name\nSANY's file does not have this case"),
+                }
+            }
+        }
+        for i in 0..std.num.min(differences.len(), 10) { std.sys.Stdio.eprintln(differences[i]) }
+        assert differences.is_empty()
+        assert cases == answers.len()
+    }
+}
+
+priv fn find_corpus() -> str needs { std.sys.Fs } fails { NotFound } {
+    for place in CORPUS_PLACES {
+        if std.sys.Fs.exists(std.path.join(place, SANY_ANSWERS)) catch { std.sys.IoError { .. } => false } {
+            return place.clone()
+        }
+    }
+    fail NotFound {}
+}
+
+/// Each answer is a `=== file: name` line, the verdict the corpus expects, SANY's verdict, and the
+/// shape if SANY accepts.
+priv fn read_answers(text: str) -> Map<str, Answer> fails { NotFound } {
+    let answers: Map<str, Answer> = Map.new()
+    let parts = text.split("\n=== ")
+    for i in 1..parts.len() {
+        let part = parts[i]
+        let name_end = part.find("\n")?
+        let verdict = part.find("\nSANY: ")? + "\nSANY: ".len()
+        let verdict_end = part.find_from("\n", verdict)?
+        answers.insert(part[..name_end].clone(), Answer {
+            verdict: part[verdict..verdict_end].clone()
+            shape: part[verdict_end + 1..].clone()
+        })
+    }
+    answers
+}
+
+/// The name and the source of each case. oracle/Corpus.java describes the format.
+priv fn read_cases(text: str) -> Vec<(str, str)> {
+    let cases: Vec<(str, str)> = []
+    let lines = text.split("\n")
+    let at: u64 = 0
+    while at < lines.len() {
+        if !is_bar(lines[at], '=') {
+            at += 1
+            continue
+        }
+        let name = lines[at + 1].clone()
+        at += 2
+        while !is_bar(lines[at], '=') { at += 1 }
+        at += 1
+        let source = ""
+        while !is_bar(lines[at], '-') {
+            source.push(lines[at])
+            source.push("\n")
+            at += 1
+        }
+        cases.push((name, source))
+    }
+    cases
+}
+
+priv fn is_bar(line: str, mark: u8) -> bool {
+    if line.len() < 6 || !line.ends_with("|||") { return false }
+    for i in 0..line.len() - 3 {
+        if line.byte(i) != mark { return false }
+    }
+    true
+}

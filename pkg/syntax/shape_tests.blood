@@ -1,0 +1,743 @@
+namespace syntax
+
+/// The tree as an S-expression that shows every grouping and everything that `Nodes` stores, except
+/// which pool entry holds it. oracle/SanyShape.java prints SANY's tree in the same form.
+priv fn shape_of(ast: Ast) -> str {
+    let out = ""
+    shape_module(ast.nodes, ast.root, mut out)
+    out.push("\n")
+    out
+}
+
+/// What our parser does differently from SANY, or `.None`. oracle/SanyShapes.java describes the
+/// verdicts. A `crash` of SANY asks nothing of us. An accepted module must also print to text that
+/// parses to the same nodes.
+priv fn differs(source: [u8], verdict: str, shape: str) -> Option<str> {
+    let must_accept = verdict == "accept" || verdict == "lossy"
+    let must_refuse = verdict == "reject" || verdict == "malformed"
+    let ast = parse(source) catch {
+        e => return if must_accept {
+            .Some("SANY: $verdict\nours: reject, $e")
+        } else {
+            .None
+        }
+    }
+    let actual = shape_of(ast)
+    if verdict == "accept" && actual != shape {
+        return .Some("two shapes\nSANY: ${around_difference(shape, actual)}\nours: ${around_difference(actual, shape)}")
+    }
+    if must_refuse {
+        return .Some("SANY: $verdict\nours: accept\n${around_difference(actual, "")}")
+    }
+    let printed = ast.print()
+    match try parse(std.bytes.of_str(printed)) {
+        .Ok(again) => if again.nodes == ast.nodes {
+            .None
+        } else {
+            let other = shape_of(again)
+            .Some("prints to other nodes\nfirst: ${around_difference(actual, other)}\nagain: ${around_difference(other, actual)}")
+        },
+        .Err(e) => .Some("prints to a module that we refuse: $e"),
+    }
+}
+
+/// The part of `text` near the first byte that differs from `other`.
+priv fn around_difference(text: str, other: str) -> str {
+    let at: u64 = 0
+    while at < text.len() && at < other.len() && text.byte(at) == other.byte(at) { at += 1 }
+    let start = text.floor_char_boundary(if at > 200 { at - 200 } else { 0 })
+    let end = text.floor_char_boundary(std.num.min(at + 400, text.len()))
+    text[start..end].clone()
+}
+
+priv const ABSENT: str = "-"
+
+priv fn entries<T>(pool: Vec<T>, list: List<T>) -> [T] {
+    pool[list.start.to_u64()..list.start.to_u64() + list.count.to_u64()]
+}
+
+priv fn shape_open(mut out: str, tag: str) {
+    shape_space(mut out)
+    out.push("(")
+    out.push(tag)
+}
+
+priv fn shape_close(mut out: str) { out.push(")") }
+
+priv fn shape_atom(mut out: str, text: str) {
+    shape_space(mut out)
+    out.push(text)
+}
+
+priv fn shape_space(mut out: str) {
+    if !out.is_empty() && out.byte(out.len() - 1) != '\n' { out.push(" ") }
+}
+
+priv fn shape_module(nodes: Nodes, id: Module.Id, mut out: str) {
+    let module = nodes.modules[id.index.to_u64()]
+    shape_open(mut out, "module")
+    shape_name(nodes, module.name, mut out)
+    shape_names(nodes, "extends", module.extends, mut out)
+    for unit in entries(nodes.units, module.units) {
+        out.push("\n")
+        shape_unit(nodes, unit, mut out)
+    }
+    shape_close(mut out)
+}
+
+priv fn shape_unit(nodes: Nodes, unit: Unit, mut out: str) {
+    match unit {
+        .Constants(declarations) => shape_declarations(nodes, "constants", declarations, mut out),
+        .Variables(names) => shape_names(nodes, "variables", names, mut out),
+        .Recursive(declarations) => shape_declarations(nodes, "recursive", declarations, mut out),
+        .Definition(id) => shape_definition(nodes, id, mut out),
+        .Instance { local, instance } => {
+            if local { shape_open(mut out, "local") }
+            shape_instance(nodes, instance, mut out)
+            if local { shape_close(mut out) }
+        },
+        .Assumption { name, body } => {
+            shape_open(mut out, "assume")
+            shape_optional_name(nodes, name, mut out)
+            shape_expr(nodes, body, mut out)
+            shape_close(mut out)
+        },
+        .Theorem { name, assertion, proof } => {
+            shape_open(mut out, "theorem")
+            shape_optional_name(nodes, name, mut out)
+            shape_assertion(nodes, assertion, mut out)
+            shape_proof(nodes, proof, mut out)
+            shape_close(mut out)
+        },
+        .Module(id) => shape_module(nodes, id, mut out),
+        .Use(facts) => shape_facts(nodes, "use", facts, mut out),
+        .Hide(facts) => shape_facts(nodes, "hide", facts, mut out),
+    }
+}
+
+priv fn shape_name(nodes: Nodes, id: Name.Id, mut out: str) {
+    match nodes.names[id.index.to_u64()] {
+        .Identifier(text) => shape_atom(mut out, nodes.texts[text.index.to_u64()]),
+        .Operator(operator) => shape_operator(operator, mut out),
+        .Step { level, name } => shape_atom(mut out, "<$level>${nodes.texts[name.index.to_u64()]}"),
+        .At => shape_atom(mut out, "@"),
+    }
+}
+
+priv fn shape_optional_name(nodes: Nodes, name: Option<Name.Id>, mut out: str) {
+    match name {
+        .Some(id) => shape_name(nodes, id, mut out),
+        .None => shape_atom(mut out, ABSENT),
+    }
+}
+
+priv fn shape_operator(operator: Operator, mut out: str) {
+    shape_atom(mut out, "op:")
+    out.push(canonical(operator))
+}
+
+priv fn shape_names(nodes: Nodes, tag: str, names: List<Name.Id>, mut out: str) {
+    shape_open(mut out, tag)
+    for name in entries(nodes.name_lists, names) { shape_name(nodes, name, mut out) }
+    shape_close(mut out)
+}
+
+priv fn shape_declarations(nodes: Nodes, tag: str, declarations: List<Declaration>, mut out: str) {
+    shape_open(mut out, tag)
+    for declaration in entries(nodes.declarations, declarations) {
+        shape_declaration(nodes, declaration, mut out)
+    }
+    shape_close(mut out)
+}
+
+priv fn shape_declaration(nodes: Nodes, declaration: Declaration, mut out: str) {
+    shape_open(mut out, "declare")
+    shape_name(nodes, declaration.name, mut out)
+    shape_atom(mut out, "${declaration.arity}")
+    shape_close(mut out)
+}
+
+priv fn shape_definition(nodes: Nodes, id: Definition.Id, mut out: str) {
+    let definition = nodes.definitions[id.index.to_u64()]
+    if definition.local { shape_open(mut out, "local") }
+    match definition.kind {
+        .Operator { name, parameters, body } => {
+            shape_open(mut out, "define")
+            shape_name(nodes, name, mut out)
+            shape_declarations(nodes, "parameters", parameters, mut out)
+            shape_expr(nodes, body, mut out)
+        },
+        .Function { name, bounds, body } => {
+            shape_open(mut out, "define-function")
+            shape_name(nodes, name, mut out)
+            shape_bounds(nodes, bounds, mut out)
+            shape_expr(nodes, body, mut out)
+        },
+        .Instance { name, parameters, instance } => {
+            shape_open(mut out, "define-instance")
+            shape_name(nodes, name, mut out)
+            shape_declarations(nodes, "parameters", parameters, mut out)
+            shape_instance(nodes, instance, mut out)
+        },
+    }
+    shape_close(mut out)
+    if definition.local { shape_close(mut out) }
+}
+
+priv fn shape_instance(nodes: Nodes, instance: Instance, mut out: str) {
+    shape_open(mut out, "instance")
+    shape_name(nodes, instance.module, mut out)
+    for substitution in entries(nodes.substitutions, instance.substitutions) {
+        shape_open(mut out, "substitute")
+        shape_name(nodes, substitution.target, mut out)
+        shape_expr(nodes, substitution.value, mut out)
+        shape_close(mut out)
+    }
+    shape_close(mut out)
+}
+
+priv fn shape_bounds(nodes: Nodes, bounds: List<Bound>, mut out: str) {
+    for bound in entries(nodes.bounds, bounds) { shape_bound(nodes, bound, mut out) }
+}
+
+priv fn shape_bound(nodes: Nodes, bound: Bound, mut out: str) {
+    shape_open(mut out, "in")
+    shape_binder(nodes, bound.binder, mut out)
+    shape_expr(nodes, bound.domain, mut out)
+    shape_close(mut out)
+}
+
+priv fn shape_binder(nodes: Nodes, binder: Binder, mut out: str) {
+    match binder {
+        .Names(names) => shape_names(nodes, "names", names, mut out),
+        .Tuple(names) => shape_names(nodes, "tuple-names", names, mut out),
+    }
+}
+
+priv fn shape_exprs(nodes: Nodes, exprs: List<Expr.Id>, mut out: str) {
+    for id in entries(nodes.expr_lists, exprs) { shape_expr(nodes, id, mut out) }
+}
+
+priv fn shape_list(nodes: Nodes, tag: str, exprs: List<Expr.Id>, mut out: str) {
+    shape_open(mut out, tag)
+    shape_exprs(nodes, exprs, mut out)
+    shape_close(mut out)
+}
+
+priv fn shape_expr(nodes: Nodes, id: Expr.Id, mut out: str) {
+    match nodes.exprs[id.index.to_u64()] {
+        .Name(name) => shape_name(nodes, name, mut out),
+        .Apply { operator, arguments } => {
+            shape_open(mut out, "apply")
+            shape_name(nodes, operator, mut out)
+            shape_exprs(nodes, arguments, mut out)
+            shape_close(mut out)
+        },
+        .Select(selectors) => {
+            shape_open(mut out, "select")
+            for selector in entries(nodes.selectors, selectors) { shape_selector(nodes, selector, mut out) }
+            shape_close(mut out)
+        },
+        .Integer { radix, digits } => shape_integer(nodes, radix, digits, mut out),
+        .Decimal(text) => {
+            shape_open(mut out, "decimal")
+            shape_atom(mut out, nodes.texts[text.index.to_u64()])
+            shape_close(mut out)
+        },
+        .String(text) => shape_string(nodes.texts[text.index.to_u64()], mut out),
+        .Prefix { operator, operand } => {
+            shape_open(mut out, "prefix")
+            shape_operator(operator, mut out)
+            shape_expr(nodes, operand, mut out)
+            shape_close(mut out)
+        },
+        .Infix { operator, left, right } => {
+            shape_open(mut out, "infix")
+            shape_operator(operator, mut out)
+            shape_expr(nodes, left, mut out)
+            shape_expr(nodes, right, mut out)
+            shape_close(mut out)
+        },
+        .Postfix { operator, operand } => {
+            shape_open(mut out, "postfix")
+            shape_operator(operator, mut out)
+            shape_expr(nodes, operand, mut out)
+            shape_close(mut out)
+        },
+        .Product(factors) => shape_list(nodes, "product", factors, mut out),
+        .Conjunction(items) => shape_list(nodes, "conjunction", items, mut out),
+        .Disjunction(items) => shape_list(nodes, "disjunction", items, mut out),
+        .Tuple(items) => shape_list(nodes, "tuple", items, mut out),
+        .Set(items) => shape_list(nodes, "set", items, mut out),
+        .SetFilter { bound, condition } => {
+            shape_open(mut out, "filter")
+            shape_bound(nodes, bound, mut out)
+            shape_expr(nodes, condition, mut out)
+            shape_close(mut out)
+        },
+        .SetMap { body, bounds } => {
+            shape_open(mut out, "map")
+            shape_expr(nodes, body, mut out)
+            shape_bounds(nodes, bounds, mut out)
+            shape_close(mut out)
+        },
+        .Function { bounds, body } => {
+            shape_open(mut out, "function")
+            shape_bounds(nodes, bounds, mut out)
+            shape_expr(nodes, body, mut out)
+            shape_close(mut out)
+        },
+        .FunctionSet { domain, range } => shape_pair(nodes, "function-set", domain, range, mut out),
+        .Index { function, arguments } => {
+            shape_open(mut out, "index")
+            shape_expr(nodes, function, mut out)
+            shape_exprs(nodes, arguments, mut out)
+            shape_close(mut out)
+        },
+        .Record(fields) => shape_fields(nodes, "record", fields, mut out),
+        .RecordSet(fields) => shape_fields(nodes, "record-set", fields, mut out),
+        .Member { record, field } => {
+            shape_open(mut out, "member")
+            shape_expr(nodes, record, mut out)
+            shape_name(nodes, field, mut out)
+            shape_close(mut out)
+        },
+        .Except { function, updates } => {
+            shape_open(mut out, "except")
+            shape_expr(nodes, function, mut out)
+            for update in entries(nodes.updates, updates) { shape_update(nodes, update, mut out) }
+            shape_close(mut out)
+        },
+        .BoxAction { action, subscript } => shape_pair(nodes, "box", action, subscript, mut out),
+        .AngleAction { action, subscript } => shape_pair(nodes, "angle", action, subscript, mut out),
+        .Fairness { strength, subscript, action } => {
+            shape_open(mut out, "fair")
+            shape_atom(mut out, match strength {
+                .Weak => "weak",
+                .Strong => "strong",
+            })
+            shape_expr(nodes, subscript, mut out)
+            shape_expr(nodes, action, mut out)
+            shape_close(mut out)
+        },
+        .If { condition, yes, no } => {
+            shape_open(mut out, "if")
+            shape_expr(nodes, condition, mut out)
+            shape_expr(nodes, yes, mut out)
+            shape_expr(nodes, no, mut out)
+            shape_close(mut out)
+        },
+        .Case { arms, other } => {
+            shape_open(mut out, "case")
+            for arm in entries(nodes.arms, arms) { shape_pair(nodes, "arm", arm.condition, arm.value, mut out) }
+            if other is .Some(value) {
+                shape_open(mut out, "other")
+                shape_expr(nodes, value, mut out)
+                shape_close(mut out)
+            }
+            shape_close(mut out)
+        },
+        .Let { items, body } => {
+            shape_open(mut out, "let")
+            shape_open(mut out, "items")
+            for item in entries(nodes.let_items, items) {
+                match item {
+                    .Definition(definition) => shape_definition(nodes, definition, mut out),
+                    .Recursive(declarations) => shape_declarations(nodes, "recursive", declarations, mut out),
+                }
+            }
+            shape_close(mut out)
+            shape_expr(nodes, body, mut out)
+            shape_close(mut out)
+        },
+        .Quantified { quantifier, bounds, body } => {
+            shape_open(mut out, "quantified")
+            shape_quantifier(quantifier, mut out)
+            shape_bounds(nodes, bounds, mut out)
+            shape_expr(nodes, body, mut out)
+            shape_close(mut out)
+        },
+        .Unbounded { quantifier, names, body } => {
+            shape_open(mut out, "unbounded")
+            shape_quantifier(quantifier, mut out)
+            shape_names(nodes, "names", names, mut out)
+            shape_expr(nodes, body, mut out)
+            shape_close(mut out)
+        },
+        .Temporal { quantifier, names, body } => {
+            shape_open(mut out, "temporal")
+            shape_quantifier(quantifier, mut out)
+            shape_names(nodes, "names", names, mut out)
+            shape_expr(nodes, body, mut out)
+            shape_close(mut out)
+        },
+        .Choose { binder, domain, body } => {
+            shape_open(mut out, "choose")
+            shape_binder(nodes, binder, mut out)
+            shape_optional_expr(nodes, domain, mut out)
+            shape_expr(nodes, body, mut out)
+            shape_close(mut out)
+        },
+        .Lambda { parameters, body } => {
+            shape_open(mut out, "lambda")
+            shape_names(nodes, "names", parameters, mut out)
+            shape_expr(nodes, body, mut out)
+            shape_close(mut out)
+        },
+        .Label { name, parameters, body } => {
+            shape_open(mut out, "label")
+            shape_name(nodes, name, mut out)
+            shape_names(nodes, "names", parameters, mut out)
+            shape_expr(nodes, body, mut out)
+            shape_close(mut out)
+        },
+    }
+}
+
+priv fn shape_pair(nodes: Nodes, tag: str, first: Expr.Id, second: Expr.Id, mut out: str) {
+    shape_open(mut out, tag)
+    shape_expr(nodes, first, mut out)
+    shape_expr(nodes, second, mut out)
+    shape_close(mut out)
+}
+
+priv fn shape_optional_expr(nodes: Nodes, expr: Option<Expr.Id>, mut out: str) {
+    match expr {
+        .Some(id) => shape_expr(nodes, id, mut out),
+        .None => shape_atom(mut out, ABSENT),
+    }
+}
+
+priv fn shape_quantifier(quantifier: Quantifier, mut out: str) {
+    shape_atom(mut out, match quantifier {
+        .ForAll => "forall",
+        .Exists => "exists",
+    })
+}
+
+priv fn shape_integer(nodes: Nodes, radix: Radix, digits: Text, mut out: str) {
+    shape_open(mut out, "integer")
+    shape_atom(mut out, match radix {
+        .Decimal => "10",
+        .Binary => "2",
+        .Octal => "8",
+        .Hexadecimal => "16",
+    })
+    shape_atom(mut out, nodes.texts[digits.index.to_u64()])
+    shape_close(mut out)
+}
+
+priv fn shape_string(text: str, mut out: str) {
+    let escaped = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+    escaped = escaped.replace("\r", "\\r").replace("\t", "\\t").replace("\u{c}", "\\f")
+    shape_atom(mut out, "\"$escaped\"")
+}
+
+priv fn shape_selector(nodes: Nodes, selector: Selector, mut out: str) {
+    match selector {
+        .Name(name) => {
+            shape_open(mut out, "name")
+            shape_name(nodes, name, mut out)
+        },
+        .Call { name, arguments } => {
+            shape_open(mut out, "call")
+            shape_name(nodes, name, mut out)
+            shape_exprs(nodes, arguments, mut out)
+        },
+        .Arguments(arguments) => {
+            shape_open(mut out, "arguments")
+            shape_exprs(nodes, arguments, mut out)
+        },
+        .Number { radix, digits } => {
+            shape_open(mut out, "at")
+            shape_integer(nodes, radix, digits, mut out)
+        },
+        .First => shape_open(mut out, "at <<"),
+        .Last => shape_open(mut out, "at >>"),
+        .Colon => shape_open(mut out, "at :"),
+        .At => shape_open(mut out, "at @"),
+    }
+    shape_close(mut out)
+}
+
+priv fn shape_fields(nodes: Nodes, tag: str, fields: List<Field>, mut out: str) {
+    shape_open(mut out, tag)
+    for field in entries(nodes.fields, fields) {
+        shape_open(mut out, "field")
+        shape_name(nodes, field.name, mut out)
+        shape_expr(nodes, field.value, mut out)
+        shape_close(mut out)
+    }
+    shape_close(mut out)
+}
+
+priv fn shape_update(nodes: Nodes, update: Update, mut out: str) {
+    shape_open(mut out, "update")
+    for step in entries(nodes.update_steps, update.path) {
+        match step {
+            .Field(name) => {
+                shape_open(mut out, "at-field")
+                shape_name(nodes, name, mut out)
+                shape_close(mut out)
+            },
+            .Index(arguments) => shape_list(nodes, "at-index", arguments, mut out),
+        }
+    }
+    shape_expr(nodes, update.value, mut out)
+    shape_close(mut out)
+}
+
+priv fn shape_assertion(nodes: Nodes, assertion: Assertion, mut out: str) {
+    match assertion {
+        .Expr(id) => shape_expr(nodes, id, mut out),
+        .Sequent(id) => shape_sequent(nodes, id, mut out),
+    }
+}
+
+priv fn shape_sequent(nodes: Nodes, id: Sequent.Id, mut out: str) {
+    let sequent = nodes.sequents[id.index.to_u64()]
+    shape_open(mut out, "sequent")
+    shape_optional_name(nodes, sequent.label, mut out)
+    shape_open(mut out, if sequent.boxed_assume { "box-assume" } else { "assume" })
+    for assumption in entries(nodes.assumptions, sequent.assumptions) {
+        match assumption {
+            .Expr(expr) => shape_expr(nodes, expr, mut out),
+            .Sequent(nested) => shape_sequent(nodes, nested, mut out),
+            .New { level, declaration, domain } => {
+                shape_open(mut out, "new")
+                shape_atom(mut out, match level {
+                    .Constant => "constant",
+                    .Variable => "variable",
+                    .State => "state",
+                    .Action => "action",
+                    .Temporal => "temporal",
+                })
+                shape_declaration(nodes, declaration, mut out)
+                shape_optional_expr(nodes, domain, mut out)
+                shape_close(mut out)
+            },
+        }
+    }
+    shape_close(mut out)
+    shape_open(mut out, if sequent.boxed_prove { "box-prove" } else { "prove" })
+    shape_expr(nodes, sequent.goal, mut out)
+    shape_close(mut out)
+    shape_close(mut out)
+}
+
+priv fn shape_proof(nodes: Nodes, proof: Option<Proof>, mut out: str) {
+    let .Some(present) = proof else {
+        shape_atom(mut out, ABSENT)
+        return
+    }
+    match present {
+        .Obvious => shape_atom(mut out, "obvious"),
+        .Omitted => shape_atom(mut out, "omitted"),
+        .By(facts) => shape_facts(nodes, "by", facts, mut out),
+        .Steps(steps) => {
+            shape_open(mut out, "steps")
+            for step in entries(nodes.steps, steps) {
+                out.push("\n")
+                shape_step(nodes, step, mut out)
+            }
+            shape_close(mut out)
+        },
+    }
+}
+
+priv fn shape_facts(nodes: Nodes, tag: str, facts: Facts, mut out: str) {
+    shape_open(mut out, tag)
+    shape_atom(mut out, if facts.only { "only" } else { ABSENT })
+    shape_fact_list(nodes, "facts", facts.facts, mut out)
+    shape_fact_list(nodes, "definitions", facts.definitions, mut out)
+    shape_close(mut out)
+}
+
+priv fn shape_fact_list(nodes: Nodes, tag: str, facts: List<Fact>, mut out: str) {
+    shape_open(mut out, tag)
+    for fact in entries(nodes.facts, facts) {
+        match fact {
+            .Expr(id) => shape_expr(nodes, id, mut out),
+            .Module(name) => {
+                shape_open(mut out, "module")
+                shape_name(nodes, name, mut out)
+                shape_close(mut out)
+            },
+        }
+    }
+    shape_close(mut out)
+}
+
+priv fn shape_step(nodes: Nodes, step: Step, mut out: str) {
+    shape_open(mut out, "step")
+    shape_atom(mut out, "${step.level}")
+    match step.name {
+        .Some(text) => shape_atom(mut out, nodes.texts[text.index.to_u64()]),
+        .None => shape_atom(mut out, ABSENT),
+    }
+    shape_step_kind(nodes, step.kind, mut out)
+    shape_proof(nodes, step.proof, mut out)
+    shape_close(mut out)
+}
+
+priv fn shape_step_kind(nodes: Nodes, kind: Step.Kind, mut out: str) {
+    match kind {
+        .Define(definitions) => {
+            shape_open(mut out, "definitions")
+            for id in entries(nodes.definition_lists, definitions) { shape_definition(nodes, id, mut out) }
+            shape_close(mut out)
+        },
+        .Instance(instance) => shape_instance(nodes, instance, mut out),
+        .Use(facts) => shape_facts(nodes, "use", facts, mut out),
+        .Hide(facts) => shape_facts(nodes, "hide", facts, mut out),
+        .Have(body) => {
+            shape_open(mut out, "have")
+            shape_expr(nodes, body, mut out)
+            shape_close(mut out)
+        },
+        .Take(bounds) => {
+            shape_open(mut out, "take")
+            shape_bounds(nodes, bounds, mut out)
+            shape_close(mut out)
+        },
+        .TakeNames(names) => {
+            shape_open(mut out, "take")
+            shape_names(nodes, "names", names, mut out)
+            shape_close(mut out)
+        },
+        .Witness(exprs) => shape_list(nodes, "witness", exprs, mut out),
+        .Pick { bounds, body } => {
+            shape_open(mut out, "pick")
+            shape_bounds(nodes, bounds, mut out)
+            shape_expr(nodes, body, mut out)
+            shape_close(mut out)
+        },
+        .PickNames { names, body } => {
+            shape_open(mut out, "pick")
+            shape_names(nodes, "names", names, mut out)
+            shape_expr(nodes, body, mut out)
+            shape_close(mut out)
+        },
+        .Case(body) => {
+            shape_open(mut out, "case-step")
+            shape_expr(nodes, body, mut out)
+            shape_close(mut out)
+        },
+        .Assert(assertion) => {
+            shape_open(mut out, "assert")
+            shape_assertion(nodes, assertion, mut out)
+            shape_close(mut out)
+        },
+        .Suffices(assertion) => {
+            shape_open(mut out, "suffices")
+            shape_assertion(nodes, assertion, mut out)
+            shape_close(mut out)
+        },
+        .Qed => shape_atom(mut out, "qed"),
+    }
+}
+
+/// The spelling that SANY's operator table lists first.
+priv fn canonical(operator: Operator) -> str {
+    match operator {
+        .Prime => "'",
+        .Caret => "^",
+        .CaretPlus => "^+",
+        .CaretAsterisk => "^*",
+        .CaretHash => "^#",
+        .CaretCaret => "^^",
+        .Slash => "/",
+        .SlashSlash => "//",
+        .Asterisk => "*",
+        .AsteriskAsterisk => "**",
+        .Minus => "-",
+        .Negative => "-.",
+        .MinusMinus => "--",
+        .Plus => "+",
+        .PlusPlus => "++",
+        .Equal => "=",
+        .NotEqual => "/=",
+        .Not => "\\lnot",
+        .And => "\\land",
+        .Or => "\\lor",
+        .Equiv => "\\equiv",
+        .Implies => "=>",
+        .LeadsTo => "~>",
+        .PlusArrow => "-+->",
+        .Always => "[]",
+        .Eventually => "<>",
+        .Enabled => "ENABLED",
+        .Unchanged => "UNCHANGED",
+        .PowerSet => "SUBSET",
+        .BigUnion => "UNION",
+        .Domain => "DOMAIN",
+        .In => "\\in",
+        .NotIn => "\\notin",
+        .Union => "\\union",
+        .Intersect => "\\intersect",
+        .SetMinus => "\\",
+        .Times => "\\times",
+        .Subset => "\\subset",
+        .SubsetEq => "\\subseteq",
+        .Supset => "\\supset",
+        .SupsetEq => "\\supseteq",
+        .Less => "<",
+        .LessEq => "\\leq",
+        .Greater => ">",
+        .GreaterEq => "\\geq",
+        .DotDot => "..",
+        .DotDotDot => "...",
+        .Bar => "|",
+        .BarBar => "||",
+        .BarDash => "|-",
+        .BarEqual => "|=",
+        .DashBar => "-|",
+        .EqualBar => "=|",
+        .Ampersand => "&",
+        .AmpersandAmpersand => "&&",
+        .Dollar => "$$",
+        .DollarDollar => "$$$$",
+        .Percent => "%",
+        .PercentPercent => "%%",
+        .HashHash => "##",
+        .QuestionQuestion => "??",
+        .BangBang => "!!",
+        .AtAt => "@@",
+        .LessColon => "<:",
+        .ColonGreater => ":>",
+        .Assign => ":=",
+        .BnfRule => "::=",
+        .Cdot => "\\cdot",
+        .Circ => "\\o",
+        .BigCirc => "\\bigcirc",
+        .Bullet => "\\bullet",
+        .Star => "\\star",
+        .Div => "\\div",
+        .Wr => "\\wr",
+        .Oplus => "\\oplus",
+        .Ominus => "\\ominus",
+        .Odot => "\\odot",
+        .Oslash => "\\oslash",
+        .Otimes => "\\otimes",
+        .Uplus => "\\uplus",
+        .Sqcap => "\\sqcap",
+        .Sqcup => "\\sqcup",
+        .Sqsubset => "\\sqsubset",
+        .SqsubsetEq => "\\sqsubseteq",
+        .Sqsupset => "\\sqsupset",
+        .SqsupsetEq => "\\sqsupseteq",
+        .Prec => "\\prec",
+        .PrecEq => "\\preceq",
+        .Succ => "\\succ",
+        .SuccEq => "\\succeq",
+        .Ll => "\\ll",
+        .Gg => "\\gg",
+        .Sim => "\\sim",
+        .SimEq => "\\simeq",
+        .Approx => "\\approx",
+        .Cong => "\\cong",
+        .Asymp => "\\asymp",
+        .Doteq => "\\doteq",
+        .Propto => "\\propto",
+    }
+}

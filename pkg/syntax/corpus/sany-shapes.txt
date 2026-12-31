@@ -1,0 +1,2619 @@
+SANY's verdict and tree for every case of this folder. oracle/corpus.sh writes this file.
+
+=== assume-prove.txt: Basic Assume/Prove
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem thm (sequent - (assume P Q) (prove C)) obvious))
+
+=== assume-prove.txt: Nested Assume/Prove With Label
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem thm (sequent - (assume (sequent asm (assume P) (prove Q))) (prove C)) omitted))
+
+=== assume-prove.txt: Assume/Prove With New Constant
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem thm (sequent - (assume (new constant (declare x 0) S)) (prove C)) obvious))
+
+=== assume-prove.txt: Assume/Prove With New Operator
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem thm (sequent - (assume (new temporal (declare f 2) -)) (prove C)) omitted))
+
+=== assume-prove.txt: Assume/Prove in Suffices Step
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 1 a (suffices (sequent - (assume (new constant (declare x 0) S)) (prove TRUE))) -)
+(step 1 b qed -))))
+
+=== assume-prove.txt: Assume/Prove with Mixed Assumptions
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem thm (sequent - (assume (new constant (declare f 0) -) (infix op:+ (integer 10 1) (integer 10 2)) (conjunction (integer 10 1) (integer 10 2)) (sequent lbl (assume P) (prove Q))) (prove C)) omitted))
+
+=== assume.txt: Basic Module Assumptions
+corpus: accept
+SANY: accept
+(module Test (extends)
+(assume - TRUE)
+(assume - TRUE)
+(assume - TRUE))
+
+=== assume.txt: Named Module Assumptions
+corpus: accept
+SANY: accept
+(module Test (extends)
+(assume a1 TRUE)
+(assume a2 TRUE)
+(assume a3 TRUE))
+
+=== at.txt: @ as a Constant
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as an Operator Constant
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as a Variable
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as an Operator
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as an Operator with Parameters
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as a Function
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as a Formal Parameter
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Defined in a LET
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Bound by a Quantifier
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as an Instance Name
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Declared by NEW
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as a LAMBDA Parameter
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Bound by CHOOSE
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Bound by a Bounded CHOOSE
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Bound in a Set Comprehension
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Bound by Unbounded Forall
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Bound by Unbounded Exists
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as a Recursive Declaration
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Bound in a Tuple Quantifier
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Bound in a Function Constructor
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Bound in a Set Constructor
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as a Theorem Name
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as an Assumption Name
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as an Extended Module
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as an Instantiated Module
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Bound by TAKE
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Bound by PICK
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Bound by Temporal Exists
+corpus: reject
+SANY: reject
+
+=== at.txt: @ Bound by Temporal Forall
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as a Label
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as a Label with a Parameter
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as a Label Parameter
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as a Proof Label
+corpus: reject
+SANY: reject
+
+=== at.txt: << as a Label
+corpus: reject
+SANY: reject
+
+=== at.txt: >> as a Label
+corpus: reject
+SANY: reject
+
+=== at.txt: Colon as a Label
+corpus: reject
+SANY: reject
+
+=== at.txt: A Number as a Label
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as a Record Selection
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as an EXCEPT Field
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as a Record Constructor
+corpus: reject
+SANY: reject
+
+=== at.txt: @ as a Record Set Constructor
+corpus: reject
+SANY: reject
+
+=== at.txt: @ in an EXCEPT replacement set
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define f (parameters) (tuple (integer 10 1)))
+(define op (parameters) (except f (update (at-index (integer 10 1)) (set (infix op:\in @ (set (integer 10 1))))))))
+
+=== at.txt: @ in an EXCEPT replacement tuple set
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define f (parameters) (tuple (integer 10 1)))
+(define op (parameters) (except f (update (at-index (integer 10 1)) (set (infix op:\in (tuple @) (set (tuple (integer 10 1)))))))))
+
+=== case.txt: Basic CASE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm (integer 10 1) (integer 10 2)) (arm (integer 10 3) (integer 10 4)) (other (integer 10 5)))))
+
+=== case.txt: Solitary CASE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm (integer 10 1) (integer 10 2)))))
+
+=== case.txt: CASE with dangling else
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm (integer 10 1) (case (arm (integer 10 2) (integer 10 3)) (other (integer 10 4)))))))
+
+=== case.txt: Conjlist with CASE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (case (arm (integer 10 1) (integer 10 2)) (arm (integer 10 3) (integer 10 2)) (other (integer 10 5))) (integer 10 6))))
+
+=== case.txt: Conjlist inside CASE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm (conjunction (integer 10 1) (integer 10 2)) (conjunction (integer 10 3) (integer 10 4))) (arm (conjunction (integer 10 5) (integer 10 6)) (conjunction (integer 10 7) (integer 10 8))) (other (conjunction (integer 10 7) (integer 10 8))))))
+
+=== case.txt: Disjlist with CASE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (case (arm (integer 10 1) (integer 10 2)) (arm (integer 10 3) (integer 10 2)) (other (integer 10 5))) (integer 10 6))))
+
+=== case.txt: Disjlist inside CASE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm (disjunction (integer 10 1) (integer 10 2)) (disjunction (integer 10 3) (integer 10 4))) (arm (disjunction (integer 10 5) (integer 10 6)) (disjunction (integer 10 7) (integer 10 8))) (other (disjunction (integer 10 7) (integer 10 8))))))
+
+=== case.txt: CASE in jlist with weird indentation
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (case (arm (integer 10 1) (conjunction (integer 10 2) (integer 10 3))) (arm (integer 10 4) (integer 10 5))) (integer 10 6))))
+
+=== case.txt: Conjunct Inside Ambiguous Case (GH tlaplus/tlaplus #487)
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (conjunction (case (arm B C) (arm D E)))) (arm F G)))
+(define op2 (parameters) (case (arm H (conjunction (case (arm I J) (other K)))) (arm L M)))
+(define op3 (parameters) (case (arm N (conjunction (case (arm O P) (arm Q R)) S)) (arm T U))))
+
+=== case.txt: CASE Separator Aligned with Conjunction Bullet
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (conjunction (case (arm B C) (arm D E)))) (arm F G))))
+
+=== case.txt: CASE Separator One Column Right of Conjunction Bullet
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (conjunction (case (arm B C) (arm D E) (arm F G)))))))
+
+=== case.txt: Outer OTHER After CASE in Conjunction List
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (conjunction (case (arm B C) (arm D E)))) (other G))))
+
+=== case.txt: Outer CASE Arm After CASE in Conjunction List
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (conjunction (case (arm B C) (arm D E)))) (arm F G))))
+
+=== case.txt: CASE Arms Across Nested Conjunction and Disjunction Lists
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (conjunction (case (arm B (disjunction (case (arm C D) (arm E F)))) (arm G H)))) (arm I K))))
+
+=== case.txt: CASE Separator Without Outer CASE in Conjunction List
+corpus: reject
+SANY: reject
+
+=== case.txt: CASE Separator Across Open Parenthesis in Conjunction List
+corpus: reject
+SANY: reject
+
+=== case.txt: CASE Separator Aligned with Disjunction Bullet
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (disjunction (case (arm B C) (arm D E)))) (arm F G))))
+
+=== case.txt: CASE Separator One Column Right of Disjunction Bullet
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (disjunction (case (arm B C) (arm D E) (arm F G)))))))
+
+=== case.txt: Outer OTHER After CASE in Disjunction List
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (disjunction (case (arm B C) (arm D E)))) (other G))))
+
+=== case.txt: Outer CASE Arm After CASE in Disjunction List
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (disjunction (case (arm B C) (arm D E)))) (arm F G))))
+
+=== case.txt: CASE Arms Across Nested Disjunction and Conjunction Lists
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (disjunction (case (arm B (conjunction (case (arm C D) (arm E F)))) (arm G H)))) (arm I K))))
+
+=== case.txt: CASE Separator Without Outer CASE in Disjunction List
+corpus: reject
+SANY: reject
+
+=== case.txt: CASE Separator Across Open Parenthesis in Disjunction List
+corpus: reject
+SANY: reject
+
+=== conjlist.txt: Basic Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== conjlist.txt: Inline Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== conjlist.txt: Start-of-Line Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== conjlist.txt: Left-Shifted Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (conjunction (integer 10 1)) (integer 10 2))))
+
+=== conjlist.txt: Right-Shifted Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (infix op:\land (integer 10 1) (integer 10 2)))))
+
+=== conjlist.txt: Separated Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== conjlist.txt: Multiline Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== conjlist.txt: Nested Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (conjunction (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== conjlist.txt: Start-of-Line Nested Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (conjunction (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== conjlist.txt: Infix Op Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (infix op:+ (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== conjlist.txt: Division Infix Op Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (infix op:/ (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== conjlist.txt: Infix Op Terminated Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (infix op:+ (conjunction (integer 10 1)) (integer 10 2)) (integer 10 3))))
+
+=== conjlist.txt: Division Infix Op Terminated Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (infix op:/ (conjunction (integer 10 1)) (integer 10 2)) (integer 10 3))))
+
+=== conjlist.txt: Not a Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (integer 10 1) (integer 10 2))))
+
+=== conjlist.txt: Conjlist with Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== conjlist.txt: Conjlist Terminated by Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (conjunction (integer 10 1)) (integer 10 2))))
+
+=== conjlist.txt: Nested Conjlist Terminated by Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (conjunction (integer 10 1) (conjunction (integer 10 2) (integer 10 3))) (integer 10 4))))
+
+=== conjlist.txt: Double-Nested Conjlist Terminated by Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (conjunction (infix op:+ (integer 10 2) (conjunction (integer 10 3) (integer 10 4))) (integer 10 5)) (integer 10 6))))
+
+=== conjlist.txt: Module-End-Terminated Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== conjlist.txt: Keyword-Unit-Terminated Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op1 (parameters) (conjunction (integer 10 1) (integer 10 2)))
+(assume - x)
+(define op2 (parameters) (conjunction (integer 10 3) (integer 10 4)))
+(local (instance ModuleName))
+(define op3 (parameters) (conjunction (integer 10 5) (integer 10 6)))
+(define op4 (parameters) (conjunction (integer 10 7) (integer 10 8)))
+(module Nested (extends))
+(define op5 (parameters) (conjunction (integer 10 9) (integer 10 10)))
+(variables x y))
+
+=== conjlist.txt: Conjlist with Empty Tuple
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (tuple))))
+
+=== conjlist.txt: Conjlist with Empty Set
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (set))))
+
+=== disjlist.txt: Basic Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== disjlist.txt: Inline Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== disjlist.txt: Start-of-Line Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== disjlist.txt: Left-Shifted Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\lor (disjunction (integer 10 1)) (integer 10 2))))
+
+=== disjlist.txt: Right-Shifted Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (infix op:\lor (integer 10 1) (integer 10 2)))))
+
+=== disjlist.txt: Separated Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== disjlist.txt: Multiline Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== disjlist.txt: Nested Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (disjunction (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== disjlist.txt: Start-of-Line Nested Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (disjunction (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== disjlist.txt: Infix Op Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (infix op:+ (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== disjlist.txt: Division Infix Op Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (infix op:/ (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== disjlist.txt: Infix Op Terminated Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\lor (infix op:+ (disjunction (integer 10 1)) (integer 10 2)) (integer 10 3))))
+
+=== disjlist.txt: Division Infix Op Terminated Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\lor (infix op:/ (disjunction (integer 10 1)) (integer 10 2)) (integer 10 3))))
+
+=== disjlist.txt: Not a Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\lor (integer 10 1) (integer 10 2))))
+
+=== disjlist.txt: Disjlist with Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== disjlist.txt: Disjlist Terminated by Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\lor (disjunction (integer 10 1)) (integer 10 2))))
+
+=== disjlist.txt: Nested Disjlist Terminated by Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\lor (disjunction (integer 10 1) (disjunction (integer 10 2) (integer 10 3))) (integer 10 4))))
+
+=== disjlist.txt: Double-Nested Disjlist Terminated by Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (disjunction (infix op:+ (integer 10 2) (disjunction (integer 10 3) (integer 10 4))) (integer 10 5)) (integer 10 6))))
+
+=== disjlist.txt: Module-End-Terminated Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== disjlist.txt: Keyword-Unit-Terminated Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op1 (parameters) (disjunction (integer 10 1) (integer 10 2)))
+(assume - x)
+(define op2 (parameters) (disjunction (integer 10 3) (integer 10 4)))
+(local (instance ModuleName))
+(define op3 (parameters) (disjunction (integer 10 5) (integer 10 6)))
+(define op4 (parameters) (disjunction (integer 10 7) (integer 10 8)))
+(module Nested (extends))
+(define op5 (parameters) (disjunction (integer 10 9) (integer 10 10)))
+(variables x y))
+
+=== disjlist.txt: Disjlist with Empty Tuple
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (tuple))))
+
+=== disjlist.txt: Disjlist with Empty Set
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (set))))
+
+=== except.txt: Basic record update
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define r (parameters) (except a (update (at-index (integer 10 2)) "a"))))
+
+=== except.txt: Single nested record update
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define r (parameters) (except a (update (at-index (integer 10 2)) (at-index "a") (at-index (integer 10 3)) (infix op:+ @ (integer 10 1))))))
+
+=== except.txt: Single nested record update with dot syntax
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define r (parameters) (except a (update (at-field x) (at-field y) (at-field z) "b"))))
+
+=== except.txt: Multiple nested record updates
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define r (parameters) (except a (update (at-index (integer 10 2)) (at-index "a") (at-index (integer 10 3)) @) (update (at-index "b") (at-index x) (integer 10 5)) (update (at-index y) (at-index z) "c"))))
+
+=== except.txt: Multiple nested record updates with dot syntax
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define r (parameters) (except a (update (at-field a) (at-field b) (at-field c) @) (update (at-field b) (at-field x) (integer 10 5)))))
+
+=== except.txt: Multiple nested record updates with mixed dot/function syntax
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define r (parameters) (except a (update (at-field a) (at-field b) (at-index "c") "b") (update (at-index (integer 10 2)) (at-field x) @))))
+
+=== expressions.txt: Nested Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) x))
+
+=== expressions.txt: Tuple Literal
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (tuple a (tuple b c))))
+
+=== expressions.txt: Tuple Literal with Jlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (tuple (conjunction (integer 10 1) (integer 10 2))) (integer 10 3))))
+
+=== fairness.txt: Basic Weak Fairness
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (fair weak vars x)))
+
+=== fairness.txt: Basic Strong Fairness
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (fair strong vars x)))
+
+=== fairness.txt: Weak Fairness Ambiguity
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (fair weak vars x)))
+
+=== fairness.txt: Strong Fairness Ambiguity
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (fair strong vars x)))
+
+=== fairness.txt: Fairness with Tuple Literal
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (fair weak (tuple x y) f))
+(define op (parameters) (fair strong x f)))
+
+=== functions.txt: Function Definition
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define-function f (in (names x) Nat) x)
+(define-function f (in (names x y) Nat) x)
+(define-function f (in (names x y) Nat) (in (names z) Real) x)
+(define-function f (in (names x) (function-set Nat Nat)) x))
+
+=== functions.txt: Function Evaluation
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (index f (integer 10 1) (integer 10 2) (integer 10 3))))
+
+=== functions.txt: Jlist Inside Function Evaluation
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (index f (disjunction (integer 10 2) (integer 10 3)) (conjunction (integer 10 4))))))
+
+=== functions.txt: Function Literal
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (function (in (names n) Nat) (infix op:* (integer 10 2) n))))
+
+=== functions.txt: Function Literal with Multiple Parameters and Jlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (function (in (names x y) Nat) (in (tuple-names a b) (conjunction A B)) (conjunction A B))))
+
+=== functions.txt: Function Set
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (function-set Nat (function-set Nat Real))))
+
+=== functions.txt: Jlist Inside Function Set
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (function-set (conjunction A B C) (conjunction D E F))))
+
+=== if_then_else.txt: ITE with Strings
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (if "A" "B" "C")))
+
+=== if_then_else.txt: Conjlist with ITE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (if (integer 10 1) (integer 10 2) (integer 10 3)) (integer 10 4))))
+
+=== if_then_else.txt: Conjlist inside ITE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (if (conjunction (integer 10 1) (integer 10 2)) (integer 10 3) (integer 10 4))))
+
+=== if_then_else.txt: Disjlist with ITE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (if (integer 10 1) (integer 10 2) (integer 10 3)) (integer 10 4))))
+
+=== if_then_else.txt: Disjlist inside ITE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (if (disjunction (integer 10 1) (integer 10 2)) (integer 10 3) (integer 10 4))))
+
+=== infix_op.txt: Cartesian Product Infix Op Definition
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op:\times (parameters (declare x 0) (declare y 0)) (integer 10 0))
+(define op:\times (parameters (declare x 0) (declare y 0)) (integer 10 0)))
+
+=== infix_op.txt: Infix Operator Definition
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op:& (parameters (declare x 0) (declare y 0)) (integer 10 0))
+(define op:&& (parameters (declare x 0) (declare y 0)) (integer 10 1))
+(define op:\approx (parameters (declare x 0) (declare y 0)) (integer 10 2))
+(define op::= (parameters (declare x 0) (declare y 0)) (integer 10 3))
+(define op:\asymp (parameters (declare x 0) (declare y 0)) (integer 10 4))
+(define op:\bigcirc (parameters (declare x 0) (declare y 0)) (integer 10 5))
+(define op:::= (parameters (declare x 0) (declare y 0)) (integer 10 6))
+(define op:\bullet (parameters (declare x 0) (declare y 0)) (integer 10 7))
+(define op:\intersect (parameters (declare x 0) (declare y 0)) (integer 10 8))
+(define op:\intersect (parameters (declare x 0) (declare y 0)) (integer 10 9))
+(define op:\cdot (parameters (declare x 0) (declare y 0)) (integer 10 10))
+(define op:\o (parameters (declare x 0) (declare y 0)) (integer 10 11))
+(define op:\o (parameters (declare x 0) (declare y 0)) (integer 10 12))
+(define op:@@ (parameters (declare x 0) (declare y 0)) (integer 10 13))
+(define op:\cong (parameters (declare x 0) (declare y 0)) (integer 10 14))
+(define op:\union (parameters (declare x 0) (declare y 0)) (integer 10 15))
+(define op:\union (parameters (declare x 0) (declare y 0)) (integer 10 16))
+(define op:\div (parameters (declare x 0) (declare y 0)) (integer 10 17))
+(define op:$ (parameters (declare x 0) (declare y 0)) (integer 10 18))
+(define op:$$ (parameters (declare x 0) (declare y 0)) (integer 10 19))
+(define op:\doteq (parameters (declare x 0) (declare y 0)) (integer 10 20))
+(define op:.. (parameters (declare x 0) (declare y 0)) (integer 10 21))
+(define op:... (parameters (declare x 0) (declare y 0)) (integer 10 22))
+(define op:= (parameters (declare x 0) (declare y 0)) (integer 10 23))
+(define op:\equiv (parameters (declare x 0) (declare y 0)) (integer 10 24))
+(define op:!! (parameters (declare x 0) (declare y 0)) (integer 10 25))
+(define op:\geq (parameters (declare x 0) (declare y 0)) (integer 10 26))
+(define op:\geq (parameters (declare x 0) (declare y 0)) (integer 10 27))
+(define op:\gg (parameters (declare x 0) (declare y 0)) (integer 10 28))
+(define op:> (parameters (declare x 0) (declare y 0)) (integer 10 29))
+(define op:## (parameters (declare x 0) (declare y 0)) (integer 10 30))
+(define op:\equiv (parameters (declare x 0) (declare y 0)) (integer 10 31))
+(define op:=> (parameters (declare x 0) (declare y 0)) (integer 10 32))
+(define op:\in (parameters (declare x 0) (declare y 0)) (integer 10 33))
+(define op:\land (parameters (declare x 0) (declare y 0)) (integer 10 34))
+(define op:\land (parameters (declare x 0) (declare y 0)) (integer 10 35))
+(define op:=| (parameters (declare x 0) (declare y 0)) (integer 10 36))
+(define op:~> (parameters (declare x 0) (declare y 0)) (integer 10 37))
+(define op:\leq (parameters (declare x 0) (declare y 0)) (integer 10 38))
+(define op:\leq (parameters (declare x 0) (declare y 0)) (integer 10 39))
+(define op:\leq (parameters (declare x 0) (declare y 0)) (integer 10 40))
+(define op:\ll (parameters (declare x 0) (declare y 0)) (integer 10 41))
+(define op:\lor (parameters (declare x 0) (declare y 0)) (integer 10 42))
+(define op:\lor (parameters (declare x 0) (declare y 0)) (integer 10 43))
+(define op:-| (parameters (declare x 0) (declare y 0)) (integer 10 44))
+(define op:< (parameters (declare x 0) (declare y 0)) (integer 10 45))
+(define op:<: (parameters (declare x 0) (declare y 0)) (integer 10 46))
+(define op::> (parameters (declare x 0) (declare y 0)) (integer 10 47))
+(define op:- (parameters (declare x 0) (declare y 0)) (integer 10 48))
+(define op:-- (parameters (declare x 0) (declare y 0)) (integer 10 49))
+(define op:% (parameters (declare x 0) (declare y 0)) (integer 10 50))
+(define op:%% (parameters (declare x 0) (declare y 0)) (integer 10 51))
+(define op:* (parameters (declare x 0) (declare y 0)) (integer 10 52))
+(define op:** (parameters (declare x 0) (declare y 0)) (integer 10 53))
+(define op:/= (parameters (declare x 0) (declare y 0)) (integer 10 54))
+(define op:/= (parameters (declare x 0) (declare y 0)) (integer 10 55))
+(define op:\notin (parameters (declare x 0) (declare y 0)) (integer 10 56))
+(define op:\odot (parameters (declare x 0) (declare y 0)) (integer 10 57))
+(define op:\odot (parameters (declare x 0) (declare y 0)) (integer 10 58))
+(define op:\ominus (parameters (declare x 0) (declare y 0)) (integer 10 59))
+(define op:\ominus (parameters (declare x 0) (declare y 0)) (integer 10 60))
+(define op:\oplus (parameters (declare x 0) (declare y 0)) (integer 10 61))
+(define op:\oplus (parameters (declare x 0) (declare y 0)) (integer 10 62))
+(define op:\oslash (parameters (declare x 0) (declare y 0)) (integer 10 63))
+(define op:\oslash (parameters (declare x 0) (declare y 0)) (integer 10 64))
+(define op:\otimes (parameters (declare x 0) (declare y 0)) (integer 10 65))
+(define op:\otimes (parameters (declare x 0) (declare y 0)) (integer 10 66))
+(define op:+ (parameters (declare x 0) (declare y 0)) (integer 10 67))
+(define op:-+-> (parameters (declare x 0) (declare y 0)) (integer 10 68))
+(define op:++ (parameters (declare x 0) (declare y 0)) (integer 10 69))
+(define op:^ (parameters (declare x 0) (declare y 0)) (integer 10 70))
+(define op:^^ (parameters (declare x 0) (declare y 0)) (integer 10 71))
+(define op:\prec (parameters (declare x 0) (declare y 0)) (integer 10 72))
+(define op:\preceq (parameters (declare x 0) (declare y 0)) (integer 10 73))
+(define op:\propto (parameters (declare x 0) (declare y 0)) (integer 10 74))
+(define op:?? (parameters (declare x 0) (declare y 0)) (integer 10 75))
+(define op:|= (parameters (declare x 0) (declare y 0)) (integer 10 76))
+(define op:|- (parameters (declare x 0) (declare y 0)) (integer 10 77))
+(define op:\ (parameters (declare x 0) (declare y 0)) (integer 10 78))
+(define op:\sim (parameters (declare x 0) (declare y 0)) (integer 10 79))
+(define op:\simeq (parameters (declare x 0) (declare y 0)) (integer 10 80))
+(define op:/ (parameters (declare x 0) (declare y 0)) (integer 10 81))
+(define op:// (parameters (declare x 0) (declare y 0)) (integer 10 82))
+(define op:\sqcap (parameters (declare x 0) (declare y 0)) (integer 10 83))
+(define op:\sqcup (parameters (declare x 0) (declare y 0)) (integer 10 84))
+(define op:\sqsubset (parameters (declare x 0) (declare y 0)) (integer 10 85))
+(define op:\sqsubseteq (parameters (declare x 0) (declare y 0)) (integer 10 86))
+(define op:\sqsupset (parameters (declare x 0) (declare y 0)) (integer 10 87))
+(define op:\sqsupseteq (parameters (declare x 0) (declare y 0)) (integer 10 88))
+(define op:\star (parameters (declare x 0) (declare y 0)) (integer 10 89))
+(define op:\subset (parameters (declare x 0) (declare y 0)) (integer 10 90))
+(define op:\subseteq (parameters (declare x 0) (declare y 0)) (integer 10 91))
+(define op:\succ (parameters (declare x 0) (declare y 0)) (integer 10 92))
+(define op:\succeq (parameters (declare x 0) (declare y 0)) (integer 10 93))
+(define op:\supset (parameters (declare x 0) (declare y 0)) (integer 10 94))
+(define op:\supseteq (parameters (declare x 0) (declare y 0)) (integer 10 95))
+(define op:\uplus (parameters (declare x 0) (declare y 0)) (integer 10 98))
+(define op:| (parameters (declare x 0) (declare y 0)) (integer 10 99))
+(define op:|| (parameters (declare x 0) (declare y 0)) (integer 10 100))
+(define op:\wr (parameters (declare x 0) (declare y 0)) (integer 10 101)))
+
+=== infix_op.txt: Cartesian Product Declaration as Parameter
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters (declare op:\times 2) (declare op:\times 2)) TRUE))
+
+=== infix_op.txt: Infix Operator Declaration as Parameter
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters (declare op:& 2) (declare op:&& 2) (declare op:\approx 2) (declare op::= 2) (declare op:\asymp 2) (declare op:\bigcirc 2) (declare op:::= 2) (declare op:\bullet 2) (declare op:\intersect 2) (declare op:\intersect 2) (declare op:\cdot 2) (declare op:\o 2) (declare op:\o 2) (declare op:@@ 2) (declare op:\cong 2) (declare op:\union 2) (declare op:\union 2) (declare op:\div 2) (declare op:$ 2) (declare op:$$ 2) (declare op:\doteq 2) (declare op:.. 2) (declare op:... 2) (declare op:= 2) (declare op:\equiv 2) (declare op:!! 2) (declare op:\geq 2) (declare op:\geq 2) (declare op:\gg 2) (declare op:> 2) (declare op:## 2) (declare op:\equiv 2) (declare op:=> 2) (declare op:\in 2) (declare op:\land 2) (declare op:\land 2) (declare op:=| 2) (declare op:~> 2) (declare op:\leq 2) (declare op:\leq 2) (declare op:\leq 2) (declare op:\ll 2) (declare op:\lor 2) (declare op:\lor 2) (declare op:-| 2) (declare op:< 2) (declare op:<: 2) (declare op::> 2) (declare op:- 2) (declare op:-- 2) (declare op:% 2) (declare op:%% 2) (declare op:* 2) (declare op:** 2) (declare op:/= 2) (declare op:/= 2) (declare op:\notin 2) (declare op:\odot 2) (declare op:\odot 2) (declare op:\ominus 2) (declare op:\ominus 2) (declare op:\oplus 2) (declare op:\oplus 2) (declare op:\oslash 2) (declare op:\oslash 2) (declare op:\otimes 2) (declare op:\otimes 2) (declare op:+ 2) (declare op:-+-> 2) (declare op:++ 2) (declare op:^ 2) (declare op:^^ 2) (declare op:\prec 2) (declare op:\preceq 2) (declare op:\propto 2) (declare op:?? 2) (declare op:|= 2) (declare op:|- 2) (declare op:\ 2) (declare op:\sim 2) (declare op:\simeq 2) (declare op:/ 2) (declare op:// 2) (declare op:\sqcap 2) (declare op:\sqcup 2) (declare op:\sqsubset 2) (declare op:\sqsubseteq 2) (declare op:\sqsupset 2) (declare op:\sqsupseteq 2) (declare op:\star 2) (declare op:\subset 2) (declare op:\subseteq 2) (declare op:\succ 2) (declare op:\succeq 2) (declare op:\supset 2) (declare op:\supseteq 2) (declare op:\uplus 2) (declare op:| 2) (declare op:|| 2) (declare op:\wr 2)) (integer 10 1)))
+
+=== infix_op.txt: Infix Operator Application
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (set (infix op:& x y) (infix op:&& x y) (infix op:\approx x y) (infix op::= x y) (infix op:\asymp x y) (infix op:\bigcirc x y) (infix op:::= x y) (infix op:\bullet x y) (infix op:\intersect x y) (infix op:\intersect x y) (infix op:\cdot x y) (infix op:\o x y) (infix op:\o x y) (infix op:@@ x y) (infix op:\cong x y) (infix op:\union x y) (infix op:\union x y) (infix op:\div x y) (infix op:$ x y) (infix op:$$ x y) (infix op:\doteq x y) (infix op:.. x y) (infix op:... x y) (infix op:= x y) (infix op:\equiv x y) (infix op:!! x y) (infix op:\geq x y) (infix op:\geq x y) (infix op:\gg x y) (infix op:> x y) (infix op:## x y) (infix op:\equiv x y) (infix op:=> x y) (infix op:\in x y) (infix op:\land x y) (infix op:\land x y) (infix op:=| x y) (infix op:~> x y) (infix op:\leq x y) (infix op:\leq x y) (infix op:\leq x y) (infix op:\ll x y) (infix op:\lor x y) (infix op:\lor x y) (infix op:-| x y) (infix op:< x y) (infix op:<: x y) (infix op::> x y) (infix op:- x y) (infix op:-- x y) (infix op:% x y) (infix op:%% x y) (infix op:* x y) (infix op:** x y) (infix op:/= x y) (infix op:/= x y) (infix op:\notin x y) (infix op:\odot x y) (infix op:\odot x y) (infix op:\ominus x y) (infix op:\ominus x y) (infix op:\oplus x y) (infix op:\oplus x y) (infix op:\oslash x y) (infix op:\oslash x y) (infix op:\otimes x y) (infix op:\otimes x y) (infix op:+ x y) (infix op:-+-> x y) (infix op:++ x y) (infix op:^ x y) (infix op:^^ x y) (infix op:\prec x y) (infix op:\preceq x y) (infix op:\propto x y) (infix op:?? x y) (infix op:|= x y) (infix op:|- x y) (infix op:\ x y) (infix op:\sim x y) (infix op:\simeq x y) (infix op:/ x y) (infix op:// x y) (infix op:\sqcap x y) (infix op:\sqcup x y) (infix op:\sqsubset x y) (infix op:\sqsubseteq x y) (infix op:\sqsupset x y) (infix op:\sqsupseteq x y) (infix op:\star x y) (infix op:\subset x y) (infix op:\subseteq x y) (infix op:\succ x y) (infix op:\succeq x y) (infix op:\supset x y) (infix op:\supseteq x y) (product x y) (product x y) (infix op:\uplus x y) (infix op:| x y) (infix op:|| x y) (infix op:\wr x y))))
+
+=== infix_op.txt: Cartesian Product as Parameter
+corpus: accept
+SANY: reject
+
+=== infix_op.txt: Infix Minus as Parameter
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (apply f op:-)))
+
+=== infix_op.txt: Infix Operators as Parameters
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (apply f op:& op:&& op:\approx op::= op:\asymp op:\bigcirc op:::= op:\bullet op:\intersect op:\intersect op:\cdot op:\o op:\o op:@@ op:\cong op:\union op:\union op:\div op:$ op:$$ op:\doteq op:.. op:... op:= op:\equiv op:!! op:\geq op:\geq op:\gg op:> op:## op:\equiv op:=> op:\in op:\land op:\land op:=| op:~> op:\leq op:\leq op:\leq op:\ll op:\lor op:\lor op:-| op:< op:<: op::> op:-- op:% op:%% op:* op:** op:/= op:/= op:\notin op:\odot op:\odot op:\ominus op:\ominus op:\oplus op:\oplus op:\oslash op:\oslash op:\otimes op:\otimes op:+ op:-+-> op:++ op:^ op:^^ op:\prec op:\preceq op:\propto op:?? op:|= op:|- op:\ op:\sim op:\simeq op:/ op:// op:\sqcap op:\sqcup op:\sqsubset op:\sqsubseteq op:\sqsupset op:\sqsupseteq op:\star op:\subset op:\subseteq op:\succ op:\succeq op:\supset op:\supseteq op:\uplus op:| op:|| op:\wr)))
+
+=== infix_op.txt: Nonfix Infix Operators
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (set (select (name A) (name B) (call op:& x y)) (select (name A) (name B) (call op:&& x y)) (select (name A) (name B) (call op:\approx x y)) (select (name A) (name B) (call op::= x y)) (select (name A) (name B) (call op:\asymp x y)) (select (name A) (name B) (call op:\bigcirc x y)) (select (name A) (name B) (call op:::= x y)) (select (name A) (name B) (call op:\bullet x y)) (select (name A) (name B) (call op:\intersect x y)) (select (name A) (name B) (call op:\intersect x y)) (select (name A) (name B) (call op:\cdot x y)) (select (name A) (name B) (call op:\o x y)) (select (name A) (name B) (call op:\o x y)) (select (name A) (name B) (call op:@@ x y)) (select (name A) (name B) (call op:\cong x y)) (select (name A) (name B) (call op:\union x y)) (select (name A) (name B) (call op:\union x y)) (select (name A) (name B) (call op:\div x y)) (select (name A) (name B) (call op:$ x y)) (select (name A) (name B) (call op:$$ x y)) (select (name A) (name B) (call op:\doteq x y)) (select (name A) (name B) (call op:.. x y)) (select (name A) (name B) (call op:... x y)) (select (name A) (name B) (call op:= x y)) (select (name A) (name B) (call op:\equiv x y)) (select (name A) (name B) (call op:\geq x y)) (select (name A) (name B) (call op:\geq x y)) (select (name A) (name B) (call op:\gg x y)) (select (name A) (name B) (call op:> x y)) (select (name A) (name B) (call op:## x y)) (select (name A) (name B) (call op:\equiv x y)) (select (name A) (name B) (call op:=> x y)) (select (name A) (name B) (call op:\in x y)) (select (name A) (name B) (call op:\land x y)) (select (name A) (name B) (call op:=| x y)) (select (name A) (name B) (call op:~> x y)) (select (name A) (name B) (call op:\leq x y)) (select (name A) (name B) (call op:\leq x y)) (select (name A) (name B) (call op:\leq x y)) (select (name A) (name B) (call op:\ll x y)) (select (name A) (name B) (call op:\lor x y)) (select (name A) (name B) (call op:-| x y)) (select (name A) (name B) (call op:< x y)) (select (name A) (name B) (call op:<: x y)) (select (name A) (name B) (call op::> x y)) (select (name A) (name B) (call op:- x y)) (select (name A) (name B) (call op:-- x y)) (select (name A) (name B) (call op:% x y)) (select (name A) (name B) (call op:%% x y)) (select (name A) (name B) (call op:* x y)) (select (name A) (name B) (call op:** x y)) (select (name A) (name B) (call op:/= x y)) (select (name A) (name B) (call op:/= x y)) (select (name A) (name B) (call op:\notin x y)) (select (name A) (name B) (call op:\odot x y)) (select (name A) (name B) (call op:\odot x y)) (select (name A) (name B) (call op:\ominus x y)) (select (name A) (name B) (call op:\ominus x y)) (select (name A) (name B) (call op:\oplus x y)) (select (name A) (name B) (call op:\oplus x y)) (select (name A) (name B) (call op:\oslash x y)) (select (name A) (name B) (call op:\oslash x y)) (select (name A) (name B) (call op:\otimes x y)) (select (name A) (name B) (call op:\otimes x y)) (select (name A) (name B) (call op:+ x y)) (select (name A) (name B) (call op:-+-> x y)) (select (name A) (name B) (call op:++ x y)) (select (name A) (name B) (call op:^ x y)) (select (name A) (name B) (call op:^^ x y)) (select (name A) (name B) (call op:\prec x y)) (select (name A) (name B) (call op:\preceq x y)) (select (name A) (name B) (call op:\propto x y)) (select (name A) (name B) (call op:?? x y)) (select (name A) (name B) (call op:|= x y)) (select (name A) (name B) (call op:|- x y)) (select (name A) (name B) (call op:\ x y)) (select (name A) (name B) (call op:\sim x y)) (select (name A) (name B) (call op:\simeq x y)) (select (name A) (name B) (call op:/ x y)) (select (name A) (name B) (call op:// x y)) (select (name A) (name B) (call op:\sqcap x y)) (select (name A) (name B) (call op:\sqcup x y)) (select (name A) (name B) (call op:\sqsubset x y)) (select (name A) (name B) (call op:\sqsubseteq x y)) (select (name A) (name B) (call op:\sqsupset x y)) (select (name A) (name B) (call op:\sqsupseteq x y)) (select (name A) (name B) (call op:\star x y)) (select (name A) (name B) (call op:\subset x y)) (select (name A) (name B) (call op:\subseteq x y)) (select (name A) (name B) (call op:\succ x y)) (select (name A) (name B) (call op:\succeq x y)) (select (name A) (name B) (call op:\supset x y)) (select (name A) (name B) (call op:\supseteq x y)) (select (name A) (name B) (call op:\times x y)) (select (name A) (name B) (call op:\times x y)) (select (name A) (name B) (call op:\uplus x y)) (select (name A) (name B) (call op:| x y)) (select (name A) (name B) (call op:|| x y)) (select (name A) (name B) (call op:\wr x y)))))
+
+=== jlist.txt: Conjlist Followed by Disjunct
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\lor (conjunction (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== jlist.txt: Disjlist Followed by Conjunct
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (disjunction (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== jlist.txt: Two Mismatched Jlists
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define opA (parameters) (infix op:\lor (conjunction (integer 10 1) (integer 10 2)) (integer 10 3)))
+(define opB (parameters) (infix op:\land (disjunction (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== jlist.txt: Nested Alternating Jlists
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (disjunction (integer 10 1) (integer 10 2)) (disjunction (integer 10 3) (conjunction (integer 10 4) (integer 10 5))) (integer 10 6))))
+
+=== jlist.txt: Jlists Containing Colon-Prefixed Infix Operators (GH87)
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define conj (parameters) (conjunction (label lbl (names) A) (infix op::= B C) (infix op:::= D E)))
+(define disj (parameters) (disjunction (label lbl (names) A) (infix op::= B C) (infix op:::= D E))))
+
+=== jlist.txt: Invalid parentheses use in jlist
+corpus: reject
+SANY: reject
+
+=== labels.txt: Basic Label
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters (declare x 0)) (label lbl (names) x)))
+
+=== labels.txt: Label With Parameters
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (quantified forall (in (names a b) Nat) (label lbl (names a b) (apply P a b)))))
+
+=== labels.txt: Label not interfering with precedence
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:+ a (label lab (names) (infix op:* b c)))))
+
+=== labels.txt: Label interfering with precedence
+corpus: reject
+SANY: reject
+
+=== labels.txt: Label with Subexpression Prefix (GH tlaplus/tlaplus #885)
+corpus: reject
+SANY: malformed
+
+=== let_in.txt: RECURSIVE inside LET/IN
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (let (items (recursive (declare f 1)) (define f (parameters (declare n 0)) (if (infix op:\leq n (integer 10 0)) (integer 10 1) (infix op:* n (apply f (infix op:- n (integer 10 1))))))) (apply f (integer 10 5)))))
+
+=== let_in.txt: Conjlist with LET/IN
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (let (items (define x (parameters) (integer 10 1))) (integer 10 2)) (integer 10 3))))
+
+=== let_in.txt: Conjlist with RECURSIVE in LET/IN
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (let (items (recursive (declare f 0))) P) Q)))
+
+=== let_in.txt: Conjlist with INSTANCE in LET/IN
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (let (items (define-instance M1 (parameters) (instance M2))) P) Q)))
+
+=== let_in.txt: Conjlist inside LET/IN
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (let (items (define x (parameters) (conjunction (integer 10 1) (integer 10 2)))) (integer 10 3))))
+
+=== let_in.txt: Disjlist with LET/IN
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (let (items (define x (parameters) (integer 10 1))) (integer 10 2)) (integer 10 3))))
+
+=== let_in.txt: Disjlist with RECURSIVE in LET/IN
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (let (items (recursive (declare f 0))) P) Q)))
+
+=== let_in.txt: Disjlist with INSTANCE in LET/IN
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (let (items (define-instance M1 (parameters) (instance M2))) P) Q)))
+
+=== let_in.txt: Disjlist inside LET/IN
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (let (items (define x (parameters) (disjunction (integer 10 1) (integer 10 2)))) (integer 10 3))))
+
+=== let_in.txt: Invalid Use of LOCAL in LET/IN
+corpus: reject
+SANY: accept
+(module LocalInLetIn (extends)
+(define foo (parameters) (let (items (local (define bar (parameters) (integer 10 5)))) TRUE)))
+
+=== modules.txt: Single module
+corpus: accept
+SANY: accept
+(module Test (extends))
+
+=== modules.txt: Module with EXTENDS
+corpus: accept
+SANY: accept
+(module Test (extends M1 M2 M3))
+
+=== modules.txt: Nested Modules
+corpus: accept
+SANY: accept
+(module Outer (extends)
+(module Inner (extends)
+(module Inner2 (extends)
+(module Inner3 (extends)))))
+
+=== modules.txt: Sequential Nested modules
+corpus: accept
+SANY: accept
+(module Test (extends)
+(module Inner (extends))
+(module Inner2 (extends)))
+
+=== modules.txt: Definition After Nested Module
+corpus: accept
+SANY: accept
+(module Test (extends)
+(module Inner (extends))
+(define op (parameters) x))
+
+=== modules.txt: Named Theorem After Submodule (GH tlaplus/tlaplus #430)
+corpus: accept
+SANY: accept
+(module Test (extends)
+(module Inner (extends))
+(theorem T TRUE -))
+
+=== modules.txt: Blank File Parse Error
+corpus: reject
+SANY: reject
+
+=== modules.txt: Missing Module Terminator
+corpus: reject
+SANY: reject
+
+=== modules.txt: Terminating Open Parentheses
+corpus: reject
+SANY: reject
+
+=== number.txt: Common Number Formats
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (integer 10 12345))
+(define op (parameters) (decimal 12345.12345)))
+
+=== number.txt: Bitfield Number Formats
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (integer 2 01010101))
+(define op (parameters) (integer 2 10101010))
+(define op (parameters) (integer 8 01234567))
+(define op (parameters) (integer 8 76543210))
+(define op (parameters) (integer 16 0123456789abcdef))
+(define op (parameters) (integer 16 9876543210FEDCBA)))
+
+=== number.txt: All Number Sets
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) Nat)
+(define op (parameters) Int)
+(define op (parameters) Real))
+
+=== number.txt: Number Set Definitions
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define Nat (parameters) (set))
+(define op (parameters) (select (name A) (name Nat)))
+(define Int (parameters) (set))
+(define op (parameters) (select (name A) (name Int)))
+(define Real (parameters) (set))
+(define op (parameters) (select (name A) (name Real))))
+
+=== old_syntax.txt: Archaic SetExcept Syntax
+corpus: reject
+SANY: reject
+
+=== old_syntax.txt: Decimal No Leading Zero (GH tlaplus/tlaplus #596)
+corpus: reject
+SANY: reject
+
+=== operators.txt: Lexically-Conflicting Nonfix Operators
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define conflicts_with_octal (parameters) (apply op:\o (integer 10 1) (integer 10 2))))
+
+=== operators.txt: Minus and Negative
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (apply op:-. (integer 10 1)))
+(define op (parameters) (prefix op:-. (integer 10 1)))
+(define op (parameters) (infix op:- (prefix op:-. (integer 10 1)) (integer 10 2))))
+
+=== operators.txt: Higher-Order Operator Parameter Declarations
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define f (parameters (declare x 0) (declare g 2) (declare op:+ 2) (declare op:-. 1) (declare op:^+ 1)) x))
+
+=== operators.txt: LAMBDA Parameter
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (apply f (lambda (names x y) (infix op:+ x y)) (lambda (names x) (integer 10 0)))))
+
+=== operators.txt: Nonfix Minus (GH tlaplus/tlaplus #GH884)
+corpus: accept
+SANY: reject
+
+=== operators.txt: Nonfix Submodule Excl (GH tlaplus/tlaplus #GH884)
+corpus: accept
+SANY: reject
+
+=== operators.txt: Nonfix Double Exclamation Operator (GH TSTLA #GH97, GH tlaplus/tlaplus #884)
+corpus: accept
+SANY: reject
+
+=== operators.txt: Operators with Colon Prefixes & Jlists (GH TSTLA #87)
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (infix op::> A B) (infix op::= A B) (infix op:::= A B) (label A (names) B) A)))
+
+=== operators.txt: Junct Tokens as Higher-Level Parameters (GH TSTLA #96)
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (apply op op:\land x op:\land))
+(define op (parameters) (apply op op:\lor x op:\lor)))
+
+=== operators.txt: Negative Prefix Op on RHS of Infix (GH tlaplus/tlaplus #893)
+corpus: accept
+SANY: reject
+
+=== postfix_op.txt: Postfix Operator Definition
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op:^+ (parameters (declare x 0)) (integer 10 1))
+(define op:^* (parameters (declare x 0)) (integer 10 2))
+(define op:^# (parameters (declare x 0)) (integer 10 3))
+(define op:' (parameters (declare x 0)) (integer 10 4)))
+
+=== postfix_op.txt: Postfix Operator Declaration as Parameter
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters (declare op:^+ 1) (declare op:^* 1) (declare op:^# 1) (declare op:' 1)) (integer 10 4)))
+
+=== postfix_op.txt: Postfix Operator Application
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (set (postfix op:^+ x) (postfix op:^* x) (postfix op:^# x) (postfix op:' x))))
+
+=== postfix_op.txt: Postfix Operators as Parameters
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (apply f op:^+ op:^* op:^# op:')))
+
+=== postfix_op.txt: Nonfix Postfix Operators
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (set (select (name A) (name B) (call op:^+ x)) (select (name A) (name B) (call op:^* x)) (select (name A) (name B) (call op:^# x)) (select (name A) (name B) (call op:' x)))))
+
+=== prefix_op.txt: Prefix Operator Definition
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op:\lnot (parameters (declare x 0)) (integer 10 1))
+(define op:\lnot (parameters (declare x 0)) (integer 10 2))
+(define op:\lnot (parameters (declare x 0)) (integer 10 3))
+(define op:UNION (parameters (declare x 0)) (integer 10 4))
+(define op:SUBSET (parameters (declare x 0)) (integer 10 5))
+(define op:DOMAIN (parameters (declare x 0)) (integer 10 6))
+(define op:-. (parameters (declare x 0)) (integer 10 7))
+(define op:ENABLED (parameters (declare x 0)) (integer 10 8))
+(define op:UNCHANGED (parameters (declare x 0)) (integer 10 9))
+(define op:[] (parameters (declare x 0)) (integer 10 10))
+(define op:<> (parameters (declare x 0)) (integer 10 11)))
+
+=== prefix_op.txt: Prefix Operator Declaration as Parameter
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters (declare op:\lnot 1) (declare op:\lnot 1) (declare op:\lnot 1) (declare op:UNION 1) (declare op:SUBSET 1) (declare op:DOMAIN 1) (declare op:-. 1) (declare op:ENABLED 1) (declare op:UNCHANGED 1) (declare op:[] 1) (declare op:<> 1)) (integer 10 11)))
+
+=== prefix_op.txt: Prefix Operator Application
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (set (prefix op:\lnot x) (prefix op:\lnot x) (prefix op:\lnot x) (prefix op:UNION x) (prefix op:SUBSET x) (prefix op:DOMAIN x) (prefix op:-. x) (prefix op:ENABLED x) (prefix op:UNCHANGED x) (prefix op:[] x) (prefix op:<> x))))
+
+=== prefix_op.txt: Prefix Operator References
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (apply f op:\lnot op:\lnot op:\lnot op:UNION op:SUBSET op:DOMAIN op:-. op:ENABLED op:UNCHANGED op:[] op:<>)))
+
+=== prefix_op.txt: Nonfix Prefix Operators
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (set (select (name A) (name B) (call op:\lnot x)) (select (name A) (name B) (call op:\lnot x)) (select (name A) (name B) (call op:\lnot x)) (select (name A) (name B) (call op:UNION x)) (select (name A) (name B) (call op:SUBSET x)) (select (name A) (name B) (call op:DOMAIN x)) (select (name A) (name B) (call op:-. x)) (select (name A) (name B) (call op:ENABLED x)) (select (name A) (name B) (call op:UNCHANGED x)) (select (name A) (name B) (call op:[] x)) (select (name A) (name B) (call op:<> x)))))
+
+=== proofs.txt: Theorem Without Proof
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE -))
+
+=== proofs.txt: Named Theorem Without Proof
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem x TRUE -))
+
+=== proofs.txt: Obvious Proof
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE obvious))
+
+=== proofs.txt: Named Obvious Proof
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem def TRUE obvious))
+
+=== proofs.txt: Omitted Proof
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem x TRUE omitted))
+
+=== proofs.txt: Proof by Definition
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (by - (facts) (definitions op:>))))
+
+=== proofs.txt: Proof by Multiple Definitions
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (by only (facts P Q) (definitions op:> R op:=))))
+
+=== proofs.txt: Proof by Module References
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (by only (facts (module Naturals) (module Integers)) (definitions (module Reals) (module Sequences)))))
+
+=== proofs.txt: Proof by QED
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 1 a qed (by - (facts <1>a <1>b) (definitions))))))
+
+=== proofs.txt: Proof by QED with implicit step level
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 1 a (assert TRUE) -)
+(step 1 b qed (by - (facts <1>a) (definitions))))))
+
+=== proofs.txt: Extra QED
+corpus: reject
+SANY: reject
+
+=== proofs.txt: Proof with Variety of Step Types
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 1 a (definitions (define op (parameters) (integer 10 1))) -)
+(step 1 b (definitions (define op2 (parameters) (integer 10 2))) -)
+(step 1 c (have (integer 10 3)) -)
+(step 1 d (witness (integer 10 2) (integer 10 3)) -)
+(step 1 e (take (names a b c)) -)
+(step 1 f (assert <1>a) -)
+(step 1 g (suffices (integer 10 5)) -)
+(step 1 h (case-step (integer 10 6)) -)
+(step 1 i (pick (names a b c) (integer 10 7)) -)
+(step 1 j (hide - (facts (integer 10 8)) (definitions)) -)
+(step 1 k (use - (facts (integer 10 9)) (definitions)) -)
+(step 1 m qed -))))
+
+=== proofs.txt: Proof with INSTANCE step type
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 1 a (instance M) -)
+(step 1 b qed -))))
+
+=== proofs.txt: Stepped Proof by Definition
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - (infix op:=> P Q) (steps
+(step 1 - (assert P) -)
+(step 1 - (assert Q) (by - (facts P) (definitions)))
+(step 1 - qed -))))
+
+=== proofs.txt: Proof with Star Steps
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 0 - (assert (integer 10 1)) -)
+(step 0 - (assert (integer 10 2)) -)
+(step 0 - (assert (integer 10 3)) -)
+(step 0 - (assert (integer 10 4)) -)
+(step 0 - (assert (integer 10 5)) -)
+(step 0 - qed -))))
+
+=== proofs.txt: Proof with Plus Step
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 0 - (assert (integer 10 1)) -)
+(step 0 - (assert (integer 10 2)) -)
+(step 0 - (assert (integer 10 3)) -)
+(step 0 - (assert (integer 10 4)) -)
+(step 0 - (assert (integer 10 5)) -)
+(step 0 - qed -))))
+
+=== proofs.txt: Nested Proof
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 0 - (assert (integer 10 1)) -)
+(step 0 - (assert (integer 10 2)) (steps
+(step 1 - (assert (integer 10 3)) -)
+(step 1 - (assert (integer 10 4)) -)
+(step 1 - qed -)))
+(step 0 - (assert (integer 10 5)) -)
+(step 0 - (assert (integer 10 6)) -)
+(step 0 - qed -))))
+
+=== proofs.txt: Nested Proof Off QED
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 0 - (assert (integer 10 1)) (steps
+(step 1 - (assert (integer 10 2)) -)
+(step 1 - qed (steps
+(step 2 - (assert (integer 10 3)) (steps
+(step 1000 - (assert (integer 10 4)) -)
+(step 1000 - qed -)))
+(step 2 - qed -)))))
+(step 0 - qed -))))
+
+=== proofs.txt: Proof with Nested Terminal Proof
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 0 - (assert (integer 10 1)) (steps
+(step 1 - (assert (integer 10 2)) -)
+(step 1 - qed (by - (facts P) (definitions)))))
+(step 0 - (assert (integer 10 3)) (steps
+(step 1 - (assert (integer 10 4)) -)
+(step 1 - qed obvious)))
+(step 0 - (assert (integer 10 5)) (steps
+(step 1 - (assert (integer 10 6)) -)
+(step 1 - qed omitted)))
+(step 0 - (assert (integer 10 7)) -)
+(step 0 - qed -))))
+
+=== proofs.txt: Implicit Nested Proof Levels
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 0 - (assert (integer 10 1)) (steps
+(step 1 - (assert (integer 10 2)) (steps
+(step 2 - (assert (integer 10 3)) (steps
+(step 3 - (assert (integer 10 4)) -)
+(step 3 - qed -)))
+(step 2 - qed -)))
+(step 1 - (assert (integer 10 5)) (steps
+(step 2 - (assert (integer 10 6)) -)
+(step 2 - qed -)))
+(step 1 - qed -)))
+(step 0 - (assert (integer 10 7)) -)
+(step 0 - qed -))))
+
+=== proofs.txt: Implicit Proof Steps With Names
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 0 abc (assert (integer 10 1)) -)
+(step 0 def qed -))))
+
+=== proofs.txt: Plus Proof Step With Name
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 1 abc (assert (integer 10 1)) (steps
+(step 2 def (assert (integer 10 2)) -)
+(step 2 ghi qed -)))
+(step 1 jkl qed -))))
+
+=== proofs.txt: Proof Containing Jlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 0 - (assert (conjunction (integer 10 1) (disjunction (integer 10 2)))) (steps
+(step 1 - (witness (disjunction (integer 10 3) (conjunction (integer 10 4))) (conjunction (disjunction (integer 10 5)) (integer 10 6))) -)
+(step 1 - qed (by - (facts (conjunction (integer 10 7) (disjunction (integer 10 8))) (disjunction (conjunction (integer 10 9)) (integer 10 10))) (definitions)))))
+(step 0 - qed (by - (facts (disjunction (integer 10 11) (conjunction (integer 10 12))) (conjunction (disjunction (integer 10 13)) (integer 10 14))) (definitions))))))
+
+=== proofs.txt: Proof Level Change Terminates Jlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 0 - (assert (conjunction (integer 10 1) (integer 10 2))) (steps
+(step 1 - qed (by - (facts (disjunction (integer 10 1) (integer 10 2))) (definitions)))))
+(step 0 - qed -))))
+
+=== proofs.txt: Invalid Use of LOCAL in Proof
+corpus: reject
+SANY: accept
+(module LocalInDefStep (extends)
+(theorem - TRUE (steps
+(step 1 - (definitions (local (define x (parameters) (integer 10 4)))) -)
+(step 1 - qed -))))
+
+=== quantification.txt: Bounded Quantification
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (quantified forall (in (names x y) Nat) (in (names z) Int) (in (names a b c) Real) FALSE))
+(define op (parameters) (quantified exists (in (names x y) Nat) (in (names a b) Int) TRUE)))
+
+=== quantification.txt: Verbose Bounded Quantification
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (quantified forall (in (names x y) Nat) (in (names z) Int) (in (names a b c) Real) FALSE))
+(define op (parameters) (quantified exists (in (names x y) Nat) (in (names a b) Int) TRUE)))
+
+=== quantification.txt: Bounded Quantification With Tuples
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (quantified forall (in (tuple-names x y) Nat) (in (tuple-names z) Int) (in (tuple-names a b c) Real) FALSE))
+(define op (parameters) (quantified exists (in (tuple-names x y) Nat) (in (tuple-names a b) Int) TRUE)))
+
+=== quantification.txt: Mixed Bounded Quantification With Tuples
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (quantified forall (in (names x y) Nat) (in (tuple-names z) Int) (in (names a b c) Real) FALSE))
+(define op (parameters) (quantified exists (in (tuple-names x y) Nat) (in (names a b) Int) TRUE)))
+
+=== quantification.txt: Empty Tuple Quantification (GH tlaplus/tlaplus #888)
+corpus: reject
+SANY: accept
+(module Test (extends)
+(define op (parameters) (quantified forall (in (tuple-names) STRING) TRUE)))
+
+=== quantification.txt: Unbounded Quantification
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (unbounded forall (names x) TRUE))
+(define op (parameters) (unbounded exists (names x y) FALSE))
+(define op (parameters) (temporal forall (names x y z) TRUE))
+(define op (parameters) (temporal exists (names x y z w) FALSE)))
+
+=== quantification.txt: Bounded CHOOSE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (choose (names x) Nat TRUE)))
+
+=== quantification.txt: Bounded CHOOSE With Tuple
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (choose (tuple-names x y z) S FALSE)))
+
+=== quantification.txt: Unbounded CHOOSE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (choose (names x) - TRUE)))
+
+=== quantification.txt: Unbounded CHOOSE With Tuple
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (choose (tuple-names x y z) - FALSE)))
+
+=== records.txt: Record Literal
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (record (field foo (integer 10 1)) (field bar (integer 10 2)) (field baz (integer 10 3)))))
+
+=== records.txt: Nested Record Literal
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (record (field foo (record (field foo (integer 10 1)) (field bar (integer 10 2)) (field baz (integer 10 3)))) (field bar (integer 10 2)) (field baz (integer 10 3)))))
+
+=== records.txt: Record Literal with JList
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (record (field foo (conjunction (integer 10 1) (integer 10 2))) (field bar (disjunction (integer 10 3) (integer 10 4))))))
+
+=== records.txt: Set of Records
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (record-set (field foo Nat) (field bar Int) (field baz Real))))
+
+=== records.txt: Nested Set of Records
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (record-set (field foo (record-set (field foo Nat) (field bar Int) (field baz Real))) (field bar Int) (field baz Real))))
+
+=== records.txt: Set of Records with JList
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (record-set (field foo (conjunction (integer 10 1) (integer 10 2))) (field bar (disjunction (integer 10 3) (integer 10 4))))))
+
+=== records.txt: Record Value
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (member foo bar)))
+
+=== records.txt: Record Value Inside Jlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (member foo bar))))
+
+=== recursive.txt: Basic Recursive Declaration
+corpus: accept
+SANY: accept
+(module Test (extends)
+(recursive (declare f 1)))
+
+=== recursive.txt: Recursive Declaration With Reference
+corpus: accept
+SANY: accept
+(module Test (extends)
+(recursive (declare f 1))
+(define f (parameters (declare x 0)) (apply f x)))
+
+=== recursive.txt: Recursive Declaration Without Parameters
+corpus: accept
+SANY: accept
+(module Test (extends)
+(recursive (declare f 0)))
+
+=== recursive.txt: Multiple Recursive Declarations
+corpus: accept
+SANY: accept
+(module Test (extends)
+(recursive (declare f 1) (declare g 1)))
+
+=== recursive.txt: Mixed Recursive Declarations
+corpus: accept
+SANY: accept
+(module Test (extends)
+(recursive (declare f 1) (declare g 0) (declare h 3) (declare op:+ 2) (declare op:-. 1) (declare op:^+ 1)))
+
+=== sets.txt: Empty Set
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (set)))
+
+=== sets.txt: Mistaken Set Filter Test
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (set (infix op:\in x Nat)))
+(define op (parameters) (set (infix op:\in x BOOLEAN) (infix op:\in y STRING))))
+
+=== sets.txt: Mistaken Set Filter Tuples Test
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (set (infix op:\in (tuple x y) Nat))))
+
+=== sets.txt: Set Literal
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (set TRUE FALSE (infix op:* (infix op:+ (integer 10 1) (integer 10 2)) (integer 10 3)) (set (integer 10 1) (integer 10 2) (integer 10 3)))))
+
+=== sets.txt: Set Literal with Jlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (set (conjunction (integer 10 1) (integer 10 2))) (integer 10 3))))
+
+=== sets.txt: Set Map
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (map (apply f x) (in (names x) Nat))))
+
+=== sets.txt: Set Map with Multiple Generators
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (map (apply f x y z) (in (names x) Int) (in (names y z) Real))))
+
+=== sets.txt: Set Filter
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (filter (in (names x) Nat) (apply P x))))
+
+=== sets.txt: Set Filter With Too Many Quantifiers
+corpus: reject
+SANY: reject
+
+=== sets.txt: Set Filter with Tuple
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (filter (in (tuple-names x y z) (product Nat Int Real)) (apply P x y z))))
+
+=== sets.txt: Set Filter Precedence
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (filter (in (names x) S) (infix op:\in x T))))
+
+=== sets.txt: Set Filter with Jlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (filter (in (names x) (conjunction A B C)) (conjunction D E F))))
+
+=== step_expressions.txt: Step Expression Or Stuttering
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (box A (tuple x y z))))
+
+=== step_expressions.txt: Step Expression No Stuttering
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (angle A (tuple x y z))))
+
+=== step_expressions.txt: Step Expression With Parameterized Subscript
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (box A (select (call M S) (name vars)))))
+
+=== step_expressions.txt: Step Expressions with Jlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (box (conjunction (integer 10 1) (integer 10 2)) x))
+(define op (parameters) (angle (conjunction (integer 10 1) (integer 10 2)) x)))
+
+=== step_expressions.txt: Various Valid Step Expressions
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define Prop (parameters) (prefix op:[] (box (infix op:= x (set (integer 10 1) (integer 10 2))) x)))
+(define Prop (parameters) (prefix op:[] (box (infix op:\in (integer 10 1) (set (integer 10 1) (integer 10 2))) x)))
+(define Prop (parameters) (prefix op:[] (box (let (items (define S (parameters) (set (integer 10 1) (integer 10 2)))) (infix op:\in x S)) x)))
+(define Prop (parameters) (prefix op:[] (box (let (items (define S (parameters) (set (integer 10 1) (integer 10 2)))) (infix op:\in x (set (integer 10 1) (integer 10 2)))) x)))
+(define Prop (parameters) (prefix op:[] (box (infix op:\land TRUE (infix op:\in x (set (integer 10 1) (integer 10 2)))) x))))
+
+=== step_expressions.txt: Step Expression Requiring Lookahead
+corpus: accept
+SANY: reject
+
+=== string.txt: Basic String
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) "Hello, world!"))
+
+=== string.txt: Escape Quote String
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) "The cow goes \"moo\", the chicken goes \"cluck cluck\""))
+
+=== string.txt: Escape Escape String
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (tuple "/\\" "\\/")))
+
+=== string.txt: String with comment start
+corpus: accept
+SANY: reject
+
+=== string.txt: String with block comment start
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) "(*"))
+
+=== string.txt: String Set
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) STRING))
+
+=== string.txt: String with supported escape chars
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) "\\ \n \r \f \t \""))
+
+=== string.txt: String with Backtick
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) "foo ` bar"))
+
+=== subexpressions.txt: Basic Submodule Reference
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (select (name M) (name X) (name Y) (name Z))))
+
+=== subexpressions.txt: Subexpression Tree Navigation
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define tree_nav (parameters) (select (call op a b) (at <<) (at >>) (at (integer 10 3)) (arguments x y) (at :) (at @))))
+
+=== subexpressions.txt: Proof Step ID Subexpression Tree Navigation
+corpus: accept
+SANY: accept
+(module Test (extends)
+(theorem - TRUE (steps
+(step 1 a qed (by - (facts (select (name <1>a) (at <<) (at >>) (at (integer 10 3)) (arguments x y) (at :) (at @)) (select (name <1>a) (at <<) (at >>) (at (integer 10 3)) (arguments x y) (at :) (at @))) (definitions))))))
+
+=== tuples.txt: Empty Tuple
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (tuple)))
+
+=== tuples.txt: Nonempty Tuple
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (tuple (integer 10 1) (integer 10 2) (integer 10 3) (integer 10 4) (integer 10 5))))
+
+=== tuples.txt: Tuple of Identifiers
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (tuple x y z)))
+
+=== tuples.txt: Nested Tuple
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (tuple (tuple x y) (tuple z))))
+
+=== unicode/case-unicode.txt: Basic Unicode CASE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm (integer 10 1) (integer 10 2)) (arm (integer 10 3) (integer 10 4)) (other (integer 10 5)))))
+
+=== unicode/case-unicode.txt: Conjlist with CASE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (case (arm (integer 10 1) (integer 10 2)) (arm (integer 10 3) (integer 10 2)) (other (integer 10 5))) (integer 10 6))))
+
+=== unicode/case-unicode.txt: Conjlist inside CASE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm (conjunction (integer 10 1) (integer 10 2)) (conjunction (integer 10 3) (integer 10 4))) (arm (conjunction (integer 10 5) (integer 10 6)) (conjunction (integer 10 7) (integer 10 8))) (other (conjunction (integer 10 7) (integer 10 8))))))
+
+=== unicode/case-unicode.txt: Disjlist with CASE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (case (arm (integer 10 1) (integer 10 2)) (arm (integer 10 3) (integer 10 2)) (other (integer 10 5))) (integer 10 6))))
+
+=== unicode/case-unicode.txt: Disjlist inside CASE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm (disjunction (integer 10 1) (integer 10 2)) (disjunction (integer 10 3) (integer 10 4))) (arm (disjunction (integer 10 5) (integer 10 6)) (disjunction (integer 10 7) (integer 10 8))) (other (disjunction (integer 10 7) (integer 10 8))))))
+
+=== unicode/case-unicode.txt: Unicode Conjunct Inside Ambiguous Case (GH tlaplus/tlaplus #487)
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (conjunction (case (arm B C) (arm D E)))) (arm F G)))
+(define op2 (parameters) (case (arm H (conjunction (case (arm I J) (other K)))) (arm L M)))
+(define op3 (parameters) (case (arm N (conjunction (case (arm O P) (arm Q R)) S)) (arm T U))))
+
+=== unicode/case-unicode.txt: Unicode CASE Separator Aligned with Conjunction Bullet
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (conjunction (case (arm B C) (arm D E)))) (arm F G))))
+
+=== unicode/case-unicode.txt: Unicode CASE Separator One Column Right of Conjunction Bullet
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (conjunction (case (arm B C) (arm D E) (arm F G)))))))
+
+=== unicode/case-unicode.txt: Unicode Outer OTHER After CASE in Conjunction List
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (conjunction (case (arm B C) (arm D E)))) (other G))))
+
+=== unicode/case-unicode.txt: Unicode Outer CASE Arm After CASE in Conjunction List
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (conjunction (case (arm B C) (arm D E)))) (arm F G))))
+
+=== unicode/case-unicode.txt: Unicode CASE Arms Across Nested Conjunction and Disjunction Lists
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (conjunction (case (arm B (disjunction (case (arm C D) (arm E F)))) (arm G H)))) (arm I K))))
+
+=== unicode/case-unicode.txt: Unicode CASE Separator Without Outer CASE in Conjunction List
+corpus: reject
+SANY: reject
+
+=== unicode/case-unicode.txt: Unicode CASE Separator Across Open Parenthesis in Conjunction List
+corpus: reject
+SANY: reject
+
+=== unicode/case-unicode.txt: Unicode CASE Separator Aligned with Disjunction Bullet
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (disjunction (case (arm B C) (arm D E)))) (arm F G))))
+
+=== unicode/case-unicode.txt: Unicode CASE Separator One Column Right of Disjunction Bullet
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (disjunction (case (arm B C) (arm D E) (arm F G)))))))
+
+=== unicode/case-unicode.txt: Unicode Outer OTHER After CASE in Disjunction List
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (disjunction (case (arm B C) (arm D E)))) (other G))))
+
+=== unicode/case-unicode.txt: Unicode Outer CASE Arm After CASE in Disjunction List
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (disjunction (case (arm B C) (arm D E)))) (arm F G))))
+
+=== unicode/case-unicode.txt: Unicode CASE Arms Across Nested Disjunction and Conjunction Lists
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (case (arm A (disjunction (case (arm B (conjunction (case (arm C D) (arm E F)))) (arm G H)))) (arm I K))))
+
+=== unicode/case-unicode.txt: Unicode CASE Separator Without Outer CASE in Disjunction List
+corpus: reject
+SANY: reject
+
+=== unicode/case-unicode.txt: Unicode CASE Separator Across Open Parenthesis in Disjunction List
+corpus: reject
+SANY: reject
+
+=== unicode/conjlist-unicode.txt: Basic Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/conjlist-unicode.txt: Inline Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/conjlist-unicode.txt: Start-of-Line Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/conjlist-unicode.txt: Left-Shifted Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (conjunction (integer 10 1)) (integer 10 2))))
+
+=== unicode/conjlist-unicode.txt: Right-Shifted Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (infix op:\land (integer 10 1) (integer 10 2)))))
+
+=== unicode/conjlist-unicode.txt: Separated Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/conjlist-unicode.txt: Multiline Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/conjlist-unicode.txt: Nested Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (conjunction (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== unicode/conjlist-unicode.txt: Start-of-Line Nested Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (conjunction (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== unicode/conjlist-unicode.txt: Infix Op Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (infix op:+ (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== unicode/conjlist-unicode.txt: Division Infix Op Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (infix op:/ (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== unicode/conjlist-unicode.txt: Infix Op Terminated Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (infix op:+ (conjunction (integer 10 1)) (integer 10 2)) (integer 10 3))))
+
+=== unicode/conjlist-unicode.txt: Division Infix Op Terminated Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (infix op:/ (conjunction (integer 10 1)) (integer 10 2)) (integer 10 3))))
+
+=== unicode/conjlist-unicode.txt: Not a Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (integer 10 1) (integer 10 2))))
+
+=== unicode/conjlist-unicode.txt: Unicode Conjlist with Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/conjlist-unicode.txt: Unicode Conjlist Terminated by Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (conjunction (integer 10 1)) (integer 10 2))))
+
+=== unicode/conjlist-unicode.txt: Nested Unicode Conjlist Terminated by Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (conjunction (integer 10 1) (conjunction (integer 10 2) (integer 10 3))) (integer 10 4))))
+
+=== unicode/conjlist-unicode.txt: Double-Nested Unicode Conjlist Terminated by Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (conjunction (infix op:+ (integer 10 2) (conjunction (integer 10 3) (integer 10 4))) (integer 10 5)) (integer 10 6))))
+
+=== unicode/conjlist-unicode.txt: Module-End-Terminated Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/conjlist-unicode.txt: Keyword-Unit-Terminated Unicode Conjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op1 (parameters) (conjunction (integer 10 1) (integer 10 2)))
+(assume - x)
+(define op2 (parameters) (conjunction (integer 10 3) (integer 10 4)))
+(local (instance ModuleName))
+(define op3 (parameters) (conjunction (integer 10 5) (integer 10 6)))
+(define op4 (parameters) (conjunction (integer 10 7) (integer 10 8)))
+(module Nested (extends))
+(define op5 (parameters) (conjunction (integer 10 9) (integer 10 10)))
+(variables x y))
+
+=== unicode/conjlist-unicode.txt: Unicode Conjlist with Empty Tuple
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (tuple))))
+
+=== unicode/conjlist-unicode.txt: Unicode Conjlist with Empty Set
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (set))))
+
+=== unicode/disjlist-unicode.txt: Basic Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/disjlist-unicode.txt: Inline Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/disjlist-unicode.txt: Start-of-Line Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/disjlist-unicode.txt: Left-Shifted Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\lor (disjunction (integer 10 1)) (integer 10 2))))
+
+=== unicode/disjlist-unicode.txt: Right-Shifted Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (infix op:\lor (integer 10 1) (integer 10 2)))))
+
+=== unicode/disjlist-unicode.txt: Separated Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/disjlist-unicode.txt: Multiline Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/disjlist-unicode.txt: Nested Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (disjunction (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== unicode/disjlist-unicode.txt: Start-of-Line Nested Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (disjunction (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== unicode/disjlist-unicode.txt: Infix Op Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (infix op:+ (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== unicode/disjlist-unicode.txt: Division Infix Op Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (infix op:/ (integer 10 1) (integer 10 2)) (integer 10 3))))
+
+=== unicode/disjlist-unicode.txt: Infix Op Terminated Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\lor (infix op:+ (disjunction (integer 10 1)) (integer 10 2)) (integer 10 3))))
+
+=== unicode/disjlist-unicode.txt: Division Infix Op Terminated Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\lor (infix op:/ (disjunction (integer 10 1)) (integer 10 2)) (integer 10 3))))
+
+=== unicode/disjlist-unicode.txt: Not a Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\lor (integer 10 1) (integer 10 2))))
+
+=== unicode/disjlist-unicode.txt: Unicode Disjlist with Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/disjlist-unicode.txt: Unicode Disjlist Terminated by Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\lor (disjunction (integer 10 1)) (integer 10 2))))
+
+=== unicode/disjlist-unicode.txt: Nested Unicode Disjlist Terminated by Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\lor (disjunction (integer 10 1) (disjunction (integer 10 2) (integer 10 3))) (integer 10 4))))
+
+=== unicode/disjlist-unicode.txt: Double-Nested Unicode Disjlist Terminated by Parentheses
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (disjunction (infix op:+ (integer 10 2) (disjunction (integer 10 3) (integer 10 4))) (integer 10 5)) (integer 10 6))))
+
+=== unicode/disjlist-unicode.txt: Module-End-Terminated Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (integer 10 2))))
+
+=== unicode/disjlist-unicode.txt: Keyword-Unit-Terminated Unicode Disjlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op1 (parameters) (disjunction (integer 10 1) (integer 10 2)))
+(assume - x)
+(define op2 (parameters) (disjunction (integer 10 3) (integer 10 4)))
+(local (instance ModuleName))
+(define op3 (parameters) (disjunction (integer 10 5) (integer 10 6)))
+(define op4 (parameters) (disjunction (integer 10 7) (integer 10 8)))
+(module Nested (extends))
+(define op5 (parameters) (disjunction (integer 10 9) (integer 10 10)))
+(variables x y))
+
+=== unicode/disjlist-unicode.txt: Unicode Disjlist with Empty Tuple
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (tuple))))
+
+=== unicode/disjlist-unicode.txt: Unicode Disjlist with Empty Set
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (disjunction (integer 10 1) (set))))
+
+=== unicode/functions-unicode.txt: Function Definition
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define-function f (in (names x) ℕ) x)
+(define-function f (in (names x y) ℕ) x)
+(define-function f (in (names x y) ℕ) (in (names z) ℝ) x))
+
+=== unicode/functions-unicode.txt: Jlist Inside Function Evaluation
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (index f (disjunction (integer 10 2) (integer 10 3)) (conjunction (integer 10 4))))))
+
+=== unicode/functions-unicode.txt: Function Literal
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (function (in (names n) ℕ) (infix op:* (integer 10 2) n))))
+
+=== unicode/functions-unicode.txt: Function Literal with Multiple Parameters and Jlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (function (in (names x y) ℕ) (in (tuple-names a b) (conjunction A B)) (conjunction A B))))
+
+=== unicode/functions-unicode.txt: Jlist Inside Unicode Function Evaluation
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (conjunction (integer 10 1) (index f (disjunction (integer 10 2) (integer 10 3)) (conjunction (integer 10 4))))))
+
+=== unicode/functions-unicode.txt: Jlist Inside Unicode Function Set
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (function-set (conjunction A B C) (conjunction D E F))))
+
+=== unicode/labels-unicode.txt: Basic Label
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters (declare x 0)) (label lbl (names) x)))
+
+=== unicode/labels-unicode.txt: Label With Parameters
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (quantified forall (in (names a b) ℕ) (label lbl (names a b) (apply P a b)))))
+
+=== unicode/numbers-unicode.txt: Unicode Number Sets
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define ℕ (parameters) (set))
+(define op (parameters) (select (name A) (name ℕ)))
+(define ℤ (parameters) (set))
+(define op (parameters) (select (name A) (name ℤ)))
+(define ℝ (parameters) (set))
+(define op (parameters) (select (name A) (name ℝ))))
+
+=== unicode/operators-unicode.txt: Unicode Operator Definitions
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op:\approx (parameters (declare x 0) (declare y 0)) (integer 10 0))
+(define op::= (parameters (declare x 0) (declare y 0)) (integer 10 1))
+(define op:\asymp (parameters (declare x 0) (declare y 0)) (integer 10 2))
+(define op:\bigcirc (parameters (declare x 0) (declare y 0)) (integer 10 3))
+(define op:::= (parameters (declare x 0) (declare y 0)) (integer 10 4))
+(define op:\bullet (parameters (declare x 0) (declare y 0)) (integer 10 5))
+(define op:\intersect (parameters (declare x 0) (declare y 0)) (integer 10 6))
+(define op:\cdot (parameters (declare x 0) (declare y 0)) (integer 10 7))
+(define op:\o (parameters (declare x 0) (declare y 0)) (integer 10 8))
+(define op:\cong (parameters (declare x 0) (declare y 0)) (integer 10 9))
+(define op:\union (parameters (declare x 0) (declare y 0)) (integer 10 10))
+(define op:\div (parameters (declare x 0) (declare y 0)) (integer 10 11))
+(define op:\doteq (parameters (declare x 0) (declare y 0)) (integer 10 12))
+(define op:.. (parameters (declare x 0) (declare y 0)) (integer 10 13))
+(define op:... (parameters (declare x 0) (declare y 0)) (integer 10 14))
+(define op:\equiv (parameters (declare x 0) (declare y 0)) (integer 10 15))
+(define op:!! (parameters (declare x 0) (declare y 0)) (integer 10 16))
+(define op:\geq (parameters (declare x 0) (declare y 0)) (integer 10 17))
+(define op:\gg (parameters (declare x 0) (declare y 0)) (integer 10 18))
+(define op:\equiv (parameters (declare x 0) (declare y 0)) (integer 10 19))
+(define op:=> (parameters (declare x 0) (declare y 0)) (integer 10 20))
+(define op:\in (parameters (declare x 0) (declare y 0)) (integer 10 21))
+(define op:\land (parameters (declare x 0) (declare y 0)) (integer 10 22))
+(define op:=| (parameters (declare x 0) (declare y 0)) (integer 10 23))
+(define op:~> (parameters (declare x 0) (declare y 0)) (integer 10 24))
+(define op:\leq (parameters (declare x 0) (declare y 0)) (integer 10 25))
+(define op:\ll (parameters (declare x 0) (declare y 0)) (integer 10 26))
+(define op:\lor (parameters (declare x 0) (declare y 0)) (integer 10 27))
+(define op:-| (parameters (declare x 0) (declare y 0)) (integer 10 28))
+(define op:/= (parameters (declare x 0) (declare y 0)) (integer 10 29))
+(define op:\notin (parameters (declare x 0) (declare y 0)) (integer 10 30))
+(define op:\odot (parameters (declare x 0) (declare y 0)) (integer 10 31))
+(define op:\ominus (parameters (declare x 0) (declare y 0)) (integer 10 32))
+(define op:\oplus (parameters (declare x 0) (declare y 0)) (integer 10 33))
+(define op:\oslash (parameters (declare x 0) (declare y 0)) (integer 10 34))
+(define op:\otimes (parameters (declare x 0) (declare y 0)) (integer 10 35))
+(define op:-+-> (parameters (declare x 0) (declare y 0)) (integer 10 36))
+(define op:\prec (parameters (declare x 0) (declare y 0)) (integer 10 37))
+(define op:\preceq (parameters (declare x 0) (declare y 0)) (integer 10 38))
+(define op:\propto (parameters (declare x 0) (declare y 0)) (integer 10 39))
+(define op:?? (parameters (declare x 0) (declare y 0)) (integer 10 40))
+(define op:|= (parameters (declare x 0) (declare y 0)) (integer 10 41))
+(define op:|- (parameters (declare x 0) (declare y 0)) (integer 10 42))
+(define op:\sim (parameters (declare x 0) (declare y 0)) (integer 10 43))
+(define op:\simeq (parameters (declare x 0) (declare y 0)) (integer 10 44))
+(define op:\sqcap (parameters (declare x 0) (declare y 0)) (integer 10 45))
+(define op:\sqcup (parameters (declare x 0) (declare y 0)) (integer 10 46))
+(define op:\sqsubset (parameters (declare x 0) (declare y 0)) (integer 10 47))
+(define op:\sqsubseteq (parameters (declare x 0) (declare y 0)) (integer 10 48))
+(define op:\sqsupset (parameters (declare x 0) (declare y 0)) (integer 10 49))
+(define op:\sqsupseteq (parameters (declare x 0) (declare y 0)) (integer 10 50))
+(define op:\star (parameters (declare x 0) (declare y 0)) (integer 10 51))
+(define op:\subset (parameters (declare x 0) (declare y 0)) (integer 10 52))
+(define op:\subseteq (parameters (declare x 0) (declare y 0)) (integer 10 53))
+(define op:\succ (parameters (declare x 0) (declare y 0)) (integer 10 54))
+(define op:\succeq (parameters (declare x 0) (declare y 0)) (integer 10 55))
+(define op:\supset (parameters (declare x 0) (declare y 0)) (integer 10 56))
+(define op:\supseteq (parameters (declare x 0) (declare y 0)) (integer 10 57))
+(define op:\times (parameters (declare x 0) (declare y 0)) (integer 10 58))
+(define op:\uplus (parameters (declare x 0) (declare y 0)) (integer 10 59))
+(define op:|| (parameters (declare x 0) (declare y 0)) (integer 10 60))
+(define op:\wr (parameters (declare x 0) (declare y 0)) (integer 10 61))
+(define op:[] (parameters (declare x 0)) (integer 10 62))
+(define op:<> (parameters (declare x 0)) (integer 10 63))
+(define op:\lnot (parameters (declare x 0)) (integer 10 64))
+(define op:^+ (parameters (declare x 0)) (integer 10 65)))
+
+=== unicode/operators-unicode.txt: Unicode Operator Declarations as Parameters
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters (declare op:[] 1) (declare op:<> 1) (declare op:\lnot 1) (declare op:\approx 2) (declare op::= 2) (declare op:\asymp 2) (declare op:\bigcirc 2) (declare op:::= 2) (declare op:\bullet 2) (declare op:\intersect 2) (declare op:\cdot 2) (declare op:\o 2) (declare op:\cong 2) (declare op:\union 2) (declare op:\div 2) (declare op:\doteq 2) (declare op:.. 2) (declare op:... 2) (declare op:\equiv 2) (declare op:!! 2) (declare op:\geq 2) (declare op:\gg 2) (declare op:\equiv 2) (declare op:=> 2) (declare op:\in 2) (declare op:\land 2) (declare op:=| 2) (declare op:~> 2) (declare op:\leq 2) (declare op:\ll 2) (declare op:\lor 2) (declare op:-| 2) (declare op:/= 2) (declare op:\notin 2) (declare op:\odot 2) (declare op:\ominus 2) (declare op:\oplus 2) (declare op:\oslash 2) (declare op:\otimes 2) (declare op:-+-> 2) (declare op:\prec 2) (declare op:\preceq 2) (declare op:\propto 2) (declare op:?? 2) (declare op:|= 2) (declare op:|- 2) (declare op:\sim 2) (declare op:\simeq 2) (declare op:\sqcap 2) (declare op:\sqcup 2) (declare op:\sqsubset 2) (declare op:\sqsubseteq 2) (declare op:\sqsupset 2) (declare op:\sqsupseteq 2) (declare op:\star 2) (declare op:\subset 2) (declare op:\subseteq 2) (declare op:\succ 2) (declare op:\succeq 2) (declare op:\supset 2) (declare op:\supseteq 2) (declare op:\times 2) (declare op:\uplus 2) (declare op:|| 2) (declare op:\wr 2) (declare op:^+ 1)) (integer 10 1)))
+
+=== unicode/operators-unicode.txt: Unicode Operator Application
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (set (prefix op:[] x) (prefix op:<> x) (prefix op:\lnot x) (infix op:\approx x y) (infix op::= x y) (infix op:\asymp x y) (infix op:\bigcirc x y) (infix op:::= x y) (infix op:\bullet x y) (infix op:\intersect x y) (infix op:\cdot x y) (infix op:\o x y) (infix op:\cong x y) (infix op:\union x y) (infix op:\div x y) (infix op:\doteq x y) (infix op:.. x y) (infix op:... x y) (infix op:\equiv x y) (infix op:!! x y) (infix op:\geq x y) (infix op:\gg x y) (infix op:\equiv x y) (infix op:=> x y) (infix op:\in x y) (infix op:\land x y) (infix op:=| x y) (infix op:~> x y) (infix op:\leq x y) (infix op:\ll x y) (infix op:\lor x y) (infix op:-| x y) (infix op:/= x y) (infix op:\notin x y) (infix op:\odot x y) (infix op:\ominus x y) (infix op:\oplus x y) (infix op:\oslash x y) (infix op:\otimes x y) (infix op:-+-> x y) (infix op:\prec x y) (infix op:\preceq x y) (infix op:\propto x y) (infix op:?? x y) (infix op:|= x y) (infix op:|- x y) (infix op:\sim x y) (infix op:\simeq x y) (infix op:\sqcap x y) (infix op:\sqcup x y) (infix op:\sqsubset x y) (infix op:\sqsubseteq x y) (infix op:\sqsupset x y) (infix op:\sqsupseteq x y) (infix op:\star x y) (infix op:\subset x y) (infix op:\subseteq x y) (infix op:\succ x y) (infix op:\succeq x y) (infix op:\supset x y) (infix op:\supseteq x y) (product x y) (infix op:\uplus x y) (infix op:|| x y) (infix op:\wr x y) (postfix op:^+ x))))
+
+=== unicode/operators-unicode.txt: Unicode Operator References
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (apply f op:[] op:<> op:\lnot op:\approx op::= op:\asymp op:\bigcirc op:::= op:\bullet op:\intersect op:\cdot op:\o op:\cong op:\union op:\div op:\doteq op:.. op:... op:\equiv op:!! op:\geq op:\gg op:\equiv op:=> op:\in op:\land op:=| op:~> op:\leq op:\ll op:\lor op:-| op:/= op:\notin op:\odot op:\ominus op:\oplus op:\oslash op:\otimes op:-+-> op:\prec op:\preceq op:\propto op:?? op:|= op:|- op:\sim op:\simeq op:\sqcap op:\sqcup op:\sqsubset op:\sqsubseteq op:\sqsupset op:\sqsupseteq op:\star op:\subset op:\subseteq op:\succ op:\succeq op:\supset op:\supseteq op:\times op:\uplus op:|| op:\wr op:^+)))
+
+=== unicode/operators-unicode.txt: Nonfix Unicode Operators
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (set (select (name A) (name B) (call op:[] x)) (select (name A) (name B) (call op:<> x)) (select (name A) (name B) (call op:\lnot x)) (select (name A) (name B) (call op:\approx x y)) (select (name A) (name B) (call op::= x y)) (select (name A) (name B) (call op:\asymp x y)) (select (name A) (name B) (call op:\bigcirc x y)) (select (name A) (name B) (call op:::= x y)) (select (name A) (name B) (call op:\bullet x y)) (select (name A) (name B) (call op:\intersect x y)) (select (name A) (name B) (call op:\cdot x y)) (select (name A) (name B) (call op:\o x y)) (select (name A) (name B) (call op:\cong x y)) (select (name A) (name B) (call op:\union x y)) (select (name A) (name B) (call op:\div x y)) (select (name A) (name B) (call op:\doteq x y)) (select (name A) (name B) (call op:.. x y)) (select (name A) (name B) (call op:... x y)) (select (name A) (name B) (call op:\equiv x y)) (select (name A) (name B) (call op:!! x y)) (select (name A) (name B) (call op:\geq x y)) (select (name A) (name B) (call op:\gg x y)) (select (name A) (name B) (call op:\equiv x y)) (select (name A) (name B) (call op:=> x y)) (select (name A) (name B) (call op:\in x y)) (select (name A) (name B) (call op:\land x y)) (select (name A) (name B) (call op:=| x y)) (select (name A) (name B) (call op:~> x y)) (select (name A) (name B) (call op:\leq x y)) (select (name A) (name B) (call op:\ll x y)) (select (name A) (name B) (call op:\lor x y)) (select (name A) (name B) (call op:-| x y)) (select (name A) (name B) (call op:/= x y)) (select (name A) (name B) (call op:\notin x y)) (select (name A) (name B) (call op:\odot x y)) (select (name A) (name B) (call op:\ominus x y)) (select (name A) (name B) (call op:\oplus x y)) (select (name A) (name B) (call op:\oslash x y)) (select (name A) (name B) (call op:\otimes x y)) (select (name A) (name B) (call op:-+-> x y)) (select (name A) (name B) (call op:\prec x y)) (select (name A) (name B) (call op:\preceq x y)) (select (name A) (name B) (call op:\propto x y)) (select (name A) (name B) (call op:?? x y)) (select (name A) (name B) (call op:|= x y)) (select (name A) (name B) (call op:|- x y)) (select (name A) (name B) (call op:\sim x y)) (select (name A) (name B) (call op:\simeq x y)) (select (name A) (name B) (call op:\sqcap x y)) (select (name A) (name B) (call op:\sqcup x y)) (select (name A) (name B) (call op:\sqsubset x y)) (select (name A) (name B) (call op:\sqsubseteq x y)) (select (name A) (name B) (call op:\sqsupset x y)) (select (name A) (name B) (call op:\sqsupseteq x y)) (select (name A) (name B) (call op:\star x y)) (select (name A) (name B) (call op:\subset x y)) (select (name A) (name B) (call op:\subseteq x y)) (select (name A) (name B) (call op:\succ x y)) (select (name A) (name B) (call op:\succeq x y)) (select (name A) (name B) (call op:\supset x y)) (select (name A) (name B) (call op:\supseteq x y)) (select (name A) (name B) (call op:\times x y)) (select (name A) (name B) (call op:\uplus x y)) (select (name A) (name B) (call op:|| x y)) (select (name A) (name B) (call op:\wr x y)) (select (name A) (name B) (call op:^+ x)))))
+
+=== unicode/operators-unicode.txt: Unicode Junct Tokens as Higher-Level Parameters (GH TSTLA #96)
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (apply op op:\land x op:\land))
+(define op (parameters) (apply op op:\lor x op:\lor)))
+
+=== unicode/quantification-unicode.txt: Bounded Quantification
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (quantified forall (in (names x y) Nat) (in (names z) Int) (in (tuple-names a b c) Real) FALSE))
+(define op (parameters) (quantified exists (in (tuple-names x y) Nat) (in (names a b) Int) TRUE)))
+
+=== unicode/quantification-unicode.txt: Unbounded Quantification
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (unbounded forall (names x) TRUE))
+(define op (parameters) (unbounded exists (names x y) FALSE))
+(define op (parameters) (temporal forall (names x y z) TRUE))
+(define op (parameters) (temporal exists (names x y z w) FALSE)))
+
+=== unicode/quantification-unicode.txt: Bounded CHOOSE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (choose (names x) Nat TRUE))
+(define op (parameters) (choose (tuple-names x y z) S FALSE)))
+
+=== unicode/quantification-unicode.txt: Unbounded CHOOSE
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (choose (names x) - TRUE))
+(define op (parameters) (choose (tuple-names x y z) - FALSE)))
+
+=== unicode/sets-unicode.txt: Set Map
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (map (apply f x) (in (names x) ℕ))))
+
+=== unicode/sets-unicode.txt: Set Map with Multiple Generators
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (map (apply f x y z) (in (names x) ℤ) (in (names y z) ℝ))))
+
+=== unicode/sets-unicode.txt: Set Filter
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (filter (in (names x) ℕ) (apply P x))))
+
+=== unicode/sets-unicode.txt: Set Filter with Tuple
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (filter (in (tuple-names x y z) (product ℕ ℤ ℝ)) (apply P x y z))))
+
+=== unicode/sets-unicode.txt: Set Filter Precedence
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (filter (in (names x) S) (infix op:\in x T))))
+
+=== unicode/sets-unicode.txt: Set Filter with Jlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (filter (in (names x) (conjunction A B C)) (conjunction D E F))))
+
+=== unicode/string-unicode.txt: Unicode String
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) "加拿大"))
+
+=== unicode/tuples-unicode.txt: Tuple Literal
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (tuple a (tuple b c))))
+
+=== unicode/tuples-unicode.txt: Tuple Literal with Jlist
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (infix op:\land (tuple (conjunction (integer 10 1) (integer 10 2))) (integer 10 3))))
+
+=== unit.txt: VARIABLE Declaration
+corpus: accept
+SANY: accept
+(module Test (extends)
+(variables a b c)
+(variables x y z))
+
+=== unit.txt: CONSTANT Declaration
+corpus: accept
+SANY: accept
+(module Test (extends)
+(constants (declare x 0) (declare y 0) (declare z 0))
+(constants (declare f 2) (declare op:+ 2) (declare op:-. 1) (declare op:^+ 1)))
+
+=== unit.txt: Basic Operator Definition
+corpus: accept
+SANY: accept
+(module Test (extends)
+(define op (parameters) (apply f (integer 10 10))))
+
+=== unit.txt: INSTANCE With Jlist Substitutions
+corpus: accept
+SANY: accept
+(module Test (extends)
+(instance M (substitute A (conjunction (integer 10 1))) (substitute B (conjunction (integer 10 2))) (substitute C (conjunction (disjunction (integer 10 3) (integer 10 4)))) (substitute D (disjunction (integer 10 5)))))
+
+=== unit.txt: INSTANCE With Operator Substitutions
+corpus: accept
+SANY: accept
+(module Test (extends)
+(instance M (substitute A a) (substitute op:SUBSET b) (substitute op:* c) (substitute op:' d)))
+
+=== unit.txt: LOCAL Declarations
+corpus: accept
+SANY: accept
+(module Test (extends)
+(local (define op (parameters) x))
+(local (define-function f (in (names x) Nat) x))
+(local (instance M))
+(local (define-instance M (parameters) (instance M))))
+
+=== unit.txt: Invalid LOCAL Declaration of CONSTANT
+corpus: reject
+SANY: reject
+
+=== unit.txt: Invalid LOCAL Declaration of VARIABLE
+corpus: reject
+SANY: reject
+
+=== unit.txt: Invalid LOCAL Declaration of THEOREM
+corpus: reject
+SANY: reject
+
+=== unit.txt: Invalid LOCAL Declaration of RECURSIVE
+corpus: reject
+SANY: reject
+
+=== unit.txt: Invalid LOCAL Declaration of ASSUME
+corpus: reject
+SANY: reject
+
+=== unit.txt: Invalid LOCAL Declaration of USE
+corpus: reject
+SANY: reject
+
+=== use_or_hide.txt: Simple Use or Hide
+corpus: accept
+SANY: accept
+(module Test (extends)
+(use - (facts X Y) (definitions))
+(hide - (facts X) (definitions))
+(hide - (facts Y) (definitions)))
+
+=== use_or_hide.txt: Hide Multiple Definitions
+corpus: accept
+SANY: accept
+(module Test (extends)
+(hide - (facts X Y) (definitions))
+(hide - (facts) (definitions X Y)))
+
+=== use_or_hide.txt: Complicated Use & Hide
+corpus: accept
+SANY: accept
+(module Test (extends)
+(use - (facts x (infix op:+ (integer 10 1) (integer 10 3))) (definitions))
+(hide - (facts) (definitions op:-. op:* op:^+))
+(use - (facts x) (definitions z x)))
+
+=== use_or_hide.txt: Use & Hide Modules
+corpus: accept
+SANY: accept
+(module Test (extends)
+(use - (facts x (module M) (infix op:+ (integer 10 1) (integer 10 3))) (definitions))
+(hide - (facts) (definitions (module M) op:-. op:* op:^+))
+(use - (facts x (module M)) (definitions (module M) x)))
