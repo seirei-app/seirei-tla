@@ -1,0 +1,195 @@
+namespace temporal
+
+/// What a behaviour must do to violate a formula. All of `conjuncts` must hold from its first state,
+/// and it must satisfy every condition in `fairness`.
+priv struct Violation {
+    priv terms: Terms
+    priv conjuncts: Vec<u64>
+    priv fairness: Vec<Fairness>
+}
+
+/// Formulas in negation normal form. A term is known by its place in `known`, and equal terms share
+/// one place.
+priv struct Terms { priv known: Map<Term, ()> }
+
+@derive(Eq, Hash)
+priv enum Term {
+    Literal(Literal)
+    /// Sorted, without duplicates.
+    All(Vec<u64>)
+    /// Sorted, without duplicates.
+    Any(Vec<u64>)
+    Always(u64)
+    Eventually(u64)
+}
+
+@derive(Copy, Eq, Hash, Ord)
+priv enum Literal {
+    State { predicate: StatePredicate, holds: bool }
+    Action { predicate: ActionPredicate, holds: bool }
+}
+
+/// The terms for a formula and for its negation.
+@derive(Copy)
+priv struct Polar { priv holds: u64, priv fails: u64 }
+
+/// Which of a formula and its negation something asks for.
+@derive(Copy)
+priv struct Demand { priv holds: bool, priv fails: bool }
+
+priv fn violation_of(formulas: Formulas, formula: Formula) -> Violation {
+    let terms = Terms { known: Map.new() }
+    let polars = normalise(formulas, formula, mut terms)
+    let violation = Violation { terms, conjuncts: [], fairness: [] }
+    let demands = Vec.filled(formula.index + 1, Demand { holds: false, fails: false })
+    demands[formula.index].fails = true
+    // A formula comes after its parts, so nothing later in this pass can add to its demand.
+    let at = formula.index + 1
+    while at > 0 {
+        at -= 1
+        let demand = demands[at]
+        if demand.holds { split_true(formulas, at, polars, mut demands, mut violation) }
+        if demand.fails { split_false(formulas, at, polars, mut demands, mut violation) }
+    }
+    violation
+}
+
+priv fn split_true(formulas: Formulas, at: u64, polars: [Polar], mut demands: Vec<Demand>, mut violation: Violation) {
+    match formulas.nodes[at] {
+        .Not(part) => demands[part.index].fails = true
+        .All { start, end } => for part in formulas.parts[start..end] { demands[part.index].holds = true }
+        .Fair(fairness) => violation.fairness.push(fairness)
+        .State(_) | .Action(_) | .Any { .. } | .Always(_) | .Eventually(_) => violation.conjuncts.push(polars[at].holds)
+    }
+}
+
+priv fn split_false(formulas: Formulas, at: u64, polars: [Polar], mut demands: Vec<Demand>, mut violation: Violation) {
+    match formulas.nodes[at] {
+        .Not(part) => demands[part.index].holds = true
+        .Any { start, end } => for part in formulas.parts[start..end] { demands[part.index].fails = true }
+        .State(_) | .Action(_) | .All { .. } | .Always(_) | .Eventually(_) | .Fair(_) => {
+            violation.conjuncts.push(polars[at].fails)
+        }
+    }
+}
+
+/// The terms of `formula` and of every formula inside it. The other entries mean nothing.
+priv fn normalise(formulas: Formulas, formula: Formula, mut terms: Terms) -> Vec<Polar> {
+    let inside = parts_inside(formulas, formula)
+    let polars = Vec.filled(inside.len(), Polar { holds: 0, fails: 0 })
+    for at in 0..inside.len() {
+        if !inside[at] { continue }
+        polars[at] = match formulas.nodes[at] {
+            .State(predicate) => terms.state(predicate)
+            .Action(predicate) => terms.action(predicate)
+            .Not(part) => Polar { holds: polars[part.index].fails, fails: polars[part.index].holds }
+            .All { start, end } => Polar {
+                holds: terms.all([polars[part.index].holds for part in formulas.parts[start..end]])
+                fails: terms.any([polars[part.index].fails for part in formulas.parts[start..end]])
+            }
+            .Any { start, end } => Polar {
+                holds: terms.any([polars[part.index].holds for part in formulas.parts[start..end]])
+                fails: terms.all([polars[part.index].fails for part in formulas.parts[start..end]])
+            }
+            .Always(part) => Polar {
+                holds: terms.intern(.Always(polars[part.index].holds))
+                fails: terms.intern(.Eventually(polars[part.index].fails))
+            }
+            .Eventually(part) => Polar {
+                holds: terms.intern(.Eventually(polars[part.index].holds))
+                fails: terms.intern(.Always(polars[part.index].fails))
+            }
+            .Fair(fairness) => terms.fair(fairness)
+        }
+    }
+    polars
+}
+
+priv fn parts_inside(formulas: Formulas, formula: Formula) -> Vec<bool> {
+    let inside = Vec.filled(formula.index + 1, false)
+    inside[formula.index] = true
+    let at = formula.index + 1
+    while at > 0 {
+        at -= 1
+        if !inside[at] { continue }
+        match formulas.nodes[at] {
+            .State(_) | .Action(_) | .Fair(_) => {}
+            .Not(part) | .Always(part) | .Eventually(part) => inside[part.index] = true
+            .All { start, end } | .Any { start, end } => {
+                for part in formulas.parts[start..end] { inside[part.index] = true }
+            }
+        }
+    }
+    inside
+}
+
+priv fn Terms.intern(mut terms: Terms, move term: Term) -> u64 { terms.known.ensure(term, ()) }
+
+priv fn Terms.state(mut terms: Terms, predicate: StatePredicate) -> Polar {
+    Polar {
+        holds: terms.intern(.Literal(.State { predicate, holds: true }))
+        fails: terms.intern(.Literal(.State { predicate, holds: false }))
+    }
+}
+
+priv fn Terms.action(mut terms: Terms, predicate: ActionPredicate) -> Polar {
+    Polar {
+        holds: terms.intern(.Literal(.Action { predicate, holds: true }))
+        fails: terms.intern(.Literal(.Action { predicate, holds: false }))
+    }
+}
+
+priv fn Terms.all(mut terms: Terms, move parts: Vec<u64>) -> u64 {
+    let unique = sorted_set(parts)
+    if unique.len() == 1 { unique[0] } else { terms.intern(.All(unique)) }
+}
+
+priv fn Terms.any(mut terms: Terms, move parts: Vec<u64>) -> u64 {
+    let unique = sorted_set(parts)
+    if unique.len() == 1 { unique[0] } else { terms.intern(.Any(unique)) }
+}
+
+/// Weak fairness is `[]<>(~enabled \/ action)`. Strong fairness is `<>[]~enabled \/ []<>action`.
+priv fn Terms.fair(mut terms: Terms, fairness: Fairness) -> Polar {
+    let enabled = terms.state(fairness.enabled)
+    let action = terms.action(fairness.action)
+    match fairness.strength {
+        .Weak => {
+            let idle_or_taken = terms.any([enabled.fails, action.holds])
+            let ready_and_ignored = terms.all([enabled.holds, action.fails])
+            Polar { holds: terms.infinitely_often(idle_or_taken), fails: terms.forever_after(ready_and_ignored) }
+        }
+        .Strong => {
+            let disabled = terms.forever_after(enabled.fails)
+            let taken = terms.infinitely_often(action.holds)
+            let ready = terms.infinitely_often(enabled.holds)
+            let ignored = terms.forever_after(action.fails)
+            Polar { holds: terms.any([disabled, taken]), fails: terms.all([ready, ignored]) }
+        }
+    }
+}
+
+priv fn Terms.infinitely_often(mut terms: Terms, term: u64) -> u64 {
+    let later = terms.intern(.Eventually(term))
+    terms.intern(.Always(later))
+}
+
+priv fn Terms.forever_after(mut terms: Terms, term: u64) -> u64 {
+    let onwards = terms.intern(.Always(term))
+    terms.intern(.Eventually(onwards))
+}
+
+/// The place of the negation of `literal`, if any formula contains it.
+priv fn complement(terms: Terms, literal: Literal) -> Option<u64> {
+    let negation: Literal = match literal {
+        .State { predicate, holds } => .State { predicate, holds: !holds }
+        .Action { predicate, holds } => .Action { predicate, holds: !holds }
+    }
+    terms.known.index_of_opt(.Literal(negation))
+}
+
+priv fn sorted_set<T: std.Ord + std.Eq>(move items: Vec<T>) -> Vec<T> {
+    items.sort()
+    items.dedup()
+    items
+}
