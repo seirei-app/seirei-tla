@@ -1,0 +1,245 @@
+namespace syntax
+
+@timeout(ms: 60000)
+test "every tlaplus/Examples module lexes and rebuilds" {
+    provide { std.sys.Host } {
+        let root = std.os.env("SEIREI_TLA_EXAMPLES")?
+        let files: u64 = 0
+        let failures: Vec<str> = []
+        for entry in std.fs_ops.walk_dir(root)? {
+            if !entry.path.ends_with(".tla") { continue }
+            files += 1
+            let source = std.sys.Fs.read(entry.path)?
+            match try lex(source) {
+                .Ok(lexed) => if !spans_tile(source, lexed) { failures.push("${entry.path}: lost bytes") },
+                .Err(e) => failures.push("${entry.path}:${e.position.line}:${e.position.column}: ${e.kind}"),
+            }
+        }
+        for failure in failures { std.sys.Stdio.eprintln(failure) }
+        std.sys.Stdio.eprintln("lexed $files files, ${failures.len()} failures")
+        assert files > 0
+        assert failures.is_empty()
+    }
+}
+
+priv fn spans_tile(source: [u8], lexed: Lexed) -> bool {
+    let at: u64 = 0
+    let token: u64 = 0
+    let trivia: u64 = 0
+    while at < source.len() {
+        let span = if token < lexed.tokens.len() && lexed.tokens[token].span.start == at {
+            token += 1
+            lexed.tokens[token - 1].span
+        } else if trivia < lexed.trivia.len() && lexed.trivia[trivia].span.start == at {
+            trivia += 1
+            lexed.trivia[trivia - 1].span
+        } else {
+            return false
+        }
+        if span.end <= span.start { return false }
+        at = span.end
+    }
+    at == source.len() && token == lexed.tokens.len() && trivia == lexed.trivia.len()
+}
+
+@timeout(ms: 60000)
+test "tokens match SANY" {
+    provide { std.sys.Host } {
+        let root = std.os.env("SEIREI_SANY_DUMPS")?
+        let files: u64 = 0
+        let tokens: u64 = 0
+        let refused: u64 = 0
+        let differences: u64 = 0
+        for entry in std.sys.Fs.list(root)? {
+            let dump = std.sys.Fs.read_text(std.path.join(root, entry.name))?
+            let path_end = dump.find("\n")?
+            let path = dump[..path_end].clone()
+            let expected = dump[path_end + 1..].clone()
+            let source = std.sys.Fs.read(path)?
+            let actual = match try lex(source) {
+                .Ok(lexed) => {
+                    tokens += lexed.tokens.len()
+                    sany_dump(source, lexed)?
+                },
+                .Err(_) => {
+                    refused += 1
+                    "error\n"
+                },
+            }
+            files += 1
+            if actual != expected {
+                differences += 1
+                if differences <= 10 { report_difference(path, expected, actual) }
+            }
+        }
+        std.sys.Stdio.eprintln("compared $files files and $tokens tokens, $refused refused by both, $differences differences")
+        assert files > 0
+        assert differences == 0
+    }
+}
+
+priv fn report_difference(path: str, expected: str, actual: str) needs { std.sys.Stdio } {
+    let want = expected.lines()
+    let got = actual.lines()
+    let line: u64 = 0
+    while line < want.len() && line < got.len() && want[line] == got[line] { line += 1 }
+    let wanted = want.get_cloned(line) ?? "(nothing)"
+    let found = got.get_cloned(line) ?? "(nothing)"
+    std.sys.Stdio.eprintln("$path\n  SANY: $wanted\n  ours: $found")
+}
+
+priv fn sany_dump(source: [u8], lexed: Lexed) -> str fails { std.Malformed } {
+    let out = std.bytes.Bytes.with_capacity(source.len() * 4)
+    for token in lexed.tokens {
+        let text = source[token.span.start..token.span.end]
+        if token.kind is .Decimal {
+            // SANY has no token for `1.5`. Its parser joins `1`, `.` and `5`.
+            let whole: u64 = 0
+            while text[whole] != '.' { whole += 1 }
+            push_line(mut out, token.position, 0, "integer", text[..whole])
+            push_line(mut out, token.position, whole, "punctuation", text[whole..whole + 1])
+            push_line(mut out, token.position, whole + 1, "integer", text[whole + 1..])
+        } else {
+            push_line(mut out, token.position, 0, sany_class(token.kind), text)
+        }
+    }
+    out.to_str()?
+}
+
+priv fn push_line(mut out: std.bytes.Bytes, position: Position, offset: u64, class: str, text: [u8]) {
+    out.push_u64(position.line)
+    out.push_byte(':')
+    out.push_u64(position.column + offset)
+    out.push_byte('\t')
+    out.push_str(class)
+    out.push_byte('\t')
+    out.push_bytes(text)
+    out.push_byte('\n')
+}
+
+priv fn sany_class(kind: Token.Kind) -> str {
+    match kind {
+        .ModuleStart => "start",
+        .ModuleEnd => "end",
+        .Separator => "separator",
+        .Identifier => "identifier",
+        .Integer(_) => "integer",
+        .Decimal => "decimal",
+        .String => "string",
+        .StepLabel(label) => match label {
+            .Bare => "step bare",
+            .Named => "step named",
+            .NamedImplicit => "step implicit",
+            .Dotted => "step dotted",
+            .Unnamed => "step unnamed",
+        },
+        .Keyword(_) => "keyword",
+        .Operator(operator) => "operator ${canonical(operator)}",
+        .Punctuation(_) => "punctuation",
+    }
+}
+
+/// The spelling that SANY's operator table lists first.
+priv fn canonical(operator: Operator) -> str {
+    match operator {
+        .Prime => "'",
+        .Caret => "^",
+        .CaretPlus => "^+",
+        .CaretAsterisk => "^*",
+        .CaretHash => "^#",
+        .CaretCaret => "^^",
+        .Slash => "/",
+        .SlashSlash => "//",
+        .Asterisk => "*",
+        .AsteriskAsterisk => "**",
+        .Minus => "-",
+        .Negative => "-.",
+        .MinusMinus => "--",
+        .Plus => "+",
+        .PlusPlus => "++",
+        .Equal => "=",
+        .NotEqual => "/=",
+        .Not => "\\lnot",
+        .And => "\\land",
+        .Or => "\\lor",
+        .Equiv => "\\equiv",
+        .Implies => "=>",
+        .LeadsTo => "~>",
+        .PlusArrow => "-+->",
+        .Always => "[]",
+        .Eventually => "<>",
+        .Enabled => "ENABLED",
+        .Unchanged => "UNCHANGED",
+        .PowerSet => "SUBSET",
+        .BigUnion => "UNION",
+        .Domain => "DOMAIN",
+        .In => "\\in",
+        .NotIn => "\\notin",
+        .Union => "\\union",
+        .Intersect => "\\intersect",
+        .SetMinus => "\\",
+        .Times => "\\times",
+        .Subset => "\\subset",
+        .SubsetEq => "\\subseteq",
+        .Supset => "\\supset",
+        .SupsetEq => "\\supseteq",
+        .Less => "<",
+        .LessEq => "\\leq",
+        .Greater => ">",
+        .GreaterEq => "\\geq",
+        .DotDot => "..",
+        .DotDotDot => "...",
+        .Bar => "|",
+        .BarBar => "||",
+        .BarDash => "|-",
+        .BarEqual => "|=",
+        .DashBar => "-|",
+        .EqualBar => "=|",
+        .Ampersand => "&",
+        .AmpersandAmpersand => "&&",
+        .Dollar => "$$",
+        .DollarDollar => "$$$$",
+        .Percent => "%",
+        .PercentPercent => "%%",
+        .HashHash => "##",
+        .QuestionQuestion => "??",
+        .BangBang => "!!",
+        .AtAt => "@@",
+        .LessColon => "<:",
+        .ColonGreater => ":>",
+        .Assign => ":=",
+        .BnfRule => "::=",
+        .Cdot => "\\cdot",
+        .Circ => "\\o",
+        .BigCirc => "\\bigcirc",
+        .Bullet => "\\bullet",
+        .Star => "\\star",
+        .Div => "\\div",
+        .Wr => "\\wr",
+        .Oplus => "\\oplus",
+        .Ominus => "\\ominus",
+        .Odot => "\\odot",
+        .Oslash => "\\oslash",
+        .Otimes => "\\otimes",
+        .Uplus => "\\uplus",
+        .Sqcap => "\\sqcap",
+        .Sqcup => "\\sqcup",
+        .Sqsubset => "\\sqsubset",
+        .SqsubsetEq => "\\sqsubseteq",
+        .Sqsupset => "\\sqsupset",
+        .SqsupsetEq => "\\sqsupseteq",
+        .Prec => "\\prec",
+        .PrecEq => "\\preceq",
+        .Succ => "\\succ",
+        .SuccEq => "\\succeq",
+        .Ll => "\\ll",
+        .Gg => "\\gg",
+        .Sim => "\\sim",
+        .SimEq => "\\simeq",
+        .Approx => "\\approx",
+        .Cong => "\\cong",
+        .Asymp => "\\asymp",
+        .Doteq => "\\doteq",
+        .Propto => "\\propto",
+    }
+}

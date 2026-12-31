@@ -1,0 +1,258 @@
+namespace syntax
+
+priv struct Spelled {
+    priv kind: Token.Kind
+    priv spellings: str
+}
+
+/// The rows follow `CanonicalOperators` and `OperatorSynonyms` in SANY's `Operators.java`.
+const OPERATORS: [Spelled; 99] = [
+    Spelled { kind: .Operator(.Prime), spellings: "'" },
+    Spelled { kind: .Operator(.Caret), spellings: "^" },
+    Spelled { kind: .Operator(.Slash), spellings: "/" },
+    Spelled { kind: .Operator(.Asterisk), spellings: "*" },
+    Spelled { kind: .Operator(.Minus), spellings: "-" },
+    Spelled { kind: .Operator(.Negative), spellings: "-." },
+    Spelled { kind: .Operator(.Plus), spellings: "+" },
+    Spelled { kind: .Operator(.Equal), spellings: "=" },
+    Spelled { kind: .Operator(.Not), spellings: "\\lnot ~ \\neg ¬" },
+    Spelled { kind: .Operator(.And), spellings: "\\land /\\ ∧" },
+    Spelled { kind: .Operator(.Or), spellings: "\\lor \\/ ∨" },
+    Spelled { kind: .Operator(.LeadsTo), spellings: "~> ↝" },
+    Spelled { kind: .Operator(.Implies), spellings: "=> ⇒" },
+    Spelled { kind: .Operator(.Always), spellings: "[] □" },
+    Spelled { kind: .Operator(.Eventually), spellings: "<> ◇" },
+    Spelled { kind: .Operator(.Enabled), spellings: "ENABLED" },
+    Spelled { kind: .Operator(.Unchanged), spellings: "UNCHANGED" },
+    Spelled { kind: .Operator(.PowerSet), spellings: "SUBSET" },
+    Spelled { kind: .Operator(.BigUnion), spellings: "UNION" },
+    Spelled { kind: .Operator(.Domain), spellings: "DOMAIN" },
+    Spelled { kind: .Operator(.CaretPlus), spellings: "^+ ⁺" },
+    Spelled { kind: .Operator(.CaretAsterisk), spellings: "^*" },
+    Spelled { kind: .Operator(.CaretHash), spellings: "^#" },
+    Spelled { kind: .Operator(.Cdot), spellings: "\\cdot ⋅" },
+    Spelled { kind: .Operator(.Equiv), spellings: "\\equiv <=> ≡ ⇔" },
+    Spelled { kind: .Operator(.PlusArrow), spellings: "-+-> ⇸" },
+    Spelled { kind: .Operator(.NotEqual), spellings: "/= # ≠" },
+    Spelled { kind: .Operator(.SubsetEq), spellings: "\\subseteq ⊆" },
+    Spelled { kind: .Operator(.In), spellings: "\\in ∈" },
+    Spelled { kind: .Operator(.NotIn), spellings: "\\notin ∉" },
+    Spelled { kind: .Operator(.Less), spellings: "<" },
+    Spelled { kind: .Operator(.LessEq), spellings: "\\leq <= =< ≤" },
+    Spelled { kind: .Operator(.Greater), spellings: ">" },
+    Spelled { kind: .Operator(.GreaterEq), spellings: "\\geq >= ≥" },
+    Spelled { kind: .Operator(.Times), spellings: "\\times \\X ×" },
+    Spelled { kind: .Operator(.SetMinus), spellings: "\\" },
+    Spelled { kind: .Operator(.Intersect), spellings: "\\intersect \\cap ∩" },
+    Spelled { kind: .Operator(.Union), spellings: "\\union \\cup ∪" },
+    Spelled { kind: .Operator(.DotDotDot), spellings: "... …" },
+    Spelled { kind: .Operator(.DotDot), spellings: ".. ‥" },
+    Spelled { kind: .Operator(.Bar), spellings: "|" },
+    Spelled { kind: .Operator(.BarBar), spellings: "|| ‖" },
+    Spelled { kind: .Operator(.AmpersandAmpersand), spellings: "&&" },
+    Spelled { kind: .Operator(.Ampersand), spellings: "&" },
+    Spelled { kind: .Operator(.DollarDollar), spellings: r"$$" },
+    Spelled { kind: .Operator(.Dollar), spellings: r"$" },
+    Spelled { kind: .Operator(.QuestionQuestion), spellings: "?? ⁇" },
+    Spelled { kind: .Operator(.PercentPercent), spellings: "%%" },
+    Spelled { kind: .Operator(.Percent), spellings: "%" },
+    Spelled { kind: .Operator(.HashHash), spellings: "##" },
+    Spelled { kind: .Operator(.PlusPlus), spellings: "++" },
+    Spelled { kind: .Operator(.MinusMinus), spellings: "--" },
+    Spelled { kind: .Operator(.AsteriskAsterisk), spellings: "**" },
+    Spelled { kind: .Operator(.SlashSlash), spellings: "//" },
+    Spelled { kind: .Operator(.CaretCaret), spellings: "^^" },
+    Spelled { kind: .Operator(.AtAt), spellings: "@@" },
+    Spelled { kind: .Operator(.BangBang), spellings: "!! ‼" },
+    Spelled { kind: .Operator(.BarDash), spellings: "|- ⊢" },
+    Spelled { kind: .Operator(.BarEqual), spellings: "|= ⊨" },
+    Spelled { kind: .Operator(.DashBar), spellings: "-| ⊣" },
+    Spelled { kind: .Operator(.EqualBar), spellings: "=| ⫤" },
+    Spelled { kind: .Operator(.LessColon), spellings: "<:" },
+    Spelled { kind: .Operator(.ColonGreater), spellings: ":>" },
+    Spelled { kind: .Operator(.Assign), spellings: ":= ≔" },
+    Spelled { kind: .Operator(.BnfRule), spellings: "::= ⩴" },
+    Spelled { kind: .Operator(.Oplus), spellings: "\\oplus (+) ⊕" },
+    Spelled { kind: .Operator(.Ominus), spellings: "\\ominus (-) ⊖" },
+    Spelled { kind: .Operator(.Odot), spellings: "\\odot (.) ⊙" },
+    Spelled { kind: .Operator(.Oslash), spellings: "\\oslash (/) ⊘" },
+    Spelled { kind: .Operator(.Otimes), spellings: "\\otimes (\\X) ⊗" },
+    Spelled { kind: .Operator(.Uplus), spellings: "\\uplus ⊎" },
+    Spelled { kind: .Operator(.Sqcap), spellings: "\\sqcap ⊓" },
+    Spelled { kind: .Operator(.Sqcup), spellings: "\\sqcup ⊔" },
+    Spelled { kind: .Operator(.Div), spellings: "\\div ÷" },
+    Spelled { kind: .Operator(.Wr), spellings: "\\wr ≀" },
+    Spelled { kind: .Operator(.Star), spellings: "\\star ⋆" },
+    Spelled { kind: .Operator(.Circ), spellings: "\\o \\circ ∘" },
+    Spelled { kind: .Operator(.BigCirc), spellings: "\\bigcirc ◯" },
+    Spelled { kind: .Operator(.Bullet), spellings: "\\bullet ●" },
+    Spelled { kind: .Operator(.Prec), spellings: "\\prec ≺" },
+    Spelled { kind: .Operator(.Succ), spellings: "\\succ ≻" },
+    Spelled { kind: .Operator(.PrecEq), spellings: "\\preceq ⪯" },
+    Spelled { kind: .Operator(.SuccEq), spellings: "\\succeq ⪰" },
+    Spelled { kind: .Operator(.Sim), spellings: "\\sim ∼" },
+    Spelled { kind: .Operator(.SimEq), spellings: "\\simeq ≃" },
+    Spelled { kind: .Operator(.Ll), spellings: "\\ll ≪" },
+    Spelled { kind: .Operator(.Gg), spellings: "\\gg ≫" },
+    Spelled { kind: .Operator(.Asymp), spellings: "\\asymp ≍" },
+    Spelled { kind: .Operator(.Subset), spellings: "\\subset ⊂" },
+    Spelled { kind: .Operator(.Supset), spellings: "\\supset ⊃" },
+    Spelled { kind: .Operator(.SupsetEq), spellings: "\\supseteq ⊇" },
+    Spelled { kind: .Operator(.Approx), spellings: "\\approx ≈" },
+    Spelled { kind: .Operator(.Cong), spellings: "\\cong ≅" },
+    Spelled { kind: .Operator(.Sqsubset), spellings: "\\sqsubset ⊏" },
+    Spelled { kind: .Operator(.SqsubsetEq), spellings: "\\sqsubseteq ⊑" },
+    Spelled { kind: .Operator(.Sqsupset), spellings: "\\sqsupset ⊐" },
+    Spelled { kind: .Operator(.SqsupsetEq), spellings: "\\sqsupseteq ⊒" },
+    Spelled { kind: .Operator(.Doteq), spellings: "\\doteq ≐" },
+    Spelled { kind: .Operator(.Propto), spellings: "\\propto ∝" },
+]
+
+const PUNCTUATION: [Spelled; 25] = [
+    Spelled { kind: .Punctuation(.Define), spellings: "== ≜" },
+    Spelled { kind: .Punctuation(.Comma), spellings: "," },
+    Spelled { kind: .Punctuation(.Colon), spellings: ":" },
+    Spelled { kind: .Punctuation(.ColonColon), spellings: ":: ∷" },
+    Spelled { kind: .Punctuation(.Dot), spellings: "." },
+    Spelled { kind: .Punctuation(.Bang), spellings: "!" },
+    Spelled { kind: .Punctuation(.At), spellings: "@" },
+    Spelled { kind: .Punctuation(.Underscore), spellings: "_" },
+    Spelled { kind: .Punctuation(.LeftParen), spellings: "(" },
+    Spelled { kind: .Punctuation(.RightParen), spellings: ")" },
+    Spelled { kind: .Punctuation(.LeftBracket), spellings: "[" },
+    Spelled { kind: .Punctuation(.RightBracket), spellings: "]" },
+    Spelled { kind: .Punctuation(.RightBracketUnderscore), spellings: "]_" },
+    Spelled { kind: .Punctuation(.LeftBrace), spellings: "{" },
+    Spelled { kind: .Punctuation(.RightBrace), spellings: "}" },
+    Spelled { kind: .Punctuation(.LeftAngle), spellings: "<< ⟨" },
+    Spelled { kind: .Punctuation(.RightAngle), spellings: ">> ⟩" },
+    Spelled { kind: .Punctuation(.RightAngleUnderscore), spellings: ">>_ ⟩_" },
+    Spelled { kind: .Punctuation(.RightArrow), spellings: "-> →" },
+    Spelled { kind: .Punctuation(.LeftArrow), spellings: "<- ←" },
+    Spelled { kind: .Punctuation(.MapsTo), spellings: "|-> ↦" },
+    Spelled { kind: .Punctuation(.ForAll), spellings: "\\A \\forall ∀" },
+    Spelled { kind: .Punctuation(.Exists), spellings: "\\E \\exists ∃" },
+    Spelled { kind: .Punctuation(.TemporalForAll), spellings: "\\AA" },
+    Spelled { kind: .Punctuation(.TemporalExists), spellings: "\\EE" },
+]
+
+const KEYWORDS: [Spelled; 46] = [
+    Spelled { kind: .Keyword(.Action), spellings: "ACTION ACTIONS" },
+    Spelled { kind: .Keyword(.Assume), spellings: "ASSUME" },
+    Spelled { kind: .Keyword(.BoxAssume), spellings: "[]ASSUME" },
+    Spelled { kind: .Keyword(.Assumption), spellings: "ASSUMPTION AXIOM" },
+    Spelled { kind: .Keyword(.By), spellings: "BY" },
+    Spelled { kind: .Keyword(.Case), spellings: "CASE" },
+    Spelled { kind: .Keyword(.Choose), spellings: "CHOOSE" },
+    Spelled { kind: .Keyword(.Constant), spellings: "CONSTANT CONSTANTS" },
+    Spelled { kind: .Keyword(.Def), spellings: "DEF DEFS" },
+    Spelled { kind: .Keyword(.Define), spellings: "DEFINE" },
+    Spelled { kind: .Keyword(.Else), spellings: "ELSE" },
+    Spelled { kind: .Keyword(.Except), spellings: "EXCEPT" },
+    Spelled { kind: .Keyword(.Extends), spellings: "EXTENDS" },
+    Spelled { kind: .Keyword(.Have), spellings: "HAVE" },
+    Spelled { kind: .Keyword(.Hide), spellings: "HIDE" },
+    Spelled { kind: .Keyword(.If), spellings: "IF" },
+    Spelled { kind: .Keyword(.In), spellings: "IN" },
+    Spelled { kind: .Keyword(.Instance), spellings: "INSTANCE" },
+    Spelled { kind: .Keyword(.Lambda), spellings: "LAMBDA" },
+    Spelled { kind: .Keyword(.Let), spellings: "LET" },
+    Spelled { kind: .Keyword(.Local), spellings: "LOCAL" },
+    Spelled { kind: .Keyword(.Module), spellings: "MODULE" },
+    Spelled { kind: .Keyword(.New), spellings: "NEW" },
+    Spelled { kind: .Keyword(.Obvious), spellings: "OBVIOUS" },
+    Spelled { kind: .Keyword(.Omitted), spellings: "OMITTED" },
+    Spelled { kind: .Keyword(.Only), spellings: "ONLY" },
+    Spelled { kind: .Keyword(.Other), spellings: "OTHER" },
+    Spelled { kind: .Keyword(.Pick), spellings: "PICK" },
+    Spelled { kind: .Keyword(.Proof), spellings: "PROOF" },
+    Spelled { kind: .Keyword(.Proposition), spellings: "PROPOSITION LEMMA COROLLARY" },
+    Spelled { kind: .Keyword(.Prove), spellings: "PROVE" },
+    Spelled { kind: .Keyword(.BoxProve), spellings: "[]PROVE" },
+    Spelled { kind: .Keyword(.Qed), spellings: "QED" },
+    Spelled { kind: .Keyword(.Recursive), spellings: "RECURSIVE" },
+    Spelled { kind: .Keyword(.State), spellings: "STATE" },
+    Spelled { kind: .Keyword(.StrongFairness), spellings: "SF_" },
+    Spelled { kind: .Keyword(.Suffices), spellings: "SUFFICES" },
+    Spelled { kind: .Keyword(.Take), spellings: "TAKE" },
+    Spelled { kind: .Keyword(.Temporal), spellings: "TEMPORAL TEMPORALS" },
+    Spelled { kind: .Keyword(.Then), spellings: "THEN" },
+    Spelled { kind: .Keyword(.Theorem), spellings: "THEOREM" },
+    Spelled { kind: .Keyword(.Use), spellings: "USE" },
+    Spelled { kind: .Keyword(.Variable), spellings: "VARIABLE VARIABLES" },
+    Spelled { kind: .Keyword(.WeakFairness), spellings: "WF_" },
+    Spelled { kind: .Keyword(.With), spellings: "WITH" },
+    Spelled { kind: .Keyword(.Witness), spellings: "WITNESS" },
+]
+
+const NAMES: [Spelled; 1] = [
+    Spelled { kind: .Identifier, spellings: "ℕ ℤ ℝ TRUE FALSE BOOLEAN STRING ACTIONs assume Proof" },
+]
+
+priv fn expect_spellings(table: [Spelled]) needs { std.test.Asserts } {
+    for row in table {
+        for spelling in row.spellings.split(" ") {
+            let want = Token {
+                kind: row.kind
+                span: Span { start: 13, end: 13 + spelling.len() }
+                position: Position { line: 2, column: 2 }
+            }
+            match try lex("---- MODULE\n $spelling ") {
+                .Ok(lexed) => {
+                    let got = [token for token in lexed.tokens]
+                    if got.len() != 2 || got[1] != want {
+                        std.test.fail_msg("`$spelling` lexed as $got, not $want")
+                    }
+                }
+                .Err(e) => std.test.fail_msg("`$spelling` failed with $e")
+            }
+        }
+    }
+}
+
+test "every operator spelling is one token" { expect_spellings(OPERATORS) }
+
+test "every punctuation spelling is one token" { expect_spellings(PUNCTUATION) }
+
+test "every keyword spelling is one token" { expect_spellings(KEYWORDS) }
+
+test "a word that is not reserved is an identifier" { expect_spellings(NAMES) }
+
+test "symbols take the longest spelling" {
+    expect_code("x'", [("x", .Identifier), ("'", .Operator(.Prime))])?
+    expect_code("a...b", [("a", .Identifier), ("...", .Operator(.DotDotDot)), ("b", .Identifier)])?
+    expect_code("a....b", [
+        ("a", .Identifier), ("...", .Operator(.DotDotDot)), (".", .Punctuation(.Dot)), ("b", .Identifier),
+    ])?
+    expect_code("a-+->b", [("a", .Identifier), ("-+->", .Operator(.PlusArrow)), ("b", .Identifier)])?
+    expect_code("-+-", [("-", .Operator(.Minus)), ("+", .Operator(.Plus)), ("-", .Operator(.Minus))])?
+    expect_code("a<=>b", [("a", .Identifier), ("<=>", .Operator(.Equiv)), ("b", .Identifier)])?
+    expect_code("::=", [("::=", .Operator(.BnfRule))])?
+    expect_code(":::=", [("::", .Punctuation(.ColonColon)), (":=", .Operator(.Assign))])?
+    expect_code("R^+", [("R", .Identifier), ("^+", .Operator(.CaretPlus))])?
+    expect_code("a(+)b", [("a", .Identifier), ("(+)", .Operator(.Oplus)), ("b", .Identifier)])?
+    expect_code("(+", [("(", .Punctuation(.LeftParen)), ("+", .Operator(.Plus))])?
+    expect_code("(\\X)", [("(\\X)", .Operator(.Otimes))])?
+    expect_code("(\\X", [("(", .Punctuation(.LeftParen)), ("\\X", .Operator(.Times))])?
+    expect_code("/=/\\", [("/=", .Operator(.NotEqual)), ("/\\", .Operator(.And))])?
+    expect_code("=<=", [("=<", .Operator(.LessEq)), ("=", .Operator(.Equal))])?
+    expect_code("|->|-|", [("|->", .Punctuation(.MapsTo)), ("|-", .Operator(.BarDash)), ("|", .Operator(.Bar))])?
+    expect_code("-|-", [("-|", .Operator(.DashBar)), ("-", .Operator(.Minus))])?
+    expect_code("]_x", [("]_", .Punctuation(.RightBracketUnderscore)), ("x", .Identifier)])?
+    expect_code("⟩_x", [("⟩_", .Punctuation(.RightAngleUnderscore)), ("x", .Identifier)])?
+    expect_code("@@@", [("@@", .Operator(.AtAt)), ("@", .Punctuation(.At))])?
+}
+
+test "a symbol does not need a word boundary" {
+    expect_code("\\inter", [("\\in", .Operator(.In)), ("ter", .Identifier)])?
+    expect_code("\\intersect", [("\\intersect", .Operator(.Intersect))])?
+    expect_code("\\subseteqx", [("\\subseteq", .Operator(.SubsetEq)), ("x", .Identifier)])?
+    expect_code("\\subsetx", [("\\subset", .Operator(.Subset)), ("x", .Identifier)])?
+    expect_code("\\AAx", [("\\AA", .Punctuation(.TemporalForAll)), ("x", .Identifier)])?
+    expect_code("\\Ax", [("\\A", .Punctuation(.ForAll)), ("x", .Identifier)])?
+    expect_code("[]ASSUMEx", [("[]ASSUME", .Keyword(.BoxAssume)), ("x", .Identifier)])?
+    expect_code("[]ASSUM", [("[]", .Operator(.Always)), ("ASSUM", .Identifier)])?
+    expect_code("x./\\y", [
+        ("x", .Identifier), (".", .Punctuation(.Dot)), ("/\\", .Operator(.And)), ("y", .Identifier),
+    ])?
+}

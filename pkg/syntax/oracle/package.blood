@@ -1,0 +1,8 @@
+/// This manifest keeps the corpus tests out of `syntax`. A path in `unloaded` cannot, because BLOOD
+/// v0.0.29 resolves it from the workspace root.
+Package {
+    name: "syntax"
+    src: "."
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+}

@@ -1,0 +1,445 @@
+namespace syntax
+
+/// A place in the source, counted the way SANY counts it, because the columns of `/\` and `\/`
+/// decide how a junction list nests.
+///
+/// Lines and columns start at 1. A tab sits at the next multiple of 8, or stays where it is on one.
+/// A character outside the Basic Multilingual Plane is two columns wide. Malformed UTF-8 takes one
+/// column for each `U+FFFD` that Java's decoder replaces it with. `\n`, `\r` and `\r\n` each end a
+/// line.
+@derive(Copy, Eq, Show)
+pub struct Position {
+    pub line: u64
+    pub column: u64
+}
+
+/// The bytes `source[start..end]`.
+@derive(Copy, Eq, Show)
+pub struct Span {
+    pub start: u64
+    pub end: u64
+}
+
+@derive(Copy, Eq, Show)
+pub struct Token {
+    pub kind: Token.Kind
+    pub span: Span
+    pub position: Position
+}
+
+@derive(Copy, Eq, Show)
+pub enum Token.Kind {
+    /// `---- MODULE`, with four or more dashes. The module name is the next token.
+    ModuleStart
+    /// `====`, with four or more equals signs.
+    ModuleEnd
+    /// `----`, with four or more dashes.
+    Separator
+    /// A name. It can start with a digit, as in `1a`. `TRUE`, `BOOLEAN`, `STRING`, `ℕ`, `ℤ` and
+    /// `ℝ` are names too.
+    Identifier
+    Integer(Radix)
+    /// `1.5`
+    Decimal
+    /// A string with its quotes and with its escapes still encoded.
+    String
+    StepLabel(StepLabel)
+    Keyword(Keyword)
+    Operator(Operator)
+    Punctuation(Punctuation)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Radix {
+    /// `42`
+    Decimal
+    /// `\b101` or `\B101`
+    Binary
+    /// `\o17` or `\O17`
+    Octal
+    /// `\hff` or `\HFF`
+    Hexadecimal
+}
+
+/// The label that starts a proof step. The level is a number, `+` or `*`.
+@derive(Copy, Eq, Show)
+pub enum StepLabel {
+    /// `<1>`
+    Bare
+    /// `<1>a`. An expression can refer to it.
+    Named
+    /// `<+>a` or `<*>a`. An expression can refer to `<*>a`, but not to `<+>a`.
+    NamedImplicit
+    /// `<1>a.`, with one or more dots.
+    Dotted
+    /// `<1>.`, `<1>*` or `<1>-`, with any number of dots.
+    Unnamed
+}
+
+/// A reserved word, or a reserved form built from one. Words that SANY treats as the same share a
+/// variant.
+@derive(Copy, Eq, Show)
+pub enum Keyword {
+    /// `ACTION` or `ACTIONS`
+    Action
+    Assume
+    /// `[]ASSUME`
+    BoxAssume
+    /// `ASSUMPTION` or `AXIOM`
+    Assumption
+    By
+    Case
+    Choose
+    /// `CONSTANT` or `CONSTANTS`
+    Constant
+    /// `DEF` or `DEFS`
+    Def
+    Define
+    Else
+    Except
+    Extends
+    Have
+    Hide
+    If
+    In
+    Instance
+    Lambda
+    Let
+    Local
+    Module
+    New
+    Obvious
+    Omitted
+    Only
+    Other
+    Pick
+    Proof
+    /// `PROPOSITION`, `LEMMA` or `COROLLARY`
+    Proposition
+    Prove
+    /// `[]PROVE`
+    BoxProve
+    Qed
+    Recursive
+    State
+    /// `SF_`. The subscript starts at the next token.
+    StrongFairness
+    Suffices
+    Take
+    /// `TEMPORAL` or `TEMPORALS`
+    Temporal
+    Then
+    Theorem
+    Use
+    /// `VARIABLE` or `VARIABLES`
+    Variable
+    /// `WF_`. The subscript starts at the next token.
+    WeakFairness
+    With
+    Witness
+}
+
+/// An operator that a module can apply. Every spelling of an operator has the same variant, so
+/// `/\`, `\land` and `∧` are all `And`.
+@derive(Copy, Eq, Show)
+pub enum Operator {
+    /// `'`
+    Prime
+    /// `^`
+    Caret
+    /// `^+`
+    CaretPlus
+    /// `^*`
+    CaretAsterisk
+    /// `^#`
+    CaretHash
+    /// `^^`
+    CaretCaret
+    /// `/`
+    Slash
+    /// `//`
+    SlashSlash
+    /// `*`
+    Asterisk
+    /// `**`
+    AsteriskAsterisk
+    /// `-`, infix or prefix. The parser decides which.
+    Minus
+    /// `-.`, the name of prefix minus.
+    Negative
+    /// `--`
+    MinusMinus
+    /// `+`
+    Plus
+    /// `++`
+    PlusPlus
+    /// `=`
+    Equal
+    /// `/=`
+    NotEqual
+    /// `\lnot`
+    Not
+    /// `/\`
+    And
+    /// `\/`
+    Or
+    /// `\equiv`
+    Equiv
+    /// `=>`
+    Implies
+    /// `~>`
+    LeadsTo
+    /// `-+->`
+    PlusArrow
+    /// `[]`, which also separates the arms of `CASE`.
+    Always
+    /// `<>`
+    Eventually
+    Enabled
+    Unchanged
+    /// `SUBSET`
+    PowerSet
+    /// `UNION`
+    BigUnion
+    Domain
+    /// `\in`
+    In
+    /// `\notin`
+    NotIn
+    /// `\union`
+    Union
+    /// `\intersect`
+    Intersect
+    /// `\`
+    SetMinus
+    /// `\times`
+    Times
+    /// `\subset`
+    Subset
+    /// `\subseteq`
+    SubsetEq
+    /// `\supset`
+    Supset
+    /// `\supseteq`
+    SupsetEq
+    /// `<`
+    Less
+    /// `\leq`
+    LessEq
+    /// `>`
+    Greater
+    /// `\geq`
+    GreaterEq
+    /// `..`
+    DotDot
+    /// `...`
+    DotDotDot
+    /// `|`
+    Bar
+    /// `||`
+    BarBar
+    /// `|-`
+    BarDash
+    /// `|=`
+    BarEqual
+    /// `-|`
+    DashBar
+    /// `=|`
+    EqualBar
+    /// `&`
+    Ampersand
+    /// `&&`
+    AmpersandAmpersand
+    /// `$`
+    Dollar
+    /// `$$`
+    DollarDollar
+    /// `%`
+    Percent
+    /// `%%`
+    PercentPercent
+    /// `##`
+    HashHash
+    /// `??`
+    QuestionQuestion
+    /// `!!`
+    BangBang
+    /// `@@`
+    AtAt
+    /// `<:`
+    LessColon
+    /// `:>`
+    ColonGreater
+    /// `:=`
+    Assign
+    /// `::=`
+    BnfRule
+    /// `\cdot`
+    Cdot
+    /// `\o`
+    Circ
+    /// `\bigcirc`
+    BigCirc
+    /// `\bullet`
+    Bullet
+    /// `\star`
+    Star
+    /// `\div`
+    Div
+    /// `\wr`
+    Wr
+    /// `\oplus`
+    Oplus
+    /// `\ominus`
+    Ominus
+    /// `\odot`
+    Odot
+    /// `\oslash`
+    Oslash
+    /// `\otimes`
+    Otimes
+    /// `\uplus`
+    Uplus
+    /// `\sqcap`
+    Sqcap
+    /// `\sqcup`
+    Sqcup
+    /// `\sqsubset`
+    Sqsubset
+    /// `\sqsubseteq`
+    SqsubsetEq
+    /// `\sqsupset`
+    Sqsupset
+    /// `\sqsupseteq`
+    SqsupsetEq
+    /// `\prec`
+    Prec
+    /// `\preceq`
+    PrecEq
+    /// `\succ`
+    Succ
+    /// `\succeq`
+    SuccEq
+    /// `\ll`
+    Ll
+    /// `\gg`
+    Gg
+    /// `\sim`
+    Sim
+    /// `\simeq`
+    SimEq
+    /// `\approx`
+    Approx
+    /// `\cong`
+    Cong
+    /// `\asymp`
+    Asymp
+    /// `\doteq`
+    Doteq
+    /// `\propto`
+    Propto
+}
+
+/// A symbol that belongs to the grammar and that a module cannot define.
+@derive(Copy, Eq, Show)
+pub enum Punctuation {
+    /// `==` or `≜`
+    Define
+    /// `,`
+    Comma
+    /// `:`
+    Colon
+    /// `::` or `∷`
+    ColonColon
+    /// `.`
+    Dot
+    /// `!`
+    Bang
+    /// `@`
+    At
+    /// `_`
+    Underscore
+    /// `(`
+    LeftParen
+    /// `)`
+    RightParen
+    /// `[`
+    LeftBracket
+    /// `]`
+    RightBracket
+    /// `]_`
+    RightBracketUnderscore
+    /// `{`
+    LeftBrace
+    /// `}`
+    RightBrace
+    /// `<<` or `⟨`
+    LeftAngle
+    /// `>>` or `⟩`
+    RightAngle
+    /// `>>_` or `⟩_`
+    RightAngleUnderscore
+    /// `->` or `→`
+    RightArrow
+    /// `<-` or `←`
+    LeftArrow
+    /// `|->` or `↦`
+    MapsTo
+    /// `\A`, `\forall` or `∀`
+    ForAll
+    /// `\E`, `\exists` or `∃`
+    Exists
+    /// `\AA`
+    TemporalForAll
+    /// `\EE`
+    TemporalExists
+}
+
+/// Source text that is not a token.
+@derive(Copy, Eq, Show)
+pub struct Trivia {
+    pub kind: Trivia.Kind
+    pub span: Span
+    pub position: Position
+}
+
+@derive(Copy, Eq, Show)
+pub enum Trivia.Kind {
+    /// Text before, between or after the modules of the file.
+    OutsideModule
+    Whitespace
+    /// `\* ...`, without the line break that ends it.
+    LineComment
+    /// `(* ... *)`, with every comment nested inside it.
+    BlockComment
+}
+
+/// A lexed file. The spans of `tokens` and `trivia` cover every byte of the source exactly once.
+/// Each list is in source order.
+pub struct Lexed {
+    pub tokens: Vec<Token>
+    pub trivia: Vec<Trivia>
+}
+
+/// Why a file has no tokens, and where.
+@derive(Copy, Eq, Show)
+pub struct Error {
+    pub kind: Error.Kind
+    /// The bytes to blame. They start at `position`.
+    pub span: Span
+    pub position: Position
+}
+
+@derive(Copy, Eq, Show)
+pub enum Error.Kind {
+    /// Blames the `(*` that opened the outermost comment.
+    UnterminatedComment
+    /// The line or the file ended inside a string. Blames the opening quote.
+    UnterminatedString
+    /// Blames the backslash and the character after it.
+    InvalidEscape
+    /// Blames one malformed byte inside a string.
+    InvalidUtf8
+    /// Blames one character that starts no token.
+    UnexpectedCharacter
+}
