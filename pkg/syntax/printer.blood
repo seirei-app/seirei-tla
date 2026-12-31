@@ -1,0 +1,1042 @@
+namespace syntax
+
+/// TLA+ text that `parse` turns into equal `nodes`. It needs a tree that `parse` can return.
+pub fn Ast.print(ast: Ast) -> str {
+    let counts_wrong = false
+    for expr in ast.nodes.exprs {
+        if expr is .AngleAction { .. } { counts_wrong = true }
+    }
+    let out = Output { text: "", column: 1, wants_space: false, has_angle_actions: counts_wrong }
+    print_module(ast.nodes, ast.root, mut out)
+    out.text
+}
+
+priv struct Output {
+    priv text: str
+    /// The column of the next character.
+    priv column: u64
+    /// The text ends with a symbol that would join the next one, as `=` and `>>` do.
+    priv wants_space: bool
+    /// SANY miscounts `<<` and `>>` around `<<A>>_v`. See `outline`.
+    priv has_angle_actions: bool
+}
+
+priv fn write(mut out: Output, text: str) {
+    if out.wants_space && !(text.starts_with(" ") || text.starts_with(",") || text.starts_with("(")) {
+        out.text.push(" ")
+        out.column += 1
+    }
+    out.wants_space = false
+    out.text.push(text)
+    out.column += display_width(text)
+}
+
+/// Starts a line at `column`. A bulleted list needs its bullets in one column, and everything inside
+/// an item to the right of them.
+priv fn write_line(mut out: Output, column: u64) {
+    out.wants_space = false
+    out.text.push("\n")
+    for _ in 1..column { out.text.push(" ") }
+    out.column = column
+}
+
+/// An operator or another symbol that stands alone, with space on both sides where it needs some.
+priv fn write_symbol(mut out: Output, symbol: str) {
+    if !(out.text.ends_with(" ") || out.text.ends_with("\n")) { write(mut out, " ") }
+    write(mut out, symbol)
+    out.wants_space = true
+}
+
+/// What comes right after an expression.
+@derive(Copy, Eq)
+priv enum After {
+    /// Something that ends every expression.
+    Nothing
+    Operator(Operator)
+    /// `[x]`
+    Index
+    /// `.field`
+    Field
+    /// `[]` before another arm of a `CASE`.
+    Arm
+}
+
+@derive(Copy)
+priv struct Sides {
+    priv before: Option<Operator>
+    priv after: After
+}
+
+const ALONE: Sides = Sides { before: .None, after: .Nothing }
+
+priv fn print_expr(nodes: Nodes, id: Expr.Id, sides: Sides, mut out: Output) {
+    let expr = nodes.exprs[id.index.to_u64()]
+    if needs_parentheses(nodes, expr, sides) {
+        print_in_parentheses(nodes, id, mut out)
+    } else {
+        print_bare(nodes, expr, sides, mut out)
+    }
+}
+
+priv fn print_in_parentheses(nodes: Nodes, id: Expr.Id, mut out: Output) {
+    write(mut out, "(")
+    print_bare(nodes, nodes.exprs[id.index.to_u64()], ALONE, mut out)
+    write(mut out, ")")
+}
+
+priv fn needs_parentheses(nodes: Nodes, expr: Expr, sides: Sides) -> bool {
+    let has_suffix = sides.after is .Operator(_) | .Index | .Field
+    match expr {
+        .Prefix { operator, .. } => {
+            let clashes = operator == .Negative && sides.before is .Some(before) && before.group(operator) == .Left
+            clashes || !groups_before(operator, sides.after)
+        }
+        .Infix { operator, .. } => !groups_after(sides.before, operator) || !groups_before(operator, sides.after)
+        // Without them `(A \X B) \X C` would be one product.
+        .Product(_) => {
+            !groups_after(sides.before, .Times) || sides.after == .Operator(.Times)
+                || !groups_before(.Times, sides.after)
+        }
+        .Postfix { operator, .. } => !groups_after(sides.before, operator)
+        .Name(name) => match nodes.names[name.index.to_u64()] {
+            .Operator(_) => true
+            // `<1>a.f` starts with the label `<1>a.`
+            .Step { .. } => sides.after == .Field
+            _ => false
+        }
+        // A definition after `a!SUBSET` or `r.SUBSET` would take the operator for its own.
+        .Member { field, .. } => is_operator_word(nodes, field)
+        .Select(selectors) => {
+            let last = nodes.selectors.items(selectors)[selectors.count.to_u64() - 1]
+            last is .Name(name) && nodes.names[name.index.to_u64()] is .Operator(operator)
+                && operator.row().fixity == .Prefix
+        }
+        .Label { .. } => sides.before.is_some() || has_suffix
+        .Case { .. } => has_suffix || sides.after == .Arm
+        .If { .. } | .Let { .. } | .Quantified { .. } | .Unbounded { .. } | .Temporal { .. } | .Choose { .. }
+            | .Lambda { .. } | .Conjunction(_) | .Disjunction(_) => has_suffix
+        _ => false
+    }
+}
+
+priv fn groups_after(before: Option<Operator>, operator: Operator) -> bool {
+    if before is .Some(left) { left.group(operator) == .Right } else { true }
+}
+
+priv fn groups_before(operator: Operator, after: After) -> bool {
+    match after {
+        .Nothing | .Arm => true
+        .Operator(right) => operator.group(right) == .Left
+        .Index | .Field => false
+    }
+}
+
+priv fn print_bare(nodes: Nodes, expr: Expr, sides: Sides, mut out: Output) {
+    match expr {
+        .Name(name) => print_name(nodes, name, mut out)
+        .Apply { operator, arguments } => {
+            print_name(nodes, operator, mut out)
+            print_arguments(nodes, arguments, mut out)
+        }
+        .Select(selectors) => print_selectors(nodes, selectors, mut out)
+        .Integer { radix, digits } => print_integer(nodes, radix, digits, mut out)
+        .Decimal(text) => write(mut out, text_of(nodes, text))
+        .String(text) => write(mut out, quote(text_of(nodes, text)))
+        .Prefix { operator, operand } => {
+            print_prefix_operator(operator, mut out)
+            print_expr(nodes, operand, Sides { before: .Some(operator), after: sides.after }, mut out)
+        }
+        .Infix { operator, left, right } => {
+            print_expr(nodes, left, Sides { before: sides.before, after: .Operator(operator) }, mut out)
+            write(mut out, " ${operator.row().text} ")
+            print_expr(nodes, right, Sides { before: .Some(operator), after: sides.after }, mut out)
+        }
+        .Postfix { operator, operand } => {
+            print_expr(nodes, operand, Sides { before: sides.before, after: .Operator(operator) }, mut out)
+            write(mut out, operator.row().text)
+        }
+        .Product(factors) => print_product(nodes, factors, sides, mut out)
+        .Conjunction(items) => print_junction(nodes, "/\\ ", items, sides.after, mut out)
+        .Disjunction(items) => print_junction(nodes, "\\/ ", items, sides.after, mut out)
+        .Tuple(items) => {
+            write(mut out, "<<")
+            print_list(nodes, items, mut out)
+            write(mut out, ">>")
+        }
+        .Set(items) => print_set(nodes, items, mut out)
+        .SetFilter { bound, condition } => {
+            write(mut out, "{")
+            print_bound(nodes, bound, mut out)
+            write(mut out, " : ")
+            print_expr(nodes, condition, ALONE, mut out)
+            write(mut out, "}")
+        }
+        .SetMap { body, bounds } => {
+            write(mut out, "{")
+            if reads_as_bound(nodes, body, out.has_angle_actions) || is_membership(nodes, body) {
+                print_in_parentheses(nodes, body, mut out)
+            } else {
+                print_expr(nodes, body, ALONE, mut out)
+            }
+            write(mut out, " : ")
+            print_bounds(nodes, bounds, mut out)
+            write(mut out, "}")
+        }
+        .Function { bounds, body } => {
+            write(mut out, "[")
+            print_bounds(nodes, bounds, mut out)
+            write(mut out, " |-> ")
+            print_expr(nodes, body, ALONE, mut out)
+            write(mut out, "]")
+        }
+        .FunctionSet { domain, range } => {
+            write(mut out, "[")
+            print_after_bracket(nodes, domain, mut out)
+            write(mut out, " -> ")
+            print_expr(nodes, range, ALONE, mut out)
+            write(mut out, "]")
+        }
+        .Index { function, arguments } => {
+            print_expr(nodes, function, Sides { before: sides.before, after: .Index }, mut out)
+            write(mut out, "[")
+            print_indexes(nodes, arguments, mut out)
+            write(mut out, "]")
+        }
+        .Record(fields) => print_fields(nodes, fields, " |-> ", mut out)
+        .RecordSet(fields) => print_fields(nodes, fields, " : ", mut out)
+        .Member { record, field } => {
+            print_expr(nodes, record, Sides { before: sides.before, after: .Field }, mut out)
+            write(mut out, ".")
+            print_name(nodes, field, mut out)
+        }
+        .Except { function, updates } => print_except(nodes, function, updates, mut out)
+        .BoxAction { action, subscript } => {
+            write(mut out, "[")
+            print_after_bracket(nodes, action, mut out)
+            write(mut out, "]_")
+            print_subscript(nodes, subscript, mut out)
+        }
+        .AngleAction { action, subscript } => {
+            write(mut out, "<<")
+            print_expr(nodes, action, ALONE, mut out)
+            write(mut out, ">>_")
+            print_subscript(nodes, subscript, mut out)
+        }
+        .Fairness { strength, subscript, action } => {
+            write(mut out, if strength == .Weak { "WF_" } else { "SF_" })
+            // See `SubscriptLosesArguments`.
+            if ends_with_arguments(nodes, subscript) {
+                print_in_parentheses(nodes, subscript, mut out)
+            } else {
+                print_subscript(nodes, subscript, mut out)
+            }
+            write(mut out, "(")
+            print_argument(nodes, action, mut out)
+            write(mut out, ")")
+        }
+        .If { condition, yes, no } => {
+            write(mut out, "IF ")
+            print_expr(nodes, condition, ALONE, mut out)
+            write(mut out, " THEN ")
+            print_expr(nodes, yes, ALONE, mut out)
+            write(mut out, " ELSE ")
+            print_expr(nodes, no, Sides { before: .None, after: sides.after }, mut out)
+        }
+        .Case { arms, other } => print_case(nodes, arms, other, mut out)
+        .Let { items, body } => {
+            print_let_items(nodes, items, mut out)
+            print_expr(nodes, body, Sides { before: .None, after: sides.after }, mut out)
+        }
+        .Quantified { quantifier, bounds, body } => {
+            write(mut out, if quantifier == .ForAll { "\\A " } else { "\\E " })
+            print_bounds(nodes, bounds, mut out)
+            print_body(nodes, body, sides, mut out)
+        }
+        .Unbounded { quantifier, names, body } => {
+            write(mut out, if quantifier == .ForAll { "\\A " } else { "\\E " })
+            print_names(nodes, names, mut out)
+            print_body(nodes, body, sides, mut out)
+        }
+        .Temporal { quantifier, names, body } => {
+            write(mut out, if quantifier == .ForAll { "\\AA " } else { "\\EE " })
+            print_names(nodes, names, mut out)
+            print_body(nodes, body, sides, mut out)
+        }
+        .Choose { binder, domain, body } => {
+            write(mut out, "CHOOSE ")
+            print_binder(nodes, binder, mut out)
+            if domain is .Some(set) {
+                write(mut out, " \\in ")
+                print_expr(nodes, set, ALONE, mut out)
+            }
+            print_body(nodes, body, sides, mut out)
+        }
+        .Lambda { parameters, body } => {
+            write(mut out, "LAMBDA ")
+            print_names(nodes, parameters, mut out)
+            print_body(nodes, body, sides, mut out)
+        }
+        .Label { name, parameters, body } => {
+            print_name(nodes, name, mut out)
+            if parameters.count > 0 {
+                write(mut out, "(")
+                print_names(nodes, parameters, mut out)
+                write(mut out, ")")
+            }
+            write(mut out, " :: ")
+            print_expr(nodes, body, Sides { before: .None, after: sides.after }, mut out)
+        }
+    }
+}
+
+priv fn print_body(nodes: Nodes, body: Expr.Id, sides: Sides, mut out: Output) {
+    write(mut out, " : ")
+    print_expr(nodes, body, Sides { before: .None, after: sides.after }, mut out)
+}
+
+priv fn text_of(nodes: Nodes, text: Text) -> str { nodes.texts[text.index.to_u64()].clone() }
+
+priv fn print_name(nodes: Nodes, name: Name.Id, mut out: Output) {
+    match nodes.names[name.index.to_u64()] {
+        .Identifier(text) => print_word(text_of(nodes, text), mut out)
+        .Operator(operator) => write_symbol(mut out, operator_name(operator))
+        .Step { level, name: text } => write(mut out, "<$level>${text_of(nodes, text)}")
+        .At => write(mut out, "@")
+    }
+}
+
+/// `[]ASSUMED` would start with the keyword `[]ASSUME`.
+priv fn print_word(word: str, mut out: Output) {
+    if out.text.ends_with("[]") && (word.starts_with("ASSUME") || word.starts_with("PROVE")) {
+        write(mut out, " ")
+    }
+    write(mut out, word)
+}
+
+/// `/\` and `\/` start a list where a name can stand, but `\land` and `\lor` do not.
+priv fn operator_name(operator: Operator) -> str {
+    match operator {
+        .And => "\\land"
+        .Or => "\\lor"
+        _ => operator.row().text
+    }
+}
+
+priv fn print_prefix_operator(operator: Operator, mut out: Output) {
+    let text = if operator == .Negative { "-" } else { operator.row().text }
+    if operator == .Negative && out.text.ends_with("-") { write(mut out, " ") }
+    write(mut out, text)
+    if operator is .Enabled | .Unchanged | .PowerSet | .BigUnion | .Domain { write(mut out, " ") }
+}
+
+priv fn print_integer(nodes: Nodes, radix: Radix, digits: Text, mut out: Output) {
+    let prefix = match radix {
+        .Decimal => ""
+        .Binary => "\\b"
+        .Octal => "\\o"
+        .Hexadecimal => "\\h"
+    }
+    write(mut out, "$prefix${text_of(nodes, digits)}")
+}
+
+priv fn quote(text: str) -> str {
+    let quoted = std.bytes.Bytes.new()
+    quoted.push_byte('"')
+    for byte in std.bytes.of_str(text) {
+        match byte {
+            '"' => quoted.push_str("\\\"")
+            '\\' => quoted.push_str("\\\\")
+            '\n' => quoted.push_str("\\n")
+            '\r' => quoted.push_str("\\r")
+            '\t' => quoted.push_str("\\t")
+            12 => quoted.push_str("\\f")
+            _ => quoted.push_byte(byte)
+        }
+    }
+    quoted.push_byte('"')
+    std.text.from_utf8_lossy(quoted)
+}
+
+priv fn print_selectors(nodes: Nodes, selectors: List<Selector>, mut out: Output) {
+    let is_first = true
+    for selector in nodes.selectors.items(selectors) {
+        if !is_first { write(mut out, "!") }
+        is_first = false
+        match selector {
+            .Name(name) => print_name(nodes, name, mut out)
+            .Call { name, arguments } => {
+                print_name(nodes, name, mut out)
+                print_arguments(nodes, arguments, mut out)
+            }
+            .Arguments(arguments) => print_arguments(nodes, arguments, mut out)
+            .Number { radix, digits } => print_integer(nodes, radix, digits, mut out)
+            .First => write(mut out, "<<")
+            .Last => write(mut out, ">>")
+            .Colon => {
+                write(mut out, ":")
+                out.wants_space = true
+            }
+            .At => write(mut out, "@")
+        }
+    }
+}
+
+priv fn print_arguments(nodes: Nodes, arguments: List<Expr.Id>, mut out: Output) {
+    write(mut out, "(")
+    let is_first = true
+    for argument in nodes.expr_lists.items(arguments) {
+        if !is_first { write(mut out, ", ") }
+        is_first = false
+        print_argument(nodes, argument, mut out)
+    }
+    write(mut out, ")")
+}
+
+/// An argument, a substitution or a fact, where an operator name stands without parentheses.
+priv fn print_argument(nodes: Nodes, id: Expr.Id, mut out: Output) {
+    if operator_named(nodes, id) is .Some(operator) && operator != .Times {
+        write_symbol(mut out, operator_name(operator))
+    } else {
+        print_expr(nodes, id, ALONE, mut out)
+    }
+}
+
+priv fn operator_named(nodes: Nodes, id: Expr.Id) -> Option<Operator> {
+    let .Name(name) = nodes.exprs[id.index.to_u64()] else { return .None }
+    if nodes.names[name.index.to_u64()] is .Operator(operator) { .Some(operator) } else { .None }
+}
+
+priv fn print_product(nodes: Nodes, factors: List<Expr.Id>, sides: Sides, mut out: Output) {
+    let list = nodes.expr_lists.items(factors)
+    for i in 0..list.len() {
+        if i > 0 { write(mut out, " \\X ") }
+        let before: Option<Operator> = if i == 0 { sides.before } else { .Some(.Times) }
+        let after: After = if i + 1 == list.len() { sides.after } else { .Operator(.Times) }
+        print_expr(nodes, list[i], Sides { before, after }, mut out)
+    }
+}
+
+priv fn print_junction(nodes: Nodes, bullet: str, items: List<Expr.Id>, after: After, mut out: Output) {
+    let list = nodes.expr_lists.items(items)
+    let column = out.column
+    for i in 0..list.len() {
+        if i > 0 { write_line(mut out, column) }
+        write(mut out, bullet)
+        let is_last = i + 1 == list.len()
+        print_expr(nodes, list[i], Sides { before: .None, after: if is_last { after } else { .Nothing } }, mut out)
+    }
+}
+
+priv fn print_list(nodes: Nodes, items: List<Expr.Id>, mut out: Output) {
+    let is_first = true
+    for item in nodes.expr_lists.items(items) {
+        if !is_first { write(mut out, ", ") }
+        is_first = false
+        print_expr(nodes, item, ALONE, mut out)
+    }
+}
+
+/// `{x \in S, y}` can start with a membership, but `{x, y \in S}` cannot hold one without
+/// parentheses. See `at_bound`.
+priv fn print_set(nodes: Nodes, items: List<Expr.Id>, mut out: Output) {
+    let list = nodes.expr_lists.items(items)
+    write(mut out, "{")
+    for i in 0..list.len() {
+        if i > 0 { write(mut out, ", ") }
+        let is_safe = i == 0 && is_membership_of_names(nodes, list[i])
+        if !is_safe && reads_as_bound(nodes, list[i], i == 0 && out.has_angle_actions) {
+            print_in_parentheses(nodes, list[i], mut out)
+        } else {
+            print_expr(nodes, list[i], ALONE, mut out)
+        }
+    }
+    write(mut out, "}")
+}
+
+priv fn print_indexes(nodes: Nodes, items: List<Expr.Id>, mut out: Output) {
+    let list = nodes.expr_lists.items(items)
+    for i in 0..list.len() {
+        if i > 0 { write(mut out, ", ") }
+        if reads_as_bound(nodes, list[i], i == 0 && out.has_angle_actions) {
+            print_in_parentheses(nodes, list[i], mut out)
+        } else {
+            print_expr(nodes, list[i], ALONE, mut out)
+        }
+    }
+}
+
+/// The first expression after a `[`.
+priv fn print_after_bracket(nodes: Nodes, id: Expr.Id, mut out: Output) {
+    if reads_as_bound(nodes, id, out.has_angle_actions) {
+        print_in_parentheses(nodes, id, mut out)
+    } else {
+        print_expr(nodes, id, ALONE, mut out)
+    }
+}
+
+/// The expression after which nothing but operators and suffixes comes, as `a` in `a[b] + c`.
+priv fn leftmost(nodes: Nodes, id: Expr.Id) -> Expr {
+    let at = id
+    loop {
+        let expr = nodes.exprs[at.index.to_u64()]
+        at = match expr {
+            .Infix { left, .. } => left
+            .Postfix { operand, .. } => operand
+            .Index { function, .. } => function
+            .Member { record, .. } => record
+            .Product(factors) => nodes.expr_lists.items(factors)[0]
+            _ => return expr
+        }
+    }
+}
+
+/// Whether SANY can misread the text after the `ASSUME` of a theorem. See `expect_plain_assumption`.
+priv fn is_misread_assumption(nodes: Nodes, id: Expr.Id) -> bool {
+    let name = match leftmost(nodes, id) {
+        .Record(_) => return true
+        .Select(selectors) => match nodes.selectors.items(selectors)[0] {
+            .Name(name) => name
+            _ => return false
+        }
+        .Label { name, parameters, .. } if parameters.count == 0 => name
+        _ => return false
+    }
+    nodes.names[name.index.to_u64()] is .Operator(_)
+}
+
+/// Whether the text of an expression can start with `x \in` or `<<x>> \in`. With `any_tuple` it is
+/// enough that it starts with `<<`.
+priv fn reads_as_bound(nodes: Nodes, id: Expr.Id, any_tuple: bool) -> bool {
+    let at = id
+    loop {
+        at = match nodes.exprs[at.index.to_u64()] {
+            .Infix { operator, left, .. } => {
+                if operator == .In && (is_identifier_expr(nodes, left) || nodes.exprs[left.index.to_u64()] is .Tuple(_)) {
+                    return true
+                }
+                left
+            }
+            .Postfix { operand, .. } => operand
+            .Index { function, .. } => function
+            .Member { record, .. } => record
+            .Product(factors) => nodes.expr_lists.items(factors)[0]
+            .Tuple(_) | .AngleAction { .. } => return any_tuple
+            _ => return false
+        }
+    }
+}
+
+priv fn is_identifier_expr(nodes: Nodes, id: Expr.Id) -> bool {
+    nodes.exprs[id.index.to_u64()] is .Name(name) && nodes.names[name.index.to_u64()] is .Identifier(_)
+}
+
+priv fn is_membership(nodes: Nodes, id: Expr.Id) -> bool {
+    nodes.exprs[id.index.to_u64()] is .Infix { operator: .In, .. }
+}
+
+priv fn is_membership_of_names(nodes: Nodes, id: Expr.Id) -> bool {
+    let .Infix { operator: .In, left, .. } = nodes.exprs[id.index.to_u64()] else { return false }
+    let .Tuple(items) = nodes.exprs[left.index.to_u64()] else { return is_identifier_expr(nodes, left) }
+    for item in nodes.expr_lists.items(items) {
+        if !is_identifier_expr(nodes, item) { return false }
+    }
+    true
+}
+
+priv fn print_names(nodes: Nodes, names: List<Name.Id>, mut out: Output) {
+    let is_first = true
+    for name in nodes.name_lists.items(names) {
+        if !is_first { write(mut out, ", ") }
+        is_first = false
+        print_name(nodes, name, mut out)
+    }
+}
+
+priv fn print_binder(nodes: Nodes, binder: Binder, mut out: Output) {
+    match binder {
+        .Names(names) => print_names(nodes, names, mut out)
+        .Tuple(names) => {
+            write(mut out, "<<")
+            print_names(nodes, names, mut out)
+            write(mut out, ">>")
+        }
+    }
+}
+
+priv fn print_bound(nodes: Nodes, bound: Bound, mut out: Output) {
+    print_binder(nodes, bound.binder, mut out)
+    write(mut out, " \\in ")
+    print_expr(nodes, bound.domain, ALONE, mut out)
+}
+
+priv fn print_bounds(nodes: Nodes, bounds: List<Bound>, mut out: Output) {
+    let is_first = true
+    for bound in nodes.bounds.items(bounds) {
+        if !is_first { write(mut out, ", ") }
+        is_first = false
+        print_bound(nodes, bound, mut out)
+    }
+}
+
+priv fn print_fields(nodes: Nodes, fields: List<Field>, separator: str, mut out: Output) {
+    write(mut out, "[")
+    let is_first = true
+    for field in nodes.fields.items(fields) {
+        if !is_first { write(mut out, ", ") }
+        is_first = false
+        print_name(nodes, field.name, mut out)
+        write(mut out, separator)
+        print_expr(nodes, field.value, ALONE, mut out)
+    }
+    write(mut out, "]")
+}
+
+priv fn print_except(nodes: Nodes, function: Expr.Id, updates: List<Update>, mut out: Output) {
+    write(mut out, "[")
+    print_after_bracket(nodes, function, mut out)
+    write(mut out, " EXCEPT ")
+    let is_first = true
+    for update in nodes.updates.items(updates) {
+        if !is_first { write(mut out, ", ") }
+        is_first = false
+        write(mut out, "!")
+        for step in nodes.update_steps.items(update.path) {
+            match step {
+                .Field(name) => {
+                    write(mut out, ".")
+                    print_name(nodes, name, mut out)
+                }
+                .Index(items) => {
+                    write(mut out, "[")
+                    print_list(nodes, items, mut out)
+                    write(mut out, "]")
+                }
+            }
+        }
+        write(mut out, " = ")
+        print_expr(nodes, update.value, ALONE, mut out)
+    }
+    write(mut out, "]")
+}
+
+priv fn print_subscript(nodes: Nodes, id: Expr.Id, mut out: Output) {
+    let expr = nodes.exprs[id.index.to_u64()]
+    let is_bare = match expr {
+        .Name(name) => is_subscript_name(nodes, name)
+        .Apply { operator, .. } => is_subscript_name(nodes, operator)
+        .Select(selectors) => is_subscript_path(nodes, selectors)
+        .Tuple(_) | .Set(_) | .SetFilter { .. } | .SetMap { .. } | .Function { .. } | .FunctionSet { .. }
+            | .Record(_) | .RecordSet(_) | .Except { .. } | .BoxAction { .. } | .AngleAction { .. } => true
+        _ => false
+    }
+    if is_bare { print_bare(nodes, expr, ALONE, mut out) } else { print_in_parentheses(nodes, id, mut out) }
+}
+
+priv fn ends_with_arguments(nodes: Nodes, id: Expr.Id) -> bool {
+    match nodes.exprs[id.index.to_u64()] {
+        .Apply { .. } => true
+        .Select(selectors) => nodes.selectors.items(selectors)[selectors.count.to_u64() - 1] is .Call { .. }
+        _ => false
+    }
+}
+
+priv fn is_subscript_name(nodes: Nodes, name: Name.Id) -> bool {
+    nodes.names[name.index.to_u64()] is .Identifier(_) | .At
+}
+
+priv fn is_subscript_path(nodes: Nodes, selectors: List<Selector>) -> bool {
+    for selector in nodes.selectors.items(selectors) {
+        let fits = match selector {
+            .Name(name) => is_subscript_name(nodes, name)
+            .Call { name, .. } => is_subscript_name(nodes, name)
+            .At => true
+            _ => false
+        }
+        if !fits { return false }
+    }
+    true
+}
+
+priv fn print_case(nodes: Nodes, arms: List<Arm>, other: Option<Expr.Id>, mut out: Output) {
+    let column = out.column
+    let list = nodes.arms.items(arms)
+    for i in 0..list.len() {
+        if i == 0 {
+            write(mut out, "CASE ")
+        } else {
+            write_line(mut out, column)
+            write(mut out, "  [] ")
+        }
+        print_expr(nodes, list[i].condition, ALONE, mut out)
+        write(mut out, " -> ")
+        let after: After = if i + 1 < list.len() || other.is_some() { .Arm } else { .Nothing }
+        print_expr(nodes, list[i].value, Sides { before: .None, after }, mut out)
+    }
+    if other is .Some(value) {
+        write_line(mut out, column)
+        write(mut out, "  [] OTHER -> ")
+        print_expr(nodes, value, ALONE, mut out)
+    }
+}
+
+/// `LET ... IN `
+priv fn print_let_items(nodes: Nodes, items: List<LetItem>, mut out: Output) {
+    let start = out.column
+    write(mut out, "LET ")
+    let column = out.column
+    let is_first = true
+    for item in nodes.let_items.items(items) {
+        if !is_first { write_line(mut out, column) }
+        is_first = false
+        match item {
+            .Definition(definition) => print_definition(nodes, definition, mut out)
+            .Recursive(declarations) => print_declarations(nodes, "RECURSIVE ", declarations, mut out)
+        }
+    }
+    write_line(mut out, start)
+    write(mut out, "IN ")
+}
+
+priv fn print_declarations(nodes: Nodes, keyword: str, declarations: List<Declaration>, mut out: Output) {
+    write(mut out, keyword)
+    let is_first = true
+    for declaration in nodes.declarations.items(declarations) {
+        if !is_first { write(mut out, ", ") }
+        is_first = false
+        print_declaration(nodes, declaration, mut out)
+    }
+}
+
+priv fn print_declaration(nodes: Nodes, declaration: Declaration, mut out: Output) {
+    if nodes.names[declaration.name.index.to_u64()] is .Operator(operator) {
+        let text = operator.row().text
+        write(mut out, match operator.row().fixity {
+            .Prefix => "$text _"
+            .Infix => "_ $text _"
+            .Postfix => "_ $text"
+        })
+        out.wants_space = true
+        return
+    }
+    print_name(nodes, declaration.name, mut out)
+    if declaration.arity > 0 {
+        write(mut out, "(_")
+        for _ in 1..declaration.arity { write(mut out, ", _") }
+        write(mut out, ")")
+    }
+}
+
+priv fn print_definition(nodes: Nodes, id: Definition.Id, mut out: Output) {
+    let definition = nodes.definitions[id.index.to_u64()]
+    if definition.local { write(mut out, "LOCAL ") }
+    match definition.kind {
+        .Operator { name, parameters, body } => {
+            print_operator_head(nodes, name, parameters, mut out)
+            write(mut out, " == ")
+            print_expr(nodes, body, ALONE, mut out)
+        }
+        .Function { name, bounds, body } => {
+            print_name(nodes, name, mut out)
+            write(mut out, "[")
+            print_bounds(nodes, bounds, mut out)
+            write(mut out, "] == ")
+            print_expr(nodes, body, ALONE, mut out)
+        }
+        .Instance { name, parameters, instance } => {
+            print_operator_head(nodes, name, parameters, mut out)
+            write(mut out, " == ")
+            print_instance(nodes, instance, mut out)
+        }
+    }
+}
+
+priv fn print_operator_head(nodes: Nodes, name: Name.Id, parameters: List<Declaration>, mut out: Output) {
+    let list = nodes.declarations.items(parameters)
+    if nodes.names[name.index.to_u64()] is .Operator(operator) {
+        let text = operator.row().text
+        if operator.row().fixity == .Prefix {
+            write(mut out, "$text ")
+            print_name(nodes, list[0].name, mut out)
+            return
+        }
+        print_name(nodes, list[0].name, mut out)
+        write(mut out, " $text")
+        if operator.row().fixity == .Infix {
+            write(mut out, " ")
+            print_name(nodes, list[1].name, mut out)
+        }
+        return
+    }
+    print_name(nodes, name, mut out)
+    if list.len() > 0 {
+        print_declarations(nodes, "(", parameters, mut out)
+        write(mut out, ")")
+    }
+}
+
+priv fn print_instance(nodes: Nodes, instance: Instance, mut out: Output) {
+    write(mut out, "INSTANCE ")
+    print_name(nodes, instance.module, mut out)
+    let separator = " WITH "
+    for substitution in nodes.substitutions.items(instance.substitutions) {
+        write(mut out, separator)
+        separator = ", "
+        print_name(nodes, substitution.target, mut out)
+        write(mut out, " <- ")
+        print_argument(nodes, substitution.value, mut out)
+    }
+}
+
+/// Whether the name of a field or a module is also a prefix operator.
+priv fn is_operator_word(nodes: Nodes, name: Name.Id) -> bool {
+    let .Identifier(text) = nodes.names[name.index.to_u64()] else { return false }
+    match nodes.texts[text.index.to_u64()] {
+        "ENABLED" | "UNCHANGED" | "SUBSET" | "UNION" | "DOMAIN" => true
+        _ => false
+    }
+}
+
+/// Whether the text ends with an operator that needs a token such as `----` after it. See
+/// `ends_operator_argument` and `operand_start`.
+priv fn ends_with_prefix_operator(nodes: Nodes, instance: Instance) -> bool {
+    if instance.substitutions.count == 0 { return is_operator_word(nodes, instance.module) }
+    let last = nodes.substitutions.items(instance.substitutions)[instance.substitutions.count.to_u64() - 1]
+    operator_named(nodes, last.value) is .Some(operator) && (operator == .Minus || operator.row().fixity == .Prefix)
+}
+
+priv fn print_module(nodes: Nodes, id: Module.Id, mut out: Output) {
+    let module = nodes.modules[id.index.to_u64()]
+    write(mut out, "---- MODULE ")
+    print_name(nodes, module.name, mut out)
+    write(mut out, " ----")
+    write_line(mut out, 1)
+    if module.extends.count > 0 {
+        write(mut out, "EXTENDS ")
+        print_names(nodes, module.extends, mut out)
+        write_line(mut out, 1)
+        let last = nodes.name_lists.items(module.extends)[module.extends.count.to_u64() - 1]
+        if is_operator_word(nodes, last) {
+            write(mut out, "----")
+            write_line(mut out, 1)
+        }
+    }
+    for unit in nodes.units.items(module.units) {
+        write_line(mut out, 1)
+        print_unit(nodes, unit, mut out)
+        write_line(mut out, 1)
+    }
+    write(mut out, "====")
+    write_line(mut out, 1)
+}
+
+priv fn print_unit(nodes: Nodes, unit: Unit, mut out: Output) {
+    match unit {
+        .Constants(declarations) => print_declarations(nodes, "CONSTANT ", declarations, mut out)
+        .Variables(names) => {
+            write(mut out, "VARIABLE ")
+            print_names(nodes, names, mut out)
+        }
+        .Recursive(declarations) => print_declarations(nodes, "RECURSIVE ", declarations, mut out)
+        .Definition(id) => {
+            print_definition(nodes, id, mut out)
+            if nodes.definitions[id.index.to_u64()].kind is .Instance { instance, .. } {
+                print_separator_after(nodes, instance, mut out)
+            }
+        }
+        .Instance { local, instance } => {
+            if local { write(mut out, "LOCAL ") }
+            print_instance(nodes, instance, mut out)
+            print_separator_after(nodes, instance, mut out)
+        }
+        .Assumption { name, body } => {
+            write(mut out, "ASSUME ")
+            print_claim_name(nodes, name, mut out)
+            print_expr(nodes, body, ALONE, mut out)
+        }
+        .Theorem { name, assertion, proof } => {
+            write(mut out, "THEOREM ")
+            print_claim_name(nodes, name, mut out)
+            match assertion {
+                .Expr(expr) => print_expr(nodes, expr, ALONE, mut out)
+                .Sequent(sequent) => print_sequent(nodes, sequent, true, mut out)
+            }
+            if proof is .Some(steps) { print_proof(nodes, steps, 1, mut out) }
+        }
+        .Module(id) => print_module(nodes, id, mut out)
+        .Use(facts) => print_facts(nodes, "USE", facts, mut out)
+        .Hide(facts) => print_facts(nodes, "HIDE", facts, mut out)
+    }
+}
+
+priv fn print_separator_after(nodes: Nodes, instance: Instance, mut out: Output) {
+    if ends_with_prefix_operator(nodes, instance) {
+        write_line(mut out, 1)
+        write(mut out, "----")
+    }
+}
+
+priv fn print_claim_name(nodes: Nodes, name: Option<Name.Id>, mut out: Output) {
+    if name is .Some(id) {
+        print_name(nodes, id, mut out)
+        write(mut out, " == ")
+    }
+}
+
+priv fn print_assertion(nodes: Nodes, assertion: Assertion, mut out: Output) {
+    match assertion {
+        .Expr(id) => print_expr(nodes, id, ALONE, mut out)
+        .Sequent(id) => print_sequent(nodes, id, false, mut out)
+    }
+}
+
+priv fn print_sequent(nodes: Nodes, id: Sequent.Id, is_theorem: bool, mut out: Output) {
+    let sequent = nodes.sequents[id.index.to_u64()]
+    if sequent.label is .Some(label) {
+        print_name(nodes, label, mut out)
+        write(mut out, " :: ")
+    }
+    let start = out.column
+    write(mut out, if sequent.boxed_assume { "[]ASSUME " } else { "ASSUME " })
+    let column = out.column
+    let list = nodes.assumptions.items(sequent.assumptions)
+    for i in 0..list.len() {
+        if i > 0 {
+            write(mut out, ",")
+            write_line(mut out, column)
+        }
+        match list[i] {
+            .Expr(expr) if is_theorem && i == 0 && is_misread_assumption(nodes, expr) => {
+                print_in_parentheses(nodes, expr, mut out)
+            }
+            .Expr(expr) => print_expr(nodes, expr, ALONE, mut out)
+            .Sequent(inner) => print_sequent(nodes, inner, false, mut out)
+            .New { level, declaration, domain } => {
+                write(mut out, new_keyword(level))
+                print_declaration(nodes, declaration, mut out)
+                if domain is .Some(set) {
+                    write(mut out, " \\in ")
+                    print_expr(nodes, set, ALONE, mut out)
+                }
+            }
+        }
+    }
+    write_line(mut out, start)
+    write(mut out, if sequent.boxed_prove { "[]PROVE " } else { "PROVE " })
+    print_expr(nodes, sequent.goal, ALONE, mut out)
+}
+
+priv fn new_keyword(level: Level) -> str {
+    match level {
+        .Constant => "NEW "
+        .Variable => "NEW VARIABLE "
+        .State => "NEW STATE "
+        .Action => "NEW ACTION "
+        .Temporal => "NEW TEMPORAL "
+    }
+}
+
+priv fn print_facts(nodes: Nodes, keyword: str, facts: Facts, mut out: Output) {
+    write(mut out, keyword)
+    if facts.only { write(mut out, " ONLY") }
+    print_fact_list(nodes, facts.facts, mut out)
+    if facts.definitions.count > 0 { write(mut out, " DEF") }
+    print_fact_list(nodes, facts.definitions, mut out)
+}
+
+priv fn print_fact_list(nodes: Nodes, facts: List<Fact>, mut out: Output) {
+    let separator = " "
+    for fact in nodes.facts.items(facts) {
+        write(mut out, separator)
+        separator = ", "
+        match fact {
+            .Module(name) => {
+                write(mut out, "MODULE ")
+                print_name(nodes, name, mut out)
+            }
+            // A definition after `DEF -.` would take the operator for its own.
+            .Expr(id) => if operator_named(nodes, id) is .Some(.Negative) {
+                print_expr(nodes, id, ALONE, mut out)
+            } else {
+                print_argument(nodes, id, mut out)
+            }
+        }
+    }
+}
+
+priv fn print_proof(nodes: Nodes, proof: Proof, column: u64, mut out: Output) {
+    write_line(mut out, column)
+    match proof {
+        .Obvious => write(mut out, "OBVIOUS")
+        .Omitted => write(mut out, "OMITTED")
+        .By(facts) => print_facts(nodes, "BY", facts, mut out)
+        .Steps(steps) => {
+            let is_first = true
+            for step in nodes.steps.items(steps) {
+                if !is_first { write_line(mut out, column) }
+                is_first = false
+                print_step(nodes, step, mut out)
+                if step.proof is .Some(inner) { print_proof(nodes, inner, column + 2, mut out) }
+            }
+        }
+    }
+}
+
+priv fn print_step(nodes: Nodes, step: Step, mut out: Output) {
+    write(mut out, "<${step.level}>")
+    // The dot matters after a `BY` without facts, which would take `<1>a` for one.
+    if step.name is .Some(name) { write(mut out, "${text_of(nodes, name)}.") }
+    write(mut out, " ")
+    match step.kind {
+        .Define(definitions) => {
+            write(mut out, "DEFINE ")
+            let column = out.column
+            let is_first = true
+            for definition in nodes.definition_lists.items(definitions) {
+                if !is_first { write_line(mut out, column) }
+                is_first = false
+                print_definition(nodes, definition, mut out)
+            }
+        }
+        .Instance(instance) => print_instance(nodes, instance, mut out)
+        .Use(facts) => print_facts(nodes, "USE", facts, mut out)
+        .Hide(facts) => print_facts(nodes, "HIDE", facts, mut out)
+        .Have(expr) => {
+            write(mut out, "HAVE ")
+            print_expr(nodes, expr, ALONE, mut out)
+        }
+        .Take(bounds) => {
+            write(mut out, "TAKE ")
+            print_bounds(nodes, bounds, mut out)
+        }
+        .TakeNames(names) => {
+            write(mut out, "TAKE ")
+            print_names(nodes, names, mut out)
+        }
+        .Witness(witnesses) => {
+            write(mut out, "WITNESS ")
+            print_list(nodes, witnesses, mut out)
+        }
+        .Pick { bounds, body } => {
+            write(mut out, "PICK ")
+            print_bounds(nodes, bounds, mut out)
+            print_body(nodes, body, ALONE, mut out)
+        }
+        .PickNames { names, body } => {
+            write(mut out, "PICK ")
+            print_names(nodes, names, mut out)
+            print_body(nodes, body, ALONE, mut out)
+        }
+        .Case(expr) => {
+            write(mut out, "CASE ")
+            print_expr(nodes, expr, ALONE, mut out)
+        }
+        // A step that starts with `CASE` is a case of a proof, not an expression.
+        .Assert(.Expr(id)) if nodes.exprs[id.index.to_u64()] is .Case { .. } => print_in_parentheses(nodes, id, mut out)
+        .Assert(assertion) => print_assertion(nodes, assertion, mut out)
+        .Suffices(assertion) => {
+            write(mut out, "SUFFICES ")
+            print_assertion(nodes, assertion, mut out)
+        }
+        .Qed => write(mut out, "QED")
+    }
+}
