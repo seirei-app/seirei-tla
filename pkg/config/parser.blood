@@ -1,0 +1,268 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/ModelConfig.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace config
+
+@derive(Copy)
+priv enum Keyword {
+    Constants
+    Constraints
+    ActionConstraints
+    Invariants
+    Properties
+    Postconditions
+    Possible
+    Init
+    Next
+    Specification
+    View
+    Symmetry
+    Alias
+    Periodic
+    RlReward
+    CheckDeadlock
+}
+
+priv const KEYWORDS: [(str, Keyword); 22] = [
+    ("CONSTANT", .Constants),
+    ("CONSTANTS", .Constants),
+    ("CONSTRAINT", .Constraints),
+    ("CONSTRAINTS", .Constraints),
+    ("ACTION_CONSTRAINT", .ActionConstraints),
+    ("ACTION_CONSTRAINTS", .ActionConstraints),
+    ("INVARIANT", .Invariants),
+    ("INVARIANTS", .Invariants),
+    ("PROPERTY", .Properties),
+    ("PROPERTIES", .Properties),
+    ("POSTCONDITION", .Postconditions),
+    ("POSTCONDITIONS", .Postconditions),
+    ("_POSSIBLE", .Possible),
+    ("INIT", .Init),
+    ("NEXT", .Next),
+    ("SPECIFICATION", .Specification),
+    ("VIEW", .View),
+    ("SYMMETRY", .Symmetry),
+    ("ALIAS", .Alias),
+    ("_PERIODIC", .Periodic),
+    ("_RL_REWARD", .RlReward),
+    ("CHECK_DEADLOCK", .CheckDeadlock),
+]
+
+/// A deeper file would overflow the stack. TLC does so between 5000 and 8000 on a default JVM.
+priv const MAX_OPEN_SETS: u64 = 1000
+
+/// Parses the bytes of a `.cfg` file by the rules of TLC 1.8.0. The package README lists every
+/// difference from TLC.
+pub fn parse(source: [u8]) -> Config fails { Error } {
+    let lexer = Lexer { source, offset: 0, position: Position { line: 1, column: 1 } }
+    let parser = Parser { token: lexer.next()?, lexer, open_sets: 0 }
+    let config = Config {}
+    let init: Option<Name> = .None
+    let next: Option<Name> = .None
+    let specification: Option<Name> = .None
+    while parser.token.kind != .End {
+        let .Some(keyword) = keyword_of(parser.token) else { fail parser.unexpected("a keyword") }
+        match keyword {
+            .Constants => parser.definitions(mut config.constants)?,
+            .Constraints => parser.names(mut config.constraints)?,
+            .ActionConstraints => parser.names(mut config.action_constraints)?,
+            .Invariants => parser.names(mut config.invariants)?,
+            .Properties => parser.names(mut config.properties)?,
+            .Postconditions => parser.names(mut config.postconditions)?,
+            .Possible => parser.names(mut config.possible)?,
+            .Init => {
+                parser.refuse_conflict(specification.is_some())?
+                parser.single_name(mut init)?
+            },
+            .Next => {
+                parser.refuse_conflict(specification.is_some())?
+                parser.single_name(mut next)?
+            },
+            .Specification => {
+                parser.refuse_conflict(init.is_some() || next.is_some())?
+                parser.single_name(mut specification)?
+            },
+            .View => parser.single_name(mut config.view)?,
+            .Symmetry => parser.single_name(mut config.symmetry)?,
+            .Alias => parser.single_name(mut config.alias)?,
+            .Periodic => parser.single_name(mut config.periodic)?,
+            .RlReward => parser.single_name(mut config.rl_reward)?,
+            .CheckDeadlock => parser.check_deadlock(mut config.check_deadlock)?,
+        }
+    }
+    config.behavior = match move specification {
+        .Some(name) => .Specification(name),
+        .None => .InitNext { init, next },
+    }
+    config
+}
+
+priv fn keyword_of(token: Token) -> Option<Keyword> {
+    for (spelling, keyword) in KEYWORDS {
+        if token.is(spelling) { return .Some(keyword) }
+    }
+    .None
+}
+
+/// `token` is the next token to read. Every method leaves it at the first token it did not use.
+priv struct Parser {
+    priv lexer: Lexer
+    priv token: Token
+    priv open_sets: u64
+}
+
+priv fn Parser.advance(mut parser: Parser) fails { Error } { parser.token = parser.lexer.next()? }
+
+priv fn Parser.error(parser: Parser, move kind: Error.Kind) -> Error {
+    Error { position: parser.token.position, kind }
+}
+
+priv fn Parser.unexpected(parser: Parser, expected: str) -> Error {
+    let found: Option<str> = if parser.token.kind == .End { .None } else { .Some(parser.token.text.clone()) }
+    parser.error(.UnexpectedToken { expected: expected.clone(), found })
+}
+
+priv fn Parser.expect(mut parser: Parser, symbol: str, expected: str) fails { Error } {
+    if !parser.token.is(symbol) { fail parser.unexpected(expected) }
+    parser.advance()?
+}
+
+priv fn Parser.refuse_repeat(parser: Parser, is_set: bool) fails { Error } {
+    if is_set { fail parser.error(.RepeatedKeyword(parser.token.text.clone())) }
+}
+
+priv fn Parser.refuse_conflict(parser: Parser, is_set: bool) fails { Error } {
+    if is_set { fail parser.error(.ConflictingKeyword(parser.token.text.clone())) }
+}
+
+priv fn Parser.single_name(mut parser: Parser, mut slot: Option<Name>) fails { Error } {
+    parser.refuse_repeat(slot.is_some())?
+    parser.advance()?
+    slot = .Some(parser.identifier("a name")?)
+}
+
+priv fn Parser.check_deadlock(mut parser: Parser, mut slot: Option<bool>) fails { Error } {
+    parser.refuse_repeat(slot.is_some())?
+    parser.advance()?
+    let .Some(value) = boolean_of(parser.token) else { fail parser.unexpected("TRUE or FALSE") }
+    parser.advance()?
+    slot = .Some(value)
+}
+
+priv fn boolean_of(token: Token) -> Option<bool> {
+    if token.is("TRUE") { .Some(true) } else if token.is("FALSE") { .Some(false) } else { .None }
+}
+
+priv fn Parser.at_section_end(parser: Parser) -> bool {
+    parser.token.kind == .End || keyword_of(parser.token).is_some()
+}
+
+priv fn Parser.names(mut parser: Parser, mut names: Vec<Name>) fails { Error } {
+    parser.advance()?
+    while !parser.at_section_end() { names.push(parser.identifier("a name or a keyword")?) }
+}
+
+priv fn Parser.identifier(mut parser: Parser, expected: str) -> Name fails { Error } {
+    if parser.token.kind != .Identifier { fail parser.unexpected(expected) }
+    parser.name()?
+}
+
+priv fn Parser.identifier_or_operator(mut parser: Parser, expected: str) -> Name fails { Error } {
+    if parser.token.kind != .Identifier && parser.token.kind != .Operator { fail parser.unexpected(expected) }
+    parser.name()?
+}
+
+priv fn Parser.name(mut parser: Parser) -> Name fails { Error } {
+    let name = Name { text: parser.token.text.clone(), position: parser.token.position }
+    parser.advance()?
+    name
+}
+
+priv fn Parser.definitions(mut parser: Parser, mut definitions: Vec<Definition>) fails { Error } {
+    parser.advance()?
+    while !parser.at_section_end() { definitions.push(parser.definition()?) }
+}
+
+priv fn Parser.definition(mut parser: Parser) -> Definition fails { Error } {
+    let name = parser.identifier_or_operator("a constant or a keyword")?
+    while parser.token.is("!") {
+        parser.advance()?
+        let part = parser.identifier_or_operator("a name after `!`")?
+        name.text.push("!${part.text}")
+    }
+    if parser.token.is("<-") {
+        parser.advance()?
+        let module = parser.module()?
+        let replacement = parser.identifier_or_operator("a name that replaces the constant")?
+        return Definition { name, module, meaning: .Replacement(replacement) }
+    }
+    let arguments: Vec<Value> = []
+    if parser.token.is("(") {
+        parser.advance()?
+        arguments = parser.values()?
+        parser.expect(")", "`,` or `)`")?
+        parser.expect("=", "`=`")?
+    } else {
+        parser.expect("=", "`=` or `<-`")?
+    }
+    let module = parser.module()?
+    let value = parser.value()?
+    Definition { name, module, meaning: .Value { arguments, value } }
+}
+
+priv fn Parser.module(mut parser: Parser) -> Option<Name> fails { Error } {
+    if !parser.token.is("[") { return .None }
+    parser.advance()?
+    let name = parser.identifier("a module name")?
+    parser.expect("]", "`]`")?
+    .Some(name)
+}
+
+/// Reads one or more values with a comma between each two.
+priv fn Parser.values(mut parser: Parser) -> Vec<Value> fails { Error } {
+    let values = [parser.value()?]
+    while parser.token.is(",") {
+        parser.advance()?
+        values.push(parser.value()?)
+    }
+    values
+}
+
+priv fn Parser.value(mut parser: Parser) -> Value fails { Error } {
+    if parser.token.is("{") { return parser.set()? }
+    let position = parser.token.position
+    let text = parser.token.text.clone()
+    let is_minus = parser.token.is("-")
+    let value: Value = match parser.token.kind {
+        .Number => .Number(parser.number()?),
+        .String => .String(text[1..text.len() - 1].clone()),
+        .Identifier | .Operator => if boolean_of(parser.token) is .Some(boolean) {
+            .Boolean(boolean)
+        } else {
+            .ModelValue(text)
+        },
+        .Delimiter | .End => fail parser.unexpected("a value"),
+    }
+    parser.advance()?
+    if is_minus && parser.token.kind == .Number {
+        fail Error { position, kind: .NegativeNumber("-${parser.token.text}") }
+    }
+    value
+}
+
+priv fn Parser.number(parser: Parser) -> i32 fails { Error } {
+    let text = parser.token.text.clone()
+    std.num.parse_i32(text) catch {
+        std.Malformed => fail parser.error(.NumberNotDecimal(text)),
+        std.Overflow => fail parser.error(.NumberTooLarge(text)),
+    }
+}
+
+priv fn Parser.set(mut parser: Parser) -> Value fails { Error } {
+    if parser.open_sets == MAX_OPEN_SETS { fail parser.error(.TooManyOpenSets) }
+    parser.open_sets += 1
+    parser.advance()?
+    let elements: Vec<Value> = if parser.token.is("}") { [] } else { parser.values()? }
+    parser.expect("}", "`,` or `}`")?
+    parser.open_sets -= 1
+    .Set(elements)
+}

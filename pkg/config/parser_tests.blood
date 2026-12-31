@@ -1,0 +1,221 @@
+namespace config
+
+priv fn expect_config(source: [u8], want: Config) needs { std.test.Asserts } {
+    let label = std.text.from_utf8_lossy(source)
+    match try parse(source) {
+        .Ok(got) => std.test.assert_eq_str(label, "$got", "$want"),
+        .Err(error) => std.test.fail_msg("`$label` was refused: $error"),
+    }
+}
+
+priv fn expect_refused(source: [u8], want: str) needs { std.test.Asserts } {
+    let label = std.text.from_utf8_lossy(source)
+    match try parse(source) {
+        .Ok(got) => std.test.fail_msg("`$label` parsed as $got"),
+        .Err(error) => std.test.assert_eq_str(label, "$error", want),
+    }
+}
+
+priv fn name(text: str, line: u64, column: u64) -> Name {
+    Name { text: text.clone(), position: Position { line, column } }
+}
+
+priv fn expect_list_keyword(keyword: str, config_of: (move Vec<Name>) -> Config) needs { std.test.Asserts } {
+    let column = keyword.len() + 2
+    expect_config(keyword, config_of([]))
+    expect_config("$keyword a INITx\n b", config_of([name("a", 1, column), name("INITx", 1, column + 2), name("b", 2, 2)]))
+    expect_refused("$keyword a 1", "1:${column + 2}: expected a name or a keyword, found `1`")
+}
+
+priv fn expect_name_keyword(keyword: str, config_of: (move Name) -> Config) needs { std.test.Asserts } {
+    let column = keyword.len() + 2
+    expect_config("$keyword a", config_of(name("a", 1, column)))
+    expect_config("$keyword $keyword", config_of(name(keyword, 1, column)))
+    expect_refused("$keyword 1", "1:$column: expected a name, found `1`")
+    expect_refused(keyword, "1:${column - 1}: expected a name, found the end of the file")
+    expect_refused("$keyword a b", "1:${column + 2}: expected a keyword, found `b`")
+    expect_refused("$keyword a\n $keyword a", "2:2: $keyword is already set")
+}
+
+test "each list keyword takes names up to the next keyword" {
+    for keyword in ["CONSTRAINT", "CONSTRAINTS"] {
+        expect_list_keyword(keyword) { move names => Config { constraints: names } }
+    }
+    for keyword in ["ACTION_CONSTRAINT", "ACTION_CONSTRAINTS"] {
+        expect_list_keyword(keyword) { move names => Config { action_constraints: names } }
+    }
+    for keyword in ["INVARIANT", "INVARIANTS"] {
+        expect_list_keyword(keyword) { move names => Config { invariants: names } }
+    }
+    for keyword in ["PROPERTY", "PROPERTIES"] {
+        expect_list_keyword(keyword) { move names => Config { properties: names } }
+    }
+    for keyword in ["POSTCONDITION", "POSTCONDITIONS"] {
+        expect_list_keyword(keyword) { move names => Config { postconditions: names } }
+    }
+    expect_list_keyword("_POSSIBLE") { move names => Config { possible: names } }
+}
+
+test "each name keyword takes one name, even a keyword, and works once" {
+    expect_name_keyword("INIT") { move name => Config { behavior: .InitNext { init: .Some(name), next: .None } } }
+    expect_name_keyword("NEXT") { move name => Config { behavior: .InitNext { init: .None, next: .Some(name) } } }
+    expect_name_keyword("SPECIFICATION") { move name => Config { behavior: .Specification(name) } }
+    expect_name_keyword("VIEW") { move name => Config { view: .Some(name) } }
+    expect_name_keyword("SYMMETRY") { move name => Config { symmetry: .Some(name) } }
+    expect_name_keyword("ALIAS") { move name => Config { alias: .Some(name) } }
+    expect_name_keyword("_PERIODIC") { move name => Config { periodic: .Some(name) } }
+    expect_name_keyword("_RL_REWARD") { move name => Config { rl_reward: .Some(name) } }
+}
+
+test "CHECK_DEADLOCK takes TRUE or FALSE and works once" {
+    expect_config("CHECK_DEADLOCK TRUE", Config { check_deadlock: .Some(true) })
+    expect_config("CHECK_DEADLOCK FALSE", Config { check_deadlock: .Some(false) })
+    expect_refused("CHECK_DEADLOCK", "1:15: expected TRUE or FALSE, found the end of the file")
+    expect_refused("CHECK_DEADLOCK true", "1:16: expected TRUE or FALSE, found `true`")
+    expect_refused("CHECK_DEADLOCK TRUE\nCHECK_DEADLOCK FALSE", "2:1: CHECK_DEADLOCK is already set")
+}
+
+test "both spellings of a list keyword add to one list" {
+    expect_config("INVARIANT a INVARIANTS b INVARIANT a", Config {
+        invariants: [name("a", 1, 11), name("b", 1, 24), name("a", 1, 36)]
+    })
+    expect_config("CONSTANT a = 1 CONSTANTS a = 2 CONSTANT", Config {
+        constants: [value_of("a", 1, 10, .Number(1)), value_of("a", 1, 26, .Number(2))]
+    })
+}
+
+test "SPECIFICATION excludes INIT and NEXT in either order" {
+    let suffix = "cannot be used together with"
+    expect_refused("INIT a\nSPECIFICATION b", "2:1: SPECIFICATION $suffix INIT or NEXT")
+    expect_refused("NEXT a\nSPECIFICATION b", "2:1: SPECIFICATION $suffix INIT or NEXT")
+    expect_refused("SPECIFICATION a\nINIT b", "2:1: INIT $suffix SPECIFICATION")
+    expect_refused("SPECIFICATION a\nNEXT b", "2:1: NEXT $suffix SPECIFICATION")
+}
+
+test "INIT and NEXT fill one behavior" {
+    let both: Behavior = .InitNext { init: .Some(name("INIT", 1, 6)), next: .Some(name("NEXT", 1, 16)) }
+    expect_config("INIT INIT NEXT NEXT", Config { behavior: both })
+    expect_config("", Config {})
+}
+
+priv fn value_of(text: str, line: u64, column: u64, move value: Value) -> Definition {
+    Definition { name: name(text, line, column), module: .None, meaning: .Value { arguments: [], value } }
+}
+
+priv fn expect_definition(source: str, want: Definition) needs { std.test.Asserts } {
+    expect_config("CONSTANT\n$source", Config { constants: [want.clone()] })
+    expect_config("CONSTANTS\n$source", Config { constants: [want.clone()] })
+}
+
+priv fn expect_value(source: str, want: Value) needs { std.test.Asserts } {
+    expect_definition("a = $source", value_of("a", 2, 1, want.clone()))
+}
+
+test "a constant takes a value, a replacement or a module" {
+    let module = name("M", 2, 6)
+    let one: Meaning = .Value { arguments: [], value: .Number(1) }
+    expect_definition("a = 1", Definition { name: name("a", 2, 1), module: .None, meaning: one.clone() })
+    expect_definition("a = [M]1", Definition { name: name("a", 2, 1), module: .Some(module), meaning: one.clone() })
+    expect_definition("a <- b", Definition { name: name("a", 2, 1), module: .None, meaning: .Replacement(name("b", 2, 6)) })
+    expect_definition("a <- [M]b", Definition {
+        name: name("a", 2, 1)
+        module: .Some(name("M", 2, 7))
+        meaning: .Replacement(name("b", 2, 9))
+    })
+    expect_definition("\\prec <- INIT", Definition {
+        name: name("\\prec", 2, 1)
+        module: .None
+        meaning: .Replacement(name("INIT", 2, 10))
+    })
+    expect_definition("a ! \\cup!INIT = 1", Definition { name: name("a!\\cup!INIT", 2, 1), module: .None, meaning: one.clone() })
+}
+
+test "a constant takes arguments" {
+    let meaning: Meaning = .Value { arguments: [.Number(1), .Set([.ModelValue("x")])], value: .Boolean(true) }
+    expect_definition("f(1, {x}) = TRUE", Definition { name: name("f", 2, 1), module: .None, meaning: meaning.clone() })
+    expect_definition("f(1, {x}) = [M]TRUE", Definition {
+        name: name("f", 2, 1)
+        module: .Some(name("M", 2, 14))
+        meaning
+    })
+}
+
+test "values" {
+    expect_value("0", .Number(0))
+    expect_value("0002147483647", .Number(2147483647))
+    expect_value("TRUE", .Boolean(true))
+    expect_value("FALSE", .Boolean(false))
+    expect_value("\"\"", .String(""))
+    expect_value("\"TRUE (* é \t\"", .String("TRUE (* é \t"))
+    expect_value("INIT", .ModelValue("INIT"))
+    expect_value("{}", .Set([]))
+    expect_value("{b, {}, {b, 1}, \"s\", b}", .Set([
+        .ModelValue("b"), .Set([]), .Set([.ModelValue("b"), .Number(1)]), .String("s"), .ModelValue("b"),
+    ]))
+}
+
+test "malformed constants" {
+    for (source, want) in [
+        ("= 1", "2:1: expected a constant or a keyword, found `=`"),
+        ("1 = 1", "2:1: expected a constant or a keyword, found `1`"),
+        ("a", "2:2: expected `=` or `<-`, found the end of the file"),
+        ("a INIT b", "2:3: expected `=` or `<-`, found `INIT`"),
+        ("a ← b", "2:3: expected `=` or `<-`, found `←`"),
+        ("a! = 1", "2:4: expected a name after `!`, found `=`"),
+        ("a!!b = 1", "2:2: expected `=` or `<-`, found `!!`"),
+        ("a =", "2:4: expected a value, found the end of the file"),
+        ("a = ,", "2:5: expected a value, found `,`"),
+        ("a = \\b101", "2:5: the number \\b101 is not decimal"),
+        ("a = \\O7", "2:5: the number \\O7 is not decimal"),
+        ("a = \\hfF", "2:5: the number \\hfF is not decimal"),
+        ("a = 2147483648", "2:5: the number 2147483648 is above 2147483647"),
+        ("a = {1", "2:7: expected `,` or `}`, found the end of the file"),
+        ("a = {1,}", "2:8: expected a value, found `}`"),
+        ("a = {,}", "2:6: expected a value, found `,`"),
+        ("a = {1,}}", "2:8: expected a value, found `}`"),
+        ("a <- 1", "2:6: expected a name that replaces the constant, found `1`"),
+        ("a <- {}", "2:6: expected a name that replaces the constant, found `{`"),
+        ("a <- [1]b", "2:7: expected a module name, found `1`"),
+        ("a <- [\\cup]b", "2:7: expected a module name, found `\\cup`"),
+        ("a = [M 1", "2:8: expected `]`, found `1`"),
+        ("a = [M]_x", "2:7: expected `]`, found `]_`"),
+        ("a = [M]", "2:8: expected a value, found the end of the file"),
+        ("f() = 1", "2:3: expected a value, found `)`"),
+        ("f(1 = 1", "2:5: expected `,` or `)`, found `=`"),
+        ("f(1) <- b", "2:6: expected `=`, found `<-`"),
+    ] {
+        expect_refused("CONSTANT\n$source", want)
+        expect_refused("CONSTANTS\n$source", want)
+    }
+}
+
+test "a negative number is refused, and a lone minus is a model value" {
+    let refusal = "is negative, and a configuration cannot hold one"
+    for (source, want) in [
+        ("a = -1", "2:5: the number -1 $refusal"),
+        ("a = - 1", "2:5: the number -1 $refusal"),
+        ("a = -\n1", "2:5: the number -1 $refusal"),
+        ("a = -0", "2:5: the number -0 $refusal"),
+        ("a = -2147483649", "2:5: the number -2147483649 $refusal"),
+        ("a = [M]-1", "2:8: the number -1 $refusal"),
+        ("a = {1, {-1}}", "2:10: the number -1 $refusal"),
+        ("f(-1) = 1", "2:3: the number -1 $refusal"),
+        ("a = --1", "2:7: expected a constant or a keyword, found `1`"),
+        ("a <- -1", "2:7: expected a constant or a keyword, found `1`"),
+    ] { expect_refused("CONSTANT\n$source", want) }
+    expect_value("-", .ModelValue("-"))
+    expect_value("{-, 1}", .Set([.ModelValue("-"), .Number(1)]))
+    expect_value("\"-1\"", .String("-1"))
+}
+
+test "sets nest up to 1000 deep" {
+    let open = "{".repeat(1000)
+    let close = "}".repeat(1000)
+    assert (try parse("CONSTANT a = $open$close b = $open$close")).is_ok()
+    expect_refused("CONSTANT a = $open{}$close", "1:1014: a set cannot be nested more than 1000 deep")
+}
+
+test "text before the first keyword is refused" {
+    expect_refused("a INIT b", "1:1: expected a keyword, found `a`")
+    expect_refused("\n init b", "2:2: expected a keyword, found `init`")
+}

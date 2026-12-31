@@ -1,0 +1,70 @@
+namespace config
+
+/// A model configuration file, before any of its names is looked up in a specification.
+@derive(Eq, Show)
+pub struct Config {
+    pub behavior: Behavior = .InitNext { init: .None, next: .None }
+    /// Every definition in file order. When a file defines a name twice, the last one counts.
+    pub constants: Vec<Definition> = []
+    pub constraints: Vec<Name> = []
+    pub action_constraints: Vec<Name> = []
+    pub invariants: Vec<Name> = []
+    pub properties: Vec<Name> = []
+    pub postconditions: Vec<Name> = []
+    pub possible: Vec<Name> = []
+    pub view: Option<Name> = .None
+    pub symmetry: Option<Name> = .None
+    pub alias: Option<Name> = .None
+    pub periodic: Option<Name> = .None
+    pub rl_reward: Option<Name> = .None
+    pub check_deadlock: Option<bool> = .None
+}
+
+@derive(Eq, Show)
+pub enum Behavior {
+    InitNext { init: Option<Name>, next: Option<Name> }
+    Specification(Name)
+}
+
+/// A name as the file spells it, so `\cup` and `∪` are different texts.
+@derive(Eq, Show)
+pub struct Name {
+    pub text: str
+    pub position: Position
+}
+
+/// A place in the file. Lines and columns start at 1 and are counted the way SANY counts them. Tab
+/// stops are 8 columns apart, and a character above `U+FFFF` is two columns wide.
+@derive(Copy, Eq, Show)
+pub struct Position {
+    pub line: u64
+    pub column: u64
+}
+
+/// One entry of a `CONSTANTS` section.
+@derive(Eq, Show)
+pub struct Definition {
+    /// An identifier, an operator, or a path such as `Inner!Outer!x` without its spaces.
+    pub name: Name
+    /// The module in `[M]`. Without one, the definition applies to the root module.
+    pub module: Option<Name>
+    pub meaning: Meaning
+}
+
+@derive(Eq, Show)
+pub enum Meaning {
+    /// `x = 1`, or `f(1, 2) = 3` with arguments.
+    Value { arguments: Vec<Value>, value: Value }
+    /// `x <- y`
+    Replacement(Name)
+}
+
+@derive(Eq, Show)
+pub enum Value {
+    Number(i32)
+    String(str)
+    Boolean(bool)
+    ModelValue(str)
+    /// The elements as written, with their order and duplicates.
+    Set(Vec<Value>)
+}

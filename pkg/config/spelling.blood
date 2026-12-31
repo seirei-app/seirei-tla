@@ -1,0 +1,31 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/javacc/tla+.jj
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace config
+
+/// Symbols that are names of their own.
+priv const NAME_SYMBOLS: [str; 4] = ["@", "ℕ", "ℤ", "ℝ"]
+
+/// Symbols that belong to the syntax of a configuration file, with every spelling SANY has for them.
+priv const DELIMITERS: [str; 16] = [
+    ",", "(", ")", "[", "]", "]_", "{", "}", "=", "!", "<-", "←", "<<", "⟨", ">>", "⟩",
+]
+
+/// Every other symbol of SANY. The longest match decides, so `]_` and `[]` are never split.
+priv const OPERATORS: [str; 200] = [
+    "'", "^", "^+", "^*", "^#", "^^", "/", "//", "/=", "/\\", "*", "**", "-", "-.", "--", "-|",
+    "-+->", "->", "+", "++", "==", "=>", "=<", "=|", "~", "~>", "[]", "[]ASSUME", "[]PROVE", "<",
+    "<>", "<=", "<=>", "<:", ">", ">=", ">>_", ".", "..", "...", "|", "||", "|-", "|=", "|->", "&",
+    "&&", "$", "$$$$", "%", "%%", "#", "##", "??", "!!", "@@", ":", "::", ":>", ":=", "::=",
+    "(+)", "(-)", "(.)", "(/)", "(\\X)", "\\", "\\/", "\\A", "\\AA", "\\E", "\\EE", "\\X",
+    "\\approx", "\\asymp", "\\bigcirc", "\\bullet", "\\cap", "\\cdot", "\\circ", "\\cong", "\\cup",
+    "\\div", "\\doteq", "\\equiv", "\\exists", "\\forall", "\\geq", "\\gg", "\\in", "\\intersect",
+    "\\land", "\\leq", "\\ll", "\\lnot", "\\lor", "\\neg", "\\notin", "\\o", "\\odot", "\\ominus",
+    "\\oplus", "\\oslash", "\\otimes", "\\prec", "\\preceq", "\\propto", "\\sim", "\\simeq",
+    "\\sqcap", "\\sqcup", "\\sqsubset", "\\sqsubseteq", "\\sqsupset", "\\sqsupseteq", "\\star",
+    "\\subset", "\\subseteq", "\\succ", "\\succeq", "\\supset", "\\supseteq", "\\times", "\\union",
+    "\\uplus", "\\wr", "≜", "∷", "∀", "∃", "⟩_", "→", "↦", "⁺", "¬", "□", "◇", "∧", "∨", "∈", "∉",
+    "≈", "≔", "≍", "◯", "⩴", "●", "∩", "⋅", "∘", "≅", "∪", "÷", "≐", "‥", "…", "≡", "⇔", "‼", "≥",
+    "≫", "⇒", "⫤", "↝", "≤", "≪", "⊣", "≠", "⊙", "⊖", "⊕", "⊘", "⊗", "⇸", "≺", "⪯", "∝", "⁇", "⊨",
+    "⊢", "∼", "≃", "⊓", "⊔", "⊏", "⊑", "⊐", "⊒", "⋆", "⊂", "⊆", "≻", "⪰", "⊃", "⊇", "×", "⊎", "‖",
+    "≀", "-|-",
+]

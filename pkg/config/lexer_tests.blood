@@ -1,0 +1,71 @@
+namespace config
+
+test "comments and white space separate tokens" {
+    let rows: [(str, u64, u64); 11] = [
+        ("\n", 2, 1), ("\r", 2, 1), ("\r\n", 2, 1), ("\\* c (* \"\n", 2, 1), ("\\*\r", 2, 1), ("(* \\* *)", 1, 20),
+        ("(*(* n *) \" *)", 1, 26), ("(*) *)", 1, 18), ("(***)", 1, 17), ("(*\n*)(**)", 2, 7), (" \n\n ", 3, 2),
+    ]
+    for (between, line, column) in rows {
+        expect_config("INVARIANT a${between}b", Config { invariants: [name("a", 1, 11), name("b", line, column)] })
+    }
+    expect_config("VIEW b\\* ends with the file", Config { view: .Some(name("b", 1, 6)) })
+    expect_config("\\*", Config {})
+}
+
+test "columns count tab stops and wide characters" {
+    let rows: [(str, u64); 7] = [
+        ("\t", 17), ("    \t", 17), ("     \t", 25), ("\t\t", 25), ("(*é*)", 17), ("(*\u{1f600}*)", 18), ("(*\t*)", 19),
+    ]
+    for (between, column) in rows {
+        expect_config("INVARIANT a${between}b", Config { invariants: [name("a", 1, 11), name("b", 1, column)] })
+    }
+}
+
+test "malformed UTF-8 is a comment's business only" {
+    let truncated: [u8; 18] = b"VIEW(*\xe2\x88*)a (*\xff\xff*)"
+    expect_config(truncated, Config { view: .Some(name("a", 1, 10)) })
+    expect_refused(b"VIEW \xff", "1:6: the file is not valid UTF-8 here")
+    expect_refused(b"CONSTANT a = \"b\xe2\x88\"", "1:16: the file is not valid UTF-8 here")
+}
+
+test "names" {
+    for text in ["a", "1a", "1_a", "_1a", "a_", "WF", "SFa", "aWF_b", "WF_", "SF_", "@", "ℕ", "ℤ", "ℝ", "EXTENDS", "ENABLED"] {
+        expect_config("VIEW $text", Config { view: .Some(name(text, 1, 6)) })
+    }
+    expect_config("INVARIANT WF_a ℕb", Config {
+        invariants: [name("WF_", 1, 11), name("a", 1, 14), name("ℕ", 1, 16), name("b", 1, 17)]
+    })
+}
+
+test "the longest symbol wins" {
+    for text in [
+        "[]", "[]ASSUME", "==", "=<", "<=>", "-+->", "-|-", "::=", "(+)", "(\\X)", ">>_", "⟩_", "\\", "\\in",
+        "\\subseteq", "∪", "_", "----", "-----", "=====", "---- MODULE", "x./\\", "1.\\/", "<1>", "<1>a_b", "<12>a..", "<+>a",
+        "<*>.", "<1>*..", "$$$$",
+    ] {
+        expect_config("CONSTANT a = $text", Config { constants: [value_of("a", 1, 10, .ModelValue(text.clone()))] })
+    }
+    for (source, want) in [
+        ("a_b./\\", "1:9: expected a keyword, found `.`"),
+        ("WFa./\\", "1:9: expected a keyword, found `.`"),
+        ("1_", "1:6: expected a name, found `1`"),
+        ("__", "1:6: expected a name, found `_`"),
+        ("a\\inb", "1:7: expected a keyword, found `\\in`"),
+    ] {
+        expect_refused("VIEW $source", want)
+    }
+}
+
+test "text that is not a token is refused where it starts" {
+    for (source, want) in [
+        ("?", "1:6: the character `?` cannot start a token"),
+        ("\n é", "2:2: the character `é` cannot start a token"),
+        ("\u{feff}", "1:6: the character `\u{feff}` cannot start a token"),
+        ("a (* (* *)", "1:8: this comment has no closing `*)`"),
+        ("a (*", "1:8: this comment has no closing `*)`"),
+        ("\"a", "1:6: this string has no closing quote on its line"),
+        ("\"a\n\"", "1:6: this string has no closing quote on its line"),
+        ("\"a\\n\"", "1:8: a string cannot contain a backslash"),
+        ("\"a\"", "1:6: expected a name, found `\"a\"`"),
+    ] { expect_refused("VIEW $source", want) }
+}
