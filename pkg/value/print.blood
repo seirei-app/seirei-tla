@@ -7,22 +7,56 @@
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/TupleValue.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnRcdValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SubsetValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfFcnsValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfRcdsValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfTuplesValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetCupValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetCapValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetDiffValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/UnionValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetPredValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/EnumerableValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/ParenthesizedSubset.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Naturals.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Integers.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Strings.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/AnySet.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Sequences.java
 // Revision 76957193632dfd942458f266b907ed32d591e4fd, toString only.
 // Copyright (c) 2003 Compaq Corporation.  All rights reserved.
 // Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
-// Copyright (c) 2023, Oracle and/or its affiliates.
+// Copyright (c) 2017 Microsoft Research. All rights reserved.
+// Copyright (c) 2021, 2023, Oracle and/or its affiliates.
+// Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
 // MIT license, see THIRD-PARTY-NOTICES.md
 namespace value
 
 /// `v` as TLA+ text on one line. This sorts every set in `v`, and fails if
 /// the elements of one do not compare. Records and functions keep their order.
+///
+/// A lazy set prints as its elements if they are few and can be listed, and
+/// else the way it is written, like `SUBSET (1..9)`.
 pub fn print(mut a: Arena, v: Value, strings: Strings) -> str fails { Error } {
+    provide { Predicates.None } {
+        print_open(mut a, v, strings)?
+    }
+}
+
+/// Sets of functions, records and tuples print as their elements below this
+/// size, and `SUBSET S` if S has fewer elements than the next one.
+priv const PRINTED_ELEMENTS: u64 = 2000
+
+priv const PRINTED_BASE: u32 = 7
+
+/// `print` for any value.
+pub fn print_open(mut a: Arena, v: Value, strings: Strings) -> str needs { Predicates } fails { Error } {
     let out = ""
     write(mut a, v, strings, mut out)?
     out
 }
 
-priv fn write(mut a: Arena, v: Value, strings: Strings, mut out: str) fails { Error } {
+priv fn write(mut a: Arena, v: Value, strings: Strings, mut out: str) needs { Predicates } fails { Error } {
     match node_at(a, v) {
         .Bool { value } => out.push(if value { "TRUE" } else { "FALSE" }),
         .Int { value } => out.push("$value"),
@@ -47,6 +81,179 @@ priv fn write(mut a: Arena, v: Value, strings: Strings, mut out: str) fails { Er
         }
         .Record { pairs, .. } => write_record(mut a, words_of(a, pairs), strings, mut out)?,
         .Function { pairs, sorted } => write_function(mut a, words_of(a, pairs), sorted, strings, mut out)?,
+        .Lazy { form, .. } => write_lazy(mut a, v, form, strings, mut out)?,
+        .Endless { which } => match which {
+            .Naturals => out.push("Nat"),
+            .Integers => out.push("Int"),
+            .Strings => out.push("STRING"),
+            .Any => out.push("ANY"),
+            .Sequences { range } => {
+                out.push("Seq(")
+                write(mut a, range, strings, mut out)?
+                out.push(")")
+            }
+        },
+    }
+}
+
+/// Prints the elements, or the written form if listing them fails. As in TLC,
+/// a `UNION` and a small `SUBSET S` fail instead. Without an evaluator the
+/// written form of a filtered set fails too, so nothing hides that.
+priv fn write_lazy(
+    mut a: Arena,
+    v: Value,
+    form: LazyForm,
+    strings: Strings,
+    mut out: str,
+) needs { Predicates } fails { Error } {
+    match form {
+        .Union => return write_listed(mut a, v, strings, mut out)?,
+        .Subset | .Functions | .Records | .Product => {
+            let few = has_few_elements(mut a, v, form) ?? false
+            if few && form == .Subset {
+                return write_listed(mut a, v, strings, mut out)?
+            }
+            // Only listing the elements may fail here, not printing them.
+            if few && (listed(mut a, v) ?? .None) is .Some(set) {
+                return write(mut a, set, strings, mut out)?
+            }
+        }
+        .Cup | .Cap | .Diff | .Filter { .. } => {
+            // What this wrote before it failed stays, as in TLC.
+            if (try write_listed(mut a, v, strings, mut out)) is .Ok(_) {
+                return
+            }
+        }
+    }
+    write_form(mut a, v, form, strings, mut out)?
+}
+
+priv fn write_listed(
+    mut a: Arena,
+    v: Value,
+    strings: Strings,
+    mut out: str,
+) needs { Predicates } fails { Error } {
+    if listed(mut a, v)? is .Some(list) {
+        write(mut a, list, strings, mut out)?
+    }
+}
+
+/// Whether the elements of a set whose size can be computed are to be printed.
+priv fn has_few_elements(
+    mut a: Arena,
+    v: Value,
+    form: LazyForm,
+) -> bool needs { Predicates } fails { Error } {
+    if form == .Subset {
+        return size(mut a, a.item(v, 0))? < PRINTED_BASE
+    }
+    let count: u64 = 1
+    if form == .Functions {
+        if is_empty(mut a, a.item(v, 0))? {
+            return true
+        }
+        let keys = size(mut a, a.item(v, 0))?
+        let choices = size(mut a, a.item(v, 1))?.to_u64()
+        if choices <= 1 {
+            return true
+        }
+        for _ in 0..keys {
+            count *= choices
+            if count >= PRINTED_ELEMENTS {
+                return false
+            }
+        }
+        return true
+    }
+    for i in 0..part_count(a, v) {
+        let factor = size(mut a, a.item(v, i))?.to_u64()
+        if factor == 0 {
+            return true
+        }
+        // The later parts still have to answer, and one can be empty.
+        count = std.num.min(count * factor, PRINTED_ELEMENTS)
+    }
+    count < PRINTED_ELEMENTS
+}
+
+/// A lazy set the way it is written in TLA+.
+priv fn write_form(
+    mut a: Arena,
+    v: Value,
+    form: LazyForm,
+    strings: Strings,
+    mut out: str,
+) needs { Predicates } fails { Error } {
+    match form {
+        .Subset => {
+            out.push("SUBSET ")
+            let base = a.item(v, 0)
+            let grouped = node_at(a, base) is .Interval { .. } | .Lazy { form: .Cup | .Cap | .Diff, .. }
+            write_operand(mut a, base, grouped, strings, mut out)?
+        }
+        .Functions => {
+            out.push("[")
+            write(mut a, a.item(v, 0), strings, mut out)?
+            out.push(" -> ")
+            write(mut a, a.item(v, 1), strings, mut out)?
+            out.push("]")
+        }
+        .Records => {
+            for i in 0..part_count(a, v) {
+                out.push(if i == 0 { "[" } else { ", " })
+                out.push(strings.text(a.field(v, i)))
+                out.push(": ")
+                write(mut a, a.item(v, i), strings, mut out)?
+            }
+            out.push("]")
+        }
+        .Product => {
+            for i in 0..part_count(a, v) {
+                out.push(if i == 0 { "(" } else { " \\X " })
+                write(mut a, a.item(v, i), strings, mut out)?
+            }
+            out.push(")")
+        }
+        .Union => {
+            out.push("UNION(")
+            write(mut a, a.item(v, 0), strings, mut out)?
+            out.push(")")
+        }
+        .Cup | .Cap | .Diff => {
+            let operator = match form {
+                .Cup => " \\cup ",
+                .Cap => " \\cap ",
+                _ => " \\ ",
+            }
+            let left = a.item(v, 0)
+            let right = a.item(v, 1)
+            write_operand(mut a, left, is_enumerable(a, left), strings, mut out)?
+            out.push(operator)
+            write_operand(mut a, right, is_enumerable(a, right), strings, mut out)?
+        }
+        .Filter { predicate } => {
+            let text = Predicates.text(predicate)?
+            out.push("{${text.names} \\in ")
+            write(mut a, filter_base(a, v), strings, mut out)?
+            out.push(" : <expression ${text.body}> }")
+        }
+    }
+}
+
+priv fn write_operand(
+    mut a: Arena,
+    v: Value,
+    grouped: bool,
+    strings: Strings,
+    mut out: str,
+) needs { Predicates } fails { Error } {
+    if grouped {
+        out.push("(")
+    }
+    write(mut a, v, strings, mut out)?
+    if grouped {
+        out.push(")")
     }
 }
 
@@ -58,7 +265,7 @@ priv fn write_items(
     open: str,
     close: str,
     mut out: str,
-) fails { Error } {
+) needs { Predicates } fails { Error } {
     out.push(open)
     for i in 0..span_of(node_at(a, v)).words {
         if i > 0 {
@@ -70,7 +277,7 @@ priv fn write_items(
 }
 
 /// Pairs of a name token and a value. Names are written without quotes.
-priv fn write_record(mut a: Arena, pairs: [u32], strings: Strings, mut out: str) fails { Error } {
+priv fn write_record(mut a: Arena, pairs: [u32], strings: Strings, mut out: str) needs { Predicates } fails { Error } {
     out.push("[")
     for i in 0..pairs.len() / 2 {
         if i > 0 {
@@ -91,7 +298,7 @@ priv fn write_function(
     sorted: bool,
     strings: Strings,
     mut out: str,
-) fails { Error } {
+) needs { Predicates } fails { Error } {
     if pairs.is_empty() {
         out.push("<<>>")
         return
@@ -99,7 +306,7 @@ priv fn write_function(
     if a.field_tokens(pairs, strings) is .Some(fields) {
         return write_record(mut a, fields, strings, mut out)?
     }
-    let integers = a.has_integer_keys(pairs)
+    let integers = has_integer_keys(a, pairs)
     if integers && !sorted {
         sort_pairs(mut a, mut pairs, .Values)?
     }
@@ -132,7 +339,7 @@ priv fn Arena.field_tokens(a: Arena, pairs: [u32], strings: Strings) -> Option<V
     .Some(fields)
 }
 
-priv fn Arena.has_integer_keys(a: Arena, pairs: [u32]) -> bool {
+priv fn has_integer_keys(a: Arena, pairs: [u32]) -> bool {
     for i in 0..pairs.len() / 2 {
         if as_integer(a, Value { id: pairs[2 * i] }) is .None {
             return false

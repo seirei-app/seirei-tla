@@ -1,0 +1,356 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SubsetValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfFcnsValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfRcdsValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfTuplesValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetCupValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetCapValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetDiffValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/UnionValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetPredValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetEnumValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/IntervalValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/ModelValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnRcdValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/TupleValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/ValueVec.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Naturals.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Integers.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Strings.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/AnySet.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Sequences.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, member and the conversions that it needs only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2021, 2023, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace value
+
+/// Whether `element` is in `set`. It asks the parts of a lazy set and never
+/// lists it, so `{1} \in SUBSET Nat` has an answer. Fails if `set` is not a
+/// set, or if it can tell that `element` is of another kind than its elements.
+pub fn member(
+    mut a: Arena,
+    set: Value,
+    element: Value,
+) -> bool needs { Predicates } fails { Error } {
+    match node_at(a, set) {
+        .Set { .. } => search(mut a, set, element)?,
+        .Interval { low, high } => {
+            if as_integer(a, element) is .Some(value) {
+                return value >= low && value <= high
+            }
+            if low <= high && !(node_at(a, element) is .Model { family: 0, .. }) {
+                fail .NotAnElement { set, element }
+            }
+            false
+        }
+        .Endless { which } => is_in_endless(mut a, set, which, element)?,
+        .Lazy { form, built, .. } => match form {
+            .Subset => is_subset(mut a, set, element)?,
+            .Functions => is_function_in(mut a, set, element)?,
+            .Records => is_record_in(mut a, set, element)?,
+            .Product => is_tuple_in(mut a, set, element)?,
+            .Union => {
+                if !is_enumerable(a, a.item(set, 0)) {
+                    fail .NotAnElement { set, element }
+                }
+                let sets = written(mut a, a.item(set, 0))?
+                while sets.next(mut a)? is .Some(inner) {
+                    if member(mut a, inner, element)? {
+                        return true
+                    }
+                }
+                false
+            }
+            .Cup => member(mut a, a.item(set, 0), element)? || member(mut a, a.item(set, 1), element)?,
+            .Cap => member(mut a, a.item(set, 0), element)? && member(mut a, a.item(set, 1), element)?,
+            .Diff => member(mut a, a.item(set, 0), element)? && !member(mut a, a.item(set, 1), element)?,
+            .Filter { predicate } => {
+                if built != UNKNOWN {
+                    return member(mut a, Value { id: built }, element)?
+                }
+                try {
+                    member(mut a, a.item(set, 0), element)?
+                        && Predicates.holds(mut a, predicate, a.item(set, 1), element)?
+                } catch {
+                    e => fail if is_undecided(a, e) { .Undecided { set, element } } else { e }
+                }
+            }
+        },
+        _ => fail .NotAnElement { set, element },
+    }
+}
+
+/// Like `member` for an integer. Loops over large intervals use it, since it
+/// leaves nothing in the arena when the answer is easy.
+priv fn has_integer(
+    mut a: Arena,
+    set: Value,
+    value: i32,
+) -> bool needs { Predicates } fails { Error } {
+    match node_at(a, set) {
+        .Interval { low, high } => value >= low && value <= high,
+        .Endless { which: .Naturals } => value >= 0,
+        .Endless { which: .Integers | .Any } => true,
+        .Set { .. } => {
+            // An integer has an answer next to integers and model values only,
+            // so a search that ends has added nothing else.
+            let before = a.nodes.len()
+            let found = member(mut a, set, a.int(value))?
+            a.nodes.truncate(before)
+            a.normal.truncate(before)
+            found
+        }
+        _ => member(mut a, set, shared_int(mut a, value))?,
+    }
+}
+
+/// Whether TLC reports `e` as an undecided membership in a filtered set. It
+/// does so for the errors that come from its modules.
+priv fn is_undecided(a: Arena, e: Error) -> bool {
+    match e {
+        .EndlessMismatch { .. } => true,
+        .NotAnElement { set, .. } => node_at(a, set) is .Endless { .. },
+        .Evaluator { undecided, .. } => undecided,
+        _ => false,
+    }
+}
+
+/// `ValueVec.search`. In a sorted set the element is compared with some items
+/// only, so what it fails on depends on this.
+priv fn search(
+    mut a: Arena,
+    set: Value,
+    element: Value,
+) -> bool needs { Predicates } fails { Error } {
+    let .Set { items, sorted } = node_at(a, set) else { return false }
+    if !sorted {
+        return has_equal(mut a, words_of(a, items), element)?
+    }
+    let low: u32 = 0
+    let high = items.words
+    while low < high {
+        let middle = low + (high - low) / 2
+        let item = a.item(set, middle)
+        match walk(mut a, element, item, .Order)? {
+            .Equal => return true,
+            .Less => high = middle,
+            .Greater => low = middle + 1,
+        }
+    }
+    false
+}
+
+/// Whether `element` equals one of `list`, which come first in the messages.
+priv fn has_equal(
+    mut a: Arena,
+    list: [u32],
+    element: Value,
+) -> bool needs { Predicates } fails { Error } {
+    for id in list {
+        if walk(mut a, Value { id }, element, .Equality)? == .Equal {
+            return true
+        }
+    }
+    false
+}
+
+/// The answer for an `element` of another kind than those in `set`: none,
+/// unless it is an untyped model value, which is in no such set.
+priv fn refuse(a: Arena, set: Value, element: Value) -> bool fails { Error } {
+    match node_at(a, element) {
+        .Model { family: 0, .. } => false,
+        .Model { .. } => fail .TypedModelElement { set, model: element },
+        _ => fail .NotAnElement { set, element },
+    }
+}
+
+priv fn is_in_endless(
+    mut a: Arena,
+    set: Value,
+    which: Endless,
+    element: Value,
+) -> bool needs { Predicates } fails { Error } {
+    match (which, node_at(a, element)) {
+        (.Any, _) | (.Integers, .Int { .. }) | (.Strings, .Str { .. }) => true,
+        (.Naturals, .Int { value }) => value >= 0,
+        (.Sequences { range }, _) => {
+            let .Some(items) = as_tuple(a, element) else { return refuse(a, set, element)? }
+            for id in items {
+                if !member(mut a, range, Value { id })? {
+                    return false
+                }
+            }
+            true
+        }
+        _ => refuse(a, set, element)?,
+    }
+}
+
+priv fn is_subset(mut a: Arena, set: Value, element: Value) -> bool needs { Predicates } fails { Error } {
+    if !is_enumerable(a, element) {
+        fail .NotAnElement { set, element }
+    }
+    let base = a.item(set, 0)
+    if node_at(a, element) is .Interval { low, high } {
+        for i in low.to_i64()..high.to_i64() + 1 {
+            if !has_integer(mut a, base, i.to_i32())? {
+                return false
+            }
+        }
+        return true
+    }
+    let all = written(mut a, element)?
+    while all.next(mut a)? is .Some(item) {
+        if !member(mut a, base, item)? {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_function_in(mut a: Arena, set: Value, element: Value) -> bool needs { Predicates } fails { Error } {
+    if !is_function(node_at(a, element)) {
+        return refuse(a, set, element)?
+    }
+    settle(mut a, element)?
+    if !is_domain(mut a, a.item(set, 0), element)? {
+        return false
+    }
+    let range = a.item(set, 1)
+    for i in 0..key_count(node_at(a, element)) {
+        if !member(mut a, range, a.item(element, i))? {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether `domain` equals the domain of `function`, which is sorted. An
+/// interval as the domain of `function` is on the left of that comparison,
+/// and a set of keys on the right.
+priv fn is_domain(mut a: Arena, domain: Value, function: Value) -> bool needs { Predicates } fails { Error } {
+    let node = node_at(a, function)
+    let count = key_count(node)
+    if keys_of(node) is .Counted { low } {
+        let bounds: (i32, i32) = if count == 0 { (1, 0) } else { (low, (low.to_i64() + count.to_i64() - 1).to_i32()) }
+        if node_at(a, domain) is .Interval { low: other_low, high: other_high } {
+            return walk_intervals(bounds, (other_low, other_high), .Equality)? == .Equal
+        }
+        let keys = a.interval(bounds.0, bounds.1)
+        return walk(mut a, keys, domain, .Equality)? == .Equal
+    }
+    let list = if node_at(a, domain) is .Lazy { .. } { build(mut a, domain)? } else { domain }
+    if !is_reducible(a, list) {
+        let words = [key_value(mut a, function, i).id for i in 0..count]
+        let keys = set_of(mut a, words, true)
+        return walk(mut a, list, keys, .Equality)? == .Equal
+    }
+    // The same comparison without building the set of keys.
+    settle(mut a, list)?
+    if cardinality(a, list)? != count {
+        return false
+    }
+    for i in 0..count {
+        let x = element_at(mut a, list, i)
+        let y = key_value(mut a, function, i)
+        if walk(mut a, x, y, .Equality)? != .Equal {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_record_in(mut a: Arena, set: Value, element: Value) -> bool needs { Predicates } fails { Error } {
+    let .Some(pairs) = as_record(mut a, element)? else { return refuse(a, set, element)? }
+    let count = part_count(a, set)
+    if pairs.len() != 2 * count.to_u64() {
+        return false
+    }
+    for i in 0..count {
+        let place = 2 * i.to_u64()
+        if pairs[place] != a.field(set, i).token {
+            return false
+        }
+        if !member(mut a, a.item(set, i), Value { id: pairs[place + 1] })? {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_tuple_in(mut a: Arena, set: Value, element: Value) -> bool needs { Predicates } fails { Error } {
+    let .Some(items) = as_tuple(a, element) else {
+        let node = node_at(a, element)
+        if node is .Range { .. } {
+            return false
+        }
+        if node is .Function { pairs, .. } && has_integer_keys(a, words_of(a, pairs)) {
+            return false
+        }
+        settle_record(mut a, element)?
+        return refuse(a, set, element)?
+    }
+    let count = part_count(a, set)
+    if items.len() != count.to_u64() {
+        return false
+    }
+    for i in 0..count {
+        if !member(mut a, a.item(set, i), Value { id: items[i.to_u64()] })? {
+            return false
+        }
+    }
+    true
+}
+
+/// `toFcnRcd` sorts a record, and that can fail.
+priv fn settle_record(mut a: Arena, v: Value) needs { Predicates } fails { Error } {
+    if node_at(a, v) is .Record { .. } {
+        settle(mut a, v)?
+    }
+}
+
+/// The items of a value that is a tuple, whichever way it is written.
+priv fn as_tuple(a: Arena, v: Value) -> Option<Vec<u32>> {
+    match node_at(a, v) {
+        .Tuple { items } => .Some(words_of(a, items)),
+        .Range { low, items } if low == 1 || items.words == 0 => .Some(words_of(a, items)),
+        .Record { pairs, .. } if pairs.words == 0 => .Some([]),
+        .Function { pairs, .. } => {
+            let words = words_of(a, pairs)
+            let count = words.len() / 2
+            let items = Vec.filled(count, UNKNOWN)
+            for i in 0..count {
+                let .Some(key) = as_integer(a, Value { id: words[2 * i] }) else { return .None }
+                if key < 1 || key.to_u64() > count || items[(key - 1).to_u64()] != UNKNOWN {
+                    return .None
+                }
+                items[(key - 1).to_u64()] = words[2 * i + 1]
+            }
+            .Some(items)
+        }
+        _ => .None,
+    }
+}
+
+/// The name tokens and items of a value that is a record, sorted by name.
+priv fn as_record(mut a: Arena, v: Value) -> Option<Vec<u32>> needs { Predicates } fails { Error } {
+    match node_at(a, v) {
+        .Tuple { items } if items.words == 0 => .Some([]),
+        .Record { .. } => {
+            settle(mut a, v)?
+            .Some(words_of(a, span_of(node_at(a, v))))
+        }
+        .Function { .. } => {
+            settle(mut a, v)?
+            let words = words_of(a, span_of(node_at(a, v)))
+            for i in 0..words.len() / 2 {
+                let .Str { name } = node_at(a, Value { id: words[2 * i] }) else { return .None }
+                words[2 * i] = name.token
+            }
+            .Some(words)
+        }
+        _ => .None,
+    }
+}

@@ -1,0 +1,385 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/Enumerable.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/EnumerableValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SubsetValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfFcnsValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfRcdsValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfTuplesValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetCupValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetCapValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetDiffValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/UnionValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetPredValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetEnumValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/IntervalValue.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the enumerators only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2017 Microsoft Research. All rights reserved.
+// Copyright (c) 2021, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace value
+
+/// The order in which a set gives its elements. TLC has three, and they can
+/// differ in what they give and in whether they fail.
+@derive(Copy, Eq, Show)
+pub enum ElementOrder {
+    /// The order of the parts of the set, with any duplicates. For `x \in S`
+    /// and `x' \in S` where they generate states.
+    Written,
+    /// Sorted. For quantifiers, `{e : x \in S}` and `[x \in S |-> e]`.
+    Normal,
+    /// Sorted, after sorting the parts of the set. For `CHOOSE`.
+    Choice,
+}
+
+/// The elements of a set that `next` has not given yet. It is good for the
+/// arena of that set and for its clones.
+pub struct Elements {
+    priv walk: Walk,
+    /// The explicit set or interval that `picks` index, or that has the keys.
+    /// For `Records`, the lazy set, which has the names.
+    priv set: Value,
+    /// The place of the next element, up to but not including `end`.
+    priv at: i64,
+    priv end: i64,
+    /// For `Subsets` the places in `set`, for wheels their current elements.
+    priv picks: Vec<u32>,
+    priv sources: Vec<Elements>,
+    /// What a wheel goes back to: the elements after its first one, and that
+    /// one. Functions have a single entry for all their wheels.
+    priv rewound: Vec<Elements>,
+    priv firsts: Vec<u32>,
+}
+
+@derive(Copy)
+priv enum Walk {
+    /// The integers from `at` on.
+    Integers,
+    /// The items of `set`, which is sorted.
+    Items,
+    /// The subsets of `set`: by size, then by the places of their elements.
+    /// `at` is the size, and the places are the next ones to give.
+    Subsets,
+    /// One source after the other.
+    Chain,
+    /// The elements of the source that are in `other`, or those that are not.
+    Kept { other: Value, wanted: bool },
+    Filtered { predicate: u32, scope: Value },
+    /// The elements of the elements of the first source. The second source
+    /// walks the current one, and there is none at the end.
+    Nested,
+    /// Wheels, of which the last turns fastest. They run ahead by one, and
+    /// `at` equals `end` when they are through. `sources` holds the wheels
+    /// from the last one on, as far as one had to turn.
+    Tuples,
+    Records,
+    Functions,
+}
+
+/// The elements of `set` in the given order. Fails if `set` is not a set that
+/// can be enumerated, such as `Nat`.
+///
+/// In `.Normal` and `.Choice` order everything but `SUBSET S` is listed first.
+pub fn elements(
+    mut a: Arena,
+    set: Value,
+    order: ElementOrder,
+) -> Elements needs { Predicates } fails { Error } {
+    if !is_enumerable(a, set) {
+        fail .NotEnumerable { value: set }
+    }
+    if order == .Choice {
+        settle(mut a, set)?
+    }
+    if order == .Written || node_at(a, set) is .Lazy { form: .Subset, .. } {
+        return written(mut a, set)?
+    }
+    let .Some(list) = listed(mut a, set)? else { fail .NotEnumerable { value: set } }
+    written(mut a, list)?
+}
+
+/// The next element, or `.None` at the end. After a failure the rest is
+/// undefined.
+pub fn Elements.next(
+    mut e: Elements,
+    mut a: Arena,
+) -> Option<Value> needs { Predicates } fails { Error } {
+    match e.walk {
+        .Integers => {
+            if e.at >= e.end {
+                return .None
+            }
+            e.at += 1
+            .Some(shared_int(mut a, (e.at - 1).to_i32()))
+        }
+        .Items => {
+            if e.at >= e.end {
+                return .None
+            }
+            e.at += 1
+            .Some(a.item(e.set, (e.at - 1).to_u32()))
+        }
+        .Subsets => {
+            if e.at >= e.end {
+                return .None
+            }
+            let words = [element_at(mut a, e.set, place).id for place in e.picks]
+            e.next_places()
+            .Some(set_of(mut a, words, true))
+        }
+        .Chain => {
+            while e.at < e.end {
+                if e.sources[e.at.to_u64()].next(mut a)? is .Some(element) {
+                    return .Some(element)
+                }
+                e.at += 1
+            }
+            .None
+        }
+        .Kept { other, wanted } => {
+            while e.sources[0].next(mut a)? is .Some(element) {
+                if member(mut a, other, element)? == wanted {
+                    return .Some(element)
+                }
+            }
+            .None
+        }
+        .Filtered { predicate, scope } => {
+            while e.sources[0].next(mut a)? is .Some(element) {
+                if Predicates.holds(mut a, predicate, scope, element)? {
+                    return .Some(element)
+                }
+            }
+            .None
+        }
+        .Nested => {
+            while e.sources.len() == 2 {
+                if e.sources[1].next(mut a)? is .Some(element) {
+                    return .Some(element)
+                }
+                e.sources.truncate(1)
+                if e.sources[0].next(mut a)? is .Some(inner) {
+                    if !is_enumerable(a, inner) {
+                        fail .UnionElement { union: e.set, element: inner, first: false }
+                    }
+                    e.sources.push(written(mut a, inner)?)
+                }
+            }
+            .None
+        }
+        .Tuples | .Records | .Functions => {
+            if e.at >= e.end {
+                return .None
+            }
+            let words = e.picks.clone()
+            e.turn(mut a)?
+            .Some(e.assemble(mut a, words))
+        }
+    }
+}
+
+/// Moves on to the next places of the same count, or to the first of the next.
+priv fn Elements.next_places(mut e: Elements) {
+    let size = (e.end - 1).to_u32()
+    let count = e.picks.len().to_u32()
+    for back in 1..count + 1 {
+        let i = count - back
+        let place = e.picks[i.to_u64()]
+        if place < size - back {
+            for j in i..count {
+                e.picks[j.to_u64()] = place + 1 + (j - i)
+            }
+            return
+        }
+    }
+    e.at += 1
+    if e.at < e.end {
+        e.picks = [i for i in 0..count + 1]
+    }
+}
+
+/// Turns the last wheel, and the one before it whenever one is through.
+priv fn Elements.turn(mut e: Elements, mut a: Arena) needs { Predicates } fails { Error } {
+    let count = e.picks.len()
+    for back in 0..count {
+        let i = count - 1 - back
+        let origin = if e.firsts.len() == 1 { 0 } else { i }
+        if back == e.sources.len() {
+            e.sources.push(e.rewound[origin].clone())
+        }
+        if e.sources[back].next(mut a)? is .Some(element) {
+            e.picks[i] = element.id
+            return
+        }
+        e.sources[back] = e.rewound[origin].clone()
+        e.picks[i] = e.firsts[origin]
+    }
+    e.at = e.end
+}
+
+/// The tuple, record or function with these items.
+priv fn Elements.assemble(e: Elements, mut a: Arena, words: [u32]) -> Value {
+    if e.walk is .Tuples {
+        let items = add_words(mut a, words)
+        return add_node(mut a, .Tuple { items })
+    }
+    if e.walk is .Functions && node_at(a, e.set) is .Interval { low, .. } {
+        let items = add_words(mut a, words)
+        return add_node(mut a, .Range { low, items })
+    }
+    let pairs: Vec<u32> = []
+    for i in 0..words.len() {
+        let place = i.to_u32()
+        pairs.push(if e.walk is .Records { a.field(e.set, place).token } else { a.item(e.set, place).id })
+        pairs.push(words[i])
+    }
+    let span = add_words(mut a, pairs)
+    if e.walk is .Records {
+        return add_node(mut a, .Record { pairs: span, sorted: true })
+    }
+    add_node(mut a, .Function { pairs: span, sorted: true })
+}
+
+/// Enumerable's `elements()` for a set that `is_enumerable`.
+priv fn written(mut a: Arena, v: Value) -> Elements needs { Predicates } fails { Error } {
+    match node_at(a, v) {
+        .Interval { low, high } => {
+            let e = new_elements(.Integers, v)
+            e.at = low.to_i64()
+            e.end = high.to_i64() + 1
+            e
+        }
+        .Lazy { form, built, .. } if built == UNKNOWN => written_lazy(mut a, v, form)?,
+        node => {
+            let set = if node is .Lazy { built, .. } { Value { id: built } } else { v }
+            settle(mut a, set)?
+            let e = new_elements(.Items, set)
+            e.end = span_of(node_at(a, set)).words.to_i64()
+            e
+        }
+    }
+}
+
+priv fn written_lazy(
+    mut a: Arena,
+    v: Value,
+    form: LazyForm,
+) -> Elements needs { Predicates } fails { Error } {
+    match form {
+        .Subset => subsets(mut a, v)?,
+        .Functions | .Records | .Product => {
+            if is_empty(mut a, v)? {
+                return new_elements(.Items, v)
+            }
+            if form == .Functions { functions(mut a, v)? } else { wheels(mut a, v, form)? }
+        }
+        .Union => {
+            let e = new_elements(.Nested, v)
+            e.sources.push(written_part(mut a, v, 0)?)
+            if e.sources[0].next(mut a)? is .Some(inner) {
+                if !is_enumerable(a, inner) {
+                    fail .UnionElement { union: v, element: inner, first: true }
+                }
+                e.sources.push(written(mut a, inner)?)
+            }
+            e
+        }
+        .Cup => {
+            for i: u32 in 0..2 {
+                if !is_enumerable(a, a.item(v, i)) {
+                    fail .PartNotEnumerable { set: v, part: i }
+                }
+            }
+            let e = new_elements(.Chain, v)
+            e.end = 2
+            e.sources.push(written_part(mut a, v, 0)?)
+            e.sources.push(written_part(mut a, v, 1)?)
+            e
+        }
+        .Cap => {
+            let walked: u32 = if is_enumerable(a, a.item(v, 0)) { 0 } else { 1 }
+            let e = new_elements(.Kept { other: a.item(v, 1 - walked), wanted: true }, v)
+            e.sources.push(written_part(mut a, v, walked)?)
+            e
+        }
+        .Diff => {
+            let e = new_elements(.Kept { other: a.item(v, 1), wanted: false }, v)
+            e.sources.push(written_part(mut a, v, 0)?)
+            e
+        }
+        .Filter { predicate } => {
+            let e = new_elements(.Filtered { predicate, scope: a.item(v, 1) }, v)
+            e.sources.push(written_part(mut a, v, 0)?)
+            e
+        }
+    }
+}
+
+priv fn new_elements(walk: Walk, set: Value) -> Elements {
+    Elements { walk, set, at: 0, end: 0, picks: [], sources: [], rewound: [], firsts: [] }
+}
+
+/// The elements of part `part` of a lazy set.
+priv fn written_part(
+    mut a: Arena,
+    v: Value,
+    part: u32,
+) -> Elements needs { Predicates } fails { Error } {
+    let set = a.item(v, part)
+    if !is_enumerable(a, set) {
+        fail .PartNotEnumerable { set: v, part }
+    }
+    written(mut a, set)?
+}
+
+priv fn subsets(mut a: Arena, v: Value) -> Elements needs { Predicates } fails { Error } {
+    let base = a.item(v, 0)
+    let count = size(mut a, base)?
+    let e = new_elements(.Subsets, base)
+    e.end = count.to_i64() + 1
+    if count > 0 {
+        let .Some(list) = listed(mut a, base)? else { fail .PartNotEnumerable { set: v, part: 0 } }
+        settle(mut a, list)?
+        e.set = list
+    }
+    e
+}
+
+/// The elements of a set of tuples or records without an empty part.
+priv fn wheels(
+    mut a: Arena,
+    v: Value,
+    form: LazyForm,
+) -> Elements needs { Predicates } fails { Error } {
+    let e = new_elements(if form == .Records { .Records } else { .Tuples }, v)
+    for i in 0..part_count(a, v) {
+        let source = written_part(mut a, v, i)?
+        let .Some(first) = source.next(mut a)? else { return e }
+        e.firsts.push(first.id)
+        e.rewound.push(source)
+    }
+    e.picks = e.firsts.clone()
+    e.end = 1
+    e
+}
+
+/// The elements of a set of functions that has some.
+priv fn functions(mut a: Arena, v: Value) -> Elements needs { Predicates } fails { Error } {
+    let .Some(domain) = listed(mut a, a.item(v, 0))? else { fail .PartNotEnumerable { set: v, part: 0 } }
+    settle(mut a, domain)?
+    let count = cardinality(a, domain)?
+    let e = new_elements(.Functions, domain)
+    if count > 0 {
+        let source = written_part(mut a, v, 1)?
+        let .Some(first) = source.next(mut a)? else { return e }
+        // A function needs a pair of words for each key at most.
+        if a.pool.len() + 2 * count.to_u64() >= std.u32.MAX.to_u64() {
+            fail .SetTooLarge { limit: count - 1 }
+        }
+        e.picks = Vec.filled(count.to_u64(), first.id)
+        e.firsts.push(first.id)
+        e.rewound.push(source)
+    }
+    e.end = 1
+    e
+}

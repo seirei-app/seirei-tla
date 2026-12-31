@@ -6,10 +6,28 @@
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetEnumValue.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnRcdValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/Value.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SubsetValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfFcnsValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfRcdsValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfTuplesValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetCupValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetCapValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetDiffValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/UnionValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetPredValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/UserValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/ValueVec.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Naturals.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Integers.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Strings.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/AnySet.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Sequences.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/output/MP.java
 // Revision 76957193632dfd942458f266b907ed32d591e4fd, message texts only.
 // Copyright (c) 2003 Compaq Corporation.  All rights reserved.
 // Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
-// Copyright (c) 2023, Oracle and/or its affiliates.
+// Copyright (c) 2021, 2023, 2025, Oracle and/or its affiliates.
 // MIT license, see THIRD-PARTY-NOTICES.md
 namespace value
 
@@ -27,7 +45,7 @@ pub enum Side {
     Right,
 }
 
-/// Why two values cannot be compared, or why one has no normal form.
+/// Why a question about values has no answer.
 @derive(Copy, Eq)
 pub enum Error {
     /// Two kinds that do not mix, such as an integer and a string.
@@ -43,6 +61,41 @@ pub enum Error {
     RepeatedField { name: Name },
     /// An interval with more than 2147483647 elements.
     OversizedInterval { low: i32, high: i32 },
+    /// A set without end met something that is neither one nor a model value.
+    EndlessLeft { set: Value, other: Value },
+    /// Two sets without end that have no order, such as `Nat` and `STRING`.
+    EndlessMismatch { left: Value, right: Value },
+    /// A set without end cannot be part of a state.
+    NoNormalForm { set: Value },
+    /// `element` is of another kind than the elements of `set`, or `set` is
+    /// not a set.
+    NotAnElement { set: Value, element: Value },
+    /// A typed model value was looked for among other values.
+    TypedModelElement { set: Value, model: Value },
+    /// The filtered set `set` failed to tell whether `element` is in it.
+    Undecided { set: Value, element: Value },
+    /// Something else than a set that can be enumerated, where the elements
+    /// were asked for.
+    NotEnumerable { value: Value },
+    /// The lazy set `set` cannot be enumerated because of one of its parts.
+    PartNotEnumerable { set: Value, part: u32 },
+    /// An element of the operand of `UNION` cannot be enumerated.
+    UnionElement { union: Value, element: Value, first: bool },
+    NoSize { value: Value },
+    /// Whether this is empty is not a question to ask.
+    NoEmptiness { value: Value },
+    /// A set with more than 2147483647 elements.
+    SizeOverflow { set: Value },
+    /// More elements to list than allowed. See `Arena.with_max_set_size`.
+    SetTooLarge { limit: u32 },
+    /// A field name occurs twice in a set of records.
+    RepeatedSetField { name: Name },
+    /// A filtered set met a function without `needs`.
+    NoEvaluator { predicate: u32 },
+    /// A predicate failed with error `number` of the evaluator. `undecided`
+    /// tells whether a membership test reports it as `Undecided`, as TLC does
+    /// for the errors of its modules, such as an arithmetic overflow.
+    Evaluator { number: u32, undecided: bool },
 }
 
 /// An interval on the left of a comparison is converted to a set first, and
@@ -53,10 +106,18 @@ priv const LARGEST_SPELLED_OUT: i64 = 1000000
 /// The text of `e`. Printing an operand sorts the sets in it. If that fails,
 /// the text is that of the new failure.
 pub fn message(mut a: Arena, e: Error, strings: Strings) -> str {
-    describe(mut a, e, strings) catch { inner => message(mut a, inner, strings) }
+    provide { Predicates.None } {
+        message_open(mut a, e, strings)
+    }
 }
 
-priv fn describe(mut a: Arena, e: Error, strings: Strings) -> str fails { Error } {
+/// `message` for errors about any values. The evaluator has to replace the
+/// text of its own errors, which only gives their number.
+pub fn message_open(mut a: Arena, e: Error, strings: Strings) -> str needs { Predicates } {
+    describe(mut a, e, strings) catch { inner => message_open(mut a, inner, strings) }
+}
+
+priv fn describe(mut a: Arena, e: Error, strings: Strings) -> str needs { Predicates } fails { Error } {
     match e {
         .KindMismatch { check, left, right } => {
             let (before, between) = mismatch_text(node_at(a, left), check)
@@ -96,7 +157,7 @@ priv fn describe(mut a: Arena, e: Error, strings: Strings) -> str fails { Error 
             "$intro\n${shown_as_is(mut a, key, strings)?}."
         }
         .RepeatedKey { key } => {
-            "The value\n${print(mut a, key, strings)?}\noccurs multiple times in the function domain."
+            "The value\n${print_open(mut a, key, strings)?}\noccurs multiple times in the function domain."
         }
         .RepeatedField { name } => {
             "Field name ${strings.text(name)} occurs multiple times in record."
@@ -104,6 +165,148 @@ priv fn describe(mut a: Arena, e: Error, strings: Strings) -> str fails { Error 
         .OversizedInterval { low, high } => {
             let shown = wrap("$low..$high", DEFAULT_WIDTH)
             "Size of interval value exceeds the maximum representable size (32bits): $shown."
+        }
+        .EndlessLeft { set, other } => {
+            let shown = shown_as_is(mut a, set, strings)?
+            "Attempted to compare overridden value $shown with non-overridden value:\n${shown_as_is(mut a, other, strings)?}"
+        }
+        .EndlessMismatch { left, right } => {
+            let shown = shown_as_is(mut a, left, strings)?
+            "Attempted to compare $shown with the value\n${shown_as_is(mut a, right, strings)?}"
+        }
+        .NoNormalForm { set } => {
+            "TLC has found a state in which the value of a variable contains ${shown_as_is(mut a, set, strings)?}"
+        }
+        .NotAnElement { set, element } => describe_non_element(mut a, set, element, strings)?,
+        .TypedModelElement { set, model } => {
+            let shown = shown_as_is(mut a, model, strings)?
+            "Attempted to check if the typed model value $shown is an element of\n${shown_as_is(mut a, set, strings)?}"
+        }
+        .Undecided { set, element } => {
+            let shown = shown_as_is(mut a, element, strings)?
+            let base = shown_as_is(mut a, filter_base(a, set), strings)?
+            let body = if a.view(set) is .Lazy { form: .Filter { predicate }, .. } { Predicates.text(predicate)?.body } else { "" }
+            "Cannot decide if element:\n$shown\n is element of:\n$base\nand satisfies the predicate $body"
+        }
+        .NotEnumerable { value } => {
+            "TLC encountered a non-enumerable quantifier bound\n${shown_as_is(mut a, value, strings)?}."
+        }
+        .PartNotEnumerable { set, part } => describe_part(mut a, set, part, strings)?,
+        .UnionElement { first: true, .. } => {
+            "Attempted to enumerate UNION(s), but some element of s is nonenumerable."
+        }
+        .UnionElement { union, element, .. } => {
+            let shown = shown_as_is(mut a, element, strings)?
+            // Listing the elements of the union would only fail again.
+            let whole = ""
+            write_form(mut a, union, .Union, strings, mut whole)?
+            "Attempted to enumerate the nonenumerable set:\n$shown\nwhen enumerating:\n${wrap(whole, DEFAULT_WIDTH)}"
+        }
+        .NoSize { value } => {
+            let kind = kind_of(node_at(a, value))
+            "Attempted to compute the number of elements in the $kind ${shown_as_is(mut a, value, strings)?}."
+        }
+        .NoEmptiness { value } => {
+            "Shouldn't call isEmpty() on value ${shown_as_is(mut a, value, strings)?}"
+        }
+        .SizeOverflow { set } => {
+            let gap = if a.view(set) is .Lazy { form: .Product, .. } { " " } else { ":\n" }
+            "Overflow when computing the number of elements in$gap${shown_as_is(mut a, set, strings)?}"
+        }
+        .SetTooLarge { limit } => "Attempted to construct a set with too many elements (>$limit).",
+        .RepeatedSetField { name } => {
+            "Field name ${strings.text(name)} occurs multiple times in set of records."
+        }
+        .NoEvaluator { predicate } => {
+            "Attempted to evaluate predicate $predicate of a filtered set without an evaluator."
+        }
+        .Evaluator { number, .. } => "Evaluating the predicate of a filtered set failed with error $number.",
+    }
+}
+
+/// What TLC calls a value that is not a set with elements to list.
+priv fn kind_of(node: Node) -> str {
+    match node {
+        .Bool { .. } => "boolean",
+        .Int { .. } => "integer",
+        .Str { .. } => "string",
+        .Model { .. } => "model value",
+        .Endless { .. } => "overridden value",
+        _ => "function",
+    }
+}
+
+priv fn describe_non_element(
+    mut a: Arena,
+    set: Value,
+    element: Value,
+    strings: Strings,
+) -> str needs { Predicates } fails { Error } {
+    let node = node_at(a, set)
+    if node is .Tuple { .. } {
+        return "Attempted to check set membership in a tuple value."
+    }
+    let (before, between, after) = match node {
+        .Interval { .. } => ("value:", "is in the integer interval ", ""),
+        .Endless { .. } => ("value:", "is an element of ", "."),
+        .Record { .. } => ("element:", "is in the record:\n", ""),
+        .Lazy { form: .Subset, .. } => ("the non-enumerable value", "is element of\n", ""),
+        .Lazy { form: .Functions, .. } => {
+            (" ", "which is not a TLC function value, is in the set of functions:\n", "")
+        }
+        .Lazy { form: .Records, .. } => ("non-record", "is in the set of records:\n", ""),
+        .Lazy { form: .Product, .. } => ("non-tuple", "is in the set of tuples:\n", ""),
+        .Lazy { .. } => (":", "is an element of the non-enumerable set:\n ", ""),
+        _ => ("value:", "is an element of the ${kind_of(node)} ", ""),
+    }
+    let intro = match before {
+        " " | ":" => "Attempted to check if$before",
+        "value:" => "Attempted to check if the value:",
+        _ => "Attempted to check if $before",
+    }
+    let unwrapped = node is .Lazy { form: .Functions | .Records, .. }
+    let shown = if unwrapped { print_open(mut a, element, strings)? } else { shown_as_is(mut a, element, strings)? }
+    let gap = if before == ":" { " " } else { "" }
+    "$intro\n$gap$shown\n$between${shown_as_is(mut a, set, strings)?}$after"
+}
+
+/// Why the lazy set `set` has no elements to list: its part `part`.
+priv fn describe_part(
+    mut a: Arena,
+    set: Value,
+    part: u32,
+    strings: Strings,
+) -> str needs { Predicates } fails { Error } {
+    let .Lazy { form, .. } = node_at(a, set) else { return "" }
+    let both = form == .Cup || form == .Cap
+    let shown = shown_as_is(mut a, a.item(set, if both { 0 } else { part }), strings)?
+    match form {
+        .Subset => {
+            "Attempted to compute the value of an expression of form\nSUBSET S, but S is a non-enumerable value:\n$shown"
+        }
+        .Functions => {
+            let name = if part == 0 { "domain D" } else { "range R" }
+            "Attempted to enumerate a set of the form [D -> R],but the $name:\n$shown\ncannot be enumerated."
+        }
+        .Records => {
+            let name = strings.text(a.field(set, part))
+            "Attempted to enumerate a set of the form [l1 : v1, ..., ln : vn],\nbut can't enumerate the value of the `$name' field:\n$shown"
+        }
+        .Product => {
+            "Attempted to enumerate a set of the form s1 \\X s2 ... \\X sn,\nbut can't enumerate s$part:\n$shown"
+        }
+        .Union => "Attempted to enumerate the nonenumerable set:\n$shown",
+        .Cup => {
+            let other = shown_as_is(mut a, a.item(set, 1), strings)?
+            "Attempted to enumerate S \\cup T when S:\n$shown\nand T:\n$other\nare not both enumerable"
+        }
+        .Cap => {
+            let other = shown_as_is(mut a, a.item(set, 1), strings)?
+            "Attempted to enumerate S \\cap T when neither S:\n$shown\nnor T:\n$other\nis enumerable"
+        }
+        .Diff => "Attempted to enumerate S \\ T when S:\n$shown\nis not enumerable.",
+        .Filter { .. } => {
+            "Attempted to enumerate { x \\in S : p(x) } when S:\n$shown\nis not enumerable"
         }
     }
 }
@@ -129,12 +332,12 @@ priv fn mismatch_text(left: Node, check: Check) -> (str, str) {
     }
 }
 
-priv fn shown_as_is(mut a: Arena, v: Value, strings: Strings) -> str fails { Error } {
-    wrap(print(mut a, v, strings)?, DEFAULT_WIDTH)
+priv fn shown_as_is(mut a: Arena, v: Value, strings: Strings) -> str needs { Predicates } fails { Error } {
+    wrap(print_open(mut a, v, strings)?, DEFAULT_WIDTH)
 }
 
 /// Like `shown_as_is`, but with the elements of an interval spelled out.
-priv fn shown_as_set(mut a: Arena, v: Value, strings: Strings) -> str fails { Error } {
+priv fn shown_as_set(mut a: Arena, v: Value, strings: Strings) -> str needs { Predicates } fails { Error } {
     if node_at(a, v) is .Interval { low, high } && high.to_i64() - low.to_i64() < LARGEST_SPELLED_OUT {
         let elements = ["$i" for i in low.to_i64()..high.to_i64() + 1]
         return wrap("{${std.text.join(elements, ", ")}}", DEFAULT_WIDTH)

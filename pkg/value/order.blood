@@ -7,29 +7,62 @@
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/TupleValue.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnRcdValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SubsetValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfFcnsValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfRcdsValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfTuplesValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetCupValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetCapValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetDiffValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/UnionValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetPredValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/UserValue.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/ValueVec.java
-// Revision 76957193632dfd942458f266b907ed32d591e4fd, compareTo, equals, normalize and the sorts only.
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Naturals.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Integers.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Strings.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/AnySet.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Sequences.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, compareTo, equals, normalize, deepNormalize and
+// the sorts only.
 // Copyright (c) 2003 Compaq Corporation.  All rights reserved.
 // Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
-// Copyright (c) 2023, Oracle and/or its affiliates.
+// Copyright (c) 2021, 2023, Oracle and/or its affiliates.
 // MIT license, see THIRD-PARTY-NOTICES.md
 namespace value
 
 /// Orders `l` and `r`. Sets, records and functions that take part get sorted
 /// in place, which shows when a record is printed.
+///
+/// This and the other functions without `needs` are for values without
+/// filtered sets. They fail when they meet one that is not built yet.
 pub fn compare(mut a: Arena, l: Value, r: Value) -> Ordering fails { Error } {
+    provide { Predicates.None } {
+        compare_open(mut a, l, r)?
+    }
+}
+
+/// `compare` for any values.
+pub fn compare_open(mut a: Arena, l: Value, r: Value) -> Ordering needs { Predicates } fails { Error } {
     walk(mut a, l, r, .Order)?
 }
 
 /// Whether `l` and `r` are equal. Not every pair with an answer here has an
 /// order: an oversized interval differs from `1..2` but does not compare.
 pub fn equal(mut a: Arena, l: Value, r: Value) -> bool fails { Error } {
+    provide { Predicates.None } {
+        equal_open(mut a, l, r)?
+    }
+}
+
+/// `equal` for any values.
+pub fn equal_open(mut a: Arena, l: Value, r: Value) -> bool needs { Predicates } fails { Error } {
     walk(mut a, l, r, .Equality)? == .Equal
 }
 
 /// The one walk behind both checks. For `.Equality` it only matters whether
 /// the answer is `.Equal`.
-priv fn walk(mut a: Arena, l: Value, r: Value, check: Check) -> Ordering fails { Error } {
+priv fn walk(mut a: Arena, l: Value, r: Value, check: Check) -> Ordering needs { Predicates } fails { Error } {
     if a.known_equal(l, r) {
         return .Equal
     }
@@ -49,8 +82,15 @@ priv fn walk(mut a: Arena, l: Value, r: Value, check: Check) -> Ordering fails {
             }
             .Less
         }
+        (.Endless { which }, right) => walk_endless(mut a, l, r, which, right)?,
+        (.Lazy { form, .. }, right) => walk_lazy(mut a, l, r, form, right, check)?,
         (.Interval { low, high }, .Interval { low: other_low, high: other_high }) => {
             walk_intervals((low, high), (other_low, other_high), check)?
+        }
+        (.Set { .. } | .Interval { .. }, .Lazy { .. }) => {
+            check_size(node_at(a, l))?
+            let .Some(list) = listed(mut a, r)? else { fail .KindMismatch { check, left: l, right: r } }
+            walk_sets(mut a, l, list, check)?
         }
         (left, .Model { family, .. }) => {
             check_size(left)?
@@ -62,7 +102,7 @@ priv fn walk(mut a: Arena, l: Value, r: Value, check: Check) -> Ordering fails {
         (.Set { .. } | .Interval { .. }, .Set { .. } | .Interval { .. }) => walk_sets(mut a, l, r, check)?,
         (left, right) => {
             check_size(left)?
-            if !left.is_function() || !right.is_function() {
+            if !is_function(left) || !is_function(right) {
                 fail .KindMismatch { check, left: l, right: r }
             }
             walk_functions(mut a, l, r, check)?
@@ -75,6 +115,91 @@ priv fn walk(mut a: Arena, l: Value, r: Value, check: Check) -> Ordering fails {
 priv fn Arena.known_equal(a: Arena, l: Value, r: Value) -> bool {
     let normal = a.normal[l.id.to_u64()]
     normal != UNKNOWN && normal == a.normal[r.id.to_u64()]
+}
+
+/// Endless sets compare with each other and with model values, whatever the
+/// check. `Nat` is below `Int`.
+priv fn walk_endless(
+    mut a: Arena,
+    l: Value,
+    r: Value,
+    which: Endless,
+    right: Node,
+) -> Ordering needs { Predicates } fails { Error } {
+    let other = match right {
+        .Endless { which: other } => other,
+        .Model { .. } => return .Greater,
+        _ => fail .EndlessLeft { set: l, other: r },
+    }
+    match (which, other) {
+        (.Naturals, .Naturals) | (.Integers, .Integers) | (.Strings, .Strings) => .Equal,
+        (.Naturals, .Integers) => .Less,
+        (.Integers, .Naturals) => .Greater,
+        (.Sequences { range: x }, .Sequences { range: y }) => walk(mut a, x, y, .Order)?,
+        _ => fail .EndlessMismatch { left: l, right: r },
+    }
+}
+
+/// Two lazy sets of the same form can often do without their elements.
+/// Otherwise the left one gets built, before anything looks at the right one.
+priv fn walk_lazy(
+    mut a: Arena,
+    l: Value,
+    r: Value,
+    form: LazyForm,
+    right: Node,
+    check: Check,
+) -> Ordering needs { Predicates } fails { Error } {
+    if right is .Lazy { form: other, .. } && form == other {
+        if form == .Subset {
+            return walk(mut a, a.item(l, 0), a.item(r, 0), check)?
+        }
+        if check == .Equality && (form == .Functions || form == .Records || form == .Product) {
+            let same = if form == .Functions { same_functions(mut a, l, r)? } else { same_products(mut a, l, r)? }
+            return if same { .Equal } else { .Less }
+        }
+    }
+    let built = build(mut a, l)?
+    walk(mut a, built, r, check)?
+}
+
+/// `[S -> T] = [U -> V]`, where an empty set on either side decides first.
+priv fn same_functions(mut a: Arena, l: Value, r: Value) -> bool needs { Predicates } fails { Error } {
+    for part: u32 in 0..2 {
+        let left = is_empty(mut a, a.item(l, part))?
+        let right = is_empty(mut a, a.item(r, part))?
+        if left || right {
+            return left == right
+        }
+    }
+    same_parts(mut a, l, r)?
+}
+
+/// The same for two sets of records or two products.
+priv fn same_products(mut a: Arena, l: Value, r: Value) -> bool needs { Predicates } fails { Error } {
+    let left = is_empty(mut a, l)?
+    let right = is_empty(mut a, r)?
+    if left || right {
+        return left == right
+    }
+    if part_count(a, l) != part_count(a, r) {
+        return false
+    }
+    same_parts(mut a, l, r)?
+}
+
+/// Whether two lazy sets with the same number of parts agree in each.
+priv fn same_parts(mut a: Arena, l: Value, r: Value) -> bool needs { Predicates } fails { Error } {
+    let named = node_at(a, l) is .Lazy { form: .Records, .. }
+    for i in 0..part_count(a, l) {
+        if named && a.field(l, i) != a.field(r, i) {
+            return false
+        }
+        if walk(mut a, a.item(l, i), a.item(r, i), .Equality)? != .Equal {
+            return false
+        }
+    }
+    true
 }
 
 /// The number of elements of `low..high`.
@@ -111,13 +236,13 @@ priv fn walk_intervals(l: (i32, i32), r: (i32, i32), check: Check) -> Ordering f
 }
 
 /// Compares two sets, at most one of them an interval.
-priv fn walk_sets(mut a: Arena, l: Value, r: Value, check: Check) -> Ordering fails { Error } {
+priv fn walk_sets(mut a: Arena, l: Value, r: Value, check: Check) -> Ordering needs { Predicates } fails { Error } {
     check_size(node_at(a, l))?
     check_size(node_at(a, r))?
     settle(mut a, l)?
     settle(mut a, r)?
-    let len = a.cardinality(l)?
-    let other = a.cardinality(r)?
+    let len = cardinality(a, l)?
+    let other = cardinality(a, r)?
     if len != other {
         return len.cmp(other)
     }
@@ -125,8 +250,8 @@ priv fn walk_sets(mut a: Arena, l: Value, r: Value, check: Check) -> Ordering fa
         let order = match (a.integer_at(l, i), a.integer_at(r, i)) {
             (.Some(x), .Some(y)) => x.cmp(y),
             _ => {
-                let x = a.element(l, i)
-                let y = a.element(r, i)
+                let x = element_at(mut a, l, i)
+                let y = element_at(mut a, r, i)
                 walk(mut a, x, y, check)?
             }
         }
@@ -138,7 +263,7 @@ priv fn walk_sets(mut a: Arena, l: Value, r: Value, check: Check) -> Ordering fa
 }
 
 /// The number of elements of an interval or of a sorted set.
-priv fn Arena.cardinality(a: Arena, v: Value) -> u32 fails { Error } {
+priv fn cardinality(a: Arena, v: Value) -> u32 fails { Error } {
     match node_at(a, v) {
         .Interval { low, high } => size_of(low, high)?,
         node => span_of(node).words,
@@ -158,9 +283,9 @@ priv fn as_integer(a: Arena, v: Value) -> Option<i32> {
 }
 
 /// Element `i` of a set or an interval as a value of its own.
-priv fn Arena.element(mut a: Arena, set: Value, i: u32) -> Value {
+priv fn element_at(mut a: Arena, set: Value, i: u32) -> Value {
     if node_at(a, set) is .Interval { .. } && a.integer_at(set, i) is .Some(value) {
-        return a.int(value)
+        return shared_int(mut a, value)
     }
     a.item(set, i)
 }
@@ -175,11 +300,11 @@ priv enum Keys {
 }
 
 /// Tuples, records and functions, which all compare as functions.
-priv fn Node.is_function(node: Node) -> bool {
+priv fn is_function(node: Node) -> bool {
     node is .Tuple { .. } | .Record { .. } | .Function { .. } | .Range { .. }
 }
 
-priv fn Node.keys(node: Node) -> Keys {
+priv fn keys_of(node: Node) -> Keys {
     match node {
         .Range { low, .. } => .Counted { low },
         .Record { .. } => .Names,
@@ -189,16 +314,21 @@ priv fn Node.keys(node: Node) -> Keys {
 }
 
 /// The number of keys of a function-like node.
-priv fn Node.key_count(node: Node) -> u32 {
+priv fn key_count(node: Node) -> u32 {
     let words = span_of(node).words
-    if node.keys() is .Counted { .. } { words } else { words / 2 }
+    if keys_of(node) is .Counted { .. } { words } else { words / 2 }
 }
 
 /// Compares sizes, then domains, then values.
-priv fn walk_functions(mut a: Arena, l: Value, r: Value, check: Check) -> Ordering fails { Error } {
+priv fn walk_functions(
+    mut a: Arena,
+    l: Value,
+    r: Value,
+    check: Check,
+) -> Ordering needs { Predicates } fails { Error } {
     settle_both(mut a, l, r)?
-    let count = node_at(a, l).key_count()
-    let other = node_at(a, r).key_count()
+    let count = key_count(node_at(a, l))
+    let other = key_count(node_at(a, r))
     if count != other || count == 0 {
         return count.cmp(other)
     }
@@ -219,7 +349,7 @@ priv fn walk_functions(mut a: Arena, l: Value, r: Value, check: Check) -> Orderi
 
 /// Sorts both sides. A record and a function meet as records or as functions,
 /// and converting the right one for that sorts it first.
-priv fn settle_both(mut a: Arena, l: Value, r: Value) fails { Error } {
+priv fn settle_both(mut a: Arena, l: Value, r: Value) needs { Predicates } fails { Error } {
     if (node_at(a, l) is .Record { .. }) != (node_at(a, r) is .Record { .. }) {
         settle(mut a, r)?
         settle(mut a, l)?
@@ -229,8 +359,14 @@ priv fn settle_both(mut a: Arena, l: Value, r: Value) fails { Error } {
     }
 }
 
-priv fn walk_keys(mut a: Arena, l: Value, r: Value, count: u32, check: Check) -> Ordering fails { Error } {
-    match (node_at(a, l).keys(), node_at(a, r).keys()) {
+priv fn walk_keys(
+    mut a: Arena,
+    l: Value,
+    r: Value,
+    count: u32,
+    check: Check,
+) -> Ordering needs { Predicates } fails { Error } {
+    match (keys_of(node_at(a, l)), keys_of(node_at(a, r))) {
         (.Counted { low: x }, .Counted { low: y }) => x.cmp(y),
         (.Counted { low }, _) => count_keys(mut a, r, low, count, check, .Right)?.reverse(),
         (_, .Counted { low }) => count_keys(mut a, l, low, count, check, .Left)?,
@@ -245,8 +381,8 @@ priv fn walk_keys(mut a: Arena, l: Value, r: Value, count: u32, check: Check) ->
         }
         _ => {
             for i in 0..count {
-                let x = a.key_value(l, i)
-                let y = a.key_value(r, i)
+                let x = key_value(mut a, l, i)
+                let y = key_value(mut a, r, i)
                 let order = walk(mut a, x, y, check)?
                 if order != .Equal {
                     return order
@@ -260,7 +396,7 @@ priv fn walk_keys(mut a: Arena, l: Value, r: Value, count: u32, check: Check) ->
 /// Compares the keys of `v` with the integers from `low` on.
 priv fn count_keys(mut a: Arena, v: Value, low: i32, count: u32, check: Check, side: Side) -> Ordering fails { Error } {
     for i in 0..count {
-        let key = a.key_value(v, i)
+        let key = key_value(mut a, v, i)
         let .Some(value) = as_integer(a, key) else {
             fail .KeyNotInteger { check, key, side }
         }
@@ -273,17 +409,18 @@ priv fn count_keys(mut a: Arena, v: Value, low: i32, count: u32, check: Check, s
 }
 
 /// Key `i` of a record or a function as a value.
-priv fn Arena.key_value(mut a: Arena, v: Value, i: u32) -> Value {
+priv fn key_value(mut a: Arena, v: Value, i: u32) -> Value {
     if node_at(a, v) is .Record { .. } {
-        return a.string(a.field(v, i))
+        return share_scalar(mut a, .Str { name: a.field(v, i) })
     }
     a.key(v, i)
 }
 
 /// Sorts a set, record or function in place, without looking further down
-/// than it takes to compare the elements. A failure changes nothing here, but
-/// may leave values below sorted.
-priv fn settle(mut a: Arena, v: Value) fails { Error } {
+/// than it takes to compare the elements. For a lazy set it does so with the
+/// parts, if TLC would. A failure changes nothing here, but may leave values
+/// below sorted.
+priv fn settle(mut a: Arena, v: Value) needs { Predicates } fails { Error } {
     match node_at(a, v) {
         .Set { items, sorted: false } => {
             let list = words_of(a, items)
@@ -304,7 +441,37 @@ priv fn settle(mut a: Arena, v: Value) fails { Error } {
             a.overwrite(pairs, list)
             a.nodes[v.id.to_u64()] = .Function { pairs, sorted: true }
         }
+        .Lazy { form: .Cup | .Union, .. } => {}
+        .Lazy { form: .Filter { .. }, .. } => settle(mut a, filter_base(a, v))?,
+        .Lazy { built, .. } if built == UNKNOWN => {
+            for i in 0..part_count(a, v) {
+                settle(mut a, a.item(v, i))?
+            }
+        }
         _ => {}
+    }
+}
+
+/// `deepNormalize`: sorts what `v` holds, then `v`. It leaves the keys of a
+/// function alone and does not build lazy sets.
+priv fn settle_deeply(mut a: Arena, v: Value) needs { Predicates } fails { Error } {
+    let node = node_at(a, v)
+    match node {
+        .Lazy { form: .Filter { .. }, .. } => return settle_deeply(mut a, filter_base(a, v))?,
+        .Record { .. } | .Function { .. } | .Lazy { form: .Records, .. } => {
+            let words = words_of(a, span_of(node))
+            for i in 0..words.len() / 2 {
+                settle_deeply(mut a, Value { id: words[2 * i + 1] })?
+            }
+        }
+        _ => {
+            for id in words_of(a, span_of(node)) {
+                settle_deeply(mut a, Value { id })?
+            }
+        }
+    }
+    if !(node is .Lazy { .. }) {
+        settle(mut a, v)?
     }
 }
 
@@ -322,7 +489,7 @@ priv fn Arena.overwrite(mut a: Arena, span: Span, words: [u32]) {
 /// `ValueVec.sort`: binary insertion that drops duplicates. Which elements get
 /// compared decides whether a set of values that do not all mix has an order,
 /// so this may not become another sort.
-priv fn sort_elements(mut a: Arena, mut list: Vec<u32>) fails { Error } {
+priv fn sort_elements(mut a: Arena, mut list: Vec<u32>) needs { Predicates } fails { Error } {
     let kept = std.num.min(list.len(), 1)
     for i in 1..list.len() {
         let element = list[i]
@@ -332,7 +499,7 @@ priv fn sort_elements(mut a: Arena, mut list: Vec<u32>) fails { Error } {
         let order: Ordering = .Equal
         while low < high {
             place = low + (high - low) / 2
-            order = compare(mut a, Value { id: element }, Value { id: list[place] })?
+            order = walk(mut a, Value { id: element }, Value { id: list[place] }, .Order)?
             match order {
                 .Equal => break,
                 .Less => high = place,
@@ -355,7 +522,7 @@ priv fn sort_elements(mut a: Arena, mut list: Vec<u32>) fails { Error } {
 /// The sort that `RecordValue` and `FcnRcdValue` share, on key and value
 /// words. The least key goes first, then the rest is insertion. As there, a
 /// duplicate is reported by what the shifting left in its place.
-priv fn sort_pairs(mut a: Arena, mut list: Vec<u32>, keys: Keys) fails { Error } {
+priv fn sort_pairs(mut a: Arena, mut list: Vec<u32>, keys: Keys) needs { Predicates } fails { Error } {
     let count = list.len() / 2
     for i in 1..count {
         let order = compare_keys(mut a, list[0], list[2 * i], keys)?
@@ -389,11 +556,11 @@ priv fn sort_pairs(mut a: Arena, mut list: Vec<u32>, keys: Keys) fails { Error }
     }
 }
 
-priv fn compare_keys(mut a: Arena, x: u32, y: u32, keys: Keys) -> Ordering fails { Error } {
+priv fn compare_keys(mut a: Arena, x: u32, y: u32, keys: Keys) -> Ordering needs { Predicates } fails { Error } {
     if keys is .Names {
         return x.cmp(y)
     }
-    compare(mut a, Value { id: x }, Value { id: y })?
+    walk(mut a, Value { id: x }, Value { id: y }, .Order)?
 }
 
 priv fn repeated(word: u32, keys: Keys) -> Error {
