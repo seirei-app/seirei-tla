@@ -1,0 +1,58 @@
+namespace gate
+
+@derive(Eq, Show)
+pub struct Program {
+    pub name: str
+    pub entry: str
+}
+
+/// The programs of the workspace: every member of `apps/`, and any other member whose manifest has
+/// an `entry`. A manifest with no `entry` starts at the `main` of the package's own namespace.
+pub fn programs(files: [SourceFile]) -> Vec<Program> {
+    let found: Vec<Program> = []
+    for file in files {
+        let .Some(text) = file.text else { continue }
+        let parts = file.path.split("/")
+        if parts.len() != 3 || parts[2] != "package.blood" { continue }
+        if parts[0] != "apps" && parts[0] != "pkg" { continue }
+        let .Some(name) = root_field(text, "name") else { continue }
+        match root_field(text, "entry") {
+            .Some(entry) => found.push(Program { name, entry }),
+            .None => if parts[0] == "apps" {
+                let entry = "${name.replace("-", "_")}.main"
+                found.push(Program { name, entry })
+            },
+        }
+    }
+    found
+}
+
+priv fn root_field(text: str, field: str) -> Option<str> {
+    let depth: u64 = 0
+    let key = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let from = at
+        let c = text.byte(at)
+        at += 1
+        if c == '/' && text[at..text.len()].starts_with("/") {
+            while at < text.len() && text.byte(at) != '\n' { at += 1 }
+        } else if c == '"' {
+            while at < text.len() && text.byte(at) != '"' {
+                at += if text.byte(at) == '\\' { 2 } else { 1 }
+            }
+            if depth == 1 && key == field && at < text.len() { return .Some(text[from + 1..at].clone()) }
+            at += 1
+        } else if c == '{' || c == '[' || c == '(' {
+            depth += 1
+        } else if (c == '}' || c == ']' || c == ')') && depth > 0 {
+            depth -= 1
+        } else if is_name_byte(c) {
+            while at < text.len() && is_name_byte(text.byte(at)) { at += 1 }
+            key = text[from..at].clone()
+        }
+    }
+    .None
+}
+
+priv fn is_name_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' }

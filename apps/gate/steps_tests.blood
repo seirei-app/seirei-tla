@@ -1,0 +1,64 @@
+namespace gate
+
+priv fn write_workspace(dir: std.r#test.TempDir, files: [(str, str)]) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refused } {
+    run_git(dir.path(), ["init", "--quiet"])?
+    std.sys.write_text(dir.join("workspace.blood")?, std.sys.Fs.read_text("workspace.blood")?)?
+    std.sys.write_text(dir.join(".gitignore")?, "/build/\n")?
+    for file in files {
+        let path = dir.join(file.0)?
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
+        std.sys.write_text(path, file.1)?
+    }
+}
+
+priv fn outcome(root: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    try { run_steps(root)?; "passed" } catch { StepFailed { step, .. } => "$step" }
+}
+
+@timeout(ms: 120000)
+test "a type error in a function that nothing calls stops the gate at check" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Stdio.Capture } {
+        let dir = std.r#test.TempDir.with_prefix("gate")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        write_workspace(dir, [
+            ("apps/one/package.blood", "Package { name: \"one\" }\n"),
+            ("apps/one/main.blood", "namespace one\n\npub fn main() -> u8 { 0 }\n\nfn uncalled() -> u64 { \"no\" }\n"),
+        ])?
+        assert outcome(dir.path()) == "check"
+        assert std.sys.Stdio.Capture.stderr_text()? == "gate: check\n"
+    }
+}
+
+@timeout(ms: 120000)
+test "a CI file stops the gate at rules with its path" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Stdio.Capture } {
+        let dir = std.r#test.TempDir.with_prefix("gate")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        write_workspace(dir, [
+            ("apps/one/package.blood", "Package { name: \"one\" }\n"),
+            ("apps/one/main.blood", "namespace one\n\npub fn main() -> u8 { 0 }\n"),
+            (".github/workflows/test.yml", "on: push\n"),
+        ])?
+        assert outcome(dir.path()) == "rules"
+        let report = std.sys.Stdio.Capture.stderr_text()?
+        assert report.contains(".github/workflows/test.yml: ")
+        assert !report.contains("gate: test")
+    }
+}
+
+@timeout(ms: 120000)
+test "members whose manifests hold only a name pass every step" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Stdio.Capture } {
+        let dir = std.r#test.TempDir.with_prefix("gate")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        write_workspace(dir, [
+            ("apps/one/package.blood", "Package { name: \"one\" }\n"),
+            ("apps/one/main.blood", "namespace one\n\npub fn main() -> u8 { 0 }\n"),
+            ("pkg/two/package.blood", "Package { name: \"two\" }\n"),
+            ("pkg/two/two.blood", "namespace two\n\npub fn zero() -> u8 { 0 }\n\ntest \"zero is 0\" { assert zero() == 0 }\n"),
+        ])?
+        assert outcome(dir.path()) == "passed"
+        assert std.sys.Stdio.Capture.stderr_text()? == "gate: check\ngate: lint\ngate: rules\ngate: test\ngate: build\n"
+        assert std.sys.Fs.exists(dir.join("build/one")?)?
+    }
+}

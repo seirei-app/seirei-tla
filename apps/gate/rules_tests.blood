@@ -1,0 +1,167 @@
+namespace gate
+
+priv const HEADER: str = "// Ported from tlaplus/tlaplus: tlatools/src/tlc2/util/FP64.java\n// MIT licensed, see THIRD-PARTY-NOTICES.md\n"
+
+priv const LISTED: str = "## tlaplus/tlaplus\n\nhttps://github.com/tlaplus/tlaplus\n"
+
+priv fn refused_places(path: str, text: str) -> str { refused_places_with(LISTED, path, text) }
+
+priv fn refused_places_with(notices: str, path: str, text: str) -> str {
+    let found = violations([
+        SourceFile { path: "THIRD-PARTY-NOTICES.md", text: .Some(notices.clone()) },
+        SourceFile { path: path.clone(), text: .Some(text.clone()) },
+    ])
+    let places = [match v.line { .Some(line) => "${v.path}:$line", .None => v.path.clone() } for v in found]
+    std.text.join(places, " ")
+}
+
+test "a CI file is refused by its path" {
+    for path in [".github/workflows/test.yml", ".gitlab-ci.yml", ".circleci/config.yml", "Jenkinsfile"] {
+        assert refused_places(path, "on: push\n") == path
+    }
+}
+
+test "a CI file that is not text is still refused" {
+    let found = violations([SourceFile { path: ".github/workflows/run.bin", text: .None }])
+    assert found.len() == 1
+    assert found[0].path == ".github/workflows/run.bin"
+}
+
+test "files near a CI path are allowed" {
+    for path in [".github/CODEOWNERS", ".github/ISSUE_TEMPLATE/bug.yml", "docs/Jenkinsfile.md", ".githooks/pre-push"] {
+        assert refused_places(path, "text\n") == ""
+    }
+}
+
+test "text that names the tool TLC or official TLA+ is refused at its line" {
+    let claims = [
+        "The official TLA+ checker.",
+        "An **official** `TLA+` tool.",
+        "The official TLA⁺ checker.",
+        "seirei-tla is TLC for everyone.",
+        "`seirei_tla` is a \"TLC\".",
+        "Seirei TLA is also known as TLC.",
+        "This tool, called TLC, checks models.",
+        "This checker, aka TLC, checks models.",
+        "seirei-tla does not need Java, it is the official TLA+ checker.",
+        "It does not wrap TLC but is the official TLA+ checker.",
+        "Our checker is the TLC.",
+        "This model checker is named TLC",
+        "Install seirei-tlc today.",
+        "let name = \"seirei_tlc\"",
+        "Seirei TLC",
+        "print(\"usage: tlc [options] SPEC\")",
+        "Welcome to TLC!",
+        "TLC v0.3.0",
+        "TLC in BLOOD",
+        "A fast TLC, written in BLOOD",
+    ]
+    for claim in claims {
+        std.test.assert_eq(claim, refused_places("docs/a.md", "first\n\n$claim\n"), "docs/a.md:3")
+    }
+}
+
+test "a name that wraps over two lines is refused at its first line" {
+    assert refused_places("pkg/a/a.blood", "/// This is the official\n/// TLA+ checker.\n") == "pkg/a/a.blood:1"
+    assert refused_places("docs/a.md", "Hello.\nseirei-tla is\n> TLC.\n") == "docs/a.md:2"
+}
+
+test "every violation is reported" {
+    assert refused_places("docs/a.md", "seirei-tlc\n\nthe official TLA+ tool\n") == "docs/a.md:1 docs/a.md:3"
+}
+
+test "a level-one heading that is TLC is refused" {
+    for title in ["# TLC", "# `TLC`", "# TLC: a model checker", "# TLC - a model checker", "# TLC — a model checker"] {
+        std.test.assert_eq(title, refused_places("README.md", "$title\n"), "README.md:1")
+    }
+    for text in ["# TLC worker counts\n", "# TLC-style flags\n", "## TLC\n", "```sh\n# TLC: the baseline\n```\n"] {
+        std.test.assert_eq(text, refused_places("README.md", text), "")
+    }
+}
+
+test "a package named tlc is refused" {
+    assert refused_places("apps/x/package.blood", "Package { name: \"tlc\" }\n") == "apps/x/package.blood"
+    assert refused_places("apps/x/package.blood", "Package {\n    name: \"x\"\n    deps: [Dep { name: \"tlc\" }]\n}\n") == ""
+}
+
+test "text about TLC is allowed" {
+    let lines = [
+        "[MIT](LICENSE). `seirei-tla` is an independent project. It is not TLC and is not an official TLA+ tool.",
+        "Never name this tool \"TLC\" or \"official TLA+\". You may say that it aims to replace TLC, or that it is compared with TLC.",
+        "It aims to cover 100% of TLA+ and to replace [TLC](https://github.com/tlaplus/tlaplus), the Java model checker.",
+        "Differential testing runs `seirei-tla` and TLC on the same model and compares the results. TLC runs on Java 21.",
+        "`seirei-tla` is [MIT-licensed](../LICENSE). TLC is also MIT-licensed, so you may port its algorithms and ideas.",
+        "| Results match TLC | A differential test that fails on any difference in state count or violation |",
+        "java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC -workers N -noGenerateSpecTE -config DieHard.cfg DieHard.tla",
+        "8 cores available, 31 GiB of memory, Linux 7.3.11, Temurin 21.0.13.1, TLC `v1.8.0`.",
+        "The gate also enforces repo rules as code: no CI workflow files, no product text that calls this tool TLC or official TLA+, and a source notice on every ported file.",
+        "- [ ] Help and version text never call the tool TLC or official TLA+.",
+        "Create apps/seirei_tla with check, simulate and translate commands plus TLC-style flags.",
+        "Bundle Naturals, Integers, Reals, Sequences, FiniteSets, Bags, RealTime, TLC and Toolbox, with native versions where TLC has them.",
+        "Compare against any second command, so the harness is useful before seirei-tla can run.",
+        "The correctness oracle for seirei-tla is TLC.",
+        "This tool is TLC-compatible.",
+        "This tool, as TLC does, stops at the first violation.",
+        "Never call it seirei-tlc or official TLA+.",
+        "This isn't the official TLA+ checker.",
+        "The official TLA+ tools live in tlaplus/tlaplus.",
+        "Memory usage: TLC needs 2 GB.",
+        "With one worker, TLC 0.5 s and seirei-tla 0.1 s.",
+        "TLC: 0.5, 0.6, 0.7",
+    ]
+    for line in lines { std.test.assert_eq(line, refused_places("docs/a.md", "$line\n"), "") }
+}
+
+test "a phrase does not cross a sentence, a paragraph, a list item or a table cell" {
+    for text in ["Try this tool.\nIs TLC slow?\n", "What seirei-tla is\n\nTLC\n", "- What this tool is\n- TLC\n", "| this tool is | TLC |\n"] {
+        std.test.assert_eq(text, refused_places("docs/a.md", text), "")
+    }
+}
+
+test "a spec is input, so it may say anything" {
+    assert refused_places("fixtures/A.tla", "\\* seirei-tla is TLC\n") == ""
+    assert refused_places("fixtures/A.cfg", "\\* seirei-tla is TLC\n") == ""
+}
+
+test "a ported file with its notice is allowed" {
+    assert refused_places("pkg/fpset/fp64.blood", "${HEADER}namespace fpset\n") == ""
+    assert refused_places("pkg/fpset/fp64.blood", "// Copyright (c) 2003 Microsoft Corporation\n${HEADER}namespace fpset\n") == ""
+}
+
+test "a ported file with no notice is refused at the line that marks it" {
+    let markers = [
+        "// Ported from TLC.",
+        "// ported from the Java version",
+        "// A port of tlc2.util.FP64",
+        "// Port of TLC's FP64",
+        "// Adapted from FP64.java",
+        "// Translated from tlaplus/tlaplus",
+        "// Adapted from SANY",
+        "// Copyright (c) 2003 Microsoft Corporation",
+        "// Copyright (c) 199? HP Corporation",
+        "// Copyright (c) 2003 Compaq Computer Corporation",
+        "// Copyright (c) 2023 Linux Foundation",
+    ]
+    for marker in markers {
+        std.test.assert_eq(marker, refused_places("pkg/a/a.blood", "namespace a\n$marker\n"), "pkg/a/a.blood:2 pkg/a/a.blood:2")
+    }
+}
+
+test "each part of the notice is required" {
+    let source = "// Ported from tlaplus/tlaplus: tlatools/src/tlc2/util/FP64.java\n"
+    assert refused_places("pkg/a/a.blood", source) == "pkg/a/a.blood:1"
+    assert refused_places("pkg/a/a.blood", "$source// See THIRD-PARTY-NOTICES.md\n") == "pkg/a/a.blood:1"
+    assert refused_places("pkg/a/a.blood", "// Ported from tlaplus/tlaplus\n// MIT, see THIRD-PARTY-NOTICES.md\n") == "pkg/a/a.blood:1"
+}
+
+test "a ported file is refused when the notices do not list its source" {
+    assert refused_places_with("Nothing yet.\n", "pkg/a/a.blood", HEADER) == "pkg/a/a.blood:1"
+    assert refused_places_with("tlaplus/tlaplus-old\n", "pkg/a/a.blood", HEADER) == "pkg/a/a.blood:1"
+}
+
+test "text that is not a port needs no notice" {
+    for text in ["// support of TLC flags\n", "// The port of the server\n", "// derived from the grammar\n", "// Copyright (c) 2026 Guilherme Quental\n"] {
+        std.test.assert_eq(text, refused_places("pkg/a/a.blood", text), "")
+    }
+    assert refused_places("docs/a.md", "Code ported from TLC keeps its notice.\n") == ""
+}
