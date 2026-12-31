@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+# Git exports GIT_DIR and related variables to hooks, and git commands in other repositories would obey them.
+unset $(git rev-parse --local-env-vars)
+command -v blood >/dev/null 2>&1 || PATH="$HOME/.blood/bin:$PATH"
+export PATH
+cd "$(git rev-parse --show-toplevel)"
+exec blood run gate.main </dev/null
