@@ -1,0 +1,373 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/test/pcal/parser/corpus/structure.txt
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// The tree in the form of the upstream corpus, which covers only `skip`.
+priv fn corpus_tree(algorithm: Algorithm) -> str {
+    let start = if algorithm.fair { "(pcal_algorithm_start (fair))" } else { "(pcal_algorithm_start)" }
+    let body = ""
+    if algorithm.body is .Uniprocess(statements) {
+        for statement in statements { body.push(if statement.kind is .Skip { "(pcal_skip)" } else { "(unknown)" }) }
+    }
+    "(source_file (pcal_algorithm $start name: (identifier) (pcal_algorithm_body $body)))"
+}
+
+priv fn expect_corpus_tree(source: str, want: str) needs { std.test.Asserts } {
+    match try parse(source) {
+        .Ok(.Some(algorithm)) => std.test.assert_eq_str(source, corpus_tree(algorithm), want),
+        .Ok(.None) => std.test.fail_msg("no algorithm in: $source"),
+        .Err(error) => std.test.fail_msg("$error, in: $source"),
+    }
+}
+
+test "the upstream corpus of algorithm structures" {
+    let unfair = "(source_file (pcal_algorithm (pcal_algorithm_start) name: (identifier) (pcal_algorithm_body (pcal_skip))))"
+    let fair = "(source_file (pcal_algorithm (pcal_algorithm_start (fair)) name: (identifier) (pcal_algorithm_body (pcal_skip))))"
+    expect_corpus_tree(r"
+--algorithm Test begin
+  skip;
+end algorithm
+", unfair)
+    expect_corpus_tree(r"
+--algorithm Test {
+  {
+    skip;
+  }
+}
+", unfair)
+    expect_corpus_tree(r"
+--fair algorithm Test begin
+  lbl: skip;
+end algorithm
+", fair)
+    expect_corpus_tree(r"
+--fair algorithm Test {
+  {
+    lbl: skip;
+  }
+}
+", fair)
+}
+
+test "both syntaxes give one tree for an algorithm without processes" {
+    let want = r#"algorithm Pair
+variable x = 0
+variable y \in 1 .. 2
+variable z
+define Two == 2 F(a, b) == a + b
+procedure p
+  parameter a = 1
+  parameter b
+  variable c = 3
+  variable d
+  p1:
+  c
+    := a
+  || d
+    at [1].f
+    := b
+  p2:
+  return
+body
+  start:
+  if x = 0
+    skip
+  else
+    if x = 1
+      print <<x, "end">>
+    else
+      assert y > 0
+  loop:
+  while x < 2
+    x
+      := x + 1
+    either
+      await y = 1
+    or
+      goto start
+    or
+      z
+        := {}
+    next:
+    y
+      := 2
+  with v = 1
+    with w \in {1, 2}
+      z
+        := v + w
+      await TRUE
+  one:
+  call p
+    argument 1
+    argument <<2, 3>>
+  two:
+  call p
+    argument 1
+    argument 2
+    then goto Done"#
+    expect_tree(r#"
+--algorithm Pair
+variables x = 0, y \in 1 .. 2; z;
+define Two == 2 F(a, b) == a + b end define;
+macro set(target, value) begin
+  target := value;
+end macro;
+procedure p(a = 1, b)
+variables c = 3; d;
+begin
+  p1: c := a || d[1].f := b;
+  p2: return;
+end procedure;
+begin
+  start: if x = 0 then skip;
+  elsif x = 1 then print <<x, "end">>;
+  else assert y > 0;
+  end if;
+  loop: while x < 2 do
+    x := x + 1;
+    either when y = 1;
+    or goto start;
+    or z := {};
+    end either;
+    next: set(y, 2);
+  end while;
+  with v = 1, w \in {1, 2} do
+    set(z, v + w);
+    await TRUE;
+  end with;
+  one: call p(1, <<2, 3>>);
+  two: call p(1, 2);
+  goto Done;
+end algorithm
+"#, want)
+    expect_tree(r#"
+--algorithm Pair {
+  variable x = 0; y \in 1 .. 2, z;
+  define { Two == 2 F(a, b) == a + b }
+  macro set(target, value) { target := value }
+  procedure p(a = 1, b)
+    variable c = 3, d;
+  { p1: c := a || d[1].f := b;
+    p2: return }
+  {
+    start: if (x = 0) skip;
+    else if (x = 1) { print <<x, "end">> }
+    else assert y > 0;
+    loop: while (x < 2) {
+      x := x + 1;
+      either { when y = 1 }
+      or goto start;
+      or z := {};
+      next: set(y, 2);
+    };
+    with (v = 1; w \in {1, 2}) {
+      set(z, v + w);
+      await TRUE
+    };
+    one: call p(1, <<2, 3>>);
+    two: call p(1, 2);
+    goto Done
+  }
+}
+"#, want)
+}
+
+test "both syntaxes give one tree for an algorithm with processes" {
+    let want = r"fair algorithm Processes
+variable lock = 0
+procedure wait
+  variable seen = FALSE
+  w1:+
+  await lock = 0
+  call wait
+    then return
+process Plain \in 1 .. 3
+  variable mine = 0
+  variable other \in {1}
+  a:
+  lock
+    := self
+  b:-
+  skip
+fair process Weak = 4
+  c:+
+  call wait
+fair+ process Strong \in {5}
+  d:
+  lock
+    := 0"
+    expect_tree(r"
+--fair algorithm Processes
+variable lock = 0;
+procedure wait()
+variable seen = FALSE;
+begin
+  w1:+ await lock = 0;
+  call wait();
+  return;
+end procedure
+process Plain \in 1 .. 3
+variables mine = 0; other \in {1};
+begin
+  a: lock := self;
+  b:- skip;
+end process;
+fair process Weak = 4
+begin c:+ call wait();
+end process
+fair+ process Strong \in {5}
+begin
+  d: lock := 0;
+end process;
+end algorithm
+", want)
+    expect_tree(r"
+--fair algorithm Processes {
+  variables lock = 0;
+  procedure wait()
+    variables seen = FALSE;
+  { w1: + await lock = 0;
+    call wait();
+    return; }
+  process (Plain \in 1 .. 3)
+    variables mine = 0, other \in {1};
+  { a: { lock := self };
+    b: - skip }
+  fair process (Weak = 4)
+  { c: + call wait() };
+  fair + process (Strong \in {5})
+  { d: lock := 0 }
+}
+", want)
+}
+
+test "the p-syntax can leave some bodies empty" {
+    expect_tree("--algorithm A begin end algorithm", "algorithm A\nbody")
+    expect_tree("--algorithm A process p = 1 begin end process; end algorithm", "algorithm A\nprocess p = 1")
+    expect_tree(
+        "--algorithm A begin a: if x then else x := 1; end if; end algorithm",
+        "algorithm A\nbody\n  a:\n  if x\n  else\n    x\n      := 1",
+    )
+}
+
+test "a body needs a statement" {
+    expect_refused("--algorithm A begin\n if x then end if; end algorithm", "2:2: this `if` has a body without a statement")
+    expect_refused("--algorithm A begin\n while x do end while; end algorithm", "2:2: this `while` has a body without a statement")
+    expect_refused("--algorithm A begin\n with x = 1 do end with; end algorithm", "2:2: this `with` has a body without a statement")
+    expect_refused("--algorithm A begin\n either skip; or end either; end algorithm", "2:2: this `either` has a body without a statement")
+    expect_refused("--algorithm A\n macro m() begin end macro; begin m(); end algorithm", "2:2: this `macro` has a body without a statement")
+    expect_refused("--algorithm A {\n {}}", "2:2: this `algorithm` has a body without a statement")
+    expect_refused("--algorithm A { {\n if (x) {} }}", "2:2: this `if` has a body without a statement")
+    expect_refused("--algorithm A { { skip;\n {} }}", "2:2: this `{` has a body without a statement")
+    expect_refused("--algorithm A { {\n either skip }}", "2:2: this `either` has no `or`")
+}
+
+test "a semicolon can be missing only where a word or brace makes that clear" {
+    expect_refused("--algorithm A { { x := 1\n print x } }", "2:2: expected `;`, found `print`")
+    expect_refused("--algorithm A { { skip\n x := 1 } }", "2:2: expected `;`, found `x`")
+    expect_refused("--algorithm A { { x := 1 y := 2 } }", "1:28: expected `;`, found `:=`")
+    expect_refused("--algorithm A { variables x\n y; { skip } }", "2:2: expected `;`, found `y`")
+}
+
+test "the end of an expression" {
+    let start = "--algorithm A { { a: x := "
+    expect_tree(
+        r"--algorithm A { { a: x := [r EXCEPT !.end = r.do, ![1] = [if |-> \A i, j \in S : i, end |-> 1]] } }",
+        "algorithm A\nbody\n  a:\n  x\n    := [r EXCEPT !.end = r.do, ![1] = [if |-> \\A i, j \\in S : i, end |-> 1]]",
+    )
+    expect_tree(
+        r"--algorithm A { { a: call p(\E i, j \in S : i, <<1, 2>>, {}) } }",
+        "algorithm A\nbody\n  a:\n  call p\n    argument \\E i, j \\in S : i\n    argument <<1, 2>>\n    argument {}",
+    )
+    expect_refused("$start(1; 2) } }", "1:27: nothing closes this `(`")
+    expect_refused("$start{(1, 2; skip } }", "1:28: nothing closes this `(`")
+    expect_refused("${start}1] } }", "1:28: expected the end of the expression, found `]`")
+    expect_refused("$start\\A i \\in S } }", "1:27: this `\\A` has no `:` before the expression ends")
+    expect_refused("$start; skip } }", "1:27: expected an expression, found `;`")
+    expect_refused("${start}1", "1:28: expected the end of the expression, found the end of the text that holds the algorithm")
+    expect_refused("${start}1\n====\n } }", "2:1: expected the end of the expression, found `====`")
+}
+
+test "a comma in a define does not end it" {
+    expect_tree(
+        "--algorithm A define I == INSTANCE M WITH a <- 1, b <- 2 end define; begin a: skip; end algorithm",
+        "algorithm A\ndefine I == INSTANCE M WITH a <- 1, b <- 2\nbody\n  a:\n  skip",
+    )
+    expect_tree("--algorithm A define end define; begin a: skip; end algorithm", "algorithm A\nbody\n  a:\n  skip")
+}
+
+test "Unicode operators" {
+    expect_tree(
+        "--algorithm A { variable x ∈ S; { a: x ≔ ∀ i, j ∈ S : i ∧ j ‖ y ≔ ⟨1, 2⟩; with (v ∈ S) skip } }",
+        "algorithm A\nvariable x \\in S\nbody\n  a:\n  x\n    := ∀ i, j ∈ S : i ∧ j\n  || y\n    := ⟨1, 2⟩\n  with v \\in S\n    skip",
+    )
+}
+
+test "names and subscripts must look like ones" {
+    expect_refused("--algorithm 1 { { skip } }", "1:13: expected the name of the algorithm, found `1`")
+    expect_refused("--algorithm A { variable end = 1; { skip } }", "1:26: expected a variable, found `end`")
+    expect_refused("--algorithm A { { goto \"Done\" } }", "1:24: expected a label, found `\"Done\"`")
+    expect_refused("--algorithm A { { x y := 2 } }", "1:21: expected `:=`, found `y`")
+    expect_refused("--algorithm A { { x + 1 := 2 } }", "1:21: expected `:=`, found `+`")
+    expect_refused("--algorithm A { { TRUE := 2 } }", "1:19: expected a statement, found `TRUE`")
+    expect_refused("--algorithm A { { or: skip } }", "1:19: expected a statement, found `or`")
+    expect_refused("--algorithm A { procedure p(a \\in S) { p: return } { skip } }", "1:31: expected `,`, found `\\in`")
+    expect_refused("--algorithm A { { call p(1,) } }", "1:28: expected an expression, found `)`")
+}
+
+test "the end of the algorithm must fit its syntax" {
+    expect_refused("--algorithm A begin skip; }", "1:27: expected a statement, found `}`")
+    expect_refused("--algorithm A begin skip; end if", "1:31: expected `algorithm`, found `if`")
+    expect_refused("--algorithm A { { skip }", "1:25: expected `}`, found the end of the text that holds the algorithm")
+    expect_refused("--algorithm A { process (p = 1) { a: skip } variable x; }", "1:45: expected `}`, found `variable`")
+}
+
+priv fn nested(count: u64, open: str, middle: str, close: str) -> str {
+    let text = "--algorithm A { { a: "
+    for _ in 0..count { text.push(open) }
+    text.push(middle)
+    for _ in 0..count { text.push(close) }
+    text.push(" } }")
+    text
+}
+
+/// Uses the whole tree, because that recurses too.
+priv fn expect_deep(source: str) needs { std.test.Asserts } {
+    match try parse(source, Options { labels: .Added }) {
+        .Ok(.Some(algorithm)) => {
+            assert algorithm.clone() == algorithm
+            assert !"$algorithm".is_empty()
+        },
+        .Ok(.None) => std.test.fail_msg("no algorithm"),
+        .Err(error) => std.test.fail_msg("$error"),
+    }
+}
+
+test "statements nest 500 deep and no deeper" {
+    let message = "statements cannot be nested more than 500 deep"
+    expect_deep(nested(499, "if (x) ", "skip", ""))
+    expect_refused(nested(500, "if (x) ", "skip", ""), "1:3522: $message")
+    expect_deep(nested(499, "with (v = 1) ", "skip", ""))
+    expect_deep(nested(499, "either { ", "skip", " } or skip"))
+    expect_deep(nested(499, "while (x) ", "skip", ""))
+    expect_deep(nested(499, "{", "skip", "}"))
+    expect_refused(nested(501, "{", "skip", "}"), "1:522: $message")
+
+    let variables = "with (v = 1"
+    for _ in 0..498 { variables.push(", v = 1") }
+    expect_deep(nested(1, "$variables) ", "skip", ""))
+    expect_refused(nested(1, "$variables, v = 1) ", "skip", ""), "1:3528: $message")
+
+    let branches = "--algorithm A begin a: if x then skip;"
+    for _ in 0..498 { branches.push("\nelsif x then skip;") }
+    expect_deep("$branches end if; end algorithm")
+    expect_refused("$branches\nelsif x then skip; end if; end algorithm", "500:14: $message")
+}
+
+test "a macro call counts the depth of its body" {
+    let definition = "--algorithm A { macro m() { if (x) if (x) skip }\n{ a: "
+    let open = ""
+    for _ in 0..497 { open.push("if (x) ") }
+    expect_deep("$definition${open}m() } }")
+    expect_refused("$definition${open}if (x) m() } }", "2:3492: statements cannot be nested more than 500 deep")
+}

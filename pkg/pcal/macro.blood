@@ -1,0 +1,115 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/ParseAlgorithm.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// A macro whose body has no macro calls left.
+priv struct Macro {
+    priv name: Name
+    priv parameters: Vec<str>
+    priv body: Vec<Statement>
+    /// How deep the statements of the body nest.
+    priv depth: u64
+}
+
+priv struct Expansion {
+    priv parameters: Vec<str>
+    priv arguments: Vec<Expression>
+    priv call: syntax.Position
+}
+
+priv fn expand(definition: Macro, move arguments: Vec<Expression>, call: Name) -> Vec<Statement> fails { Error } {
+    let place = Place { position: call.position, macro_call: .None }
+    if arguments.len() != definition.parameters.len() {
+        fail Error {
+            place
+            kind: .WrongArgumentCount {
+                macro_name: call.text.clone()
+                expected: definition.parameters.len()
+                found: arguments.len()
+            }
+        }
+    }
+    let expansion = Expansion { parameters: definition.parameters.clone(), arguments, call: call.position }
+    expansion.statements(definition.body)?
+}
+
+priv fn Expansion.statements(expansion: Expansion, statements: Vec<Statement>) -> Vec<Statement> fails { Error } {
+    let expanded: Vec<Statement> = []
+    for statement in statements {
+        let place = Place { position: statement.place.position, macro_call: .Some(expansion.call) }
+        expanded.push(Statement { label: .None, place, kind: expansion.kind(statement.kind, place)? })
+    }
+    expanded
+}
+
+priv fn Expansion.kind(expansion: Expansion, kind: Statement.Kind, place: Place) -> Statement.Kind fails { Error } {
+    match kind {
+        .Assign(assignments) => {
+            let expanded: Vec<Assignment> = []
+            for assignment in assignments { expanded.push(expansion.assignment(assignment, place)?) }
+            .Assign(expanded)
+        },
+        .If { condition, then, otherwise } => .If {
+            condition: expansion.expression(condition)
+            then: expansion.statements(then)?
+            otherwise: expansion.statements(otherwise)?
+        },
+        .Either(clauses) => {
+            let expanded: Vec<Vec<Statement>> = []
+            for clause in clauses { expanded.push(expansion.statements(clause)?) }
+            .Either(expanded)
+        },
+        .While { condition, body } => .While {
+            condition: expansion.expression(condition)
+            body: expansion.statements(body)?
+        },
+        .With { variable, value, body } => .With {
+            variable: variable.clone()
+            value: Binding { kind: value.kind, expression: expansion.expression(value.expression) }
+            body: expansion.statements(body)?
+        },
+        .Await(condition) => .Await(expansion.expression(condition)),
+        .Assert(condition) => .Assert(expansion.expression(condition)),
+        .Print(value) => .Print(expansion.expression(value)),
+        .Call { procedure, arguments, then } => .Call {
+            procedure: procedure.clone()
+            arguments: [expansion.expression(argument) for argument in arguments]
+            then: then.clone()
+        },
+        .Skip => .Skip,
+        .Return => .Return,
+        .Goto(label) => .Goto(label.clone()),
+    }
+}
+
+priv fn Expansion.expression(expansion: Expansion, expression: Expression) -> Expression {
+    substitute(expression, expansion.parameters, expansion.arguments)
+}
+
+/// An argument such as `x[1]` turns `p[2] := 3` into `x[1][2] := 3`.
+priv fn Expansion.assignment(expansion: Expansion, assignment: Assignment, place: Place) -> Assignment fails { Error } {
+    let expanded = Assignment {
+        variable: assignment.variable.clone()
+        subscript: if assignment.subscript is .Some(subscript) { .Some(expansion.expression(subscript)) } else { .None }
+        value: expansion.expression(assignment.value)
+    }
+    let target = assignment.variable.text
+    let .Some(parameter) = expansion.parameters.find_index({ name => name == target }) else { return expanded }
+    let tokens = expansion.arguments[parameter].tokens
+    if !is_target(tokens) { fail Error { place, kind: .AssignmentToArgument(target.clone()) } }
+    expanded.variable = Name { text: tokens[0].text.clone(), position: tokens[0].position ?? place.position }
+    if tokens.len() > 1 {
+        let rest = move_to_origin(tokens.view_of()[1..].to_vec())
+        expanded.subscript = .Some(if expanded.subscript is .Some(subscript) {
+            prepend(move rest, subscript)
+        } else {
+            Expression { tokens: rest }
+        })
+    }
+    expanded
+}
+
+/// Whether the tokens are a variable and an optional subscript.
+priv fn is_target(tokens: [Token]) -> bool {
+    is_variable(tokens[0].kind, tokens[0].text) && (tokens.len() == 1 || tokens[1].text == "[" || tokens[1].text == ".")
+}

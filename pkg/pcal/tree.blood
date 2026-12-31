@@ -1,0 +1,233 @@
+namespace pcal
+
+/// A PlusCal algorithm. The p-syntax and the c-syntax give the same tree.
+///
+/// Every macro call is expanded, and every step has its label.
+@derive(Eq, Show)
+pub struct Algorithm {
+    pub name: Name
+    /// `--fair algorithm`
+    pub fair: bool
+    pub options: Options
+    pub variables: Vec<Variable>
+    /// The body of `define`.
+    pub definitions: Option<Expression>
+    pub procedures: Vec<Procedure>
+    pub body: Body
+    /// The labels that the author left out, in the order in which they were numbered.
+    pub added_labels: Vec<MissingLabel>
+}
+
+@derive(Eq, Show)
+pub enum Body {
+    Uniprocess(Vec<Statement>)
+    Multiprocess(Vec<Process>)
+}
+
+/// Where something is in the file. A statement from a macro also has the place of the call. When
+/// macros call macros, that is the outermost call.
+@derive(Copy, Eq, Show)
+pub struct Place {
+    pub position: syntax.Position
+    pub macro_call: Option<syntax.Position>
+}
+
+@derive(Eq, Show)
+pub struct Name {
+    pub text: str
+    pub position: syntax.Position
+}
+
+/// A variable of the algorithm, a process or a procedure, or a parameter of a procedure.
+@derive(Eq, Show)
+pub struct Variable {
+    pub name: Name
+    /// Without one, the variable starts as `defaultInitValue`.
+    pub initial: Option<Binding>
+}
+
+/// `= e` or `\in e`
+@derive(Eq, Show)
+pub struct Binding {
+    pub kind: Binding.Kind
+    pub expression: Expression
+}
+
+@derive(Copy, Eq, Show)
+pub enum Binding.Kind { Equal, In }
+
+@derive(Eq, Show)
+pub struct Procedure {
+    /// Where the word `procedure` is.
+    pub position: syntax.Position
+    pub name: Name
+    pub parameters: Vec<Variable>
+    pub variables: Vec<Variable>
+    pub body: Vec<Statement>
+}
+
+@derive(Eq, Show)
+pub struct Process {
+    /// Where the word `process` is.
+    pub position: syntax.Position
+    pub name: Name
+    pub identifier: Binding
+    /// A process without `fair` takes it from `Options.fairness`.
+    pub fairness: Fairness
+    pub variables: Vec<Variable>
+    pub body: Vec<Statement>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Fairness {
+    Unfair
+    /// `fair process`, or the option `wf`
+    Weak
+    /// `fair+ process`, or the option `sf`
+    Strong
+}
+
+/// A statement of a body. A label starts a step, and the step runs up to the next label on its path.
+///
+/// The first statement of an algorithm, a process or a procedure has a label, and so does every
+/// `while`.
+@derive(Eq, Show)
+pub struct Statement {
+    pub label: Option<Label>
+    pub place: Place
+    pub kind: Statement.Kind
+}
+
+@derive(Eq, Show)
+pub struct Label {
+    pub name: Name
+    pub fairness: Label.Fairness
+}
+
+/// How a label changes the fairness of its step in a fair process.
+@derive(Copy, Eq, Show)
+pub enum Label.Fairness {
+    /// `a:`
+    Inherited
+    /// `a:+`
+    Strong
+    /// `a:-`
+    Unfair
+}
+
+@derive(Eq, Show)
+pub enum Statement.Kind {
+    /// `x := 1 || y := 2`, which has one entry for each side of `||`.
+    Assign(Vec<Assignment>)
+    /// `elsif` is an `If` that is alone in `otherwise`.
+    If { condition: Expression, then: Vec<Statement>, otherwise: Vec<Statement> }
+    Either(Vec<Vec<Statement>>)
+    While { condition: Expression, body: Vec<Statement> }
+    /// `with x = 1, y = 2` is a `With` that is alone in the body of another.
+    With { variable: Name, value: Binding, body: Vec<Statement> }
+    /// `await` or `when`
+    Await(Expression)
+    Assert(Expression)
+    Print(Expression)
+    Skip
+    Call { procedure: Name, arguments: Vec<Expression>, then: AfterCall }
+    Return
+    Goto(Name)
+}
+
+/// Where control goes when a called procedure returns.
+@derive(Eq, Show)
+pub enum AfterCall {
+    Next
+    /// `call p(); return`
+    Return
+    /// `call p(); goto a`
+    Goto(Name)
+}
+
+@derive(Eq, Show)
+pub struct Assignment {
+    pub variable: Name
+    /// `[1].f` in `x[1].f := 2`
+    pub subscript: Option<Expression>
+    pub value: Expression
+}
+
+/// The tokens of a TLA+ expression, or of the units in a `define`. There is at least one.
+@derive(Eq, Show)
+pub struct Expression {
+    pub tokens: Vec<Token>
+}
+
+/// `row` and `column` say where to print the token. They start at 0, and they keep the items of a
+/// junction list aligned after a macro argument has changed the width of a line.
+@derive(Eq, Show)
+pub struct Token {
+    pub kind: syntax.Token.Kind
+    pub text: str
+    pub row: u64
+    pub column: u64
+    /// Where the token is in the file. A parenthesis that a macro expansion added has none.
+    pub position: Option<syntax.Position>
+}
+
+@derive(Eq, Show)
+pub struct Options {
+    pub labels: Labels = .Required
+    /// An added label is this name and a number.
+    pub label_root: str = "Lbl_"
+    pub fairness: Options.Fairness = .Unset
+    pub termination: bool = false
+    pub done_disjunct: bool = true
+}
+
+@derive(Copy, Eq, Show)
+pub enum Labels {
+    /// A missing label is an error, except in an algorithm without processes and without any label.
+    Required
+    /// `-label` and `-reportLabels`
+    Added
+}
+
+/// The fairness option of the translation, which also applies to a process without `fair`.
+@derive(Copy, Eq, Show)
+pub enum Options.Fairness {
+    Unset
+    /// `-nof`
+    None
+    /// `-wf`
+    Weak
+    /// `-sf`
+    Strong
+    /// `-wfNext`
+    WeakNext
+}
+
+/// A step that has no label in the file, and the rule that requires one.
+@derive(Eq, Show)
+pub struct MissingLabel {
+    /// The label that was added, or that would be.
+    pub name: str
+    pub place: Place
+    pub rule: MissingLabel.Rule
+}
+
+@derive(Eq, Show)
+pub enum MissingLabel.Rule {
+    /// The first statement of an algorithm, a process or a procedure.
+    FirstStatement
+    While
+    /// The statement after a `call`, `return` or `goto`.
+    AfterJump
+    /// The statement after an `if`, `either` or `with` that has a label, `call`, `return` or `goto`
+    /// inside.
+    AfterBranch
+    /// The step has already assigned to the variable.
+    AssignedTwice(str)
+    /// A `with` assigns to a variable that the step has already assigned to. The same holds for a
+    /// variable assigned before the `if` or `either` around the `with`, even with a label in between.
+    WithAssignsTwice(str)
+    /// The step has already assigned to a variable that this `call` or `return` changes, or that the
+    /// translator counts as changed.
+    JumpAssignsTwice(str)
+}

@@ -1,0 +1,162 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/trans.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// The versions whose algorithms mean what they mean today, as the translator counts them.
+/// Its own version, 1.12, comes out as 1120 and turns on the rules from before 1.5.
+priv const OLDEST_VERSION: u64 = 1600
+priv const NEWEST_VERSION: u64 = 1903
+
+/// Reads the first `PlusCal options (...)` of the file on top of the options of the caller.
+priv fn options_in_file(source: [u8], caller: Options) -> Options fails { Error } {
+    let options = caller.clone()
+    if options_start(source) is .Some(start) {
+        apply_options(source, option_words(source, start)?, mut options)?
+    }
+    if options.termination && options.fairness is .Unset { options.fairness = .Weak }
+    options
+}
+
+/// The byte after the parenthesis that opens the options.
+///
+/// Text such as "the PlusCal options below" is prose. The translator prints an error there, looks no
+/// further and still translates the algorithm without options.
+priv fn options_start(source: [u8]) -> Option<u64> {
+    let at = skip_space(source, 0)
+    while at < source.len() {
+        let is_product = starts_word(source, at, "PlusCal")
+        at = skip_space(source, end_of_word(source, at))
+        if is_product && starts_word(source, at, "options") && !is_digit_at(source, at + 7) {
+            let open = skip_space(source, at + 7)
+            return if source[open..].starts_with(b"(") { .Some(open + 1) } else { .None }
+        }
+    }
+    .None
+}
+
+priv struct OptionWord {
+    priv text: str
+    priv offset: u64
+}
+
+priv fn option_words(source: [u8], start: u64) -> Vec<OptionWord> fails { Error } {
+    let words: Vec<OptionWord> = []
+    let at = start
+    loop {
+        at = skip_space(source, at)
+        if at == source.len() { fail error_at(position_at(source, start - 1), .UnclosedBracket("(")) }
+        if source[at] == ')' { return words }
+        let end = at
+        while end < source.len() && !is_space(source[end]) && source[end] != ',' && source[end] != ')' { end += 1 }
+        if end > at { words.push(OptionWord { text: std.text.from_utf8_lossy(source[at..end]), offset: at }) }
+        at = if end > at { end } else { at + 1 }
+    }
+}
+
+priv fn apply_options(source: [u8], words: Vec<OptionWord>, mut options: Options) fails { Error } {
+    let has_fairness = false
+    let index: u64 = 0
+    while index < words.len() {
+        let word = words[index].text.clone()
+        let position = position_at(source, words[index].offset)
+        let value = if index + 1 < words.len() { words[index + 1].text.clone() } else { "" }
+        index += 1
+        let has_dash = word.starts_with("-")
+        let name = if has_dash { word[1..].clone() } else { word.clone() }
+        if fairness_named(name) is .Some(fairness) {
+            if has_fairness { fail error_at(position, .ConflictingOption(word)) }
+            has_fairness = true
+            options.fairness = fairness
+            continue
+        }
+        match name {
+            "label" => options.labels = .Added,
+            "termination" => options.termination = true,
+            "noDoneDisjunct" => options.done_disjunct = false,
+            "labelRoot" => {
+                if !is_label_root(value) { fail error_at(position, .InvalidOptionValue(word)) }
+                options.label_root = value
+                index += 1
+            },
+            "version" => {
+                let .Some(version) = version_number(value) else { fail error_at(position, .InvalidOptionValue(word)) }
+                if version > NEWEST_VERSION { fail error_at(position, .InvalidOptionValue(word)) }
+                if version < OLDEST_VERSION { fail error_at(position, .UnsupportedOption("$word $value")) }
+                index += 1
+            },
+            "spec" | "myspec" => fail error_at(position, .UnsupportedOption(word)),
+            "noold" | "nocfg" if has_dash => (),
+            "lineWidth" if has_dash => {
+                if (std.num.parse_i32(value) ?? 0) < 60 { fail error_at(position, .InvalidOptionValue(word)) }
+                index += 1
+            },
+            _ => fail error_at(position, .UnknownOption(word)),
+        }
+    }
+}
+
+priv fn fairness_named(name: str) -> Option<Options.Fairness> {
+    match name {
+        "nof" => .Some(.None),
+        "wf" => .Some(.Weak),
+        "sf" => .Some(.Strong),
+        "wfNext" => .Some(.WeakNext),
+        _ => .None,
+    }
+}
+
+priv fn is_label_root(text: str) -> bool {
+    if text.is_empty() || !is_letter(text.byte(0)) { return false }
+    let bytes: [u8] = text
+    for byte in bytes {
+        if !is_letter(byte) && !is_digit(byte) && byte != '_' { return false }
+    }
+    true
+}
+
+/// 1000 times the version, which has at most three digits after its point.
+priv fn version_number(text: str) -> Option<u64> {
+    let number: u64 = 0
+    let decimals: Option<u64> = .None
+    let bytes: [u8] = text
+    for byte in bytes {
+        if byte == '.' && decimals.is_none() {
+            decimals = .Some(0)
+        } else if is_digit(byte) && number < 1_000_000 {
+            number = number * 10 + (byte - '0').to_u64()
+            if decimals is .Some(count) { decimals = .Some(count + 1) }
+        } else {
+            return .None
+        }
+    }
+    let count = decimals ?? 0
+    if text.is_empty() || count > 3 { return .None }
+    for _ in count..3 { number *= 10 }
+    .Some(number)
+}
+
+/// Whether `word` is at `at` and no letter or underscore follows it.
+priv fn starts_word(source: [u8], at: u64, word: str) -> bool {
+    let end = at + word.len()
+    source[at..].starts_with(word) && (end == source.len() || !(is_letter(source[end]) || source[end] == '_' || source[end] >= 128))
+}
+
+priv fn is_digit_at(source: [u8], at: u64) -> bool { at < source.len() && is_digit(source[at]) }
+
+priv fn end_of_word(source: [u8], start: u64) -> u64 {
+    let at = start
+    while at < source.len() && !is_space(source[at]) { at += 1 }
+    at
+}
+
+priv fn skip_space(source: [u8], start: u64) -> u64 {
+    let at = start
+    while at < source.len() && is_space(source[at]) { at += 1 }
+    at
+}
+
+priv fn is_space(byte: u8) -> bool { byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r' }
+
+priv fn is_digit(byte: u8) -> bool { byte >= '0' && byte <= '9' }
+
+priv fn is_letter(byte: u8) -> bool { (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') }

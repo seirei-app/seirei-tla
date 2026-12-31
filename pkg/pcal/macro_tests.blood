@@ -1,0 +1,169 @@
+namespace pcal
+
+/// Every expected layout here is what the PlusCal translator prints for the same source.
+priv fn expect_expansion(parameters: str, body: str, call: str, want: str) needs { std.test.Asserts } {
+    let tree = "algorithm A\nvariable x = 0\nvariable y = 0\nbody\n  Lbl_1:\n  $want"
+    expect_tree("--algorithm A {\n  variables x = 0, y = 0;\n  macro m($parameters) {\n$body\n  }\n  { $call }\n}", tree)
+}
+
+test "the junction list of an argument stays aligned" {
+    expect_expansion("p", r"    await p => y", r"m(/\ x = 1
+      /\ \/ x = 2
+         \/ x = 3)", r"await (/\ x = 1
+         /\ \/ x = 2
+            \/ x = 3) => y")
+}
+
+test "the junction list of a macro stays aligned around longer arguments" {
+    expect_expansion("p", r"    await /\ p => /\ x = 1
+                  /\ x = 2
+          /\ p", "m(x + 1)", r"await /\ (x + 1) => /\ x = 1
+                      /\ x = 2
+        /\ (x + 1)")
+    expect_expansion("p", r"    await /\ p /\ y = 1
+          /\ y = 2 \/ p
+                   \/ y = 3", r"m(/\ x = 1
+      /\ x = 2)", r"await /\ (/\ x = 1
+            /\ x = 2) /\ y = 1
+        /\ y = 2 \/ (/\ x = 1
+                     /\ x = 2)
+                 \/ y = 3")
+}
+
+/// The translator refuses this with "anchor has moved to left".
+test "a row moves left with its anchor after a shorter argument" {
+    expect_expansion("long", r"    await long => /\ x
+                  /\ y", "m(z)", r"await z => /\ x
+             /\ y")
+}
+
+test "an argument that is a whole expression has no parentheses" {
+    expect_expansion("p", "    await p", r"m(/\ x = 1
+      /\ x = 2)", r"await /\ x = 1
+        /\ x = 2")
+}
+
+test "only an argument of one token has no parentheses, and the translator makes three of a decimal" {
+    expect_expansion("p, q", "    await p > q", "m(1.5, 2)", "await (1.5) > 2")
+    expect_expansion("p", "    await p", "m(1.5)", "await 1.5")
+}
+
+test "all parameters are replaced at once" {
+    expect_expansion("p, q", "    await p > q", "m(q + 1, p + 2)", "await (q + 1) > (p + 2)")
+}
+
+test "a string and the name of a record field are not a parameter" {
+    expect_expansion(
+        "p, q",
+        r#"    await [p |-> p, q |-> q].p = [r EXCEPT !.q = q, ![p] = "p"]"#,
+        "m(x, y)",
+        r#"await [p |-> x, q |-> y].p = [r EXCEPT !.q = y, ![x] = "p"]"#,
+    )
+    expect_expansion("p", "    await [k : S, p : p]", "m(x)", "await [k : S, p : x]")
+}
+
+test "the last variable of an unbounded quantifier counts as a record field" {
+    expect_expansion("p", r"    await \E k, p \in S : p", "m(x)", r"await \E k, x \in S : x")
+    expect_expansion("p", r"    await \E k, p : p", "m(x)", r"await \E k, p : x")
+}
+
+test "an argument replaces the target of an assignment" {
+    expect_expansion("p", "    p := p + 1", "m(x)", r"x
+    := x + 1")
+    expect_expansion("p", "    p[2] := 3 || p.f := 4", "m(x)", r"x
+    at [2]
+    := 3
+  || x
+    at .f
+    := 4")
+    expect_expansion("p", "    p := p + 1 || p[2] := 3 || p.f[p] := 4", "m(x[1].g)", r"x
+    at [1].g
+    := (x[1].g) + 1
+  || x
+    at [1].g[2]
+    := 3
+  || x
+    at [1].g.f[(x[1].g)]
+    := 4")
+    expect_expansion("p", r"    p[/\ y
+      /\ x] := 0", r"m(x[/\ 1
+        /\ 2])", r"x
+    at [/\ 1
+        /\ 2][/\ y
+              /\ x]
+    := 0")
+}
+
+test "a macro can call an earlier macro, and a statement knows its place and the outermost call" {
+    let source = "--algorithm A {
+  macro inner(p) {
+    p := p + 1
+  }
+  macro outer(q) {
+    if (q = 0) skip;
+    inner(q)
+  }
+  { a: outer(x) }
+}"
+    expect_tree(source, "algorithm A
+body
+  a:
+  if x = 0
+    skip
+  else
+  x
+    := x + 1")
+    let .Some(algorithm) = parse(source)? else { return std.test.fail_msg("no algorithm") }
+    let .Uniprocess(statements) = algorithm.body else { return std.test.fail_msg("no body") }
+    let call: Option<syntax.Position> = .Some(syntax.Position { line: 9, column: 8 })
+    assert statements[0].place == Place { position: syntax.Position { line: 6, column: 5 }, macro_call: call }
+    assert statements[1].place == Place { position: syntax.Position { line: 3, column: 5 }, macro_call: call }
+    let .Assign(assignments) = statements[1].kind else { return std.test.fail_msg("no assignment") }
+    let positions = [token.position for token in assignments[0].value.tokens]
+    assert positions[0] == .Some(syntax.Position { line: 9, column: 14 })
+    assert positions[1] == .Some(syntax.Position { line: 3, column: 12 })
+}
+
+test "a label on a call goes to the first statement of the macro" {
+    expect_tree(
+        "--algorithm A { macro m() { skip; await x } { a:+ m(); b: { m() } } }",
+        "algorithm A\nbody\n  a:+\n  skip\n  await x\n  b:\n  skip\n  await x",
+    )
+}
+
+test "a call and the jump after it merge only when both are in one place" {
+    expect_tree(
+        "--algorithm A {
+  macro both() { call p(); return }
+  macro jump() { return }
+  procedure p() { a: both(); b: call p(); c: jump() }
+  { d: skip }
+}",
+        "algorithm A
+procedure p
+  a:
+  call p
+    then return
+  b:
+  call p
+  c:
+  return
+body
+  d:
+  skip",
+    )
+}
+
+test "macro errors" {
+    let start = "--algorithm A { macro m(p, q) { p := q }\n"
+    expect_refused("$start{ n(1) } }", "2:3: the macro `n` is not defined before this call")
+    expect_refused("$start{ m(x) } }", "2:3: wrong number of arguments for the macro `m`, expected 2, found 1")
+    expect_refused("${start}macro m() { skip } { skip } }", "2:7: the macro `m` is already defined")
+    expect_refused("${start}macro n(a, b, a) { skip } { skip } }", "2:15: the macro already has a parameter `a`")
+    expect_refused("${start}macro n() { later() } macro later() { skip } { n() } }", "2:13: the macro `later` is not defined before this call")
+    expect_refused("${start}macro n() { n() } { n() } }", "2:13: the macro `n` is not defined before this call")
+    let target = "this assigns to the parameter `p`, so its argument must be a variable, with or without a subscript"
+    expect_refused("$start{ m(1, 2) } }", "1:33: in the macro called at 2:3: $target")
+    expect_refused("$start{ m(x + 1, 2) } }", "1:33: in the macro called at 2:3: $target")
+    expect_refused("$start{ m(\"x\", 2) } }", "1:33: in the macro called at 2:3: $target")
+}
