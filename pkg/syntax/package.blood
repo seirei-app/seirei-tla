@@ -1,10 +1,9 @@
-/// The TLA+ front end. This release holds the lexer.
+/// The TLA+ front end. It holds the lexer.
 ///
-/// The compiler version is pinned in the root `workspace.blood`. BLOOD v0.0.29 refuses a
-/// `toolchain` field in a workspace member.
+/// There is no `toolchain` field, because BLOOD v0.0.29 refuses one in a workspace member. The
+/// compiler pin belongs in the root `workspace.blood`.
 Package {
     name: "syntax"
     src: "."
     caps: []
-    test_caps: [.Env, .Fs, .Stdio]
 }

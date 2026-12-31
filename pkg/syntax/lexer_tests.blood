@@ -1,0 +1,464 @@
+namespace syntax
+
+/// Opens a module, so that the text after it is code that starts at offset 12, on line 2.
+const HEADER: str = "---- MODULE\n"
+
+priv fn in_module(code: [u8]) -> Vec<u8> {
+    let source = std.bytes.of_str(HEADER)
+    source.push_bytes(code)
+    source
+}
+
+/// The tokens of `source`, each as its text and its kind.
+priv fn expect_tokens(source: [u8], want: [(str, Token.Kind)]) needs { std.test.Asserts } fails { Error } {
+    let lexed = lex(source)?
+    let got = [describe(source, token.span, "${token.kind}") for token in lexed.tokens]
+    expect_descriptions(source, got, [describe_text(pair.0, "${pair.1}") for pair in want])
+}
+
+/// The tokens of `code` inside a module.
+priv fn expect_code(code: [u8], want: [(str, Token.Kind)]) needs { std.test.Asserts } fails { Error } {
+    let all: Vec<(str, Token.Kind)> = [("---- MODULE", .ModuleStart)]
+    for pair in want { all.push((pair.0.clone(), pair.1)) }
+    expect_tokens(in_module(code), all)?
+}
+
+priv fn expect_trivia(source: [u8], want: [(str, Trivia.Kind)]) needs { std.test.Asserts } fails { Error } {
+    let lexed = lex(source)?
+    let got = [describe(source, trivia.span, "${trivia.kind}") for trivia in lexed.trivia]
+    expect_descriptions(source, got, [describe_text(pair.0, "${pair.1}") for pair in want])
+}
+
+/// The line and column of every token of `code` inside a module, after the module start.
+priv fn expect_places(code: [u8], want: [(u64, u64)]) needs { std.test.Asserts } fails { Error } {
+    let source = in_module(code)
+    let lexed = lex(source)?
+    let got = ["${token.position.line}:${token.position.column}" for token in lexed.tokens if token.span.start > 0]
+    expect_descriptions(source, got, ["${place.0}:${place.1}" for place in want])
+}
+
+priv fn expect_descriptions(source: [u8], got: Vec<str>, want: Vec<str>) needs { std.test.Asserts } {
+    std.test.assert_eq_str(std.text.from_utf8_lossy(source), std.text.join(got, "\n"), std.text.join(want, "\n"))
+}
+
+priv fn describe(source: [u8], span: Span, kind: str) -> str {
+    describe_text(std.text.from_utf8_lossy(source[span.start..span.end]), kind)
+}
+
+priv fn describe_text(text: str, kind: str) -> str { "`$text` $kind" }
+
+/// The error of `code` inside a module. `start` and `end` count from the start of `code`.
+priv fn expect_error(code: [u8], kind: Error.Kind, start: u64, end: u64, line: u64, column: u64)
+    needs { std.test.Asserts }
+{
+    let source = in_module(code)
+    let label = std.text.from_utf8_lossy(code)
+    let want = Error {
+        kind
+        span: Span { start: start + HEADER.len(), end: end + HEADER.len() }
+        position: Position { line, column }
+    }
+    match try lex(source) {
+        .Ok(_) => std.test.fail_msg("`$label` lexed, instead of $want")
+        .Err(got) => if got != want { std.test.fail_msg("`$label` failed with $got, not $want") }
+    }
+}
+
+test "an empty source has no tokens and no trivia" {
+    expect_tokens("", [])?
+    expect_trivia("", [])?
+}
+
+test "a source without a module is all outside text" {
+    for source in ["just ? prose \" (* \\q", "--- MODULE M", "---- \tMODULE", "----\nMODULE", "---> x", "----", "====", "---- MODUL"] {
+        expect_tokens(source, [])?
+        expect_trivia(source, [(source.clone(), .OutsideModule)])?
+    }
+    let malformed: [u8; 3] = b"\xff\xc3-"
+    let lexed = lex(malformed)?
+    assert lexed.tokens.is_empty()
+    assert lexed.trivia == [Trivia {
+        kind: .OutsideModule
+        span: Span { start: 0, end: 3 }
+        position: Position { line: 1, column: 1 }
+    }]
+}
+
+test "modules nest and later modules are lexed too" {
+    let source = "intro\n---- MODULE A ----\nx\n---- MODULE B ----\ny\n====\nz\n=====\nit's ? \" (*\n----MODULE C\n====\noutro"
+    expect_tokens(source, [
+        ("---- MODULE", .ModuleStart), ("A", .Identifier), ("----", .Separator),
+        ("x", .Identifier),
+        ("---- MODULE", .ModuleStart), ("B", .Identifier), ("----", .Separator),
+        ("y", .Identifier),
+        ("====", .ModuleEnd),
+        ("z", .Identifier),
+        ("=====", .ModuleEnd),
+        ("----MODULE", .ModuleStart), ("C", .Identifier),
+        ("====", .ModuleEnd),
+    ])?
+    let lexed = lex(source)?
+    let outside = [describe(source, trivia.span, "") for trivia in lexed.trivia if trivia.kind == .OutsideModule]
+    expect_descriptions(source, outside, ["`intro\n` ", "`\nit's ? \" (*\n` ", "`\noutro` "])
+}
+
+test "a module can start in the middle of a line" {
+    let source = "see --- and ---- or ------   MODULEFoo"
+    expect_tokens(source, [("------   MODULE", .ModuleStart), ("Foo", .Identifier)])?
+    expect_trivia(source, [("see --- and ---- or ", .OutsideModule)])?
+    let lexed = lex(source)?
+    assert lexed.tokens[0].position == Position { line: 1, column: 21 }
+    assert lexed.tokens[1].position == Position { line: 1, column: 36 }
+}
+
+test "runs of dashes and equals signs" {
+    expect_code("---", [("--", .Operator(.MinusMinus)), ("-", .Operator(.Minus))])?
+    expect_code("a------b", [("a", .Identifier), ("------", .Separator), ("b", .Identifier)])?
+    expect_code("----\tMODULE", [("----", .Separator), ("MODULE", .Keyword(.Module))])?
+    expect_code("---->", [("----", .Separator), (">", .Operator(.Greater))])?
+    expect_code("--->", [("--", .Operator(.MinusMinus)), ("->", .Punctuation(.RightArrow))])?
+    expect_code("===", [("==", .Punctuation(.Define)), ("=", .Operator(.Equal))])?
+    expect_code("======", [("======", .ModuleEnd)])?
+}
+
+test "whitespace is one trivia per run" {
+    expect_trivia(in_module("a \t\r\n b"), [("\n", .Whitespace), (" \t\r\n ", .Whitespace)])?
+}
+
+test "line comments stop before the line break" {
+    let source = in_module("a\\* b (* \" ?\n\\*\r\n\\* c\rd \\* end")
+    expect_tokens(source, [("---- MODULE", .ModuleStart), ("a", .Identifier), ("d", .Identifier)])?
+    expect_trivia(source, [
+        ("\n", .Whitespace),
+        ("\\* b (* \" ?", .LineComment), ("\n", .Whitespace),
+        ("\\*", .LineComment), ("\r\n", .Whitespace),
+        ("\\* c", .LineComment), ("\r", .Whitespace),
+        (" ", .Whitespace), ("\\* end", .LineComment),
+    ])?
+}
+
+test "block comments nest and hide strings and line comments" {
+    for comment in [
+        "(**)", "(***)", "(* a (* b *) (* (* c *) *) d *)", "(* \" *)", "(* \\* *)", "(*) *)", "(* (*) *) *)", "(*(**)*)",
+        "(* --algorithm A\nvariables x = 1;\nbegin skip;\nend algorithm; *)", "(* ==== ---- MODULE X *)",
+    ] {
+        let source = in_module("a${comment}b")
+        expect_tokens(source, [("---- MODULE", .ModuleStart), ("a", .Identifier), ("b", .Identifier)])?
+        expect_trivia(source, [("\n", .Whitespace), (comment.clone(), .BlockComment)])?
+    }
+    expect_code("(**)*)", [("*", .Operator(.Asterisk)), (")", .Punctuation(.RightParen))])?
+}
+
+test "comments can hold malformed UTF-8" {
+    let source = in_module(b"(* \xff\xe2\x88 *)a\\* \xc0\x80\nb")
+    let lexed = lex(source)?
+    assert [token.span for token in lexed.tokens] == [
+        Span { start: 0, end: 11 }, Span { start: 21, end: 22 }, Span { start: 28, end: 29 },
+    ]
+    assert lexed.tokens[1].position == Position { line: 2, column: 10 }
+    assert lexed.tokens[2].position == Position { line: 3, column: 1 }
+}
+
+test "names, keywords and underscores" {
+    expect_code("a_1", [("a_1", .Identifier)])?
+    expect_code("1a", [("1a", .Identifier)])?
+    expect_code("1_a", [("1_a", .Identifier)])?
+    expect_code("_a", [("_a", .Identifier)])?
+    expect_code("__1a", [("__1a", .Identifier)])?
+    expect_code("_", [("_", .Punctuation(.Underscore))])?
+    expect_code("__", [("_", .Punctuation(.Underscore)), ("_", .Punctuation(.Underscore))])?
+    expect_code("IFx", [("IFx", .Identifier)])?
+    expect_code("IF_", [("IF_", .Identifier)])?
+    expect_code("ℕℤ", [("ℕ", .Identifier), ("ℤ", .Identifier)])?
+    expect_code("xℕy", [("x", .Identifier), ("ℕ", .Identifier), ("y", .Identifier)])?
+}
+
+test "fairness takes three bytes and leaves the subscript" {
+    expect_code("WF_x(A)", [
+        ("WF_", .Keyword(.WeakFairness)), ("x", .Identifier),
+        ("(", .Punctuation(.LeftParen)), ("A", .Identifier), (")", .Punctuation(.RightParen)),
+    ])?
+    expect_code("SF_vars", [("SF_", .Keyword(.StrongFairness)), ("vars", .Identifier)])?
+    expect_code("SF_<<a", [("SF_", .Keyword(.StrongFairness)), ("<<", .Punctuation(.LeftAngle)), ("a", .Identifier)])?
+    expect_code("WF__a", [("WF_", .Keyword(.WeakFairness)), ("_a", .Identifier)])?
+    expect_code("WF_1", [("WF_", .Keyword(.WeakFairness)), ("1", .Integer(.Decimal))])?
+    for name in ["WF", "SF", "WFx", "aWF_x", "_WF_x", "1SF_x", "wf_x"] {
+        expect_code(name, [(name.clone(), .Identifier)])?
+    }
+}
+
+test "decimal numbers" {
+    expect_code("0", [("0", .Integer(.Decimal))])?
+    expect_code("007", [("007", .Integer(.Decimal))])?
+    expect_code("1.5", [("1.5", .Decimal)])?
+    expect_code("10.25", [("10.25", .Decimal)])?
+    expect_code("1.5_", [("1.5", .Decimal), ("_", .Punctuation(.Underscore))])?
+    expect_code("1.5_6", [("1.5", .Decimal), ("_", .Punctuation(.Underscore)), ("6", .Integer(.Decimal))])?
+    expect_code("1.2.3", [("1.2", .Decimal), (".", .Punctuation(.Dot)), ("3", .Integer(.Decimal))])?
+    expect_code("1..5", [("1", .Integer(.Decimal)), ("..", .Operator(.DotDot)), ("5", .Integer(.Decimal))])?
+    expect_code("1.5..2", [("1.5", .Decimal), ("..", .Operator(.DotDot)), ("2", .Integer(.Decimal))])?
+    for name in ["5a", "5_a", "5WF_x"] {
+        expect_code("1.$name", [("1", .Integer(.Decimal)), (".", .Punctuation(.Dot)), (name.clone(), .Identifier)])?
+    }
+    expect_code("1.", [("1", .Integer(.Decimal)), (".", .Punctuation(.Dot))])?
+    expect_code(".5", [(".", .Punctuation(.Dot)), ("5", .Integer(.Decimal))])?
+    expect_code("1._5", [
+        ("1", .Integer(.Decimal)), (".", .Punctuation(.Dot)), ("_", .Punctuation(.Underscore)), ("5", .Integer(.Decimal)),
+    ])?
+    expect_code("1_", [("1", .Integer(.Decimal)), ("_", .Punctuation(.Underscore))])?
+    expect_code("_1_2.5", [
+        ("_", .Punctuation(.Underscore)), ("1", .Integer(.Decimal)), ("_", .Punctuation(.Underscore)), ("2.5", .Decimal),
+    ])?
+}
+
+test "binary, octal and hexadecimal numbers" {
+    expect_code("\\b101 \\B0", [("\\b101", .Integer(.Binary)), ("\\B0", .Integer(.Binary))])?
+    expect_code("\\o17 \\O07", [("\\o17", .Integer(.Octal)), ("\\O07", .Integer(.Octal))])?
+    expect_code("\\hfF9 \\H0a", [("\\hfF9", .Integer(.Hexadecimal)), ("\\H0a", .Integer(.Hexadecimal))])?
+    expect_code("\\b102", [("\\b10", .Integer(.Binary)), ("2", .Integer(.Decimal))])?
+    expect_code("\\o78", [("\\o7", .Integer(.Octal)), ("8", .Integer(.Decimal))])?
+    expect_code("\\hfg", [("\\hf", .Integer(.Hexadecimal)), ("g", .Identifier)])?
+}
+
+test "a radix letter without a digit is a symbol" {
+    expect_code("\\b", [("\\", .Operator(.SetMinus)), ("b", .Identifier)])?
+    expect_code("\\b2", [("\\", .Operator(.SetMinus)), ("b2", .Identifier)])?
+    expect_code("\\hg", [("\\", .Operator(.SetMinus)), ("hg", .Identifier)])?
+    expect_code("\\O8", [("\\", .Operator(.SetMinus)), ("O8", .Identifier)])?
+    expect_code("\\o", [("\\o", .Operator(.Circ))])?
+    expect_code("\\o8", [("\\o", .Operator(.Circ)), ("8", .Integer(.Decimal))])?
+    expect_code("\\", [("\\", .Operator(.SetMinus))])?
+}
+
+test "strings keep their quotes and escapes" {
+    for string in ["\"\"", "\"a b\"", "\"\\n\\t\\r\\f\\\\\\\"\"", "\"(* \\\\* ====\"", "\"é∧𝔸\t\""] {
+        expect_code("${string}x", [(string.clone(), .String), ("x", .Identifier)])?
+    }
+    expect_code("\"a\"\"b\"", [("\"a\"", .String), ("\"b\"", .String)])?
+}
+
+test "step labels" {
+    for bare in ["<1>", "<12>", "<+>", "<*>"] {
+        expect_code("$bare x", [(bare.clone(), .StepLabel(.Bare)), ("x", .Identifier)])?
+    }
+    for named in ["<1>a", "<10>1a_b", "<1>2", "<1>_", "<1>WF_x"] {
+        expect_code(named, [(named.clone(), .StepLabel(.Named))])?
+    }
+    for dotted in ["<1>a.", "<1>2...", "<+>a.", "<*>a_b..", "<+>_."] {
+        expect_code("${dotted}x", [(dotted.clone(), .StepLabel(.Dotted)), ("x", .Identifier)])?
+    }
+    for unnamed in ["<1>.", "<1>...", "<1>*", "<1>*..", "<1>-", "<1>-.", "<+>.", "<*>*", "<*>-"] {
+        expect_code("${unnamed}x", [(unnamed.clone(), .StepLabel(.Unnamed)), ("x", .Identifier)])?
+    }
+    expect_code("<+>a1", [("<+>a1", .StepLabel(.NamedImplicit))])?
+    expect_code("<*>a_b", [("<*>a", .StepLabel(.NamedImplicit)), ("_b", .Identifier)])?
+    expect_code("<+>_a", [("<+>", .StepLabel(.Bare)), ("_a", .Identifier)])?
+    expect_code("<+>_", [("<+>", .StepLabel(.Bare)), ("_", .Punctuation(.Underscore))])?
+    expect_code("<1>--", [("<1>-", .StepLabel(.Unnamed)), ("-", .Operator(.Minus))])?
+}
+
+test "an angle bracket that starts no step label is a symbol" {
+    expect_code("3 <4", [("3", .Integer(.Decimal)), ("<", .Operator(.Less)), ("4", .Integer(.Decimal))])?
+    expect_code("<a>", [("<", .Operator(.Less)), ("a", .Identifier), (">", .Operator(.Greater))])?
+    expect_code("<+1>", [
+        ("<", .Operator(.Less)), ("+", .Operator(.Plus)), ("1", .Integer(.Decimal)), (">", .Operator(.Greater)),
+    ])?
+    expect_code("<<1>>", [
+        ("<<", .Punctuation(.LeftAngle)), ("1", .Integer(.Decimal)), (">>", .Punctuation(.RightAngle)),
+    ])?
+}
+
+test "columns count tabs, comments and wide characters like SANY" {
+    expect_places("/\\ a\n   \\/ b", [(2, 1), (2, 4), (3, 4), (3, 7)])?
+    expect_places("\t/\\ a", [(2, 9), (2, 12)])?
+    expect_places("  \t/\\", [(2, 9)])?
+    expect_places("1234567\tx", [(2, 1), (2, 9)])?
+    expect_places("12345678\tx", [(2, 1), (2, 17)])?
+    expect_places("\t\tx", [(2, 17)])?
+    expect_places("(* c *)/\\", [(2, 8)])?
+    expect_places("(* é∧ *)/\\", [(2, 9)])?
+    expect_places("(* 𝔸 *)/\\", [(2, 9)])?
+    expect_places("∧ ∨", [(2, 1), (2, 3)])?
+    expect_places("\"𝔸\"x", [(2, 1), (2, 5)])?
+    expect_places("(* a\r\n b *)x", [(3, 6)])?
+}
+
+test "every kind of line break ends one line" {
+    expect_places("a\nb\r\nc\rd", [(2, 1), (3, 1), (4, 1), (5, 1)])?
+    expect_places("a\r\r\nb\n\rc", [(2, 1), (4, 1), (6, 1)])?
+}
+
+test "trivia that starts with a tab sits where the tab moves to" {
+    let lexed = lex(in_module("a\tb"))?
+    assert lexed.trivia[1].position == Position { line: 2, column: 8 }
+}
+
+test "a byte order mark is an ordinary outside character" {
+    let lexed = lex(b"\xef\xbb\xbf---- MODULE")?
+    assert lexed.tokens[0].position == Position { line: 1, column: 2 }
+    assert lexed.trivia[0].span == Span { start: 0, end: 3 }
+}
+
+test "an unterminated comment blames its outermost opening" {
+    expect_error("a (* x (* y (* z *) *)", .UnterminatedComment, 2, 4, 2, 3)
+    expect_error("(*)", .UnterminatedComment, 0, 2, 2, 1)
+    expect_error("(*", .UnterminatedComment, 0, 2, 2, 1)
+    expect_error("a\n\n\t(* b\nc", .UnterminatedComment, 4, 6, 4, 9)
+}
+
+test "an unterminated string blames its opening quote" {
+    expect_error("x == \"abc", .UnterminatedString, 5, 6, 2, 6)
+    expect_error("\"", .UnterminatedString, 0, 1, 2, 1)
+    expect_error("\"a\\\"", .UnterminatedString, 0, 1, 2, 1)
+    expect_error("\"a\\", .UnterminatedString, 0, 1, 2, 1)
+    for line_break in ["\n", "\r", "\r\n"] {
+        expect_error("a$line_break  \"b$line_break\"", .UnterminatedString, 3 + line_break.len(), 4 + line_break.len(), 3, 3)
+        expect_error("\"b\\$line_break\"", .UnterminatedString, 0, 1, 2, 1)
+    }
+}
+
+test "an invalid escape blames the backslash and the whole next character" {
+    expect_error("\"a\\q\"", .InvalidEscape, 2, 4, 2, 3)
+    expect_error("\"\\∧\"", .InvalidEscape, 1, 5, 2, 2)
+    expect_error("\"𝔸\\𝔸\"", .InvalidEscape, 5, 10, 2, 4)
+    expect_error("\"\\\t\"", .InvalidEscape, 1, 3, 2, 2)
+}
+
+test "malformed UTF-8 in a string blames its first bad byte" {
+    expect_error(b"\"a\xff\"", .InvalidUtf8, 2, 3, 2, 3)
+    expect_error(b"\"\xe2\x88\"", .InvalidUtf8, 1, 2, 2, 2)
+    expect_error(b"\"\xed\xa0\x80\"", .InvalidUtf8, 1, 2, 2, 2)
+    expect_error(b"\"\\\xff\"", .InvalidUtf8, 2, 3, 2, 3)
+}
+
+test "an unexpected character is blamed whole" {
+    for character in ["?", ";", "`", "\0", "\x0b", "\x0c", "\x7f", "é", "∑", "𝔸"] {
+        expect_error("a\n $character", .UnexpectedCharacter, 3, 3 + character.len(), 3, 2)
+    }
+    expect_error(b"a \xef\xbb\xbf", .UnexpectedCharacter, 2, 5, 2, 3)
+    expect_error(b"\xff", .UnexpectedCharacter, 0, 1, 2, 1)
+    expect_error(b"\xe2\x88", .UnexpectedCharacter, 0, 1, 2, 1)
+    expect_error("???", .UnexpectedCharacter, 2, 3, 2, 3)
+}
+
+const FRAGMENTS: [str; 64] = [
+    "-", "--", "----", "------", "---- MODULE", "----  MODULE", "-+->", "->", "=", "==", "====", "=====",
+    "(**)", "(* (* x *) *)", "(*\t\r\n*)", "(* 𝔸 *)", "*)", ")", "\\* c\n", "\\* é\r", "\\*",
+    "\"\"", "\"a\\n\\\"\"", "\"é𝔸\"", "\\", "\\/", "/\\", "\\in", "\\b1", "\\o", "\\hf",
+    "<1>", "<+>", "<*>a_b", "<1>a.", "<", ">", ">>", ".", "..", "[]ASSUME", "[", "]_",
+    " ", "  ", "\t", "\n", "\r", "\r\n", "\n", " ",
+    "a", "Z9", "1", "23", "_", "WF_", "SF_x", "MODULE", "IF", "∧", "≜", "ℕ", "⟩",
+]
+
+/// Fragments that usually end in an error, so the generator picks them rarely.
+const HAZARDS: [str; 9] = ["(*", "\"", "\"\\q\"", "?", "\x0c", "é", "𝔸", "\"a\n", "\"a\\"]
+
+const MALFORMED: [u8; 6] = [0x80, 0xc3, 0xe2, 0xed, 0xf0, 0xff]
+
+priv fn random_source(mut rng: std.rand.Rng) -> Vec<u8> {
+    let source: Vec<u8> = []
+    if rng.below(8) > 0 { source.push_bytes(HEADER) }
+    for _ in 0..rng.below(40) {
+        let choice = rng.below(200)
+        let bad = MALFORMED[rng.below(MALFORMED.len())]
+        if choice == 0 {
+            source.push(bad)
+        } else if choice < 4 {
+            source.push_bytes(HAZARDS[rng.below(HAZARDS.len())])
+        } else if choice < 14 {
+            source.push_bytes("(* ")
+            source.push(bad)
+            source.push_bytes("*)")
+        } else {
+            source.push_bytes(FRAGMENTS[rng.below(FRAGMENTS.len())])
+        }
+    }
+    source
+}
+
+/// The place of each byte that starts a character, counted the way SANY's `SimpleCharStream`
+/// does: one UTF-16 unit at a time, with a line break that takes effect on the next unit.
+priv fn naive_places(source: [u8]) -> Vec<Position> {
+    let places: Vec<Position> = []
+    let line: u64 = 1
+    let column: u64 = 0
+    let after_lf = false
+    let after_cr = false
+    let at: u64 = 0
+    while at < source.len() {
+        let byte = source[at]
+        let width: u64 = 1
+        for candidate in 2..5 {
+            if byte >= 128 && at + candidate <= source.len() && std.bytes.is_valid_utf8(source[at..at + candidate]) {
+                width = candidate
+                break
+            }
+        }
+        column += 1
+        if after_lf || (after_cr && byte != '\n') {
+            line += 1
+            column = 1
+        }
+        after_lf = byte == '\n'
+        after_cr = byte == '\r'
+        if byte == '\t' {
+            while column % 8 != 0 { column += 1 }
+        }
+        for _ in 0..width { places.push(Position { line, column }) }
+        if width == 4 { column += 1 }
+        at += width
+    }
+    places
+}
+
+/// What is wrong with `lexed` as a reading of `source`, or an empty text.
+priv fn lexed_problem(source: [u8], lexed: Lexed, places: Vec<Position>) -> str {
+    let pieces = [(token.span, token.position) for token in lexed.tokens]
+    for trivia in lexed.trivia {
+        if trivia.kind == .Whitespace {
+            for byte in source[trivia.span.start..trivia.span.end] {
+                if byte != ' ' && byte != '\t' && byte != '\n' && byte != '\r' { return "whitespace holds $byte" }
+            }
+        }
+        pieces.push((trivia.span, trivia.position))
+    }
+    pieces.sort_by { a, b => a.0.start.cmp(b.0.start) }
+    let rebuilt: Vec<u8> = []
+    for piece in pieces {
+        let (span, position) = piece
+        if span.start != rebuilt.len() || span.end <= span.start { return "$span does not start at ${rebuilt.len()}" }
+        if position != places[span.start] { return "$span is at $position, not ${places[span.start]}" }
+        rebuilt.push_bytes(source[span.start..span.end])
+    }
+    if std.bytes.eq(rebuilt, source) { "" } else { "the pieces do not rebuild the source" }
+}
+
+priv fn error_problem(source: [u8], error: Error, places: Vec<Position>) -> str {
+    let span = error.span
+    if span.end <= span.start || span.end > source.len() { return "$error blames no text" }
+    if error.position != places[span.start] { return "$error should be at ${places[span.start]}" }
+    ""
+}
+
+test "random sources rebuild from their pieces and every position is right" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let accepted: u64 = 0
+    let rejected: u64 = 0
+    for _ in 0..500 {
+        let source = random_source(mut rng)
+        let places = naive_places(source)
+        let problem = match try lex(source) {
+            .Ok(lexed) => {
+                accepted += 1
+                lexed_problem(source, lexed, places)
+            }
+            .Err(error) => {
+                rejected += 1
+                error_problem(source, error, places)
+            }
+        }
+        if !problem.is_empty() { std.test.fail_msg("$problem in $source") }
+    }
+    assert accepted > 50
+    assert rejected > 50
+}

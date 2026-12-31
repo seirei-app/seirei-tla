@@ -3,8 +3,9 @@ namespace syntax
 /// A place in the source, counted the way SANY counts it, because the columns of `/\` and `\/`
 /// decide how a junction list nests.
 ///
-/// Lines and columns start at 1. A tab moves to the next multiple of 8, a character outside the
-/// Basic Multilingual Plane is two columns wide, and `\n`, `\r` and `\r\n` each end a line.
+/// Lines and columns start at 1. A tab sits at the next multiple of 8, or stays where it is on one.
+/// A character outside the Basic Multilingual Plane is two columns wide, and a malformed byte is
+/// one. `\n`, `\r` and `\r\n` each end a line.
 @derive(Copy, Eq, Show)
 pub struct Position {
     pub line: u64
