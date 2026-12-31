@@ -1,0 +1,64 @@
+namespace fpset
+
+priv fn all_bytes() -> Vec<u8> { [i.to_u8() for i in 0u64..256] }
+
+test "fingerprints equal the recorded ones" {
+    let all = std.enc.hex_str(all_bytes())
+    let recorded: Vec<(u64, str, u64)> = [
+        (0, "", 0x911498ae0e66bad6),
+        (0, "00", 0x8c7aa00e4908cfa6),
+        (0, "ff", 0x7bd66005c707ba9d),
+        (0, "61", 0x4b7d239c4d186c4f),
+        (0, "7365697265692d746c61", 0x93e31646e8c61873),
+        (0, "0000000000000000", 0x7f48249708f5c3ac),
+        (0, "0102030405060708", 0x99463d92159a5573),
+        (0, all.clone(), 0x1e770af3e97dd506),
+        (1, "", 0xda8a0ba66dae0181),
+        (1, "00", 0x49cf809b46be9a80),
+        (1, "ff", 0x38ba8076c26a767f),
+        (1, "61", 0xecf2034450a82fe0),
+        (1, "7365697265692d746c61", 0x8b9b70c34a9d9046),
+        (1, "0000000000000000", 0x3b0bb93b40a09878),
+        (1, "0102030405060708", 0x8530253e8b2e468a),
+        (1, all.clone(), 0x61abacab8be56a34),
+        (51, "", 0xfe78cc267a724180),
+        (51, "00", 0xfe86b4ea5c0833c1),
+        (51, "ff", 0x55826c59cbf81140),
+        (51, "61", 0xbfd81068b35967e2),
+        (51, "7365697265692d746c61", 0x826acc1fed16663b),
+        (51, "0000000000000000", 0xd59d1578194fd928),
+        (51, "0102030405060708", 0x22aedace111941ae),
+        (51, all.clone(), 0x77063ffd85cda660),
+        (130, "", 0x91f5a5fa9c5515a5),
+        (130, "00", 0xf7988c5f397a202c),
+        (130, "ff", 0xb3d14299ff4ff922),
+        (130, "61", 0x1f3fb66ad4310e56),
+        (130, "7365697265692d746c61", 0x1aa0c4f88ad5544f),
+        (130, "0000000000000000", 0xc3e93e277280bce9),
+        (130, "0102030405060708", 0x6c674fc32334eb46),
+        (130, all.clone(), 0x2060d4c91e441000),
+    ]
+    for (n, hex, want) in recorded {
+        assert Fp64.new(n)?.of(std.enc.hex_decode_vec(hex)?) == want
+    }
+}
+
+test "every polynomial gives the recorded fingerprint" {
+    let rolling: u64 = 0
+    for n in 0..POLYNOMIALS { rolling = rolling.wrapping_mul(31).wrapping_add(Fp64.new(n)?.of(all_bytes())) }
+    assert POLYNOMIALS == 131
+    assert rolling == 0x6e7bfc9d2889278f
+}
+
+test "extending a fingerprint equals taking it in one go" {
+    let fp = Fp64.new(51)?
+    let all = all_bytes()
+    for cut in [0u64, 1, 7, 255, 256] { assert fp.extend(fp.of(all[..cut]), all[cut..]) == fp.of(all) }
+}
+
+test "a polynomial index past the last one fails" {
+    for n in [131u64, std.u64.MAX] {
+        let failed = try Fp64.new(n)
+        assert failed is .Err(e) && e.index == n
+    }
+}
