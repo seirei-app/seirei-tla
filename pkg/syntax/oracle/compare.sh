@@ -10,6 +10,8 @@ generated_files=3000
 examples=$(cd "$1" && pwd)
 jar=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 package=$(cd "$(dirname "$0")/.." && pwd)
+blood=$(command -v "${BLOOD:-blood}")
+case $blood in /*) ;; *) blood=$PWD/$blood ;; esac
 
 found=$(git -C "$examples" rev-parse HEAD)
 [ "$found" = "$examples_commit" ] || {
@@ -29,7 +31,6 @@ cp "$package"/*.blood "$out/syntax"
 cp "$package"/oracle/*.blood "$out/syntax"
 cd "$out/syntax"
 export SEIREI_TLA_EXAMPLES="$examples" SEIREI_SANY_DUMPS="$out/dumps"
-blood=${BLOOD:-blood}
 "$blood" --db "$out/store" check
 "$blood" --db "$out/store" lint
 "$blood" --db "$out/store" test --release --show-output corpus_tests.blood

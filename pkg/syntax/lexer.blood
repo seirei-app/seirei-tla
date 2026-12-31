@@ -2,10 +2,7 @@ namespace syntax
 
 /// Splits `source` into the tokens SANY 1.8.0 finds in it, and the text between them.
 ///
-/// Text outside a module is never an error. Inside one, six things differ from SANY on purpose.
-/// `1.5` is one token, `-|-` is `-|` then `-`, `x./\` is `x`, `.` and `/\`, a `\*` comment can
-/// end at the end of the file, malformed UTF-8 in a string is an error, and so is a mistake in a
-/// module after the first one closes.
+/// Text outside a module is never an error. The package README lists every difference from SANY.
 pub fn lex(source: [u8]) -> Lexed fails { Error } {
     let cursor = Cursor { source, offset: 0, untabbed_position: Position { line: 1, column: 1 }, open_modules: 0 }
     let lexed = Lexed { tokens: [], trivia: [] }

@@ -23,6 +23,7 @@ It differs from SANY in these places:
 | `-\|-` | An internal token that no module can use | `-\|` then `-` |
 | `x./\` and `x.\/` | One token that its grammar never accepts | `x`, `.` and the operator |
 | A `\*` comment at the end of the file | Error | A comment |
+| A file that ends right after a nested `(*`, or after its `*)`, with the outer comment open | The comment and the rest of the module are dropped without an error | `UnterminatedComment` |
 | Malformed UTF-8 in a string | Replaced with `U+FFFD` | `InvalidUtf8` |
 | A later module after the first one closes | Ignored | Lexed, so an error there fails the file |
 
