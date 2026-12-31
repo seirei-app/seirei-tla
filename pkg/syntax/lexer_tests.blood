@@ -1,6 +1,5 @@
 namespace syntax
 
-/// Opens a module, so that the text after it is code that starts at offset 12, on line 2.
 const HEADER: str = "---- MODULE\n"
 
 priv fn in_module(code: [u8]) -> Vec<u8> {
@@ -9,14 +8,12 @@ priv fn in_module(code: [u8]) -> Vec<u8> {
     source
 }
 
-/// The tokens of `source`, each as its text and its kind.
 priv fn expect_tokens(source: [u8], want: [(str, Token.Kind)]) needs { std.test.Asserts } fails { Error } {
     let lexed = lex(source)?
     let got = [describe(source, token.span, "${token.kind}") for token in lexed.tokens]
     expect_descriptions(source, got, [describe_text(pair.0, "${pair.1}") for pair in want])
 }
 
-/// The tokens of `code` inside a module.
 priv fn expect_code(code: [u8], want: [(str, Token.Kind)]) needs { std.test.Asserts } fails { Error } {
     let all: Vec<(str, Token.Kind)> = [("---- MODULE", .ModuleStart)]
     for pair in want { all.push((pair.0.clone(), pair.1)) }
@@ -29,7 +26,6 @@ priv fn expect_trivia(source: [u8], want: [(str, Trivia.Kind)]) needs { std.test
     expect_descriptions(source, got, [describe_text(pair.0, "${pair.1}") for pair in want])
 }
 
-/// The line and column of every token of `code` inside a module, after the module start.
 priv fn expect_places(code: [u8], want: [(u64, u64)]) needs { std.test.Asserts } fails { Error } {
     let source = in_module(code)
     let lexed = lex(source)?
@@ -47,7 +43,6 @@ priv fn describe(source: [u8], span: Span, kind: str) -> str {
 
 priv fn describe_text(text: str, kind: str) -> str { "`$text` $kind" }
 
-/// The error of `code` inside a module. `start` and `end` count from the start of `code`.
 priv fn expect_error(code: [u8], kind: Error.Kind, start: u64, end: u64, line: u64, column: u64)
     needs { std.test.Asserts }
 {
@@ -155,7 +150,7 @@ test "comments can hold malformed UTF-8" {
     assert [token.span for token in lexed.tokens] == [
         Span { start: 0, end: 11 }, Span { start: 21, end: 22 }, Span { start: 28, end: 29 },
     ]
-    assert lexed.tokens[1].position == Position { line: 2, column: 10 }
+    assert lexed.tokens[1].position == Position { line: 2, column: 9 }
     assert lexed.tokens[2].position == Position { line: 3, column: 1 }
 }
 
@@ -283,6 +278,17 @@ test "columns count tabs, comments and wide characters like SANY" {
     expect_places("(* a\r\n b *)x", [(3, 6)])?
 }
 
+test "malformed UTF-8 takes one column for each replacement character" {
+    expect_places(b"(* \xe9 *)x", [(2, 8)])?
+    expect_places(b"(* \xe9\xe9 *)x", [(2, 9)])?
+    expect_places(b"(* \xe2\x88 *)x", [(2, 8)])?
+    expect_places(b"(* \xe2\x88\x88\x88 *)x", [(2, 9)])?
+    expect_places(b"(* \xed\xa0\x80 *)x", [(2, 8)])?
+    expect_places(b"(* \xf0\x9f\x98 *)x", [(2, 8)])?
+    expect_places(b"(* \xe0\x80\x80 *)x", [(2, 10)])?
+    expect_places(b"(* \xf4\x90\x80\x80 *)x", [(2, 11)])?
+}
+
 test "every kind of line break ends one line" {
     expect_places("a\nb\r\nc\rd", [(2, 1), (3, 1), (4, 1), (5, 1)])?
     expect_places("a\r\r\nb\n\rc", [(2, 1), (4, 1), (6, 1)])?
@@ -350,10 +356,9 @@ const FRAGMENTS: [str; 64] = [
     "a", "Z9", "1", "23", "_", "WF_", "SF_x", "MODULE", "IF", "∧", "≜", "ℕ", "⟩",
 ]
 
-/// Fragments that usually end in an error, so the generator picks them rarely.
 const HAZARDS: [str; 9] = ["(*", "\"", "\"\\q\"", "?", "\x0c", "é", "𝔸", "\"a\n", "\"a\\"]
 
-const MALFORMED: [u8; 6] = [0x80, 0xc3, 0xe2, 0xed, 0xf0, 0xff]
+const MALFORMED: [u8; 12] = [0x80, 0x90, 0xa0, 0xbf, 0xc3, 0xe0, 0xe2, 0xed, 0xf0, 0xf1, 0xf4, 0xff]
 
 priv fn random_source(mut rng: std.rand.Rng) -> Vec<u8> {
     let source: Vec<u8> = []
@@ -367,13 +372,24 @@ priv fn random_source(mut rng: std.rand.Rng) -> Vec<u8> {
             source.push_bytes(HAZARDS[rng.below(HAZARDS.len())])
         } else if choice < 14 {
             source.push_bytes("(* ")
-            source.push(bad)
+            for _ in 0..1 + rng.below(6) { source.push(MALFORMED[rng.below(MALFORMED.len())]) }
             source.push_bytes("*)")
         } else {
             source.push_bytes(FRAGMENTS[rng.below(FRAGMENTS.len())])
         }
     }
     source
+}
+
+/// True when more bytes could complete `bytes`. Java's decoder also counts the surrogates that
+/// start with `0xed`, so that byte stands for `0xee`, which has no such gap.
+priv fn starts_a_character(bytes: [u8]) -> bool {
+    let whole: Vec<u8> = [if byte == 0xed { 0xee } else { byte } for byte in bytes]
+    for _ in 0..3 {
+        if std.bytes.is_valid_utf8(whole) { return true }
+        whole.push(0x80)
+    }
+    false
 }
 
 /// The place of each byte that starts a character, counted the way SANY's `SimpleCharStream`
@@ -393,6 +409,9 @@ priv fn naive_places(source: [u8]) -> Vec<Position> {
                 width = candidate
                 break
             }
+            if byte >= 128 && at + candidate <= source.len() && starts_a_character(source[at..at + candidate]) {
+                width = candidate
+            }
         }
         column += 1
         if after_lf || (after_cr && byte != '\n') {
@@ -411,7 +430,6 @@ priv fn naive_places(source: [u8]) -> Vec<Position> {
     places
 }
 
-/// What is wrong with `lexed` as a reading of `source`, or an empty text.
 priv fn lexed_problem(source: [u8], lexed: Lexed, places: Vec<Position>) -> str {
     let pieces = [(token.span, token.position) for token in lexed.tokens]
     for trivia in lexed.trivia {

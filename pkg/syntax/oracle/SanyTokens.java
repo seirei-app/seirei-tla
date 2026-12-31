@@ -19,15 +19,6 @@ import tla2sany.parser.Token;
 import tla2sany.parser.TokenMgrError;
 import util.UniqueString;
 
-/**
- * Writes the tokens that SANY's own token manager produces, so that corpus_tests.blood can compare
- * them with the tokens of pkg/syntax.
- *
- * <p>Usage: SanyTokens OUT_DIR EXAMPLES_DIR GENERATED_CASES
- *
- * <p>Each OUT_DIR/dumps/N.tokens holds the path of a source file, then one line per token:
- * line:column, class and text, separated by tabs. A file that SANY cannot lex ends with "error".
- */
 public class SanyTokens implements TLAplusParserConstants {
   static final long SEED = 4;
 
@@ -44,7 +35,6 @@ public class SanyTokens implements TLAplusParserConstants {
     "\u27E9_", "\u2192", "\u2190", "\u21A6", "CASE", "LAMBDA", "DEFS", "AXIOM", "SUBSET", "ENABLED",
   };
 
-  /** Characters that no rule accepts. They are rare so that most generated files lex. */
   static final String[] BAD_FRAGMENTS = {"?", ";", "`", "\"", "\"\\q\"", "(*", "\u00e9", "\f"};
 
   record Dump(String text, boolean comparable) {}
@@ -89,7 +79,6 @@ public class SanyTokens implements TLAplusParserConstants {
     Files.writeString(dumps.resolve(written++ + ".tokens"), text);
   }
 
-  /** One file with every spelling in SANY's operator table, each on its own line. */
   static int operatorCase() throws Exception {
     Field table = Operators.class.getDeclaredField("DefinitionTable");
     table.setAccessible(true);
@@ -105,7 +94,8 @@ public class SanyTokens implements TLAplusParserConstants {
     return spellings.size();
   }
 
-  static byte[] generate(Random random) {
+  static byte[] generate(Random random) throws IOException {
+    ByteArrayOutputStream source = new ByteArrayOutputStream();
     StringBuilder text = new StringBuilder();
     if (random.nextInt(8) == 0) text.append("--->\nx ");
     text.append("---- MODULE M ----\n");
@@ -113,8 +103,16 @@ public class SanyTokens implements TLAplusParserConstants {
       String[] from = random.nextInt(120) == 0 ? BAD_FRAGMENTS : FRAGMENTS;
       text.append(from[random.nextInt(from.length)]);
       if (random.nextInt(3) == 0) text.append(' ');
+      if (random.nextInt(12) == 0) {
+        byte[] malformed = new byte[1 + random.nextInt(6)];
+        for (int i = 0; i < malformed.length; i++) malformed[i] = (byte) (128 + random.nextInt(128));
+        source.write(text.append("(*").toString().getBytes(StandardCharsets.UTF_8));
+        source.write(malformed);
+        text = new StringBuilder("*)");
+      }
     }
-    return text.append('\n').toString().getBytes(StandardCharsets.UTF_8);
+    source.write(text.append('\n').toString().getBytes(StandardCharsets.UTF_8));
+    return source.toByteArray();
   }
 
   static Dump dump(byte[] source) throws Exception {

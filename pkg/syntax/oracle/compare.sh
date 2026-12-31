@@ -1,16 +1,12 @@
 #!/bin/sh
 # Lexes every tlaplus/Examples module and compares our tokens with SANY's.
-#
-# Usage: compare.sh EXAMPLES_CHECKOUT TLA2TOOLS_JAR
-#
-# BLOOD names the compiler to test (default: blood). JAVA names a JDK 21 launcher (default: java).
 set -eu
 
 examples_commit=edebd2a47f09eb49e8c5a2fe6ea02259bed252f2
 sany_revision=76957193632dfd942458f266b907ed32d591e4fd
 generated_files=3000
 
-[ $# -eq 2 ] || { sed -n '4p' "$0" >&2; exit 2; }
+[ $# -eq 2 ] || { echo "usage: compare.sh EXAMPLES_CHECKOUT TLA2TOOLS_JAR" >&2; exit 2; }
 examples=$(cd "$1" && pwd)
 jar=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 package=$(cd "$(dirname "$0")/.." && pwd)

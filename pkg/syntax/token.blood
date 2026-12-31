@@ -4,8 +4,9 @@ namespace syntax
 /// decide how a junction list nests.
 ///
 /// Lines and columns start at 1. A tab sits at the next multiple of 8, or stays where it is on one.
-/// A character outside the Basic Multilingual Plane is two columns wide, and a malformed byte is
-/// one. `\n`, `\r` and `\r\n` each end a line.
+/// A character outside the Basic Multilingual Plane is two columns wide. Malformed UTF-8 takes one
+/// column for each `U+FFFD` that Java's decoder replaces it with. `\n`, `\r` and `\r\n` each end a
+/// line.
 @derive(Copy, Eq, Show)
 pub struct Position {
     pub line: u64
@@ -65,9 +66,9 @@ pub enum Radix {
 pub enum StepLabel {
     /// `<1>`
     Bare
-    /// `<1>a`, the only form that an expression can refer to.
+    /// `<1>a`. An expression can refer to it.
     Named
-    /// `<+>a` or `<*>a`
+    /// `<+>a` or `<*>a`. An expression can refer to `<*>a`, but not to `<+>a`.
     NamedImplicit
     /// `<1>a.`, with one or more dots.
     Dotted
@@ -121,7 +122,7 @@ pub enum Keyword {
     Qed
     Recursive
     State
-    /// `SF_`. The subscript is the next token.
+    /// `SF_`. The subscript starts at the next token.
     StrongFairness
     Suffices
     Take
@@ -132,7 +133,7 @@ pub enum Keyword {
     Use
     /// `VARIABLE` or `VARIABLES`
     Variable
-    /// `WF_`. The subscript is the next token.
+    /// `WF_`. The subscript starts at the next token.
     WeakFairness
     With
     Witness

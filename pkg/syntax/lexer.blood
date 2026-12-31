@@ -2,14 +2,15 @@ namespace syntax
 
 /// Splits `source` into the tokens SANY 1.8.0 finds in it, and the text between them.
 ///
-/// Text outside a module is never an error. Inside one, four things differ from SANY on purpose.
-/// `1.5` is one token, `-|-` is `-|` then `-`, `x./\` is `x`, `.` and `/\`, and a `\*` comment
-/// can end at the end of the file.
+/// Text outside a module is never an error. Inside one, six things differ from SANY on purpose.
+/// `1.5` is one token, `-|-` is `-|` then `-`, `x./\` is `x`, `.` and `/\`, a `\*` comment can
+/// end at the end of the file, malformed UTF-8 in a string is an error, and so is a mistake in a
+/// module after the first one closes.
 pub fn lex(source: [u8]) -> Lexed fails { Error } {
-    let cursor = Cursor { source, offset: 0, position: Position { line: 1, column: 1 }, depth: 0 }
+    let cursor = Cursor { source, offset: 0, untabbed_position: Position { line: 1, column: 1 }, open_modules: 0 }
     let lexed = Lexed { tokens: [], trivia: [] }
     while cursor.offset < source.len() {
-        if cursor.depth == 0 {
+        if cursor.open_modules == 0 {
             lex_outside(mut cursor, mut lexed)
         } else {
             lex_inside(mut cursor, mut lexed)?
@@ -22,30 +23,27 @@ pub fn lex(source: [u8]) -> Lexed fails { Error } {
 priv struct Cursor {
     priv source: [u8]
     priv offset: u64
-    /// Where a character other than a tab would sit.
-    priv position: Position
-    /// How many modules are open.
-    priv depth: u64
+    priv untabbed_position: Position
+    priv open_modules: u64
 }
 
 /// The place of the character at the cursor. SANY puts a tab at the column it moves to.
 priv fn Cursor.place(cursor: Cursor) -> Position {
     if cursor.source[cursor.offset..].starts_with(b"\t") {
-        Position { column: tab_stop(cursor.position.column), ..cursor.position }
+        Position { column: tab_stop(cursor.untabbed_position.column), ..cursor.untabbed_position }
     } else {
-        cursor.position
+        cursor.untabbed_position
     }
 }
 
 priv fn tab_stop(column: u64) -> u64 { (column + 7) / 8 * 8 }
 
-/// Moves to `end`, which must not split a character or a `\r\n`.
 priv fn Cursor.advance(mut cursor: Cursor, end: u64) -> Span {
     let source = cursor.source
     let start = cursor.offset
     let at = start
-    let line = cursor.position.line
-    let column = cursor.position.column
+    let line = cursor.untabbed_position.line
+    let column = cursor.untabbed_position.column
     while at < end {
         let byte = source[at]
         let width: u64 = 1
@@ -57,13 +55,13 @@ priv fn Cursor.advance(mut cursor: Cursor, end: u64) -> Span {
         } else if byte < 128 {
             column += 1
         } else {
-            width = character_width(source, at) ?? 1
+            width = character_width(source, at) ?? malformed_width(source, at)
             column += if width == 4 { 2 } else { 1 }
         }
         at += width
     }
     cursor.offset = at
-    cursor.position = Position { line, column }
+    cursor.untabbed_position = Position { line, column }
     Span { start, end: at }
 }
 
@@ -109,7 +107,7 @@ priv fn lex_inside(mut cursor: Cursor, mut lexed: Lexed) fails { Error } {
     if is_space(byte) {
         cursor.take_trivia(mut lexed, .Whitespace, skip(source, at) { b => is_space(b) })
     } else if is_word(byte) {
-        lex_word(mut cursor, mut lexed)
+        lex_word_run(mut cursor, mut lexed)
     } else if rest.starts_with(b"(*") {
         let .Some(end) = block_comment_end(source, at) else {
             fail cursor.blame(.UnterminatedComment, at, at + 2)
@@ -127,7 +125,7 @@ priv fn lex_inside(mut cursor: Cursor, mut lexed: Lexed) fails { Error } {
         }
     } else if rest.starts_with(b"====") {
         cursor.take_token(mut lexed, .ModuleEnd, skip(source, at) { b => b == '=' })
-        cursor.depth -= 1
+        cursor.open_modules -= 1
     } else {
         lex_symbol(mut cursor, mut lexed)?
     }
@@ -135,10 +133,9 @@ priv fn lex_inside(mut cursor: Cursor, mut lexed: Lexed) fails { Error } {
 
 priv fn open_module(mut cursor: Cursor, mut lexed: Lexed, end: u64) {
     cursor.take_token(mut lexed, .ModuleStart, end)
-    cursor.depth += 1
+    cursor.open_modules += 1
 }
 
-/// The end of the `---- MODULE` at `at`, if there is one.
 priv fn module_start_end(source: [u8], at: u64) -> Option<u64> {
     let dashes = skip(source, at) { b => b == '-' }
     let word = skip(source, dashes) { b => b == ' ' }
@@ -188,8 +185,7 @@ priv fn lex_string(mut cursor: Cursor, mut lexed: Lexed) fails { Error } {
     cursor.take_token(mut lexed, .String, at)
 }
 
-/// Lexes at least one token from the run of letters, digits and `_` at the cursor.
-priv fn lex_word(mut cursor: Cursor, mut lexed: Lexed) {
+priv fn lex_word_run(mut cursor: Cursor, mut lexed: Lexed) {
     let source = cursor.source
     let at = cursor.offset
     let fairness = source[at..].starts_with(b"WF_") || source[at..].starts_with(b"SF_")
@@ -255,7 +251,6 @@ priv fn lex_symbol(mut cursor: Cursor, mut lexed: Lexed) fails { Error } {
     cursor.take_token(mut lexed, symbol.kind, at + symbol.length)
 }
 
-/// The radix and the end of the `\b101`, `\o17` or `\hff` at `at`, if there is one.
 priv fn prefixed_integer(source: [u8], at: u64) -> Option<(Radix, u64)> {
     let digits = at + 2
     if digits >= source.len() { return .None }
@@ -268,7 +263,6 @@ priv fn prefixed_integer(source: [u8], at: u64) -> Option<(Radix, u64)> {
     if end > digits { .Some((radix, end)) } else { .None }
 }
 
-/// The form and the end of the step label at `at`, if there is one.
 priv fn step_label(source: [u8], at: u64) -> Option<(StepLabel, u64)> {
     let level = at + 1
     let numbered = skip(source, level) { b => is_digit(b) }
@@ -286,7 +280,6 @@ priv fn step_label(source: [u8], at: u64) -> Option<(StepLabel, u64)> {
     .Some((if implicit_name > start { .NamedImplicit } else { .Bare }, implicit_name))
 }
 
-/// The first offset at or after `from` whose byte is not in the class, or the end of `source`.
 @inline
 priv fn skip(source: [u8], from: u64, in_class: u8 -> bool) -> u64 {
     let at = from
@@ -300,9 +293,20 @@ priv fn has_letter(source: [u8], from: u64, to: u64) -> bool {
     skip(source, from) { b => is_word(b) && !is_letter(b) } < to
 }
 
-/// The width of the character at `at`, or `.None` if its bytes are malformed.
 priv fn character_width(source: [u8], at: u64) -> Option<u64> {
     (try std.bytes.utf8_step(source, at)).ok()
+}
+
+/// SANY reads through Java's UTF-8 decoder, which turns up to three malformed bytes into one
+/// `U+FFFD`, so they share a column.
+priv fn malformed_width(source: [u8], at: u64) -> u64 {
+    let lead = source[at]
+    if lead < 0xe0 || lead > 0xf4 || at + 1 == source.len() { return 1 }
+    let lowest: u8 = if lead == 0xe0 { 0xa0 } else if lead == 0xf0 { 0x90 } else { 0x80 }
+    let highest: u8 = if lead == 0xf4 { 0x8f } else { 0xbf }
+    let second = source[at + 1]
+    if second < lowest || second > highest { return 1 }
+    if at + 2 < source.len() && source[at + 2] >= 0x80 && source[at + 2] <= 0xbf { 3 } else { 2 }
 }
 
 priv fn is_space(b: u8) -> bool { b == ' ' || b == '\t' || is_line_break(b) }

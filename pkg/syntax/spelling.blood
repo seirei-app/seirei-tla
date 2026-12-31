@@ -5,7 +5,6 @@ priv struct Spelling {
     priv kind: Token.Kind
 }
 
-/// The spelling with the longest text that starts `rest`, wherever it sits in `table`.
 priv fn longest_spelling(table: [Spelling], rest: [u8]) -> Option<Spelling.Match> {
     let best: Option<Spelling.Match> = .None
     let longest: u64 = 0

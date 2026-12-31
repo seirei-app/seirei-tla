@@ -11,7 +11,7 @@ test "every tlaplus/Examples module lexes and rebuilds" {
             files += 1
             let source = std.sys.Fs.read(entry.path)?
             match try lex(source) {
-                .Ok(lexed) => if !rebuilds(source, lexed) { failures.push("${entry.path}: lost bytes") },
+                .Ok(lexed) => if !spans_tile(source, lexed) { failures.push("${entry.path}: lost bytes") },
                 .Err(e) => failures.push("${entry.path}:${e.position.line}:${e.position.column}: ${e.kind}"),
             }
         }
@@ -22,8 +22,7 @@ test "every tlaplus/Examples module lexes and rebuilds" {
     }
 }
 
-/// True when the spans of `lexed`, in order, tile `source` from its first byte to its last.
-priv fn rebuilds(source: [u8], lexed: Lexed) -> bool {
+priv fn spans_tile(source: [u8], lexed: Lexed) -> bool {
     let at: u64 = 0
     let token: u64 = 0
     let trivia: u64 = 0
@@ -89,7 +88,6 @@ priv fn report_difference(path: str, expected: str, actual: str) needs { std.sys
     std.sys.Stdio.eprintln("$path\n  SANY: $wanted\n  ours: $found")
 }
 
-/// Writes tokens in the format of `oracle/SanyTokens.java`.
 priv fn sany_dump(source: [u8], lexed: Lexed) -> str fails { std.Malformed } {
     let out = std.bytes.Bytes.with_capacity(source.len() * 4)
     for token in lexed.tokens {
