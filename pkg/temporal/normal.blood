@@ -1,23 +1,17 @@
 namespace temporal
 
-/// What a behaviour must do to violate a formula. All of `conjuncts` must hold from its first state,
-/// and it must satisfy every condition in `fairness`.
 priv struct Violation {
     priv terms: Terms
     priv conjuncts: Vec<u64>
     priv fairness: Vec<Fairness>
 }
 
-/// Formulas in negation normal form. A term is known by its place in `known`, and equal terms share
-/// one place.
 priv struct Terms { priv known: Map<Term, ()> }
 
 @derive(Eq, Hash)
 priv enum Term {
     Literal(Literal)
-    /// Sorted, without duplicates.
     All(Vec<u64>)
-    /// Sorted, without duplicates.
     Any(Vec<u64>)
     Always(u64)
     Eventually(u64)
@@ -29,11 +23,9 @@ priv enum Literal {
     Action { predicate: ActionPredicate, holds: bool }
 }
 
-/// The terms for a formula and for its negation.
 @derive(Copy)
 priv struct Polar { priv holds: u64, priv fails: u64 }
 
-/// Which of a formula and its negation something asks for.
 @derive(Copy)
 priv struct Demand { priv holds: bool, priv fails: bool }
 
@@ -43,7 +35,6 @@ priv fn violation_of(formulas: Formulas, formula: Formula) -> Violation {
     let violation = Violation { terms, conjuncts: [], fairness: [] }
     let demands = Vec.filled(formula.index + 1, Demand { holds: false, fails: false })
     demands[formula.index].fails = true
-    // A formula comes after its parts, so nothing later in this pass can add to its demand.
     let at = formula.index + 1
     while at > 0 {
         at -= 1
@@ -73,7 +64,6 @@ priv fn split_false(formulas: Formulas, at: u64, polars: [Polar], mut demands: V
     }
 }
 
-/// The terms of `formula` and of every formula inside it. The other entries mean nothing.
 priv fn normalise(formulas: Formulas, formula: Formula, mut terms: Terms) -> Vec<Polar> {
     let inside = parts_inside(formulas, formula)
     let polars = Vec.filled(inside.len(), Polar { holds: 0, fails: 0 })
@@ -149,7 +139,6 @@ priv fn Terms.any(mut terms: Terms, move parts: Vec<u64>) -> u64 {
     if unique.len() == 1 { unique[0] } else { terms.intern(.Any(unique)) }
 }
 
-/// Weak fairness is `[]<>(~enabled \/ action)`. Strong fairness is `<>[]~enabled \/ []<>action`.
 priv fn Terms.fair(mut terms: Terms, fairness: Fairness) -> Polar {
     let enabled = terms.state(fairness.enabled)
     let action = terms.action(fairness.action)
@@ -179,7 +168,6 @@ priv fn Terms.forever_after(mut terms: Terms, term: u64) -> u64 {
     terms.intern(.Eventually(onwards))
 }
 
-/// The place of the negation of `literal`, if any formula contains it.
 priv fn complement(terms: Terms, literal: Literal) -> Option<u64> {
     let negation: Literal = match literal {
         .State { predicate, holds } => .State { predicate, holds: !holds }

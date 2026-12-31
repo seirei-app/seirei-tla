@@ -1,6 +1,5 @@
 namespace temporal
 
-/// A model with one initial state, 0, and a property with no fairness. `write` returns the property.
 priv fn check_model(states: [u64], steps: [Edge], write: (mut Claims) -> u64) -> Option<Lasso> needs { std.test.Asserts } {
     let claims = Claims { nodes: [] }
     let property = write(mut claims)
@@ -12,7 +11,6 @@ priv fn check_model(states: [u64], steps: [Edge], write: (mut Claims) -> u64) ->
     })
 }
 
-/// `state` or `state-step` for each position, with the cycle in parentheses.
 priv fn route(found: Option<Lasso>) -> str {
     let .Some(lasso) = found else { return "none" }
     let places: Vec<str> = []
@@ -50,7 +48,6 @@ test "weak fairness of an enabled action forbids stuttering" {
 }
 
 test "a violation can satisfy the longer of two alternatives" {
-    // `~([]P \/ (P /\ Q /\ READY_A))`. The behaviour satisfies the second part and leaves P.
     let claims = Claims { nodes: [] }
     let p = claim(mut claims, .State(P))
     let onwards = claim(mut claims, .Always(p))
@@ -93,7 +90,6 @@ test "TRUE holds and FALSE does not" {
     assert route(check_model([0], [], { claims => claim(mut claims, .Any([])) })) == "(0)"
 }
 
-/// `[]P /\ <>~P`
 priv fn contradiction(mut claims: Claims) -> u64 {
     let p = claim(mut claims, .State(P))
     let onwards = claim(mut claims, .Always(p))
@@ -136,7 +132,6 @@ test "the first lasso of two parallel steps uses the one with the right label" {
     assert route(found) == "0-2 (1)"
 }
 
-/// Under weak fairness of A, a loop that A can always take.
 priv fn fair_loop(wrap: (mut Claims, u64) -> u64) -> Option<Lasso> needs { std.test.Asserts } {
     let claims = Claims { nodes: [] }
     let taken = claim(mut claims, .Action(A))
@@ -164,7 +159,6 @@ test "fairness makes an action recur but does not stop stuttering in between" {
     assert lasso.stem == [] && lasso.cycle.len() == 2
 }
 
-/// `[](P => WF(A))`
 priv fn promise(mut claims: Claims) -> u64 {
     let p = claim(mut claims, .State(P))
     let fair = claim(mut claims, .Fair(Condition { strong: false, enabled: READY_A, action: A }))
@@ -176,7 +170,6 @@ test "fairness can be part of the property" {
     let steps = [edge(0, 1, [A])]
     assert route(check_model([label([P, READY_A]), 0], steps, { claims => promise(mut claims) })) == "(0)"
     assert route(check_model([label([READY_A]), 0], steps, { claims => promise(mut claims) })) == "none"
-    // The promise that 0 makes also binds the behaviours that leave it, until A is no longer enabled.
     assert route(check_model([label([P, READY_A]), 0], [edge(0, 1, [B]), edge(1, 0, [B])], { claims => promise(mut claims) })) == "(0)"
     assert route(check_model([label([P]), 0], steps, { claims => promise(mut claims) })) == "none"
 }

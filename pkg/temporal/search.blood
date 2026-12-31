@@ -1,6 +1,5 @@
 namespace temporal
 
-/// What the search reads and never changes.
 @derive(Copy)
 priv struct Space {
     priv graph: view Graph
@@ -8,22 +7,16 @@ priv struct Space {
     priv product: view Product
 }
 
-/// A question about one edge. A cycle meets a goal when at least one of its edges does.
 @derive(Copy)
 priv enum Goal {
-    /// The edge does not postpone this `Eventually` term.
     Fulfil(u64)
     Fair(Fairness)
 }
 
-/// Nodes marked with `id` in a list that has one mark for each node of the product.
 priv struct Zone { priv id: u64, priv nodes: Vec<u64> }
 
-/// The mark of the nodes that no fair cycle can use.
 const NOWHERE: u64 = 0
 
-/// Nodes that all reach each other, and the goals that a cycle through them has to meet. Its edges
-/// meet every one of these goals.
 priv struct FairComponent {
     priv zone: Zone
     priv marks: Vec<u64>
@@ -40,7 +33,7 @@ priv fn goals_of(tableau: Tableau, fairness: [Fairness]) -> Vec<Goal> {
 
 priv fn meets(space: Space, edge: ProductEdge, goal: Goal) -> bool {
     match goal {
-        .Fulfil(term) => !contains_sorted(space.tableau.edges[edge.via].postponed, term)
+        .Fulfil(term) => !contains_sorted(space.tableau.edges[edge.tableau_edge].postponed, term)
         .Fair(fairness) => {
             takes(space.graph, edge.step, fairness.action)
                 || (fairness.strength == .Weak && !is_enabled(space, edge.source, fairness))
@@ -65,19 +58,18 @@ priv fn find_fair_component(space: Space, goals: [Goal]) -> Option<FairComponent
     let pending: Vec<Zone> = [everything]
     while (try pending.pop()).ok() is .Some(zone) {
         for component in move partition.split(space.product, zone) {
-            let counted = [goal for goal in goals if counts(space, component, goal)]
-            let unmet = unmet_goals(space, component, partition.marks, counted) ?? continue
+            let applicable = [goal for goal in goals if applies_to(space, component, goal)]
+            let unmet = unmet_goals(space, component, partition.marks, applicable) ?? continue
             if unmet.is_empty() {
-                return .Some(FairComponent { zone: component, marks: partition.marks, goals: counted })
+                return .Some(FairComponent { zone: component, marks: partition.marks, goals: applicable })
             }
-            if split_off(space, component, unmet, mut partition.marks) is .Some(smaller) { pending.push(smaller) }
+            if without_enabled_states(space, component, unmet, mut partition.marks) is .Some(smaller) { pending.push(smaller) }
         }
     }
     .None
 }
 
-/// Strong fairness asks nothing of a cycle that never enables the action.
-priv fn counts(space: Space, component: Zone, goal: Goal) -> bool {
+priv fn applies_to(space: Space, component: Zone, goal: Goal) -> bool {
     if goal is .Fair(fairness) && fairness.strength == .Strong {
         component.nodes.view_of().any({ node => is_enabled(space, node, fairness) })
     } else {
@@ -85,7 +77,6 @@ priv fn counts(space: Space, component: Zone, goal: Goal) -> bool {
     }
 }
 
-/// The goals that no edge inside the component meets, or `.None` when it has no edge inside.
 priv fn unmet_goals(space: Space, component: Zone, marks: [u64], goals: [Goal]) -> Option<Vec<Goal>> {
     let unmet = goals.to_vec()
     let has_edge = false
@@ -100,10 +91,7 @@ priv fn unmet_goals(space: Space, component: Zone, marks: [u64], goals: [Goal]) 
     if has_edge { .Some(unmet) } else { .None }
 }
 
-/// The part of a component where a fair cycle could still lie. A cycle in it cannot meet the unmet
-/// goals, so the only way out is to never enable the action of an unmet strong fairness. Every cycle
-/// that does so avoids all of those states at once.
-priv fn split_off(space: Space, component: Zone, unmet: [Goal], mut marks: Vec<u64>) -> Option<Zone> {
+priv fn without_enabled_states(space: Space, component: Zone, unmet: [Goal], mut marks: Vec<u64>) -> Option<Zone> {
     let avoided: Vec<Fairness> = []
     for goal in unmet {
         match goal {
@@ -122,25 +110,17 @@ priv fn split_off(space: Space, component: Zone, unmet: [Goal], mut marks: Vec<u
     .Some(Zone { id: component.id, nodes })
 }
 
-/// A mark for each node of the product, and the working state of Tarjan's algorithm. The lists have
-/// one item for each node and serve every zone, so a small zone costs only its own size.
 priv struct Partition {
     priv marks: Vec<u64>
     priv next_mark: u64
-    /// When the search of the current zone first saw the node, from 1. It is 0 if it did not.
     priv visits: Vec<u64>
-    /// The earliest visit among the open nodes that the node is known to reach.
     priv lows: Vec<u64>
     priv visited: u64
 }
 
-/// A node whose edges the depth-first search is still following.
 @derive(Copy)
 priv struct Frame { priv node: u64, priv next_edge: u64 }
 
-/// The strongly connected components of a zone, by Tarjan's algorithm with an explicit stack. Each
-/// component gets its own mark. So a node is on the stack that Tarjan's algorithm calls `S` exactly
-/// when it was visited and still has the mark of the zone.
 priv fn Partition.split(mut partition: Partition, product: Product, zone: Zone) -> Vec<Zone> {
     let components: Vec<Zone> = []
     let open: Vec<u64> = []
@@ -184,7 +164,6 @@ priv fn Partition.lower(mut partition: Partition, node: u64, visit: u64) {
     if visit < partition.lows[node] { partition.lows[node] = visit }
 }
 
-/// Takes the component that `first` started off the open nodes.
 priv fn Partition.close(mut partition: Partition, first: u64, mut open: Vec<u64>) -> Zone {
     let id = partition.next_mark
     partition.next_mark += 1

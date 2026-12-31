@@ -7,13 +7,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.IntStream;
 
-/**
- * Runs TLC on every case folder and compares its verdict with ours.
- *
- * <p>A case folder holds {@code Case.tla}, {@code Case.cfg} and {@code verdict}, which is
- * {@code violated} or {@code holds}. Arguments: the TLC jar, the folder of cases, and which share of
- * the cases to run, as an index and a number of shares.
- */
 public final class CompareVerdicts {
     private static final int SUCCESS = 0;
     /** {@code TLC_TEMPORAL_PROPERTY_VIOLATED} in {@code tlc2.output.EC}. */
@@ -68,10 +61,7 @@ public final class CompareVerdicts {
         System.exit(differences == 0 && !cases.isEmpty() ? 0 : 1);
     }
 
-    /**
-     * TLC keeps its state in static fields, so every case gets its own copy of the classes. The class
-     * loader stays open, because a thread of TLC can outlive the check.
-     */
+    /** TLC keeps its state in static fields, so every case gets its own copy of the classes. */
     private static int check(URL jar, Path folder) throws Exception {
         var loader = new URLClassLoader(new URL[] {jar}, ClassLoader.getPlatformClassLoader());
         Thread.currentThread().setContextClassLoader(loader);

@@ -4,14 +4,11 @@ const CASES: u64 = 1000
 
 const ACTIONS: u64 = 3
 
-/// A state graph and a property, as a TLA+ module and as input for `find_violation`.
 priv struct Model {
     priv states: u64
     priv initial: Vec<u64>
     priv steps: Vec<(u64, u64)>
     priv predicates: Vec<Vec<u64>>
-    /// The pairs of states each action allows. A pair that is not in `steps` leaves the action enabled
-    /// where `Next` never takes it.
     priv actions: Vec<Vec<(u64, u64)>>
 }
 
@@ -40,17 +37,19 @@ priv fn has_pair(pairs: Vec<(u64, u64)>, pair: (u64, u64)) -> bool {
     false
 }
 
+priv fn enable_outside_next(mut rng: std.rand.Rng, states: u64, mut action: Vec<(u64, u64)>) {
+    for pair in pairs(mut rng, states, 2) {
+        if !has_pair(action, pair) { action.push(pair) }
+    }
+}
+
 priv fn random_model(mut rng: std.rand.Rng) -> Model {
     let states = 1 + rng.below(5)
     let steps = pairs(mut rng, states, rng.below(9))
     let actions: Vec<Vec<(u64, u64)>> = []
     for _ in 0..ACTIONS {
         let action = [step for step in steps if rng.below(2) == 0]
-        if rng.below(4) == 0 {
-            for extra in pairs(mut rng, states, 2) {
-                if !has_pair(action, extra) { action.push(extra) }
-            }
-        }
+        if rng.below(4) == 0 { enable_outside_next(mut rng, states, mut action) }
         actions.push(action)
     }
     let initial = subset(mut rng, states)
@@ -58,10 +57,8 @@ priv fn random_model(mut rng: std.rand.Rng) -> Model {
     Model { states, initial, steps, predicates: [subset(mut rng, states), subset(mut rng, states)], actions }
 }
 
-/// State predicates 0 and 1 are `P0` and `P1`, and `2 + i` is `ENABLED <<Ai>>_s`.
 priv fn enabled(action: u64) -> StatePredicate { StatePredicate { id: 2 + action } }
 
-/// Action predicate `i` is `<<Ai>>_s`, and `ACTIONS + i` is `<<~Ai>>_s`.
 priv fn taken(action: u64) -> ActionPredicate { ActionPredicate { id: action } }
 
 priv fn avoided(action: u64) -> ActionPredicate { ActionPredicate { id: ACTIONS + action } }
@@ -91,14 +88,14 @@ priv fn Model.graph(model: Model) -> Graph {
     graph
 }
 
-/// TLC accepts actions only as `[]<><<A>>_s`, `<>[][A]_s`, `WF_s(A)` and `SF_s(A)`, and only outside
-/// other temporal operators. `is_top` says that this formula is outside them.
-priv fn random_formula(mut rng: std.rand.Rng, mut formulas: Formulas, depth: u64, is_top: bool) -> Written {
+/// TLC rejects formulas such as `<><<A>>_s`, `P ~> WF_s(A)` and `<>SF_s(A)`, so actions appear only
+/// where no other temporal operator encloses them.
+priv fn random_formula(mut rng: std.rand.Rng, mut formulas: Formulas, depth: u64, allows_actions: bool) -> Written {
     if depth == 0 || rng.below(5) == 0 {
         let i = rng.below(2)
         return Written { text: "P$i", formula: formulas.state(StatePredicate { id: i }) }
     }
-    let kind = if is_top { rng.below(12) } else { 3 + rng.below(9) }
+    let kind = if allows_actions { rng.below(12) } else { 3 + rng.below(9) }
     let action = rng.below(ACTIONS)
     if kind == 0 {
         let step = formulas.action(taken(action))
@@ -112,12 +109,12 @@ priv fn random_formula(mut rng: std.rand.Rng, mut formulas: Formulas, depth: u64
         return Written { text: "<>[][A$action]_s", formula: formulas.eventually(always) }
     }
     if kind == 2 { return fairness(mut rng, mut formulas) }
-    let is_inside_top = is_top && (kind == 3 || (kind >= 8 && kind <= 10))
-    let left = random_formula(mut rng, mut formulas, depth - 1, is_inside_top)
+    let parts_allow_actions = allows_actions && (kind == 3 || (kind >= 8 && kind <= 10))
+    let left = random_formula(mut rng, mut formulas, depth - 1, parts_allow_actions)
     if kind == 3 { return Written { text: "(~${left.text})", formula: formulas.not(left.formula) } }
     if kind < 6 { return Written { text: "([]${left.text})", formula: formulas.always(left.formula) } }
     if kind < 8 { return Written { text: "(<>${left.text})", formula: formulas.eventually(left.formula) } }
-    let right = random_formula(mut rng, mut formulas, depth - 1, is_inside_top)
+    let right = random_formula(mut rng, mut formulas, depth - 1, parts_allow_actions)
     match kind {
         8 => Written {
             text: "(${left.text} /\\ ${right.text})"

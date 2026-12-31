@@ -1,15 +1,13 @@
 namespace temporal
 
-/// How many cases one seed runs. `blood test` runs seeds 0 to 7.
-const CASES: u64 = 1250
+const CASES_PER_SEED: u64 = 1250
 
-/// The brute force tries every lasso with at most this many positions.
-const LONGEST: u64 = 6
+const LONGEST_LASSO: u64 = 6
 
 test "the search agrees with every short lasso" (seed: u64) {
     let random = std.rand.seeded(seed)
     let violated: u64 = 0
-    for number in 0..CASES {
+    for number in 0..CASES_PER_SEED {
         let problem = random_problem(mut random)
         let whole = whole_claim(mut problem)
         let found = solve(problem, whole) is .Some(_)
@@ -17,7 +15,7 @@ test "the search agrees with every short lasso" (seed: u64) {
         std.test.assert_msg(found == expected, "seed $seed case $number: the search says $found, the brute force says $expected")
         if expected { violated += 1 }
     }
-    assert violated > CASES / 4 && CASES - violated > CASES / 4
+    assert violated > CASES_PER_SEED / 4 && CASES_PER_SEED - violated > CASES_PER_SEED / 4
 }
 
 priv fn random_problem(mut random: std.rand.Rng) -> Problem {
@@ -71,8 +69,6 @@ priv fn random_claim(mut random: std.rand.Rng, mut claims: Claims, depth: u64) -
     }
 }
 
-/// A path through the model. Bit `i` of `holding[p]` says that predicate `p` holds at position `i`, and
-/// bit `i` of `taking[a]` that the step after it satisfies action `a`.
 priv struct Path {
     priv states: Vec<u64>
     priv holding: Vec<u64>
@@ -86,9 +82,8 @@ priv fn any_short_lasso_violates(model: Model, claims: Claims, whole: u64) -> bo
     })
 }
 
-/// Tries every step from `state`, which comes after the last position of `path`.
 priv fn extends_to_violation(model: Model, claims: Claims, whole: u64, mut path: Path, state: u64) -> bool {
-    if path.states.len() == LONGEST { return false }
+    if path.states.len() == LONGEST_LASSO { return false }
     if leaves_by_violation(model, claims, whole, mut path, state, state, 0) { return true }
     for edge in model.steps {
         if edge.source == state && leaves_by_violation(model, claims, whole, mut path, state, edge.target, edge.label) {
@@ -98,7 +93,6 @@ priv fn extends_to_violation(model: Model, claims: Claims, whole: u64, mut path:
     false
 }
 
-/// Adds one position to `path`, closes every cycle that it allows, and goes on from its target.
 priv fn leaves_by_violation(
     model: Model, claims: Claims, whole: u64, mut path: Path, state: u64, target: u64, action_label: u64,
 ) -> bool {
@@ -117,8 +111,6 @@ priv fn leaves_by_violation(
     violated
 }
 
-/// The truth of a claim at the start of a lasso, straight from the definitions. Bit `i` of a truth
-/// value is the truth at position `i`.
 priv fn is_true_on(claims: Claims, whole: u64, path: Path, loop_start: u64) -> bool {
     let length = path.states.len()
     let everywhere: u64 = (1 << length) - 1
@@ -157,7 +149,6 @@ priv fn is_true_on(claims: Claims, whole: u64, path: Path, loop_start: u64) -> b
     truth[whole] & 1 == 1
 }
 
-/// The positions that a behaviour visits from `at` on: the later ones, and all of the cycle.
 priv fn visited_from(at: u64, everywhere: u64, loop_start: u64) -> u64 {
     let first = std.num.min(at, loop_start)
     everywhere >> first << first

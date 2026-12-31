@@ -1,22 +1,16 @@
 namespace temporal
 
-/// An automaton that accepts exactly the behaviours that satisfy a set of terms. A node is a set of
-/// terms that must all hold from the present on. A run also has to stop postponing each eventuality:
-/// it must infinitely often take an edge that does not postpone it.
+const START: u64 = 0
+
 priv struct Tableau {
-    /// Each key is a sorted set of terms. A node is known by its place. Node 0 is the start.
     priv nodes: Map<Vec<u64>, ()>
-    /// The edges that leave node `n` are `edges[edge_starts[n]..edge_starts[n + 1]]`.
     priv edge_starts: Vec<u64>
     priv edges: Vec<TableauEdge>
 }
 
 priv struct TableauEdge {
-    /// What the current state and step must satisfy.
     priv guard: Vec<Literal>
-    /// The node for the next state.
     priv next: u64
-    /// The `Eventually` terms that hold now only if they hold in the next state. Sorted.
     priv postponed: Vec<u64>
 }
 
@@ -36,7 +30,6 @@ priv fn build_tableau(terms: Terms, move start: Vec<u64>) -> Tableau {
     tableau
 }
 
-/// One way to satisfy a set of terms now, with what it leaves for later. Every field is sorted.
 priv struct Branch {
     priv guard: Vec<Literal>
     priv next: Vec<u64>
@@ -45,17 +38,13 @@ priv struct Branch {
 
 @derive(Copy)
 priv enum Task {
-    /// Make the term true now.
     Hold(u64)
-    /// Leave the `Eventually` term to the next state.
     Postpone(u64)
 }
 
-/// A linked list of tasks, so that branches can share the tasks that they have in common.
 @derive(Copy)
 priv struct Agenda { priv task: Task, priv rest: Option<u64> }
 
-/// Where to resume to try another way. The lengths say how much of the shared lists to keep.
 @derive(Copy)
 priv struct Choice {
     priv agenda: Agenda
@@ -68,7 +57,6 @@ priv struct Choice {
 priv struct Expansion {
     priv agendas: Vec<Agenda>
     priv choices: Vec<Choice>
-    /// The terms that the current branch already made true, as a list and as a flag for each term.
     priv done: Vec<u64>
     priv is_done: Vec<bool>
     priv guard: Vec<Literal>
@@ -76,7 +64,6 @@ priv struct Expansion {
     priv postponed: Vec<u64>
 }
 
-/// Every way to make all of `obligations` true, depth first with one shared undo list.
 priv fn expand(terms: Terms, obligations: [u64]) -> Vec<Branch> {
     let expansion = Expansion {
         agendas: [], choices: [], done: [], is_done: Vec.filled(terms.known.len(), false), guard: [], next: [], postponed: []
@@ -116,7 +103,6 @@ priv fn Expansion.rewind(mut expansion: Expansion, choice: Choice) {
     expansion.postponed.truncate(choice.postponed)
 }
 
-/// Follows one branch until it is complete, contradicts itself, or splits into choices.
 priv fn Expansion.run(mut expansion: Expansion, terms: Terms, start: Option<u64>, mut branches: Vec<Branch>) {
     let agenda = start
     while agenda is .Some(at) {
@@ -160,8 +146,6 @@ priv fn Expansion.run(mut expansion: Expansion, terms: Terms, start: Option<u64>
     })
 }
 
-/// Drops each term `f` when `[]f` is there too, because the next expansion of `[]f` makes `f` true.
-/// Without this, `[]<>p` would have two nodes that mean the same.
 priv fn without_implied(terms: Terms, move next: Vec<u64>) -> Vec<u64> {
     let implied: Vec<u64> = []
     for term in next {
@@ -171,14 +155,7 @@ priv fn without_implied(terms: Terms, move next: Vec<u64>) -> Vec<u64> {
     [term for term in next if !contains_sorted(implied, term)]
 }
 
-/// Drops each branch that asks for at least as much as another one.
-///
-/// This keeps every behaviour. At each position, a behaviour that satisfies the node can take the
-/// branch that postpones only the eventualities that are still false there. A branch that asks for a
-/// subset is satisfied as well and postpones no more, and it leads to a node that the rest of the
-/// behaviour still satisfies. So no eventuality that comes true is postponed forever.
 priv fn without_dominated(move branches: Vec<Branch>) -> Vec<Branch> {
-    // A branch can only be dominated by a smaller one or by an equal one.
     branches.sort_by_key { branch => branch.guard.len() + branch.next.len() + branch.postponed.len() }
     let kept: Vec<Branch> = []
     for branch in move branches {
@@ -188,12 +165,11 @@ priv fn without_dominated(move branches: Vec<Branch>) -> Vec<Branch> {
 }
 
 priv fn dominates(smaller: Branch, larger: Branch) -> bool {
-    is_subset(smaller.guard, larger.guard) && is_subset(smaller.next, larger.next)
-        && is_subset(smaller.postponed, larger.postponed)
+    is_sorted_subset(smaller.guard, larger.guard) && is_sorted_subset(smaller.next, larger.next)
+        && is_sorted_subset(smaller.postponed, larger.postponed)
 }
 
-/// Both lists are sorted and have no duplicates.
-priv fn is_subset<T: std.Eq>(few: [T], many: [T]) -> bool {
+priv fn is_sorted_subset<T: std.Eq>(few: [T], many: [T]) -> bool {
     let found: u64 = 0
     for item in many {
         if found < few.len() && few[found] == item { found += 1 }

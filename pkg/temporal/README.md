@@ -41,6 +41,22 @@ The search visits pairs of a state and a node of an automaton for the negated fo
 
 The lasso is not always the shortest one, but its cycle does not repeat itself and its stem does not end in a part of the cycle.
 
+## How it works
+
+1. **Split.** The search looks for a behaviour that satisfies the negated formula. Fairness conditions that must hold as whole conjuncts leave the formula here. The rest goes to negation normal form.
+2. **Tableau.** A node is a sorted set of terms that must all hold from the present on. An edge has a guard for the current state and step, the next node, and the `<>` terms that it postpones. A run is accepted when no `<>` term is postponed forever.
+3. **Product.** Breadth-first search pairs graph states with tableau nodes.
+4. **Fair cycle.** Tarjan's algorithm splits the product into components. A component is fair when its edges fulfil every postponed `<>` term and every fairness condition.
+
+Two reductions keep the tableau small, and each needs an argument:
+
+- **`f` is dropped from a node that also has `[]f`.** Expanding `[]f` makes `f` true anyway.
+- **An edge is dropped when another edge of the node asks for a subset of its guard, next terms, and postponed terms.** At each position, a behaviour can take the edge that postpones only the `<>` terms that are still false there. The smaller edge is satisfied too, postpones no more, and leads to a node that the rest of the behaviour satisfies. So a term that comes true is never postponed forever.
+
+If a component never takes an action that strong fairness needs, a fair cycle in it can only avoid every state where that action is enabled. The search removes those states and splits what is left. If any other goal is unmet, no smaller part can meet it, so the search drops the component.
+
+No pass recurses. A formula always has a larger index than its parts, so the passes over formulas are loops over the indices. New code must keep that order.
+
 ## Checks
 
 Run these from the repository root with BLOOD v0.0.29.

@@ -13,8 +13,7 @@ pub struct ActionPredicate { pub id: u64 }
 @derive(Copy, Eq, Hash, Show)
 pub struct Formula { priv index: u64 }
 
-/// Holds every formula and its parts. A formula is made after its parts, so its index is larger than
-/// theirs. That lets one pass over the indices replace a recursion that could overflow the stack.
+/// Holds every formula and its parts.
 pub struct Formulas {
     priv nodes: Vec<Node>
     priv parts: Vec<Formula>
@@ -25,9 +24,7 @@ priv enum Node {
     State(StatePredicate)
     Action(ActionPredicate)
     Not(Formula)
-    /// `parts[start..end]`
     All { start: u64, end: u64 }
-    /// `parts[start..end]`
     Any { start: u64, end: u64 }
     Always(Formula)
     Eventually(Formula)
@@ -113,7 +110,6 @@ priv fn add(mut formulas: Formulas, node: Node) -> Formula {
     Formula { index: formulas.nodes.len() - 1 }
 }
 
-/// Traps on a formula from a larger `Formulas`, which would otherwise break the order of indices.
 priv fn known(formulas: Formulas, formula: Formula) -> Formula requires formula.index < formulas.nodes.len() {
     formula
 }

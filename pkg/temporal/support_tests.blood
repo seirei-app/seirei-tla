@@ -1,16 +1,12 @@
 namespace temporal
 
-/// The tests describe a problem in their own types, which know nothing about the package. `solve`
-/// translates it with the public constructors, and the evaluators below read only these types.
 priv struct Problem {
     priv model: Model
     priv claims: Claims
     priv fairness: Vec<Condition>
-    /// A place in `claims`.
     priv property: u64
 }
 
-/// Bit `i` of a label is the predicate with `id` `i`.
 priv struct Model {
     priv states: Vec<u64>
     priv initial: Vec<u64>
@@ -23,7 +19,6 @@ priv struct Edge { priv source: u64, priv target: u64, priv label: u64 }
 @derive(Copy)
 priv struct Condition { priv strong: bool, priv enabled: u64, priv action: u64 }
 
-/// Formulas as a list. The parts of a claim come before it.
 priv struct Claims { priv nodes: Vec<Claim> }
 
 priv enum Claim {
@@ -46,7 +41,6 @@ priv fn claim(mut claims: Claims, move node: Claim) -> u64 {
     claims.nodes.len() - 1
 }
 
-/// The property, with the fairness conditions as its premise.
 priv fn whole_claim(mut problem: Problem) -> u64 {
     if problem.fairness.is_empty() { return problem.property }
     let conditions: Vec<u64> = []
@@ -94,7 +88,6 @@ priv fn to_formulas(claims: Claims) -> (Formulas, Vec<Formula>) {
     (formulas, made)
 }
 
-/// Runs the search on the claim `whole` and replays the lasso that it returns.
 priv fn solve(problem: Problem, whole: u64) -> Option<Lasso> needs { std.test.Asserts } {
     let graph = to_graph(problem.model)
     let (formulas, made) = to_formulas(problem.claims)
@@ -120,7 +113,6 @@ priv fn expect_counterexample(problem: Problem, whole: u64, lasso: Lasso) needs 
             assert next == state
         }
     }
-    // Neither the stem nor the cycle can be shorter.
     assert loop_start == 0 || positions[loop_start - 1] != positions[positions.len() - 1]
     for period in 1..lasso.cycle.len() {
         if lasso.cycle.len() % period != 0 { continue }
@@ -146,8 +138,6 @@ priv fn action_label(model: Model, position: Position) -> u64 {
     if position.step is .Some(step) { model.steps[step.number()].label } else { 0 }
 }
 
-/// Whether a claim is true at the start of the behaviour that goes back from its last position to
-/// `loop_start`. It takes time in proportion to the behaviour, for lassos of any length.
 priv fn holds_on(claims: Claims, root: u64, states: [u64], actions: [u64], loop_start: u64) -> bool {
     let truth: Vec<Vec<bool>> = []
     for node in claims.nodes {
@@ -179,7 +169,6 @@ priv fn implication(premise: [bool], conclusion: [bool]) -> Vec<bool> {
     [!premise[at] || conclusion[at] for at in 0..premise.len()]
 }
 
-/// For each position, whether every (`all`) or some later or present position is true.
 priv fn from_here_on(truth: [bool], loop_start: u64, all: bool) -> Vec<bool> {
     let cycle = truth[loop_start..]
     let result = if all { cycle.all({ value => value }) } else { cycle.any({ value => value }) }

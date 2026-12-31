@@ -71,7 +71,6 @@ pub fn Step.number(step: Step) -> u64 { step.index }
 
 priv fn known_state(graph: Graph, state: State) -> State requires state.index < graph.state_labels.rows { state }
 
-/// A bit matrix with one row for each state or step and one column for each predicate.
 priv struct Labels {
     priv columns: u64
     priv rows: u64

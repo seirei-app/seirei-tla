@@ -1,5 +1,4 @@
 #!/bin/sh
-# Compares the verdicts of `find_violation` with TLC's on generated specifications.
 set -eu
 
 tlc_revision=76957193632dfd942458f266b907ed32d591e4fd

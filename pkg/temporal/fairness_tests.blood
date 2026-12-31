@@ -1,7 +1,5 @@
 namespace temporal
 
-// The state predicates and the actions of the models below. READY_A and READY_B say where the
-// actions A and B are enabled.
 const P: u64 = 0
 const Q: u64 = 1
 const READY_A: u64 = 2
@@ -19,13 +17,9 @@ priv fn edge(source: u64, target: u64, actions: [u64]) -> Edge { Edge { source, 
 
 @derive(Copy, Eq, Show)
 priv enum Property {
-    /// `<>P`
     Reaches
-    /// `[]<>P`
     Recurs
-    /// `<>[]P`
     Settles
-    /// `P ~> Q`
     Responds
 }
 
@@ -46,16 +40,12 @@ priv fn property_claim(mut claims: Claims, property: Property) -> u64 {
     }
 }
 
-/// What a fixture expects.
 priv enum Verdict {
     Holds
-    /// Violated, and more than one set of states can make up the cycle.
     Violated
-    /// Violated, and the cycle must visit exactly these states, given in order.
     Cycle(Vec<u64>)
 }
 
-/// One model and property, under no fairness, under WF(A) and WF(B), and under SF(A) and WF(B).
 priv struct Row {
     priv name: str
     priv model: Model
@@ -65,13 +55,10 @@ priv struct Row {
     priv strong: Verdict
 }
 
-/// A leaves 0 for 1, which has no step.
 priv fn one_step(first: [u64], last: [u64]) -> Model {
     Model { states: [label(first), label(last)], initial: [0], steps: [edge(0, 1, [A])] }
 }
 
-/// B goes back and forth between 0 and 1. A leaves 0 for 2, which has no step. A is enabled only in
-/// 0, so weak fairness lets a behaviour alternate forever and strong fairness does not.
 priv fn flicker(first: [u64], second: [u64], last: [u64]) -> Model {
     Model {
         states: [label(first), label(second), label(last)]
@@ -80,7 +67,6 @@ priv fn flicker(first: [u64], second: [u64], last: [u64]) -> Model {
     }
 }
 
-/// A goes from 0 to 1 and B goes back.
 priv fn toggle(first: [u64], second: [u64]) -> Model {
     Model { states: [label(first), label(second)], initial: [0], steps: [edge(0, 1, [A]), edge(1, 0, [B])] }
 }
@@ -186,13 +172,11 @@ priv fn expect_verdict(row: Row, column: str, fairness: [Condition], want: Verdi
     }
 }
 
-/// Solves a problem whose claims do not have the fairness premise yet.
 priv fn verdict(move problem: Problem) -> Option<Lasso> needs { std.test.Asserts } {
     let whole = whole_claim(mut problem)
     solve(problem, whole)
 }
 
-/// The states of the cycle, sorted and without duplicates.
 priv fn cycle_states(lasso: Lasso) -> Vec<u64> {
     let states = [position.state.number() for position in lasso.cycle]
     states.sort()
@@ -203,8 +187,6 @@ priv fn cycle_states(lasso: Lasso) -> Vec<u64> {
 const C: u64 = 2
 const READY_C: u64 = 4
 
-/// `<>P` under strong fairness of A and C and weak fairness of B, which is enabled everywhere but in
-/// the last state.
 priv fn strong_exit(states: [u64], steps: [Edge]) -> Option<Lasso> needs { std.test.Asserts } {
     let claims = Claims { nodes: [] }
     let property = property_claim(mut claims, .Reaches)
@@ -230,8 +212,6 @@ test "strong fairness leaves the smaller cycle that avoids the enabled state" {
 }
 
 test "strong fairness can remove states twice" {
-    // The only C step of the loop leaves 0, where A is enabled. C is enabled in 1 too, but that only
-    // rules 1 out after 0 is gone.
     let states = [label([READY_A, READY_B, READY_C]), label([READY_B, READY_C]), label([READY_B]), label([READY_B]), label([P])]
     let steps = [
         edge(0, 1, [B, C]), edge(1, 2, [B]), edge(2, 1, [B]), edge(2, 3, [B]), edge(3, 2, [B]), edge(3, 0, [B])
@@ -240,7 +220,6 @@ test "strong fairness can remove states twice" {
     let .Some(lasso) = strong_exit(states, steps) else { fail NotFound {} }
     assert cycle_states(lasso) == [2, 3]
 
-    // Without the way back from 3 to 2, nothing is left.
     let shorter = [step for step in steps if !(step.source == 3 && step.target == 2)]
     assert strong_exit(states, shorter) is .None
 }

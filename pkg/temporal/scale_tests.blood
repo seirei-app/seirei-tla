@@ -1,12 +1,8 @@
 namespace temporal
 
-// Each of these overflows the stack or takes hours when a pass over the graph or the formula
-// recurses or is quadratic.
-
 const MANY_STATES: u64 = 1_000_000
 const MANY_PARTS: u64 = 100_000
 
-/// States 0, 1, 2 and so on, joined by A. P holds in the last one. A is enabled where it can go on.
 priv fn chain(closed: bool) -> Model {
     let last = MANY_STATES - 1
     let ready = label([READY_A])
@@ -61,7 +57,6 @@ test "a formula with a hundred thousand negations" {
     }
 }
 
-/// `(((P op Q) op P) op Q) ...` nested to the left, for the conjunction or the disjunction.
 priv fn nested(mut claims: Claims, conjunction: bool) -> u64 {
     let leaves = [claim(mut claims, .State(P)), claim(mut claims, .State(Q))]
     let formula = leaves[0]
