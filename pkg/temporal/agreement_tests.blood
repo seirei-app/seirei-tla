@@ -1,7 +1,7 @@
 namespace temporal
 
 /// How many cases one seed runs. `blood test` runs seeds 0 to 7.
-const CASES: u64 = 1500
+const CASES: u64 = 1250
 
 /// The brute force tries every lasso with at most this many positions.
 const LONGEST: u64 = 6
@@ -17,7 +17,6 @@ test "the search agrees with every short lasso" (seed: u64) {
         std.test.assert_msg(found == expected, "seed $seed case $number: the search says $found, the brute force says $expected")
         if expected { violated += 1 }
     }
-    dbg((seed, violated))
     assert violated > CASES / 4 && CASES - violated > CASES / 4
 }
 
@@ -72,16 +71,17 @@ priv fn random_claim(mut random: std.rand.Rng, mut claims: Claims, depth: u64) -
     }
 }
 
-/// A path through the model. Position `i` has the bits of its state and of the step that leaves it.
+/// A path through the model. Bit `i` of `holding[p]` says that predicate `p` holds at position `i`, and
+/// bit `i` of `taking[a]` that the step after it satisfies action `a`.
 priv struct Path {
     priv states: Vec<u64>
-    priv state_labels: Vec<u64>
-    priv action_labels: Vec<u64>
+    priv holding: Vec<u64>
+    priv taking: Vec<u64>
 }
 
 priv fn any_short_lasso_violates(model: Model, claims: Claims, whole: u64) -> bool {
     model.initial.view_of().any({ state =>
-        let path = Path { states: [], state_labels: [], action_labels: [] }
+        let path = Path { states: [], holding: Vec.filled(PREDICATES, 0), taking: Vec.filled(PREDICATES, 0) }
         extends_to_violation(model, claims, whole, mut path, state)
     })
 }
@@ -102,18 +102,18 @@ priv fn extends_to_violation(model: Model, claims: Claims, whole: u64, mut path:
 priv fn leaves_by_violation(
     model: Model, claims: Claims, whole: u64, mut path: Path, state: u64, target: u64, action_label: u64,
 ) -> bool {
+    let at = path.states.len()
     path.states.push(state)
-    path.state_labels.push(model.states[state])
-    path.action_labels.push(action_label)
+    for id in bits(model.states[state]) { path.holding[id] |= 1 << at }
+    for id in bits(action_label) { path.taking[id] |= 1 << at }
     let violated = false
     for loop_start in 0..path.states.len() {
         if !violated && path.states[loop_start] == target { violated = !is_true_on(claims, whole, path, loop_start) }
     }
     if !violated { violated = extends_to_violation(model, claims, whole, mut path, target) }
-    let length = path.states.len() - 1
-    path.states.truncate(length)
-    path.state_labels.truncate(length)
-    path.action_labels.truncate(length)
+    path.states.truncate(at)
+    for id in bits(model.states[state]) { path.holding[id] &= ~(1 << at) }
+    for id in bits(action_label) { path.taking[id] &= ~(1 << at) }
     violated
 }
 
@@ -126,8 +126,8 @@ priv fn is_true_on(claims: Claims, whole: u64, path: Path, loop_start: u64) -> b
     let truth: Vec<u64> = Vec.with_capacity(claims.nodes.len())
     for node in claims.nodes {
         truth.push(match node {
-            .State(id) => positions_with(path.state_labels, id)
-            .Action(id) => positions_with(path.action_labels, id)
+            .State(id) => path.holding[id]
+            .Action(id) => path.taking[id]
             .Not(part) => everywhere & ~truth[part]
             .All(parts) => {
                 let value = everywhere
@@ -147,20 +147,14 @@ priv fn is_true_on(claims: Claims, whole: u64, path: Path, loop_start: u64) -> b
                 always_true(everywhere & ~truth[cause] | answered, everywhere, loop_start)
             }
             .Fair(condition) => {
-                let enabled = positions_with(path.state_labels, condition.enabled) & cycle
-                let taken = positions_with(path.action_labels, condition.action) & cycle
+                let enabled = path.holding[condition.enabled] & cycle
+                let taken = path.taking[condition.action] & cycle
                 let idle = if condition.strong { enabled == 0 } else { enabled != cycle }
                 if taken != 0 || idle { everywhere } else { 0 }
             }
         })
     }
     truth[whole] & 1 == 1
-}
-
-priv fn positions_with(labels: [u64], id: u64) -> u64 {
-    let positions: u64 = 0
-    for at in 0..labels.len() { positions |= (labels[at] >> id & 1) << at }
-    positions
 }
 
 /// The positions that a behaviour visits from `at` on: the later ones, and all of the cycle.

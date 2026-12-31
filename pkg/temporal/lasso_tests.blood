@@ -1,0 +1,184 @@
+namespace temporal
+
+/// A model with one initial state, 0, and a property with no fairness. `write` returns the property.
+priv fn check_model(states: [u64], steps: [Edge], write: (mut Claims) -> u64) -> Option<Lasso> needs { std.test.Asserts } {
+    let claims = Claims { nodes: [] }
+    let property = write(mut claims)
+    verdict(Problem {
+        model: Model { states: states.to_vec(), initial: [0], steps: steps.to_vec() }
+        claims
+        fairness: []
+        property
+    })
+}
+
+/// `state` or `state-step` for each position, with the cycle in parentheses.
+priv fn route(found: Option<Lasso>) -> str {
+    let .Some(lasso) = found else { return "none" }
+    let places: Vec<str> = []
+    for position in lasso.stem { places.push(place(position)) }
+    places.push("(${std.text.join([place(position) for position in lasso.cycle], " ")})")
+    std.text.join(places, " ")
+}
+
+priv fn place(position: Position) -> str {
+    if position.step is .Some(step) { "${position.state.number()}-${step.number()}" } else { "${position.state.number()}" }
+}
+
+priv fn never(mut claims: Claims, leaf: Claim) -> u64 {
+    let fact = claim(mut claims, leaf.clone())
+    let absent = claim(mut claims, .Not(fact))
+    claim(mut claims, .Always(absent))
+}
+
+test "stuttering forever is a cycle of one position" {
+    let states = [label([READY_A]), label([P])]
+    assert route(check_model(states, [], { claims => property_claim(mut claims, .Reaches) })) == "(0)"
+    assert route(check_model(states, [edge(0, 1, [A])], { claims => property_claim(mut claims, .Reaches) })) == "(0)"
+}
+
+test "weak fairness of an enabled action forbids stuttering" {
+    let claims = Claims { nodes: [] }
+    let property = property_claim(mut claims, .Reaches)
+    let found = verdict(Problem {
+        model: one_step([READY_A], [P])
+        claims
+        fairness: [Condition { strong: false, enabled: READY_A, action: A }]
+        property
+    })
+    assert found is .None
+}
+
+test "a model with no initial state violates nothing" {
+    let model = Model { states: [label([P])], initial: [], steps: [edge(0, 0, [A])] }
+    let claims = Claims { nodes: [] }
+    let property = claim(mut claims, .Any([]))
+    assert verdict(Problem { model, claims, fairness: [], property }) is .None
+}
+
+test "a state that no behaviour reaches violates nothing" {
+    let steps = [edge(1, 0, [A])]
+    assert route(check_model([0, label([P])], steps, { claims => never(mut claims, .State(P)) })) == "none"
+    assert route(check_model([label([P]), 0], steps, { claims => never(mut claims, .State(P)) })) == "(0)"
+}
+
+test "every initial state counts" {
+    let claims = Claims { nodes: [] }
+    let property = claim(mut claims, .State(P))
+    let model = Model { states: [label([P]), 0, label([P])], initial: [0, 2, 1, 0], steps: [] }
+    assert route(verdict(Problem { model, claims, fairness: [], property })) == "(1)"
+}
+
+test "TRUE holds and FALSE does not" {
+    assert route(check_model([0], [], { claims => claim(mut claims, .All([])) })) == "none"
+    assert route(check_model([0], [], { claims => claim(mut claims, .Any([])) })) == "(0)"
+}
+
+/// `[]P /\ <>~P`
+priv fn contradiction(mut claims: Claims) -> u64 {
+    let p = claim(mut claims, .State(P))
+    let onwards = claim(mut claims, .Always(p))
+    let absent = claim(mut claims, .Not(p))
+    let later = claim(mut claims, .Eventually(absent))
+    claim(mut claims, .All([onwards, later]))
+}
+
+test "a contradiction is always violated and its negation never is" {
+    let steps = [edge(0, 1, [A]), edge(1, 0, [B])]
+    assert check_model([label([P]), 0], steps, { claims => contradiction(mut claims) }) is .Some(_)
+    let found = check_model([label([P]), 0], steps, { claims =>
+        let both = contradiction(mut claims)
+        claim(mut claims, .Not(both))
+    })
+    assert found is .None
+}
+
+test "action predicates label steps and never the stuttering step" {
+    let steps = [edge(0, 1, [A]), edge(1, 0, [A])]
+    let taken = check_model([0, 0], steps, { claims => claim(mut claims, .Action(A)) })
+    assert route(taken) == "(0)"
+    let recurs = check_model([0, 0], steps, { claims =>
+        let absent = never(mut claims, .Action(A))
+        claim(mut claims, .Eventually(absent))
+    })
+    assert route(recurs) == "(0-0 1-1)"
+}
+
+test "the first lasso of two parallel steps uses the one with the right label" {
+    let steps = [edge(0, 1, [A]), edge(0, 1, [B]), edge(0, 1, [A, B])]
+    assert route(check_model([0, 0], steps, { claims => never(mut claims, .Action(B)) })) == "0-1 (1)"
+    let found = check_model([0, 0], steps, { claims =>
+        let a = claim(mut claims, .Action(A))
+        let b = claim(mut claims, .Action(B))
+        let both = claim(mut claims, .All([a, b]))
+        let neither = claim(mut claims, .Not(both))
+        claim(mut claims, .Always(neither))
+    })
+    assert route(found) == "0-2 (1)"
+}
+
+/// Under weak fairness of A, a loop that A can always take.
+priv fn fair_loop(wrap: (mut Claims, u64) -> u64) -> Option<Lasso> needs { std.test.Asserts } {
+    let claims = Claims { nodes: [] }
+    let taken = claim(mut claims, .Action(A))
+    let property = wrap(mut claims, taken)
+    verdict(Problem {
+        model: Model { states: [label([READY_A])], initial: [0], steps: [edge(0, 0, [A])] }
+        claims
+        fairness: [Condition { strong: false, enabled: READY_A, action: A }]
+        property
+    })
+}
+
+test "fairness makes an action recur but does not stop stuttering in between" {
+    assert fair_loop({ claims, taken => claim(mut claims, .Eventually(taken)) }) is .None
+    let recurs = fair_loop({ claims, taken =>
+        let later = claim(mut claims, .Eventually(taken))
+        claim(mut claims, .Always(later))
+    })
+    assert recurs is .None
+    let settles = fair_loop({ claims, taken =>
+        let onwards = claim(mut claims, .Always(taken))
+        claim(mut claims, .Eventually(onwards))
+    })
+    let .Some(lasso) = settles else { fail NotFound {} }
+    assert lasso.stem == [] && lasso.cycle.len() == 2
+}
+
+/// `[](P => WF(A))`
+priv fn promise(mut claims: Claims) -> u64 {
+    let p = claim(mut claims, .State(P))
+    let fair = claim(mut claims, .Fair(Condition { strong: false, enabled: READY_A, action: A }))
+    let kept = claim(mut claims, .Implies(p, fair))
+    claim(mut claims, .Always(kept))
+}
+
+test "fairness can be part of the property" {
+    let steps = [edge(0, 1, [A])]
+    assert route(check_model([label([P, READY_A]), 0], steps, { claims => promise(mut claims) })) == "(0)"
+    assert route(check_model([label([READY_A]), 0], steps, { claims => promise(mut claims) })) == "none"
+    // The promise that 0 makes also binds the behaviours that leave it, until A is no longer enabled.
+    assert route(check_model([label([P, READY_A]), 0], [edge(0, 1, [B]), edge(1, 0, [B])], { claims => promise(mut claims) })) == "(0)"
+    assert route(check_model([label([P]), 0], steps, { claims => promise(mut claims) })) == "none"
+}
+
+test "labels past the first 64 predicates stay apart" {
+    let graph = Graph.new(130, 130)
+    let first = graph.add_state([StatePredicate { id: 0 }, StatePredicate { id: 129 }])
+    let second = graph.add_state([StatePredicate { id: 65 }])
+    graph.add_initial(first)
+    let step = graph.add_step(first, second, [ActionPredicate { id: 64 }])
+    assert [id for id in 0..130 if graph.holds(first, StatePredicate { id })] == [0, 129]
+    assert [id for id in 0..130 if graph.holds(second, StatePredicate { id })] == [65]
+    assert [id for id in 0..130 if graph.satisfies(step, ActionPredicate { id })] == [64]
+    assert graph.source(step) == first && graph.target(step) == second
+    assert graph.state_count() == 2 && graph.step_count() == 1
+
+    let formulas = Formulas.new()
+    let reached = formulas.state(StatePredicate { id: 65 })
+    let absent = formulas.not(reached)
+    let property = formulas.always(absent)
+    let .Some(lasso) = find_violation(graph, formulas, property) else { fail NotFound {} }
+    assert lasso.stem == [Position { state: first, step: .Some(step) }]
+    assert lasso.cycle == [Position { state: second, step: .None }]
+}

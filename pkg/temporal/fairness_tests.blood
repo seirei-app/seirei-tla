@@ -1,0 +1,246 @@
+namespace temporal
+
+// The state predicates and the actions of the models below. READY_A and READY_B say where the
+// actions A and B are enabled.
+const P: u64 = 0
+const Q: u64 = 1
+const READY_A: u64 = 2
+const READY_B: u64 = 3
+const A: u64 = 0
+const B: u64 = 1
+
+priv fn label(predicates: [u64]) -> u64 {
+    let label: u64 = 0
+    for predicate in predicates { label |= 1 << predicate }
+    label
+}
+
+priv fn edge(source: u64, target: u64, actions: [u64]) -> Edge { Edge { source, target, label: label(actions) } }
+
+@derive(Copy, Eq, Show)
+priv enum Property {
+    /// `<>P`
+    Reaches
+    /// `[]<>P`
+    Recurs
+    /// `<>[]P`
+    Settles
+    /// `P ~> Q`
+    Responds
+}
+
+priv fn property_claim(mut claims: Claims, property: Property) -> u64 {
+    let p = claim(mut claims, .State(P))
+    let q = claim(mut claims, .State(Q))
+    match property {
+        .Reaches => claim(mut claims, .Eventually(p))
+        .Recurs => {
+            let later = claim(mut claims, .Eventually(p))
+            claim(mut claims, .Always(later))
+        }
+        .Settles => {
+            let onwards = claim(mut claims, .Always(p))
+            claim(mut claims, .Eventually(onwards))
+        }
+        .Responds => claim(mut claims, .LeadsTo(p, q))
+    }
+}
+
+/// What a fixture expects.
+priv enum Verdict {
+    Holds
+    /// Violated, and more than one set of states can make up the cycle.
+    Violated
+    /// Violated, and the cycle must visit exactly these states, given in order.
+    Cycle(Vec<u64>)
+}
+
+/// One model and property, under no fairness, under WF(A) and WF(B), and under SF(A) and WF(B).
+priv struct Row {
+    priv name: str
+    priv model: Model
+    priv property: Property
+    priv unfair: Verdict
+    priv weak: Verdict
+    priv strong: Verdict
+}
+
+/// A leaves 0 for 1, which has no step.
+priv fn one_step(first: [u64], last: [u64]) -> Model {
+    Model { states: [label(first), label(last)], initial: [0], steps: [edge(0, 1, [A])] }
+}
+
+/// B goes back and forth between 0 and 1. A leaves 0 for 2, which has no step. A is enabled only in
+/// 0, so weak fairness lets a behaviour alternate forever and strong fairness does not.
+priv fn flicker(first: [u64], second: [u64], last: [u64]) -> Model {
+    Model {
+        states: [label(first), label(second), label(last)]
+        initial: [0]
+        steps: [edge(0, 1, [B]), edge(1, 0, [B]), edge(0, 2, [A])]
+    }
+}
+
+/// A goes from 0 to 1 and B goes back.
+priv fn toggle(first: [u64], second: [u64]) -> Model {
+    Model { states: [label(first), label(second)], initial: [0], steps: [edge(0, 1, [A]), edge(1, 0, [B])] }
+}
+
+priv fn rows() -> Vec<Row> {
+    let empty: Vec<u64> = []
+    [
+        Row {
+            name: "one step", model: one_step([READY_A], [P]), property: .Reaches
+            unfair: .Cycle([0]), weak: .Holds, strong: .Holds
+        }
+        Row {
+            name: "one step", model: one_step([READY_A], [P]), property: .Recurs
+            unfair: .Cycle([0]), weak: .Holds, strong: .Holds
+        }
+        Row {
+            name: "one step", model: one_step([READY_A], [P]), property: .Settles
+            unfair: .Cycle([0]), weak: .Holds, strong: .Holds
+        }
+        Row {
+            name: "one step", model: one_step([P, READY_A], [Q]), property: .Responds
+            unfair: .Cycle([0]), weak: .Holds, strong: .Holds
+        }
+        Row {
+            name: "flicker", model: flicker([READY_A, READY_B], [READY_B], [P]), property: .Reaches
+            unfair: .Violated, weak: .Cycle([0, 1]), strong: .Holds
+        }
+        Row {
+            name: "flicker", model: flicker([READY_A, READY_B], [READY_B], [P]), property: .Recurs
+            unfair: .Violated, weak: .Cycle([0, 1]), strong: .Holds
+        }
+        Row {
+            name: "flicker", model: flicker([READY_A, READY_B], [READY_B], [P]), property: .Settles
+            unfair: .Violated, weak: .Cycle([0, 1]), strong: .Holds
+        }
+        Row {
+            name: "flicker", model: flicker([P, READY_A, READY_B], [READY_B], [Q]), property: .Responds
+            unfair: .Violated, weak: .Cycle([0, 1]), strong: .Holds
+        }
+        Row {
+            name: "a last step that loses P", model: one_step([P, READY_A], empty), property: .Reaches
+            unfair: .Holds, weak: .Holds, strong: .Holds
+        }
+        Row {
+            name: "a last step that loses P", model: one_step([P, READY_A], empty), property: .Recurs
+            unfair: .Cycle([1]), weak: .Cycle([1]), strong: .Cycle([1])
+        }
+        Row {
+            name: "a last step that loses P", model: one_step([P, READY_A], empty), property: .Settles
+            unfair: .Cycle([1]), weak: .Cycle([1]), strong: .Cycle([1])
+        }
+        Row {
+            name: "a last step that loses P", model: one_step([P, READY_A], empty), property: .Responds
+            unfair: .Violated, weak: .Cycle([1]), strong: .Cycle([1])
+        }
+        Row {
+            name: "toggle", model: toggle([P, READY_A], [READY_B]), property: .Reaches
+            unfair: .Holds, weak: .Holds, strong: .Holds
+        }
+        Row {
+            name: "toggle", model: toggle([P, READY_A], [READY_B]), property: .Recurs
+            unfair: .Cycle([1]), weak: .Holds, strong: .Holds
+        }
+        Row {
+            name: "toggle", model: toggle([P, READY_A], [READY_B]), property: .Settles
+            unfair: .Violated, weak: .Cycle([0, 1]), strong: .Cycle([0, 1])
+        }
+        Row {
+            name: "toggle", model: toggle([P, READY_A], [Q, READY_B]), property: .Responds
+            unfair: .Cycle([0]), weak: .Holds, strong: .Holds
+        }
+        Row {
+            name: "P stays", model: one_step([P, READY_A], [P]), property: .Settles
+            unfair: .Holds, weak: .Holds, strong: .Holds
+        }
+    ]
+}
+
+test "each property and fairness gives the verdict worked out by hand" {
+    for row in rows() {
+        let weak_b = Condition { strong: false, enabled: READY_B, action: B }
+        expect_verdict(row, "unfair", [], row.unfair)
+        expect_verdict(row, "weak", [Condition { strong: false, enabled: READY_A, action: A }, weak_b], row.weak)
+        expect_verdict(row, "strong", [Condition { strong: true, enabled: READY_A, action: A }, weak_b], row.strong)
+    }
+}
+
+priv fn expect_verdict(row: Row, column: str, fairness: [Condition], want: Verdict) needs { std.test.Asserts } {
+    let claims = Claims { nodes: [] }
+    let property = property_claim(mut claims, row.property)
+    let found = verdict(Problem { model: row.model.clone(), claims, fairness: fairness.to_vec(), property })
+    let name = "${row.name}, ${row.property}, $column"
+    match want {
+        .Holds => std.test.assert_msg(found is .None, "$name: expected no violation")
+        .Violated => std.test.assert_msg(found is .Some(_), "$name: expected a violation")
+        .Cycle(states) => {
+            let .Some(lasso) = found else {
+                std.test.fail_msg("$name: expected a violation")
+                return
+            }
+            std.test.assert_eq_str(name, "${cycle_states(lasso)}", "$states")
+        }
+    }
+}
+
+/// Solves a problem whose claims do not have the fairness premise yet.
+priv fn verdict(move problem: Problem) -> Option<Lasso> needs { std.test.Asserts } {
+    let whole = whole_claim(mut problem)
+    solve(problem, whole)
+}
+
+/// The states of the cycle, sorted and without duplicates.
+priv fn cycle_states(lasso: Lasso) -> Vec<u64> {
+    let states = [position.state.number() for position in lasso.cycle]
+    states.sort()
+    states.dedup()
+    states
+}
+
+const C: u64 = 2
+const READY_C: u64 = 4
+
+/// `<>P` under strong fairness of A and C and weak fairness of B, which is enabled everywhere but in
+/// the last state.
+priv fn strong_exit(states: [u64], steps: [Edge]) -> Option<Lasso> needs { std.test.Asserts } {
+    let claims = Claims { nodes: [] }
+    let property = property_claim(mut claims, .Reaches)
+    verdict(Problem {
+        model: Model { states: states.to_vec(), initial: [0], steps: steps.to_vec() }
+        claims
+        fairness: [
+            Condition { strong: true, enabled: READY_A, action: A }
+            Condition { strong: true, enabled: READY_C, action: C }
+            Condition { strong: false, enabled: READY_B, action: B }
+        ]
+        property
+    })
+}
+
+test "strong fairness leaves the smaller cycle that avoids the enabled state" {
+    let found = strong_exit(
+        [label([READY_A, READY_B]), label([READY_B]), label([READY_B]), label([P])],
+        [edge(0, 1, [B]), edge(1, 2, [B]), edge(2, 1, [B]), edge(2, 0, [B]), edge(0, 3, [A])],
+    )
+    let .Some(lasso) = found else { fail NotFound {} }
+    assert cycle_states(lasso) == [1, 2]
+}
+
+test "strong fairness can remove states twice" {
+    // The only C step of the loop leaves 0, where A is enabled. C is enabled in 1 too, but that only
+    // rules 1 out after 0 is gone.
+    let states = [label([READY_A, READY_B, READY_C]), label([READY_B, READY_C]), label([READY_B]), label([READY_B]), label([P])]
+    let steps = [
+        edge(0, 1, [B, C]), edge(1, 2, [B]), edge(2, 1, [B]), edge(2, 3, [B]), edge(3, 2, [B]), edge(3, 0, [B])
+        edge(0, 4, [A]), edge(1, 4, [C])
+    ]
+    let .Some(lasso) = strong_exit(states, steps) else { fail NotFound {} }
+    assert cycle_states(lasso) == [2, 3]
+
+    // Without the way back from 3 to 2, nothing is left.
+    let shorter = [step for step in steps if !(step.source == 3 && step.target == 2)]
+    assert strong_exit(states, shorter) is .None
+}
