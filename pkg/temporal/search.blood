@@ -1,0 +1,181 @@
+namespace temporal
+
+@derive(Copy)
+priv struct Space {
+    priv graph: view Graph
+    priv tableau: view Tableau
+    priv product: view Product
+}
+
+@derive(Copy)
+priv enum Goal {
+    Fulfil(u64)
+    Fair(Fairness)
+}
+
+priv struct Zone { priv id: u64, priv nodes: Vec<u64> }
+
+const NOWHERE: u64 = 0
+
+priv struct FairComponent {
+    priv zone: Zone
+    priv marks: Vec<u64>
+    priv goals: Vec<Goal>
+}
+
+priv fn goals_of(tableau: Tableau, fairness: [Fairness]) -> Vec<Goal> {
+    let postponed: Vec<u64> = []
+    for edge in tableau.edges { postponed.append_copy(edge.postponed) }
+    let goals: Vec<Goal> = [.Fulfil(term) for term in sorted_set(postponed)]
+    for condition in fairness { goals.push(.Fair(condition)) }
+    goals
+}
+
+priv fn meets(space: Space, edge: ProductEdge, goal: Goal) -> bool {
+    match goal {
+        .Fulfil(term) => !contains_sorted(space.tableau.edges[edge.tableau_edge].postponed, term)
+        .Fair(fairness) => {
+            takes(space.graph, edge.step, fairness.action)
+                || (fairness.strength == .Weak && !is_enabled(space, edge.source, fairness))
+        }
+    }
+}
+
+priv fn is_enabled(space: Space, node: u64, fairness: Fairness) -> bool {
+    space.graph.holds(space.product.nodes[node].state, fairness.enabled)
+}
+
+priv fn find_fair_component(space: Space, goals: [Goal]) -> Option<FairComponent> {
+    let count = space.product.nodes.len()
+    let everything = Zone { id: NOWHERE + 1, nodes: [node for node in 0..count] }
+    let partition = Partition {
+        marks: Vec.filled(count, everything.id)
+        next_mark: everything.id + 1
+        visits: Vec.filled(count, 0)
+        lows: Vec.filled(count, 0)
+        visited: 0
+    }
+    let pending: Vec<Zone> = [everything]
+    while (try pending.pop()).ok() is .Some(zone) {
+        for component in move partition.split(space.product, zone) {
+            let applicable = [goal for goal in goals if applies_to(space, component, goal)]
+            let unmet = unmet_goals(space, component, partition.marks, applicable) ?? continue
+            if unmet.is_empty() {
+                return .Some(FairComponent { zone: component, marks: partition.marks, goals: applicable })
+            }
+            if without_enabled_states(space, component, unmet, mut partition.marks) is .Some(smaller) { pending.push(smaller) }
+        }
+    }
+    .None
+}
+
+priv fn applies_to(space: Space, component: Zone, goal: Goal) -> bool {
+    if goal is .Fair(fairness) && fairness.strength == .Strong {
+        component.nodes.view_of().any({ node => is_enabled(space, node, fairness) })
+    } else {
+        true
+    }
+}
+
+priv fn unmet_goals(space: Space, component: Zone, marks: [u64], goals: [Goal]) -> Option<Vec<Goal>> {
+    let unmet = goals.to_vec()
+    let has_edge = false
+    for node in component.nodes {
+        for edge in leaving(space.product, node) {
+            if marks[edge.target] != component.id { continue }
+            has_edge = true
+            if unmet.is_empty() { return .Some(unmet) }
+            unmet.retain({ goal => !meets(space, edge, goal) })
+        }
+    }
+    if has_edge { .Some(unmet) } else { .None }
+}
+
+priv fn without_enabled_states(space: Space, component: Zone, unmet: [Goal], mut marks: Vec<u64>) -> Option<Zone> {
+    let avoided: Vec<Fairness> = []
+    for goal in unmet {
+        match goal {
+            .Fair(fairness) if fairness.strength == .Strong => avoided.push(fairness)
+            _ => return .None
+        }
+    }
+    let nodes: Vec<u64> = []
+    for node in component.nodes {
+        if avoided.view_of().any({ fairness => is_enabled(space, node, fairness) }) {
+            marks[node] = NOWHERE
+        } else {
+            nodes.push(node)
+        }
+    }
+    .Some(Zone { id: component.id, nodes })
+}
+
+priv struct Partition {
+    priv marks: Vec<u64>
+    priv next_mark: u64
+    priv visits: Vec<u64>
+    priv lows: Vec<u64>
+    priv visited: u64
+}
+
+@derive(Copy)
+priv struct Frame { priv node: u64, priv next_edge: u64 }
+
+priv fn Partition.split(mut partition: Partition, product: Product, zone: Zone) -> Vec<Zone> {
+    let components: Vec<Zone> = []
+    let open: Vec<u64> = []
+    let frames: Vec<Frame> = []
+    for root in zone.nodes {
+        if partition.marks[root] != zone.id { continue }
+        frames.push(partition.visit(product, root, mut open))
+        while frames.len() > 0 {
+            let top = frames.len() - 1
+            let Frame { node, next_edge } = frames[top]
+            if next_edge < product.edge_starts[node + 1] {
+                frames[top].next_edge += 1
+                let target = product.edges[next_edge].target
+                if partition.marks[target] != zone.id { continue }
+                if partition.visits[target] == 0 {
+                    frames.push(partition.visit(product, target, mut open))
+                } else {
+                    partition.lower(node, partition.visits[target])
+                }
+                continue
+            }
+            frames.truncate(top)
+            if top > 0 { partition.lower(frames[top - 1].node, partition.lows[node]) }
+            if partition.lows[node] == partition.visits[node] {
+                components.push(partition.close(node, mut open))
+            }
+        }
+    }
+    components
+}
+
+priv fn Partition.visit(mut partition: Partition, product: Product, node: u64, mut open: Vec<u64>) -> Frame {
+    partition.visited += 1
+    partition.visits[node] = partition.visited
+    partition.lows[node] = partition.visited
+    open.push(node)
+    Frame { node, next_edge: product.edge_starts[node] }
+}
+
+priv fn Partition.lower(mut partition: Partition, node: u64, visit: u64) {
+    if visit < partition.lows[node] { partition.lows[node] = visit }
+}
+
+priv fn Partition.close(mut partition: Partition, first: u64, mut open: Vec<u64>) -> Zone {
+    let id = partition.next_mark
+    partition.next_mark += 1
+    let start = open.len()
+    loop {
+        start -= 1
+        let node = open[start]
+        partition.marks[node] = id
+        partition.visits[node] = 0
+        if node == first { break }
+    }
+    let nodes = open.view_of()[start..].to_vec()
+    open.truncate(start)
+    Zone { id, nodes }
+}

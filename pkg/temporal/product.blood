@@ -1,0 +1,97 @@
+namespace temporal
+
+priv struct Product {
+    priv nodes: Vec<ProductNode>
+    priv edge_starts: Vec<u64>
+    priv edges: Vec<ProductEdge>
+}
+
+@derive(Copy)
+priv struct ProductNode {
+    priv state: State
+    priv tableau_node: u64
+    priv arrival: Option<u64>
+}
+
+@derive(Copy)
+priv struct ProductEdge {
+    priv source: u64
+    priv target: u64
+    priv step: Option<Step>
+    priv tableau_edge: u64
+}
+
+priv fn leaving(product: Product, node: u64) -> [ProductEdge] {
+    product.edges.view_of()[product.edge_starts[node]..product.edge_starts[node + 1]]
+}
+
+priv fn build_product(graph: Graph, tableau: Tableau) -> Product {
+    let steps = steps_by_source(graph)
+    let product = Product { nodes: [], edge_starts: [0], edges: [] }
+    let places: Map<(State, u64), ()> = Map.new()
+    for state in graph.initial { place_of(mut product, mut places, state, START, .None) }
+    let node: u64 = 0
+    while node < product.nodes.len() {
+        let state = product.nodes[node].state
+        for step in steps.from(state) {
+            follow(graph, tableau, node, .Some(step), graph.target(step), mut product, mut places)
+        }
+        follow(graph, tableau, node, .None, state, mut product, mut places)
+        product.edge_starts.push(product.edges.len())
+        node += 1
+    }
+    product
+}
+
+priv fn follow(
+    graph: Graph, tableau: Tableau, source: u64, step: Option<Step>, target: State, mut product: Product,
+    mut places: Map<(State, u64), ()>,
+) {
+    let ProductNode { state, tableau_node, .. } = product.nodes[source]
+    for tableau_edge in tableau.edge_starts[tableau_node]..tableau.edge_starts[tableau_node + 1] {
+        if !tableau.edges[tableau_edge].guard.view_of().all({ literal => is_met(graph, state, step, literal) }) { continue }
+        let arrival = product.edges.len()
+        let place = place_of(mut product, mut places, target, tableau.edges[tableau_edge].next, .Some(arrival))
+        product.edges.push(ProductEdge { source, target: place, step, tableau_edge })
+    }
+}
+
+priv fn place_of(
+    mut product: Product, mut places: Map<(State, u64), ()>, state: State, tableau_node: u64, arrival: Option<u64>,
+) -> u64 {
+    let fresh = product.nodes.len()
+    let place = places.ensure((state, tableau_node), ())
+    if place == fresh { product.nodes.push(ProductNode { state, tableau_node, arrival }) }
+    place
+}
+
+priv fn is_met(graph: Graph, state: State, step: Option<Step>, literal: Literal) -> bool {
+    match literal {
+        .State { predicate, holds } => graph.holds(state, predicate) == holds
+        .Action { predicate, holds } => takes(graph, step, predicate) == holds
+    }
+}
+
+priv fn takes(graph: Graph, step: Option<Step>, predicate: ActionPredicate) -> bool {
+    if step is .Some(taken) { graph.satisfies(taken, predicate) } else { false }
+}
+
+priv struct Leaving { priv starts: Vec<u64>, priv steps: Vec<Step> }
+
+priv fn Leaving.from(leaving: Leaving, state: State) -> [Step] {
+    leaving.steps.view_of()[leaving.starts[state.index]..leaving.starts[state.index + 1]]
+}
+
+priv fn steps_by_source(graph: Graph) -> Leaving {
+    let starts: Vec<u64> = Vec.filled(graph.state_count() + 1, 0)
+    for ends in graph.ends { starts[ends.source.index + 1] += 1 }
+    for state in 0..graph.state_count() { starts[state + 1] += starts[state] }
+    let free = starts.clone()
+    let steps = Vec.filled(graph.step_count(), Step { index: 0 })
+    for index in 0..graph.step_count() {
+        let source = graph.ends[index].source.index
+        steps[free[source]] = Step { index }
+        free[source] += 1
+    }
+    Leaving { starts, steps }
+}

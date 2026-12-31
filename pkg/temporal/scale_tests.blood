@@ -1,0 +1,87 @@
+namespace temporal
+
+const MANY_STATES: u64 = 1_000_000
+const MANY_PARTS: u64 = 100_000
+
+priv fn chain(closed: bool) -> Model {
+    let last = MANY_STATES - 1
+    let ready = label([READY_A])
+    let model = Model { states: Vec.filled(MANY_STATES, ready), initial: [0], steps: Vec.with_capacity(MANY_STATES) }
+    model.states[last] = if closed { label([P, READY_A]) } else { label([P]) }
+    for state in 0..last { model.steps.push(edge(state, state + 1, [A])) }
+    if closed { model.steps.push(edge(last, 0, [A])) }
+    model
+}
+
+priv fn check_chain(closed: bool, fair: bool, write: (mut Claims) -> u64) -> Option<Lasso> needs { std.test.Asserts } {
+    let claims = Claims { nodes: [] }
+    let property = write(mut claims)
+    let fairness: Vec<Condition> = if fair { [Condition { strong: false, enabled: READY_A, action: A }] } else { [] }
+    verdict(Problem { model: chain(closed), claims, fairness, property })
+}
+
+@timeout(ms: 120000)
+test "a chain of a million states that must reach its end" {
+    assert check_chain(false, true, { claims => property_claim(mut claims, .Reaches) }) is .None
+}
+
+@timeout(ms: 120000)
+test "a chain of a million states whose end is the violation" {
+    let .Some(lasso) = check_chain(false, false, { claims => never(mut claims, .State(P)) }) else { fail NotFound {} }
+    assert lasso.stem.len() == MANY_STATES - 1 && lasso.cycle.len() == 1
+}
+
+@timeout(ms: 120000)
+test "a cycle of a million states that keeps coming back" {
+    assert check_chain(true, true, { claims => property_claim(mut claims, .Recurs) }) is .None
+}
+
+@timeout(ms: 120000)
+test "a cycle of a million states that is the violation" {
+    let found = check_chain(true, true, { claims =>
+        let absent = never(mut claims, .State(P))
+        claim(mut claims, .Eventually(absent))
+    })
+    let .Some(lasso) = found else { fail NotFound {} }
+    assert cycle_states(lasso).len() == MANY_STATES
+}
+
+test "a formula with a hundred thousand negations" {
+    for extra in 0..2 {
+        let found = check_model([label([P])], [], { claims =>
+            let formula = claim(mut claims, .State(P))
+            for _ in 0..MANY_PARTS + extra { formula = claim(mut claims, .Not(formula)) }
+            formula
+        })
+        assert found.is_some() == (extra == 1)
+    }
+}
+
+priv fn nested(mut claims: Claims, conjunction: bool) -> u64 {
+    let leaves = [claim(mut claims, .State(P)), claim(mut claims, .State(Q))]
+    let formula = leaves[0]
+    for at in 0..MANY_PARTS {
+        let parts: Vec<u64> = [formula, leaves[(at + 1) % 2]]
+        formula = claim(mut claims, if conjunction { .All(parts) } else { .Any(parts) })
+    }
+    formula
+}
+
+test "a conjunction and a disjunction nested a hundred thousand deep" {
+    for conjunction in [true, false] {
+        for state in [label([P, Q]), label([P]), 0] {
+            let found = check_model([state], [], { claims => nested(mut claims, conjunction) })
+            let holds = if conjunction { state == label([P, Q]) } else { state != 0 }
+            assert found.is_none() == holds
+        }
+    }
+}
+
+test "a formula with a hundred thousand nested diamonds" {
+    let found = check_model([label([P])], [], { claims =>
+        let formula = claim(mut claims, .State(P))
+        for _ in 0..MANY_PARTS { formula = claim(mut claims, .Eventually(formula)) }
+        formula
+    })
+    assert found is .None
+}

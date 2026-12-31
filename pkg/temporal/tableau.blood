@@ -1,0 +1,180 @@
+namespace temporal
+
+const START: u64 = 0
+
+priv struct Tableau {
+    priv nodes: Map<Vec<u64>, ()>
+    priv edge_starts: Vec<u64>
+    priv edges: Vec<TableauEdge>
+}
+
+priv struct TableauEdge {
+    priv guard: Vec<Literal>
+    priv next: u64
+    priv postponed: Vec<u64>
+}
+
+priv fn build_tableau(terms: Terms, move start: Vec<u64>) -> Tableau {
+    let tableau = Tableau { nodes: Map.new(), edge_starts: [0], edges: [] }
+    tableau.nodes.ensure(sorted_set(start), ())
+    let node: u64 = 0
+    while node < tableau.nodes.len() {
+        let branches = without_dominated(expand(terms, tableau.nodes.keys_view()[node]))
+        for branch in move branches {
+            let Branch { guard, next, postponed } = branch
+            tableau.edges.push(TableauEdge { guard, next: tableau.nodes.ensure(next, ()), postponed })
+        }
+        tableau.edge_starts.push(tableau.edges.len())
+        node += 1
+    }
+    tableau
+}
+
+priv struct Branch {
+    priv guard: Vec<Literal>
+    priv next: Vec<u64>
+    priv postponed: Vec<u64>
+}
+
+@derive(Copy)
+priv enum Task {
+    Hold(u64)
+    Postpone(u64)
+}
+
+@derive(Copy)
+priv struct Agenda { priv task: Task, priv rest: Option<u64> }
+
+@derive(Copy)
+priv struct Choice {
+    priv agenda: Agenda
+    priv done: u64
+    priv guard: u64
+    priv next: u64
+    priv postponed: u64
+}
+
+priv struct Expansion {
+    priv agendas: Vec<Agenda>
+    priv choices: Vec<Choice>
+    priv done: Vec<u64>
+    priv is_done: Vec<bool>
+    priv guard: Vec<Literal>
+    priv next: Vec<u64>
+    priv postponed: Vec<u64>
+}
+
+priv fn expand(terms: Terms, obligations: [u64]) -> Vec<Branch> {
+    let expansion = Expansion {
+        agendas: [], choices: [], done: [], is_done: Vec.filled(terms.known.len(), false), guard: [], next: [], postponed: []
+    }
+    let start: Option<u64> = .None
+    for term in obligations { start = expansion.plan(.Hold(term), start) }
+    let branches: Vec<Branch> = []
+    expansion.run(terms, start, mut branches)
+    while (try expansion.choices.pop()).ok() is .Some(choice) {
+        expansion.rewind(choice)
+        let agenda = expansion.plan(choice.agenda.task, choice.agenda.rest)
+        expansion.run(terms, agenda, mut branches)
+    }
+    branches
+}
+
+priv fn Expansion.plan(mut expansion: Expansion, task: Task, rest: Option<u64>) -> Option<u64> {
+    expansion.agendas.push(Agenda { task, rest })
+    .Some(expansion.agendas.len() - 1)
+}
+
+priv fn Expansion.offer(mut expansion: Expansion, task: Task, rest: Option<u64>) {
+    expansion.choices.push(Choice {
+        agenda: Agenda { task, rest }
+        done: expansion.done.len()
+        guard: expansion.guard.len()
+        next: expansion.next.len()
+        postponed: expansion.postponed.len()
+    })
+}
+
+priv fn Expansion.rewind(mut expansion: Expansion, choice: Choice) {
+    for i in choice.done..expansion.done.len() { expansion.is_done[expansion.done[i]] = false }
+    expansion.done.truncate(choice.done)
+    expansion.guard.truncate(choice.guard)
+    expansion.next.truncate(choice.next)
+    expansion.postponed.truncate(choice.postponed)
+}
+
+priv fn Expansion.run(mut expansion: Expansion, terms: Terms, start: Option<u64>, mut branches: Vec<Branch>) {
+    let agenda = start
+    while agenda is .Some(at) {
+        let Agenda { task, rest } = expansion.agendas[at]
+        agenda = rest
+        let term = match task {
+            .Hold(term) => term
+            .Postpone(term) => {
+                expansion.next.push(term)
+                expansion.postponed.push(term)
+                continue
+            }
+        }
+        if expansion.is_done[term] { continue }
+        expansion.is_done[term] = true
+        expansion.done.push(term)
+        match terms.known.keys_view()[term] {
+            .Literal(literal) => {
+                if complement(terms, literal) is .Some(negation) && expansion.is_done[negation] { return }
+                expansion.guard.push(literal)
+            }
+            .All(parts) => for part in parts { agenda = expansion.plan(.Hold(part), agenda) }
+            .Any(parts) => {
+                for part in parts { expansion.offer(.Hold(part), agenda) }
+                return
+            }
+            .Always(part) => {
+                expansion.next.push(term)
+                agenda = expansion.plan(.Hold(part), agenda)
+            }
+            .Eventually(part) => {
+                expansion.offer(.Postpone(term), agenda)
+                agenda = expansion.plan(.Hold(part), agenda)
+            }
+        }
+    }
+    branches.push(Branch {
+        guard: sorted_set(expansion.guard.clone())
+        next: without_implied(terms, sorted_set(expansion.next.clone()))
+        postponed: sorted_set(expansion.postponed.clone())
+    })
+}
+
+priv fn without_implied(terms: Terms, move next: Vec<u64>) -> Vec<u64> {
+    let implied: Vec<u64> = []
+    for term in next {
+        if terms.known.keys_view()[term] is .Always(part) { implied.push(part) }
+    }
+    implied.sort()
+    [term for term in next if !contains_sorted(implied, term)]
+}
+
+priv fn without_dominated(move branches: Vec<Branch>) -> Vec<Branch> {
+    branches.sort_by_key { branch => branch.guard.len() + branch.next.len() + branch.postponed.len() }
+    let kept: Vec<Branch> = []
+    for branch in move branches {
+        if !kept.view_of().any({ smaller => dominates(smaller, branch) }) { kept.push(branch) }
+    }
+    kept
+}
+
+priv fn dominates(smaller: Branch, larger: Branch) -> bool {
+    is_sorted_subset(smaller.guard, larger.guard) && is_sorted_subset(smaller.next, larger.next)
+        && is_sorted_subset(smaller.postponed, larger.postponed)
+}
+
+priv fn is_sorted_subset<T: std.Eq>(few: [T], many: [T]) -> bool {
+    let found: u64 = 0
+    for item in many {
+        if found < few.len() && few[found] == item { found += 1 }
+    }
+    found == few.len()
+}
+
+priv fn contains_sorted(sorted: Vec<u64>, item: u64) -> bool { (try sorted.binary_search(item)).is_ok() }

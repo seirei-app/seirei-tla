@@ -1,0 +1,115 @@
+namespace temporal
+
+/// A property of one state. The caller decides what each `id` means and labels the states with it.
+@derive(Copy, Eq, Hash, Ord, Show)
+pub struct StatePredicate { pub id: u64 }
+
+/// A property of one step. It means `<<A>>_v`, so it is false on the stuttering step. Write `[A]_v`
+/// as `not(action(b))`, where `b` stands for `<<~A>>_v`.
+@derive(Copy, Eq, Hash, Ord, Show)
+pub struct ActionPredicate { pub id: u64 }
+
+/// A formula in the `Formulas` that made it.
+@derive(Copy, Eq, Hash, Show)
+pub struct Formula { priv index: u64 }
+
+/// Holds every formula and its parts.
+pub struct Formulas {
+    priv nodes: Vec<Node>
+    priv parts: Vec<Formula>
+}
+
+@derive(Copy)
+priv enum Node {
+    State(StatePredicate)
+    Action(ActionPredicate)
+    Not(Formula)
+    All { start: u64, end: u64 }
+    Any { start: u64, end: u64 }
+    Always(Formula)
+    Eventually(Formula)
+    Fair(Fairness)
+}
+
+@derive(Copy)
+priv struct Fairness {
+    priv strength: Strength
+    priv enabled: StatePredicate
+    priv action: ActionPredicate
+}
+
+@derive(Copy, Eq)
+priv enum Strength { Weak, Strong }
+
+pub fn Formulas.new() -> Formulas { Formulas { nodes: [], parts: [] } }
+
+/// `predicate` holds in the current state.
+pub fn Formulas.state(mut formulas: Formulas, predicate: StatePredicate) -> Formula {
+    add(mut formulas, .State(predicate))
+}
+
+/// The current step satisfies `predicate`.
+pub fn Formulas.action(mut formulas: Formulas, predicate: ActionPredicate) -> Formula {
+    add(mut formulas, .Action(predicate))
+}
+
+pub fn Formulas.not(mut formulas: Formulas, formula: Formula) -> Formula {
+    add(mut formulas, .Not(known(formulas, formula)))
+}
+
+/// The conjunction of `parts`. It is true when `parts` is empty.
+pub fn Formulas.all(mut formulas: Formulas, parts: [Formula]) -> Formula {
+    let start = formulas.parts.len()
+    for part in parts { formulas.parts.push(known(formulas, part)) }
+    add(mut formulas, .All { start, end: formulas.parts.len() })
+}
+
+/// The disjunction of `parts`. It is false when `parts` is empty.
+pub fn Formulas.any(mut formulas: Formulas, parts: [Formula]) -> Formula {
+    let start = formulas.parts.len()
+    for part in parts { formulas.parts.push(known(formulas, part)) }
+    add(mut formulas, .Any { start, end: formulas.parts.len() })
+}
+
+pub fn Formulas.implies(mut formulas: Formulas, premise: Formula, conclusion: Formula) -> Formula {
+    let refuted = formulas.not(premise)
+    formulas.any([refuted, conclusion])
+}
+
+/// `[]formula`. The present counts.
+pub fn Formulas.always(mut formulas: Formulas, formula: Formula) -> Formula {
+    add(mut formulas, .Always(known(formulas, formula)))
+}
+
+/// `<>formula`. The present counts.
+pub fn Formulas.eventually(mut formulas: Formulas, formula: Formula) -> Formula {
+    add(mut formulas, .Eventually(known(formulas, formula)))
+}
+
+/// `cause ~> effect`, which is `[](cause => <>effect)`.
+pub fn Formulas.leads_to(mut formulas: Formulas, cause: Formula, effect: Formula) -> Formula {
+    let later = formulas.eventually(effect)
+    let response = formulas.implies(cause, later)
+    formulas.always(response)
+}
+
+/// `[]<>(~enabled \/ action)`. `enabled` must label exactly the states where `<<A>>_v` is enabled.
+/// Nothing derives it from the steps of the graph.
+pub fn Formulas.weak_fair(mut formulas: Formulas, enabled: StatePredicate, action: ActionPredicate) -> Formula {
+    add(mut formulas, .Fair(Fairness { strength: .Weak, enabled, action }))
+}
+
+/// `<>[]~enabled \/ []<>action`. `enabled` must label exactly the states where `<<A>>_v` is enabled.
+/// Nothing derives it from the steps of the graph.
+pub fn Formulas.strong_fair(mut formulas: Formulas, enabled: StatePredicate, action: ActionPredicate) -> Formula {
+    add(mut formulas, .Fair(Fairness { strength: .Strong, enabled, action }))
+}
+
+priv fn add(mut formulas: Formulas, node: Node) -> Formula {
+    formulas.nodes.push(node)
+    Formula { index: formulas.nodes.len() - 1 }
+}
+
+priv fn known(formulas: Formulas, formula: Formula) -> Formula requires formula.index < formulas.nodes.len() {
+    formula
+}
