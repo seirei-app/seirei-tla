@@ -1,0 +1,65 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/util/TLCRuntime.java (v1.8.0)
+//
+// tlaplus/tlaplus is under the MIT license, given in full below and in THIRD-PARTY-NOTICES.md:
+//
+// Copyright (c) Dec 26, 2011 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 199? HP Corporation
+// Copyright (c) 2003 Microsoft Corporation
+// Copyright (c) 2023 Linux Foundation
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+namespace fpset
+
+/// The share of physical memory a set gets when nobody says otherwise.
+pub const DEFAULT_FRACTION: f64 = 0.25
+
+priv const MIN_BUDGET: u64 = 20 * (1 << 19)
+
+/// The C library call behind `physical_memory`.
+pub shareable extern service MemSys {
+    @target(os: "linux", os: "macos")
+    fn sysconf(name: i32) -> i64 = "sysconf";
+}
+
+/// The system does not say how much memory it has.
+@derive(Copy, Eq)
+pub struct UnknownMemory {}
+
+/// Physical memory in bytes.
+pub fn physical_memory() -> u64 needs { MemSys } fails { UnknownMemory } {
+    // _SC_PHYS_PAGES and _SC_PAGESIZE.
+    if std.os.target() is .Linux { return page_bytes(MemSys.sysconf(85), MemSys.sysconf(30))? }
+    if std.os.target() is .MacOs { return page_bytes(MemSys.sysconf(200), MemSys.sysconf(29))? }
+    fail UnknownMemory {}
+}
+
+priv fn page_bytes(pages: i64, page_size: i64) -> u64 fails { UnknownMemory } {
+    if pages <= 0 || page_size <= 0 { fail UnknownMemory {} }
+    pages.to_u64() * page_size.to_u64()
+}
+
+/// Bytes to give a set. `fpmem` up to 1 is a fraction of `physical`, and anything larger is a byte
+/// count. A request below 10 MiB, negative or NaN counts as 10 MiB, and one for all of `physical` or
+/// more gets three quarters of it.
+pub fn budget(fpmem: f64, physical: u64) -> u64 {
+    let most = physical.to_f64()
+    let asked = if fpmem >= 0.0 && fpmem <= 1.0 { most * fpmem } else { fpmem }
+    let bytes = if asked >= MIN_BUDGET.to_f64() { asked } else { MIN_BUDGET.to_f64() }
+    if bytes >= most { physical - physical / 4 } else { bytes.to_u64() }
+}

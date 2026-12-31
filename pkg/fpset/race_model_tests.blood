@@ -1,0 +1,177 @@
+namespace fpset
+
+// The protocol of `Set.insert` and its flush, one atomic step at a time. Workers 0 and 1 insert key
+// A and worker 2 inserts key B, whose home is A's. A flusher moves the table to disk twice, at any
+// moment. Left out are the resident count, which decides only when to flush, key 0, which has its
+// own cell, and flushes that fail.
+priv const A: u8 = 1
+priv const B: u8 = 2
+priv const KEYS: [u8; 3] = [A, A, B]
+
+@derive(Eq, Ord, Hash, Copy)
+priv enum InsertPc { Lock, Probe, Disk, Swap, Store, Unlock, Done }
+@derive(Eq, Ord, Hash, Copy)
+priv enum Heard { Nothing, Fresh, InTable, OnDisk }
+@derive(Eq, Ord, Hash, Copy)
+priv enum FlushPc { Take(u8), Write(u8), Clear(u8), Give(u8), Done }
+@derive(Eq, Copy)
+priv enum InsertBug { None, CheckThenStore, FlushWithoutGates, FlushSkipsGate(u8), GateMissesRun }
+@derive(Eq, Ord, Hash, Copy)
+priv enum InsertAct { Worker(u8), Flusher, Idle }
+
+@derive(Eq, Ord, Hash, Copy)
+priv struct Inserter { pc: InsertPc, slot: u8, heard: Heard }
+
+@derive(Eq, Ord, Hash, Copy)
+priv struct InsertState {
+    workers: [Inserter; 3]
+    flusher: FlushPc
+    flushes_left: u8
+    held: [bool; 3]
+    slots: [u8; 2]
+    disk: u8
+    mapped: [u8; 3]
+}
+
+@derive(Copy)
+priv struct InsertModel { bug: InsertBug }
+
+priv fn step_worker(m: InsertModel, s: InsertState, w: u8) -> Option<InsertState> {
+    let n = s
+    let me = s.workers[w]
+    let key = KEYS[w]
+    match me.pc {
+        .Lock => {
+            if s.held[w] { return .None }
+            n.held[w] = true
+            me.pc = .Probe
+        },
+        .Probe => if s.slots[me.slot] == key {
+            me.heard = .InTable
+            me.pc = .Unlock
+        } else if s.slots[me.slot] == 0 { me.pc = .Disk } else { me.slot += 1 },
+        .Disk => if s.mapped[w] & (1 << key) != 0 {
+            me.heard = .OnDisk
+            me.pc = .Unlock
+        } else { me.pc = .Swap },
+        .Swap => if s.slots[me.slot] == key {
+            me.heard = .InTable
+            me.pc = .Unlock
+        } else if s.slots[me.slot] != 0 { me.slot += 1 } else if m.bug is .CheckThenStore { me.pc = .Store } else {
+            n.slots[me.slot] = key
+            me.heard = .Fresh
+            me.pc = .Unlock
+        },
+        .Store => {
+            n.slots[me.slot] = key
+            me.heard = .Fresh
+            me.pc = .Unlock
+        },
+        .Unlock => {
+            n.held[w] = false
+            me.pc = .Done
+        },
+        .Done => return .None,
+    }
+    n.workers[w] = me
+    .Some(n)
+}
+
+priv fn skips(m: InsertModel, gate: u8) -> bool { m.bug is .FlushWithoutGates || m.bug == InsertBug.FlushSkipsGate(gate) }
+
+priv fn step_flusher(m: InsertModel, s: InsertState) -> Option<InsertState> {
+    let n = s
+    match s.flusher {
+        .Take(i) => {
+            if !skips(m, i) {
+                if s.held[i] { return .None }
+                n.held[i] = true
+            }
+            n.flusher = if i < 2 { .Take(i + 1) } else { .Write(0) }
+        },
+        .Write(i) => {
+            if s.slots[i] != 0 { n.disk = s.disk | (1 << s.slots[i]) }
+            n.flusher = if i < 1 { .Write(i + 1) } else { .Clear(0) }
+        },
+        .Clear(i) => {
+            n.slots[i] = 0
+            n.flusher = if i < 1 { .Clear(i + 1) } else { .Give(2) }
+        },
+        .Give(i) => {
+            if !(m.bug is .GateMissesRun && i == 1) { n.mapped[i] = s.disk }
+            if !skips(m, i) { n.held[i] = false }
+            n.flushes_left = if i == 0 { s.flushes_left - 1 } else { s.flushes_left }
+            n.flusher = if i > 0 { .Give(i - 1) } else if n.flushes_left > 0 { .Take(0) } else { .Done }
+        },
+        .Done => return .None,
+    }
+    .Some(n)
+}
+
+priv fn settled(s: InsertState) -> bool {
+    s.flusher is .Done && s.workers[0].pc is .Done && s.workers[1].pc is .Done && s.workers[2].pc is .Done
+}
+
+priv fn step_insert(m: InsertModel, s: InsertState, a: InsertAct) -> Option<InsertState> {
+    match a {
+        .Worker(w) => step_worker(m, s, w),
+        .Flusher => step_flusher(m, s),
+        .Idle => if settled(s) { .Some(s) } else { .None },
+    }
+}
+
+impl verify.Model<InsertState, InsertAct> for InsertModel {
+    fn init(_m: Self, mut out: Vec<InsertState>) {
+        let worker = Inserter { pc: .Lock, slot: 0, heard: .Nothing }
+        out.push(InsertState {
+            workers: [worker, worker, worker], flusher: .Take(0), flushes_left: 2, held: [false, false, false],
+            slots: [0, 0], disk: 0, mapped: [0, 0, 0],
+        })
+    }
+    fn actions(m: Self, s: InsertState, mut out: Vec<InsertAct>) {
+        let all: [InsertAct; 5] = [.Worker(0), .Worker(1), .Worker(2), .Flusher, .Idle]
+        for a in all { if step_insert(m, s, a) is .Some(_) { out.push(a) } }
+    }
+    fn step(m: Self, s: InsertState, a: InsertAct) -> Option<InsertState> { step_insert(m, s, a) }
+    fn check(_m: Self, s: InsertState, mut broken: Vec<verify.FailureId>) {
+        for key in [A, B] {
+            let winners: u64 = 0
+            for w in 0..3 { if KEYS[w] == key && s.workers[w].heard is .Fresh { winners += 1 } }
+            if winners > 1 || (winners == 0 && settled(s)) { broken.push(verify.FailureId.invariant("insert", .Custom("winners"))) }
+            let copies: u64 = if s.disk & (1 << key) != 0 { 1 } else { 0 }
+            for slot in s.slots { if slot == key { copies += 1 } }
+            if copies != 1 && settled(s) { broken.push(verify.FailureId.invariant("insert", .Custom("copies"))) }
+        }
+    }
+}
+
+priv fn explore(bug: InsertBug) -> verify.Explored<InsertState, InsertAct, verify.Exact<InsertModel, InsertState>> {
+    verify.spec<InsertModel, InsertState, InsertAct>(InsertModel { bug }).try_explore(.{ name: "insert", deadlock: true })
+}
+
+test "model: racing inserts and flushes give every key one winner and one place" {
+    let found = explore(.None)
+    found.verdict.assert_proved()
+    let endings: Vec<(Heard, Heard)> = []
+    for i in 0..found.space.states_len() {
+        if found.space.get_cloned(i) is .Some(s) && settled(s) {
+            let ending = (s.workers[0].heard, s.workers[1].heard)
+            if !endings.contains(ending) { endings.push(ending) }
+        }
+    }
+    endings.sort()
+    assert endings == [(Heard.Fresh, Heard.InTable), (Heard.Fresh, Heard.OnDisk), (Heard.InTable, Heard.Fresh), (Heard.OnDisk, Heard.Fresh)]
+}
+
+test "model: a store after a check, a skipped gate and a missing run are all caught" {
+    let bugs: Vec<(str, InsertBug, str)> = [
+        ("check_then_store", .CheckThenStore, "winners"),
+        ("flush_without_gates", .FlushWithoutGates, "winners"),
+        ("flush_skips_gate_of_a", .FlushSkipsGate(0), "winners"),
+        ("flush_skips_gate_of_b", .FlushSkipsGate(2), "copies"),
+        ("gate_misses_run", .GateMissesRun, "winners"),
+    ]
+    for (name, bug, law) in bugs {
+        verify.breaks(name, explore(bug).verdict, op: .Some("insert"), kind: .Some(.Custom(law.clone()))).assert_caught()
+    }
+}

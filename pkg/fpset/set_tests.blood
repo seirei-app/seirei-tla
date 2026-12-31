@@ -1,0 +1,285 @@
+namespace fpset
+
+priv fn key_of(fp: Fp64, id: u64) -> u64 {
+    let bytes: [u8; 8] = [0; 8]
+    for i in 0..8 { bytes[i] = (id >> (8 * i)).to_u8() }
+    fp.of(bytes)
+}
+
+priv fn insert_share(set: Set, fp: Fp64, worker: u64, workers: u64, inserts: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fresh: u64 = 0
+    let i = worker
+    while i < inserts {
+        if set.insert(worker, key_of(fp, i / 2))? { fresh += 1 }
+        i += workers
+    }
+    fresh
+}
+
+priv fn insert_twice(set: Set, workers: u64, inserts: u64) -> u64 needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let fp = Fp64.new(0) catch { Fp64.OutOfRange { .. } => return 0 }
+    let shares = std.tasks.for_n_bounded(workers, workers, { w => try insert_share(set, fp, w, workers, inserts) })
+    let fresh: u64 = 0
+    for share in move shares { fresh += share? }
+    fresh
+}
+
+priv fn discard(move set: Set) needs { std.sys.Fs } { let _ = try set.close() }
+
+@tag("slow")
+@timeout(ms: 600000)
+test "20 million racing inserts find exactly 10 million keys at 1, 2, 4 and 8 workers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("fpset")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for workers in [1u64, 2, 4, 8] {
+            let set = Set.new(dir.path(), 110_000_000, workers)
+            defer discard(move set)
+            let fresh = insert_twice(set, workers, 20_000_000)?
+            assert fresh == 10_000_000
+            assert set.len() == 10_000_000
+            assert std.sys.Fs.list(dir.path())?.is_empty()
+        }
+    }
+}
+
+test "spilling to disk finds the same keys as staying in memory" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for workers in [1u64, 4, 8] {
+            for (memory, least_runs) in [(16_000_000u64, 0u64), (1_600_000, 5)] {
+                let dir = std.r#test.TempDir.with_prefix("fpset")?
+                defer std.r#test.TempDir.close_quiet(move dir)
+                let set = Set.new(dir.path(), memory, workers)
+                defer discard(move set)
+                assert insert_twice(set, workers, 2_000_000)? == 1_000_000
+                assert set.len() == 1_000_000
+                let runs = std.sys.Fs.list(dir.path())?.len()
+                assert runs >= least_runs && (runs == 0) == (least_runs == 0)
+            }
+        }
+    }
+}
+
+priv fn tiny(dir: std.r#test.TempDir, workers: u64) -> Set { Set.new(dir.path(), 0, workers) }
+
+test "a set contains what was inserted and nothing else, on disk or not" {
+    let fp = Fp64.new(0)?
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("fpset")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let set = tiny(dir, 2)
+        defer discard(move set)
+        for id in 0..500 {
+            let key = key_of(fp, id)
+            assert !set.contains(0, key)
+            assert set.insert(id % 2, key)?
+            assert set.contains(1, key)
+        }
+        assert std.sys.Fs.list(dir.path())?.len() > 5
+        for id in 0..500 {
+            assert set.contains(0, key_of(fp, id))
+            assert !set.insert(1, key_of(fp, id))?
+            assert !set.contains(1, key_of(fp, id + 500))
+        }
+        assert set.len() == 500
+    }
+}
+
+test "key 0 is a key like any other" {
+    let fp = Fp64.new(0)?
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("fpset")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let set = tiny(dir, 1)
+        defer discard(move set)
+        assert !set.contains(0, 0)
+        assert set.len() == 0
+        assert set.insert(0, 0)?
+        assert !set.insert(0, 0)?
+        for id in 0..100 { assert set.insert(0, key_of(fp, id))? }
+        assert !std.sys.Fs.list(dir.path())?.is_empty()
+        assert set.contains(0, 0)
+        assert !set.insert(0, 0)?
+        assert set.len() == 101
+    }
+}
+
+priv fn race(set: Set, workers: u64, keys: [u64]) -> u64 needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let shares = std.tasks.for_n_bounded(workers, workers, { w => try insert_all(set, w, keys) })
+    let fresh: u64 = 0
+    for share in move shares { fresh += share? }
+    fresh
+}
+
+priv fn insert_all(set: Set, worker: u64, keys: [u64]) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fresh: u64 = 0
+    for key in keys { if set.insert(worker, key)? { fresh += 1 } }
+    fresh
+}
+
+test "racing inserts of one key have one winner, for key 0 and with a flush under way" {
+    let fp = Fp64.new(0)?
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for gates in [8u64, 4] {
+            for round in 0..50 {
+                let dir = std.r#test.TempDir.with_prefix("fpset")?
+                defer std.r#test.TempDir.close_quiet(move dir)
+                let set = tiny(dir, gates)
+                defer discard(move set)
+                let keys = [if id == 0 { 0 } else { key_of(fp, round * 1000 + id) } for id in 0u64..200]
+                assert race(set, 8, keys)? == 200
+                assert set.len() == 200
+            }
+        }
+    }
+}
+
+test "keys crowded at either end of the key space stay exact" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let low = [i for i in 0u64..3000]
+        let high = [std.u64.MAX - i for i in 0u64..3000]
+        let both = [if i % 2 == 0 { i } else { std.u64.MAX - i } for i in 0u64..3000]
+        for keys in [low, high, both] {
+            for memory in [0u64, 20_000, 1_000_000] {
+                let dir = std.r#test.TempDir.with_prefix("fpset")?
+                defer std.r#test.TempDir.close_quiet(move dir)
+                let set = Set.new(dir.path(), memory, 4)
+                defer discard(move set)
+                assert race(set, 4, keys)? == 3000
+                assert race(set, 4, keys)? == 0
+                assert set.len() == 3000
+                assert observed_text(collisions(set, 1 << 40)?) == (if keys[1] == 1 || keys[0] == std.u64.MAX { "1.0" } else { ".5" })
+            }
+        }
+    }
+}
+
+test "a flush that fails reports it and loses no key" {
+    let fp = Fp64.new(0)?
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("fpset")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let runs = dir.join("runs")?
+        let set = Set.new(runs, 0, 3)
+        defer discard(move set)
+        let kept: u64 = 0
+        while (try set.insert(0, key_of(fp, kept))) is .Ok(fresh) {
+            assert fresh
+            kept += 1
+        }
+        assert kept > 0 && set.len() == kept
+        let failed = try set.insert(1, key_of(fp, kept))
+        assert failed is .Err(e) && e.kind is .NotFound
+        assert !set.contains(1, key_of(fp, kept))
+        for id in 0..kept { assert !set.insert(2, key_of(fp, id))? }
+
+        std.sys.Fs.make_dir_all(runs)?
+        for id in 0..kept { assert !set.insert(1, key_of(fp, id))? }
+        assert set.insert(1, key_of(fp, kept))?
+        assert set.len() == kept + 1
+        assert std.sys.Fs.list(runs)?.len() == 1
+        for id in 0..kept + 1 { assert set.contains(2, key_of(fp, id)) }
+    }
+}
+
+priv layer FailingFs(move calls: Atomic<i64>): std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        if calls.fetch_sub(1, .AcqRel) <= 1 { fail std.sys.io_of(std.os.ENOSPC, "") }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    fn mmap_ro_os(path: std.path.OsPath) -> std.ReadMap fails { std.sys.IoError } {
+        if calls.fetch_sub(1, .AcqRel) <= 1 { fail std.sys.io_of(std.os.ENOMEM, "") }
+        std.sys.Fs.mmap_ro_os(path)?
+    }
+    ..
+}
+
+test "a flush that fails halfway leaves no file and loses no key" {
+    let fp = Fp64.new(0)?
+    provide { std.sys.Host } {
+        for calls in [1i64, 2, 3, 4] {
+            let dir = std.r#test.TempDir.with_prefix("fpset")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let set = tiny(dir, 3)
+            defer discard(move set)
+            let keys = [key_of(fp, id) for id in 0u64..100]
+            let failed = provide { FailingFs(Atomic.new(calls)) } { try insert_all(set, 0, keys) }
+            assert failed is .Err(_)
+            assert std.sys.Fs.list(dir.path())?.is_empty()
+            let kept = set.len()
+            assert kept > 0 && insert_all(set, 1, keys)? == 100 - kept
+            assert set.len() == 100
+        }
+    }
+}
+
+/// Fails the first write and the first removal, then works again.
+priv layer StumblingFs(move writes: Atomic<u64>, move removals: Atomic<u64>): std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        if writes.fetch_add(1, .AcqRel) == 0 { fail std.sys.io_of(std.os.ENOSPC, "") }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        if removals.fetch_add(1, .AcqRel) == 0 { fail std.sys.io_of(std.os.EBUSY, path) }
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+test "a partial run file that cannot be removed blocks no later flush" {
+    let fp = Fp64.new(0)?
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("fpset")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let set = tiny(dir, 2)
+        let keys = [key_of(fp, id) for id in 0u64..500]
+        let (failed, filled) = provide { StumblingFs(Atomic.new(0), Atomic.new(0)) } {
+            ((try insert_all(set, 0, keys)).is_err(), try insert_all(set, 1, keys))
+        }
+        let held = set.len()
+        set.close()?
+        assert failed && filled is .Ok(_) && held == 500
+        assert std.sys.Fs.list(dir.path())?.is_empty()
+    }
+}
+
+test "closing a set removes every run file it can and reports the failure" {
+    let fp = Fp64.new(0)?
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("fpset")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let set = tiny(dir, 2)
+        let filled = try insert_all(set, 0, [key_of(fp, id) for id in 0u64..500])
+        let closed = provide { StumblingFs(Atomic.new(1), Atomic.new(0)) } { try set.close() }
+        assert filled? == 500
+        assert closed is .Err(_)
+        assert std.sys.Fs.list(dir.path())?.len() == 1
+    }
+}
+
+test "a flush works with more workers than there are gates" {
+    let fp = Fp64.new(0)?
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("fpset")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let set = tiny(dir, 10_000)
+        defer discard(move set)
+        for id in 0..500 { assert set.insert(id * 19, key_of(fp, id))? }
+        for id in 0..500 { assert !set.insert(9_999 - id, key_of(fp, id))? }
+        assert set.len() == 500
+    }
+}
+
+test "closing a set removes its run files" {
+    let fp = Fp64.new(0)?
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("fpset")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let set = tiny(dir, 2)
+        let filled = try insert_all(set, 0, [key_of(fp, id) for id in 0u64..500])
+        let files = try std.sys.Fs.list(dir.path())
+        set.close()?
+        assert filled? == 500 && files?.len() > 5
+        assert std.sys.Fs.list(dir.path())?.is_empty()
+    }
+}
