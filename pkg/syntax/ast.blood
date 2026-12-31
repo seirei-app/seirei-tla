@@ -1,0 +1,373 @@
+namespace syntax
+
+/// A parsed file. Nodes refer to each other by index into these lists, and every node is `Copy`.
+///
+/// Locations live beside the nodes and not in them, so two files with the same structure have equal
+/// `nodes`, whatever their layout.
+pub struct Ast {
+    pub nodes: Nodes
+    pub locations: Locations
+    /// The first module of the file. SANY ignores any module after it.
+    pub root: Module.Id
+}
+
+/// Read a list with `items` on its pool, as in `nodes.expr_lists.items(arguments)`.
+@derive(Eq)
+pub struct Nodes {
+    pub texts: Vec<str>
+    pub names: Vec<Symbol>
+    pub exprs: Vec<Expr>
+    pub modules: Vec<Module>
+    pub definitions: Vec<Definition>
+    pub sequents: Vec<Sequent>
+    pub steps: Vec<Step>
+    pub name_lists: Vec<Name.Id>
+    pub expr_lists: Vec<Expr.Id>
+    pub units: Vec<Unit>
+    pub declarations: Vec<Declaration>
+    pub bounds: Vec<Bound>
+    pub selectors: Vec<Selector>
+    pub fields: Vec<Field>
+    pub updates: Vec<Update>
+    pub update_steps: Vec<Update.Step>
+    pub arms: Vec<Arm>
+    pub let_items: Vec<LetItem>
+    pub substitutions: Vec<Substitution>
+    pub assumptions: Vec<Assumption>
+    pub facts: Vec<Fact>
+}
+
+/// The location of `names[i]` is `locations.names[i]`, and the other lists match in the same way.
+pub struct Locations {
+    pub names: Vec<Location>
+    pub exprs: Vec<Location>
+    pub modules: Vec<Location>
+    pub definitions: Vec<Location>
+    pub steps: Vec<Location>
+    pub units: Vec<Location>
+}
+
+/// `position` is the place of `span.start`.
+@derive(Copy, Eq, Show)
+pub struct Location {
+    pub span: Span
+    pub position: Position
+}
+
+/// Consecutive entries of the pool that holds `T`.
+@derive(Copy, Eq, Show)
+pub struct List<T> {
+    pub start: u32
+    pub count: u32
+}
+
+/// An index into `Nodes.texts`. Equal texts have equal indexes.
+@derive(Copy, Eq, Show)
+pub struct Text { pub index: u32 }
+
+/// One occurrence of a name. Compare the symbols in `Nodes.names`, not the indexes.
+@derive(Copy, Eq, Show)
+pub struct Name.Id { pub index: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct Expr.Id { pub index: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct Module.Id { pub index: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct Definition.Id { pub index: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct Sequent.Id { pub index: u32 }
+
+@derive(Copy, Eq, Show)
+pub enum Symbol {
+    Identifier(Text)
+    /// `+` in `Op(+)`, `+(1, 2)`, `a + b == c` and `_ + _`. Prefix minus is `Negative`.
+    Operator(Operator)
+    /// `<1>a`. The level of `<*>a` is the one it stands for.
+    Step { level: u32, name: Text }
+    /// `@`. It never names a declaration, a definition or a bound variable.
+    At
+}
+
+@derive(Copy, Eq, Show)
+pub struct Module {
+    pub name: Name.Id
+    pub extends: List<Name.Id>
+    pub units: List<Unit>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Unit {
+    Constants(List<Declaration>)
+    Variables(List<Name.Id>)
+    Recursive(List<Declaration>)
+    Definition(Definition.Id)
+    Instance { local: bool, instance: Instance }
+    Assumption { name: Option<Name.Id>, body: Expr.Id }
+    Theorem { name: Option<Name.Id>, assertion: Assertion, proof: Option<Proof> }
+    Module(Module.Id)
+    Use(Facts)
+    Hide(Facts)
+}
+
+/// `F`, `F(_, _)`, `-. _`, `_ + _` or `_ ^+`.
+@derive(Copy, Eq, Show)
+pub struct Declaration {
+    pub name: Name.Id
+    pub arity: u32
+}
+
+@derive(Copy, Eq, Show)
+pub struct Definition {
+    pub local: bool
+    pub kind: Definition.Kind
+}
+
+@derive(Copy, Eq, Show)
+pub enum Definition.Kind {
+    /// `F(x, G(_)) == body`, and `a + b == body` with the operator as its name.
+    Operator { name: Name.Id, parameters: List<Declaration>, body: Expr.Id }
+    /// `f[x \in S] == body`
+    Function { name: Name.Id, bounds: List<Bound>, body: Expr.Id }
+    /// `I(x) == INSTANCE M WITH ...`
+    Instance { name: Name.Id, parameters: List<Declaration>, instance: Instance }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Instance {
+    pub module: Name.Id
+    pub substitutions: List<Substitution>
+}
+
+/// `target <- value`. The value can be an operator name or a `LAMBDA`.
+@derive(Copy, Eq, Show)
+pub struct Substitution {
+    pub target: Name.Id
+    pub value: Expr.Id
+}
+
+/// Parentheses leave no node. They only decide the shape of the tree.
+@derive(Copy, Eq, Show)
+pub enum Expr {
+    /// `x`, `@`, `<1>a`, or an operator passed as an argument, as in `F(+)`.
+    Name(Name.Id)
+    /// `F(a, b)` or `+(a, b)`
+    Apply { operator: Name.Id, arguments: List<Expr.Id> }
+    /// `I(x)!F(y)` or `F!<<!2`. It has two selectors or more, and the first is a `Name` or a `Call`.
+    Select(List<Selector>)
+    /// The digits, without the `\b`, `\o` or `\h`.
+    Integer { radix: Radix, digits: Text }
+    /// `1.5`
+    Decimal(Text)
+    /// The text with its escapes decoded.
+    String(Text)
+    Prefix { operator: Operator, operand: Expr.Id }
+    Infix { operator: Operator, left: Expr.Id, right: Expr.Id }
+    Postfix { operator: Operator, operand: Expr.Id }
+    /// `A \X B \X C`, which differs from `(A \X B) \X C`.
+    Product(List<Expr.Id>)
+    /// A bulleted `/\` list. `a /\ b` is an `Infix`.
+    Conjunction(List<Expr.Id>)
+    /// A bulleted `\/` list. `a \/ b` is an `Infix`.
+    Disjunction(List<Expr.Id>)
+    Tuple(List<Expr.Id>)
+    /// `{a, b}`
+    Set(List<Expr.Id>)
+    /// `{x \in S : condition}`. The bound has one name or one tuple.
+    SetFilter { bound: Bound, condition: Expr.Id }
+    /// `{body : x \in S, y \in T}`
+    SetMap { body: Expr.Id, bounds: List<Bound> }
+    /// `[x \in S |-> body]`
+    Function { bounds: List<Bound>, body: Expr.Id }
+    /// `[domain -> range]`
+    FunctionSet { domain: Expr.Id, range: Expr.Id }
+    /// `f[a, b]`
+    Index { function: Expr.Id, arguments: List<Expr.Id> }
+    /// `[a |-> 1, b |-> 2]`
+    Record(List<Field>)
+    /// `[a : S, b : T]`
+    RecordSet(List<Field>)
+    /// `r.field`
+    Member { record: Expr.Id, field: Name.Id }
+    /// `[f EXCEPT !.a[1] = @ + 1]`
+    Except { function: Expr.Id, updates: List<Update> }
+    /// `[action]_subscript`
+    BoxAction { action: Expr.Id, subscript: Expr.Id }
+    /// `<<action>>_subscript`
+    AngleAction { action: Expr.Id, subscript: Expr.Id }
+    /// `WF_subscript(action)` or `SF_subscript(action)`
+    Fairness { strength: Fairness, subscript: Expr.Id, action: Expr.Id }
+    If { condition: Expr.Id, yes: Expr.Id, no: Expr.Id }
+    Case { arms: List<Arm>, other: Option<Expr.Id> }
+    Let { items: List<LetItem>, body: Expr.Id }
+    /// `\A x, y \in S, <<a, b>> \in T : body`
+    Quantified { quantifier: Quantifier, bounds: List<Bound>, body: Expr.Id }
+    /// `\E x, y : body`
+    Unbounded { quantifier: Quantifier, names: List<Name.Id>, body: Expr.Id }
+    /// `\AA x, y : body`
+    Temporal { quantifier: Quantifier, names: List<Name.Id>, body: Expr.Id }
+    /// The binder has one name or one tuple.
+    Choose { binder: Binder, domain: Option<Expr.Id>, body: Expr.Id }
+    /// Only an argument or a substitution can be a `LAMBDA`.
+    Lambda { parameters: List<Name.Id>, body: Expr.Id }
+    /// `name(x, y) :: body`
+    Label { name: Name.Id, parameters: List<Name.Id>, body: Expr.Id }
+}
+
+/// `ForAll` is `\A`, or `\AA` in `Expr.Temporal`.
+@derive(Copy, Eq, Show)
+pub enum Quantifier { ForAll, Exists }
+
+@derive(Copy, Eq, Show)
+pub enum Fairness { Weak, Strong }
+
+/// `x, y \in S` or `<<x, y>> \in S`
+@derive(Copy, Eq, Show)
+pub struct Bound {
+    pub binder: Binder
+    pub domain: Expr.Id
+}
+
+@derive(Copy, Eq, Show)
+pub enum Binder {
+    Names(List<Name.Id>)
+    Tuple(List<Name.Id>)
+}
+
+/// One part of a path that `!` joins.
+@derive(Copy, Eq, Show)
+pub enum Selector {
+    Name(Name.Id)
+    Call { name: Name.Id, arguments: List<Expr.Id> }
+    /// `!(a, b)`
+    Arguments(List<Expr.Id>)
+    /// `!2`
+    Number { radix: Radix, digits: Text }
+    /// `!<<`
+    First
+    /// `!>>`
+    Last
+    /// `!:`
+    Colon
+    /// `!@`
+    At
+}
+
+@derive(Copy, Eq, Show)
+pub struct Field {
+    pub name: Name.Id
+    pub value: Expr.Id
+}
+
+/// `!.a[1] = value`
+@derive(Copy, Eq, Show)
+pub struct Update {
+    pub path: List<Update.Step>
+    pub value: Expr.Id
+}
+
+@derive(Copy, Eq, Show)
+pub enum Update.Step {
+    Field(Name.Id)
+    Index(List<Expr.Id>)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Arm {
+    pub condition: Expr.Id
+    pub value: Expr.Id
+}
+
+@derive(Copy, Eq, Show)
+pub enum LetItem {
+    Definition(Definition.Id)
+    Recursive(List<Declaration>)
+}
+
+/// What a theorem or a proof step claims.
+@derive(Copy, Eq, Show)
+pub enum Assertion {
+    Expr(Expr.Id)
+    Sequent(Sequent.Id)
+}
+
+/// `ASSUME assumptions PROVE goal`
+@derive(Copy, Eq, Show)
+pub struct Sequent {
+    pub label: Option<Name.Id>
+    /// `[]ASSUME`
+    pub boxed_assume: bool
+    pub assumptions: List<Assumption>
+    /// `[]PROVE`
+    pub boxed_prove: bool
+    pub goal: Expr.Id
+}
+
+@derive(Copy, Eq, Show)
+pub enum Assumption {
+    Expr(Expr.Id)
+    Sequent(Sequent.Id)
+    /// `NEW x \in S`. Only a `Constant` without parameters can have a domain.
+    New { level: Level, declaration: Declaration, domain: Option<Expr.Id> }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Level { Constant, Variable, State, Action, Temporal }
+
+@derive(Copy, Eq, Show)
+pub enum Proof {
+    Obvious
+    Omitted
+    By(Facts)
+    /// The last step is the only `Qed`.
+    Steps(List<Step>)
+}
+
+/// `ONLY facts DEF definitions`
+@derive(Copy, Eq, Show)
+pub struct Facts {
+    pub only: bool
+    pub facts: List<Fact>
+    pub definitions: List<Fact>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Fact {
+    Expr(Expr.Id)
+    /// `MODULE M`
+    Module(Name.Id)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Step {
+    /// `<*>` and `<+>` have the level they stand for.
+    pub level: u32
+    pub name: Option<Text>
+    pub kind: Step.Kind
+    pub proof: Option<Proof>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Step.Kind {
+    Define(List<Definition.Id>)
+    Instance(Instance)
+    Use(Facts)
+    Hide(Facts)
+    Have(Expr.Id)
+    /// `TAKE x \in S`
+    Take(List<Bound>)
+    /// `TAKE x, y`
+    TakeNames(List<Name.Id>)
+    Witness(List<Expr.Id>)
+    /// `PICK x \in S : body`
+    Pick { bounds: List<Bound>, body: Expr.Id }
+    /// `PICK x, y : body`
+    PickNames { names: List<Name.Id>, body: Expr.Id }
+    Case(Expr.Id)
+    Assert(Assertion)
+    Suffices(Assertion)
+    Qed
+}
