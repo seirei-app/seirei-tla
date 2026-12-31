@@ -1,0 +1,175 @@
+namespace config
+
+priv struct Tally {
+    priv set: str
+    priv files: u64
+    priv accepted: u64
+    priv refused: u64
+    priv differences: u64
+}
+
+priv struct Dump {
+    priv set: str
+    priv path: str
+    priv verdict: str
+    priv tree: str
+    priv tokens: str
+}
+
+priv fn read_dump(path: str) -> Dump needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, NotFound } {
+    let text = std.sys.Fs.read_text(path)?
+    let set_end = text.find("\n")?
+    let path_end = text.find_from("\n", set_end + 1)?
+    let verdict_end = text.find_from("\n", path_end + 1)?
+    let tree_end = text.find_from("\ntokens\n", verdict_end)?
+    Dump {
+        set: text[..set_end].clone()
+        path: text[set_end + 1..path_end].clone()
+        verdict: text[path_end + 1..verdict_end].clone()
+        tree: text[verdict_end + 1..tree_end + 1].clone()
+        tokens: text[tree_end + 8..text.len()].clone()
+    }
+}
+
+@timeout(ms: 120000)
+test "configurations match TLC" {
+    provide { std.sys.Host } {
+        let root = std.os.env("SEIREI_CONFIG_DUMPS")?
+        let tallies = [
+            Tally { set: set.clone(), files: 0, accepted: 0, refused: 0, differences: 0 }
+            for set in ["corpus", "pairs", "spellings", "generated"]
+        ]
+        let stricter: Map<str, u64> = Map.new()
+        let differences: u64 = 0
+        let refused_examples: Vec<str> = []
+        for entry in std.sys.Fs.list(root)? {
+            let dump = read_dump(std.path.join(root, entry.name))?
+            let source = std.sys.Fs.read(dump.path)?
+            let parsed = try parse(source)
+            let ours = match parsed {
+                .Ok(config) => show_tree(config),
+                .Err(error) => "refused: $error\n",
+            }
+            let accepted = dump.verdict == "accepted"
+            if dump.set == "corpus" && parsed.is_err() {
+                refused_examples.push("${dump.path[(dump.path.rfind("/") ?? 0) + 1..]}:$ours")
+            }
+            let trees_match = if accepted { ours == dump.tree } else { parsed.is_err() }
+            let tokens_match = expect_tokens(source, dump.tokens)
+            let tally = std.slice.find_index(tallies, { t => t.set == dump.set }) ?? tallies.len()
+            tallies[tally].files += 1
+            if trees_match && tokens_match {
+                if accepted { tallies[tally].accepted += 1 } else { tallies[tally].refused += 1 }
+                if dump.verdict.starts_with("refused by rule: ") {
+                    stricter.insert(dump.verdict.clone(), (stricter.lookup(dump.verdict) ?? 0) + 1)
+                }
+                continue
+            }
+            tallies[tally].differences += 1
+            differences += 1
+            if differences <= 5 {
+                let what = if trees_match { "tokens" } else { "tree" }
+                std.sys.Stdio.eprintln("${dump.path}: $what differ\n--- TLC ${dump.verdict}\n${dump.tree}--- ours\n$ours")
+            }
+        }
+        for t in tallies {
+            std.sys.Stdio.eprintln(
+                "${t.set}: ${t.files} files, ${t.accepted} accepted by both, ${t.refused} refused by both, ${t.differences} differences"
+            )
+        }
+        for (rule, files) in stricter.entries() { std.sys.Stdio.eprintln("$rule: $files files") }
+        assert differences == 0
+        assert tallies[0].files == 242
+        // Only Apalache runs these two. They contain `NULL = -1`, which TLC refuses.
+        let refusal = "refused: 10:10: the number -1 is negative, and a configuration cannot hold one\n"
+        refused_examples.sort()
+        for refused in refused_examples { std.sys.Stdio.eprintln(refused.trim()) }
+        assert refused_examples == ["APDisruptor_MPMC.cfg:$refusal", "APDisruptor_SPMC.cfg:$refusal"]
+        for t in tallies { assert t.accepted > t.files / 3 }
+    }
+}
+
+/// Compares places and texts. A string that we refuse ends our tokens early, so SANY may have more.
+priv fn expect_tokens(source: [u8], want: str) -> bool {
+    let lexer = Lexer { source, offset: 0, position: Position { line: 1, column: 1 } }
+    let got = ""
+    loop {
+        match try lexer.next() {
+            .Ok(token) => {
+                if token.kind == .End { return got == want }
+                got.push("${token.position.line}:${token.position.column} ${token.text}\n")
+            },
+            .Err(error) => return if error.kind is .EscapeInString | .InvalidUtf8 { want.starts_with(got) } else { got == want },
+        }
+    }
+}
+
+priv fn show_tree(config: Config) -> str {
+    let out = ""
+    match config.behavior {
+        .InitNext { init, next } => {
+            push_option(mut out, "init", init)
+            push_option(mut out, "next", next)
+        },
+        .Specification(name) => push_name(mut out, "specification", name),
+    }
+    for definition in config.constants { push_definition(mut out, definition) }
+    push_names(mut out, "constraint", config.constraints)
+    push_names(mut out, "action constraint", config.action_constraints)
+    push_names(mut out, "invariant", config.invariants)
+    push_names(mut out, "property", config.properties)
+    push_names(mut out, "postcondition", config.postconditions)
+    push_names(mut out, "possible", config.possible)
+    push_option(mut out, "view", config.view)
+    push_option(mut out, "symmetry", config.symmetry)
+    push_option(mut out, "alias", config.alias)
+    push_option(mut out, "periodic", config.periodic)
+    push_option(mut out, "rl reward", config.rl_reward)
+    if config.check_deadlock is .Some(value) { out.push("check deadlock $value\n") }
+    out
+}
+
+priv fn push_name(mut out: str, label: str, name: Name) { out.push("$label ${name.text}\n") }
+
+priv fn push_option(mut out: str, label: str, name: Option<Name>) {
+    if name is .Some(set) { push_name(mut out, label, set) }
+}
+
+priv fn push_names(mut out: str, label: str, names: [Name]) {
+    for name in names { push_name(mut out, label, name) }
+}
+
+priv fn push_definition(mut out: str, definition: Definition) {
+    out.push("constant [")
+    if definition.module is .Some(module) { out.push(module.text) }
+    out.push("] ${definition.name.text}")
+    match definition.meaning {
+        .Value { arguments, value } => {
+            for argument in arguments {
+                out.push(" argument ")
+                push_value(mut out, argument)
+            }
+            out.push(" = ")
+            push_value(mut out, value)
+        },
+        .Replacement(name) => out.push(" <- ${name.text}"),
+    }
+    out.push("\n")
+}
+
+priv fn push_value(mut out: str, value: Value) {
+    match value {
+        .Number(number) => out.push("$number"),
+        .String(text) => out.push("\"$text\""),
+        .Boolean(boolean) => out.push(if boolean { "TRUE" } else { "FALSE" }),
+        .ModelValue(text) => out.push("model $text"),
+        .Set(elements) => {
+            out.push("{")
+            for i in 0..elements.len() {
+                if i > 0 { out.push(", ") }
+                push_value(mut out, elements[i])
+            }
+            out.push("}")
+        },
+    }
+}

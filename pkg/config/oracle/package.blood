@@ -1,0 +1,8 @@
+/// This manifest keeps the comparison out of `config`, because it needs files that a plain
+/// `blood test` does not have.
+Package {
+    name: "config"
+    src: "."
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+}
