@@ -52,4 +52,4 @@ TLA2TOOLS_JAR=/absolute/path/to/tla2tools.jar oracle/record.sh [SEED] [PAIRS] [O
 If the number of lines changes, update `RECORDED_LINES` in `oracle_tests.blood`.
 
 Parts of this package are ported from [tlaplus](https://github.com/tlaplus/tlaplus) under the MIT
-license. See `LICENSE.tlaplus` and the notice in each file.
+license. See [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md) and the notice in each file.
