@@ -10,7 +10,7 @@ other checkers with it, model by model.
 
 ## Commands
 
-Run these from the repository root or from `apps/oracle`.
+Run these from any folder of the repository.
 
 ```sh
 blood run oracle.main -- fetch
@@ -78,7 +78,7 @@ CMD ARG... -tool -workers 1 -noGenerateSpecTE -seed 1 -fp 0 -metadir DIR -config
 
 `fake/checker.sh` is a small second command for `DieHard.cfg`. It replays a recorded TLC run as it
 was (`same`) or with a wrong count (`count`). It can also report success (`verdict`), crash (`crash`)
-or hang (`hang`):
+or hang (`hang`). From the repository root:
 
 ```sh
 blood run oracle.main -- compare --only DieHard/DieHard.cfg -- sh apps/oracle/fake/checker.sh count
