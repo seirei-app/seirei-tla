@@ -1,0 +1,178 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, evalApplImpl for functions, records and EXCEPT only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// The number that a lazy value keeps for what it evaluates: an index, and whether functions in it stay
+/// lazy too.
+priv fn open_number(index: u32, lazy: bool) -> u32 { 2 * index + (if lazy { 1 } else { 0 }) }
+
+/// Makes the function of `task` once its domains are operands. It is built at once if its domains are
+/// explicit, unless it is recursive or gets applied right here.
+priv fn make_function(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    index: u32
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    let function = p.functions[index.to_u64()]
+    let domains = m.take_operands(function.domains.count)
+    let explicit = true
+    let parameters: Vec<value.Parameter> = []
+    let bounds = p.bounds.items(function.bounds)
+    for i in 0..bounds.len() {
+        explicit = explicit && a.is_explicit_set(domains[i])
+        parameters.push(value.Parameter { domain: domains[i], names: bounds[i].names, pattern: bounds[i].pattern })
+    }
+    let lazy = task.lazy || function.recursive
+    let scope = a.int(0)
+    let result = a.lambda(open_number(index, lazy), scope, parameters)
+    let env = task.env
+    if function.recursive { env = a.bind(env, .Value { value: result }) }
+    if explicit && !lazy {
+        // Nothing but this machine sees it before it is built, so it needs no scope.
+        m.builds.push(value.build_function(mut a, result)?)
+        return next_item(p, mut a, mut m, task)?
+    }
+    a.tie(result, a.scope(env, m.state))
+    .Return(result)
+}
+
+/// Evaluates the next value of the function that is being built.
+priv fn next_item(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    m.place = place_at(p, task.code)
+    let last = m.builds.len() - 1
+    let .Some(arguments) = m.builds[last].next(mut a)? else {
+        let result = m.builds[last].finish(mut a)?
+        m.builds.truncate(last)
+        return .Return(result)
+    }
+    let .Function(index) = code_at(p, task.code) else { fail m.refuse(.NotAnExpression) }
+    m.push(.Item { task })?
+    .Evaluate(Task { code: p.functions[index.to_u64()].body, env: bind_all(mut a, task.env, arguments), lazy: task.lazy })
+}
+
+priv fn bind_all(mut a: value.Arena, env: value.Env, values: [value.Value]) -> value.Env {
+    let result = env
+    for item in values { result = a.bind(result, .Value { value: item }) }
+    result
+}
+
+/// `function[argument]` for the application `task`.
+priv fn apply_function(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    function: value.Value
+    argument: value.Value
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    m.place = place_at(p, task.code)
+    if !a.is_open_function(function) { return .Return(value.apply(mut a, function, argument)?) }
+    match value.application(mut a, function, argument)? {
+        .Done { value: result } => .Return(result)
+        .Body { function: number, scope, arguments, rest } => {
+            let (env, state) = a.open_scope(scope)
+            let index = number / 2
+            m.push(.Body { function: index, place: task.code, bindings: a.binding_count(), rest, state: m.state })?
+            m.state = state
+            let inner = bind_all(mut a, env, arguments)
+            .Evaluate(Task { code: p.functions[index.to_u64()].body, env: inner, lazy: task.lazy })
+        }
+    }
+}
+
+/// `record.name` for `task`.
+priv fn select_field(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    record: value.Value
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    m.place = place_at(p, task.code)
+    let .Field { name, .. } = code_at(p, task.code) else { return .Return(record) }
+    let key = a.string(name)
+    // Only a value that is written as a record has TLC's message about records.
+    if a.is_record(record) {
+        let .Some(result) = value.select(mut a, record, key)? else {
+            fail m.refuse(.NoField { record, name })
+        }
+        return .Return(result)
+    }
+    let .Some(function) = value.as_function(mut a, record)? else {
+        fail m.refuse(.NotARecord { found: record, name })
+    }
+    .Return(value.apply(mut a, function, key)?)
+}
+
+/// Goes on with the `EXCEPT` of `task` when `done` updates are in `function`.
+priv fn next_update(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    done: u32
+    function: value.Value
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    let .Except { updates, .. } = code_at(p, task.code) else { return .Return(function) }
+    if done == updates.count { return .Return(function) }
+    next_step(p, mut a, mut m, task, done, 0, function)?
+}
+
+priv fn update_at(p: Program, task: Task, index: u32) -> Option<Update> {
+    let .Except { updates, .. } = code_at(p, task.code) else { return .None }
+    .Some(p.updates[(updates.start + index).to_u64()])
+}
+
+/// Evaluates step `next` of the path, or the new value when the path is there.
+priv fn next_step(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    done: u32
+    next: u32
+    function: value.Value
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    let .Some(update) = update_at(p, task, done) else { return .Return(function) }
+    if next < update.path.count {
+        let frame = Frame.Step { task, done, next: next + 1, function }
+        return m.descend(frame, task, item_at(p, update.path, next))?
+    }
+    m.place = place_at(p, task.code)
+    let start = m.operands.len() - update.path.count.to_u64()
+    let path = m.operands.slice(start, m.operands.len())
+    let .Some(old) = value.select_path(mut a, function, path)? else {
+        // TLC prints a warning and leaves the function alone.
+        m.operands.truncate(start)
+        return next_update(p, mut a, mut m, task, done + 1, function)?
+    }
+    m.push(.Replacement { task, done, function })?
+    .Evaluate(Task { code: update.value, env: a.bind(task.env, .Value { value: old }), lazy: task.lazy })
+}
+
+priv fn replace_part(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    done: u32
+    function: value.Value
+    new: value.Value
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    let .Some(update) = update_at(p, task, done) else { return .Return(function) }
+    m.place = place_at(p, task.code)
+    let path = m.take_operands(update.path.count)
+    let result = value.except(mut a, function, path, new)?
+    next_update(p, mut a, mut m, task, done + 1, result)?
+}

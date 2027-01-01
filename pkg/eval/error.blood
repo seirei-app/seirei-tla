@@ -1,0 +1,112 @@
+namespace eval
+
+/// Why an expression has no value.
+pub struct Error {
+    pub kind: Error.Kind
+    /// The expression that the message names, or the one that failed.
+    pub place: Option<sema.Place>
+    /// What was being applied or built when it failed, innermost first. There are `MAX_CALLS` at most.
+    pub calls: Vec<Use>
+    /// How many calls around those of `calls` are left out.
+    pub omitted: u64
+}
+
+/// The most entries of `Error.calls`.
+pub const MAX_CALLS: u64 = 100
+
+/// The application of an operator or a function, or the use of a value that is not built yet.
+@derive(Copy, Eq, Show)
+pub struct Use {
+    pub used: Use.Target
+    pub place: sema.Place
+}
+
+@derive(Copy, Eq, Show)
+pub enum Use.Target {
+    Definition(sema.Definition.Id)
+    /// The place is that of the body.
+    Lambda(sema.Place)
+    /// `[x \in S |-> e]`
+    Function(sema.Place)
+    /// `{x \in S : P}`
+    Filter(sema.Place)
+}
+
+/// Where a boolean was needed. An operand of `/\` has another message than an item of a bulleted list.
+@derive(Copy, Eq, Show)
+pub enum Condition {
+    Conjunct
+    Disjunct
+    AndLeft
+    AndRight
+    OrLeft
+    OrRight
+    ImpliesLeft
+    ImpliesRight
+    Equiv
+    Not
+    If
+    Case
+    /// The body of `\A`, `\E` or `CHOOSE`.
+    Body
+    Filter
+}
+
+pub enum Error.Kind {
+    /// A question about values that has no answer.
+    Value(value.Error)
+    Arithmetic(value.ArithmeticError)
+    NotABoolean { condition: Condition, found: value.Value }
+    /// An operand of `<`, `\leq`, `>` or `\geq`. `operand` counts from 1.
+    NotComparable { operator: str, operand: u32, found: value.Value }
+    /// The same for the other operators on integers, where TLC fails with a class cast of Java.
+    NotAnInteger { operator: str, operand: u32, found: value.Value }
+    /// The bound of a quantifier or of `{e : x \in S}`.
+    NotEnumerableBound { bound: value.Value }
+    /// The set of a `CHOOSE`.
+    NotEnumerableChoice { set: value.Value }
+    /// No element has the property.
+    NothingToChoose
+    ChoiceNotATuple
+    /// A pattern such as `<<x, y>>` met an element that is not written as such a tuple.
+    PatternMismatch { element: value.Value }
+    FilterElementNotATuple { element: value.Value, width: u32 }
+    /// No condition of a `CASE` is true, and it has no `OTHER`.
+    NoCase
+    /// Something that is not a function was applied.
+    NotAFunction { found: value.Value }
+    NoField { record: value.Value, name: value.Name }
+    NotARecord { found: value.Value, name: value.Name }
+    NoDomain { found: value.Value }
+    SubsetOfNotEnumerable { set: value.Value }
+    UnboundedChoose
+    UnboundedQuantifier(syntax.Quantifier)
+    Temporal { construct: str }
+    /// A construct that this package does not evaluate. The README says where it belongs.
+    Unsupported { construct: str }
+    /// A variable without a state, or a constant without a value.
+    Undefined { name: str }
+    /// A theorem with `ASSUME` and `PROVE`, or a definition that needs arguments.
+    NotAnExpression
+    /// The evaluation needs more than `MAX_FRAMES` steps inside each other, or values nest too deeply.
+    TooDeep
+    /// A number above 2147483647, as written. Only `compile` fails with this and the next one.
+    NumberTooBig { digits: str }
+    Decimal { digits: str }
+    /// `compile` ran without `intern_names`.
+    NameNotInterned { name: str }
+}
+
+/// Whether a membership test in a filtered set reports the error as `value.Error.Undecided`. TLC does so for
+/// the errors of its Java modules, its `EvalException`.
+pub fn Error.undecided(e: Error, a: value.Arena) -> bool {
+    match e.kind {
+        .Arithmetic(_) | .NotComparable { .. } => true
+        .Value(inner) => value.is_undecided(a, inner)
+        _ => false
+    }
+}
+
+priv fn refuse(kind: Error.Kind, place: sema.Place) -> Error {
+    Error { kind: kind.clone(), place: .Some(place), calls: [], omitted: 0 }
+}

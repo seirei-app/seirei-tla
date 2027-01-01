@@ -1,0 +1,106 @@
+namespace eval
+
+/// Evaluates every constant definition, in the order of the sources, as TLC does before it starts. Workers
+/// that clone the arena afterwards share the values.
+///
+/// `evaluate` works without it, and gives the same values and the same kinds of errors. But TLC also makes the
+/// message of each failure here and forgets it, and printing a function in a message builds that function.
+/// A later message can show this, so TLC's exact texts need `prepare`.
+pub fn prepare(program: Program, mut a: value.Arena, strings: value.Strings) {
+    for entry in program.startup {
+        if entry.memo is .Some(env) && !(a.binding(env) is .Delayed { .. }) { continue }
+        let result = provide { Log.Live } { try run_root(program, mut a, entry.body, .None) }
+        let sorted: Option<value.Value> = .None
+        match result {
+            .Ok(found) => {
+                let answer = provide { Log.Live, Live(program, 0) } { try value.sort_deeply(mut a, found) }
+                if answer is .Ok(_) { sorted = .Some(found) }
+            }
+            .Err(error) => {
+                let _ = message(program, mut a, error, strings)
+            }
+        }
+        // A definition that reads a variable in an operator argument gets here too. TLC keeps its value, with
+        // no state in it, and can fail later where the definition has a value.
+        let .Some(env) = entry.memo else { continue }
+        if sorted is .Some(found) { a.remember(env, found) } else { a.give_up(env) }
+    }
+}
+
+/// What to evaluate.
+@derive(Copy, Eq, Show)
+pub enum Root {
+    /// A definition without parameters. Its body gets evaluated again each time.
+    Definition(sema.Definition.Id)
+    Assumption(sema.Assumption.Id)
+}
+
+/// The value of `root`. `state` is a tuple with the value of every variable, in the order of
+/// `spec.variables`. Nothing reads the value of a shadow. Without a state no variable has a value.
+///
+/// The value can be a filtered set or a function that is not built yet. The functions of this package take
+/// those, and the ones of `value` without `needs` do not.
+pub fn evaluate(
+    program: Program
+    mut a: value.Arena
+    root: Root
+    state: Option<value.Value>
+) -> value.Value fails { Error } {
+    let code: Option<CodeId> = match root {
+        .Assumption(id) => .Some(program.assumptions[id.index.to_u64()])
+        .Definition(id) => {
+            let operator = program.operators[id.index.to_u64()]
+            if operator.parameters == 0 && operator.kind is .Body(body) { .Some(body) } else { .None }
+        }
+    }
+    let .Some(start) = code else { fail Error { kind: .NotAnExpression, place: .None, calls: [], omitted: 0 } }
+    provide { Log.Live } {
+        run_root(program, mut a, start, state)?
+    }
+}
+
+priv fn run_root(
+    program: Program
+    mut a: value.Arena
+    start: CodeId
+    state: Option<value.Value>
+) -> value.Value needs { Log } fails { Error } {
+    let m = new_machine(state, 0, place_at(program, start))
+    run(program, mut a, mut m, Task { code: start, env: value.Env.empty(), lazy: false })?
+}
+
+/// `v` as TLA+ text on one line, see `value.print`.
+pub fn print(
+    program: Program
+    mut a: value.Arena
+    v: value.Value
+    strings: value.Strings
+) -> str fails { Error } {
+    provide { Log.Live, Live(program, 0) } {
+        value.print_open(mut a, v, strings) catch { e => fail error_of(e) }
+    }
+}
+
+/// The normal form of `v`, see `value.normalize`.
+pub fn normalize(program: Program, mut a: value.Arena, v: value.Value) -> value.Value fails { Error } {
+    provide { Log.Live, Live(program, 0) } { value.normalize_open(mut a, v) catch { e => fail error_of(e) } }
+}
+
+/// Whether `l` and `r` are equal, see `value.equal`.
+pub fn equal(
+    program: Program
+    mut a: value.Arena
+    l: value.Value
+    r: value.Value
+) -> bool fails { Error } {
+    provide { Log.Live, Live(program, 0) } { value.equal_open(mut a, l, r) catch { e => fail error_of(e) } }
+}
+
+/// The error for a failure outside of an evaluation.
+priv fn error_of(e: value.Error) -> Error needs { Log } {
+    match e {
+        .Evaluator { number, .. } => Log.recall(number)
+        .TooDeep => Error { kind: .TooDeep, place: .None, calls: [], omitted: 0 }
+        _ => Error { kind: .Value(e), place: .None, calls: [], omitted: 0 }
+    }
+}

@@ -1,0 +1,209 @@
+namespace eval
+
+/// A specification that is ready to evaluate. It is read-only, so workers share it.
+///
+/// Its literals, and the places where it remembers the values of constant definitions, are in the arena
+/// that `compile` got. So every worker needs a clone of that arena.
+pub struct Program {
+    priv codes: Vec<Code>
+    /// `places[i]` is the place of `codes[i]`.
+    priv places: Vec<sema.Place>
+    /// The operator at index `i` is the definition with that id, as far as there are definitions.
+    priv operators: Vec<Operator>
+    priv definition_count: u32
+    priv assumptions: Vec<CodeId>
+    priv code_lists: Vec<CodeId>
+    priv arguments: Vec<Argument>
+    priv bounds: Vec<Bound>
+    priv functions: Vec<Function>
+    priv filters: Vec<Filter>
+    priv updates: Vec<Update>
+    priv arms: Vec<Arm>
+    priv names: Vec<value.Name>
+    priv texts: Vec<str>
+    /// The numbers in the sources as written, by the file, the start and the end of their place.
+    priv numerals: Map<(u32, u32, u32), str>
+    priv startup: Vec<Startup>
+    priv files: Vec<Source>
+}
+
+/// A definition that TLC evaluates before it starts.
+@derive(Copy)
+priv struct Startup {
+    priv body: CodeId
+    /// Where its value is remembered. There is none for a definition that only seems to be constant.
+    priv memo: Option<value.Env>
+}
+
+/// What a message needs to name a place.
+priv struct Source {
+    priv module: str
+    priv bytes: Vec<u8>
+}
+
+@derive(Copy, Eq)
+priv struct CodeId { priv index: u32 }
+
+/// An expression in which every name is resolved. It has no children of its own, only indexes.
+@derive(Copy)
+priv enum Code {
+    Literal(value.Value)
+    /// What the name that is `hops` bindings away stands for.
+    Bound { hops: u32 }
+    /// The value of the variable with this index in the state.
+    Variable { index: u32, name: sema.Text }
+    /// A definition without parameters. `memo` is where its value is remembered, if it is constant.
+    Definition { operator: u32, memo: Option<value.Env> }
+    Call { callee: Callee, arguments: syntax.List<Argument> }
+    /// The call of an operator that is a parameter. An operator without a body takes the `operands`, which
+    /// are the same expressions.
+    CallBound { hops: u32, arguments: syntax.List<Argument>, operands: syntax.List<CodeId> }
+    /// An operator of the language, or one that TLC implements in Java.
+    Primitive { operator: Primitive, operands: syntax.List<CodeId> }
+    Conjunction(syntax.List<CodeId>)
+    Disjunction(syntax.List<CodeId>)
+    Tuple(syntax.List<CodeId>)
+    Set(syntax.List<CodeId>)
+    Product(syntax.List<CodeId>)
+    /// The names of the fields start at `names`.
+    Record { names: u32, values: syntax.List<CodeId> }
+    RecordSet { names: u32, values: syntax.List<CodeId> }
+    FunctionSet(syntax.List<CodeId>)
+    Filter(u32)
+    Map { bounds: syntax.List<Bound>, body: CodeId }
+    Function(u32)
+    /// `f[a, b]` has a tuple for its argument.
+    Index { function: CodeId, argument: CodeId }
+    Field { record: CodeId, name: value.Name }
+    Except { function: CodeId, updates: syntax.List<Update> }
+    If { condition: CodeId, yes: CodeId, no: CodeId }
+    Case { arms: syntax.List<Arm>, other: Option<CodeId> }
+    /// `definitions` are those without parameters. They and `body` see all of them.
+    Let { definitions: syntax.List<CodeId>, body: CodeId }
+    Quantified { quantifier: syntax.Quantifier, bounds: syntax.List<Bound>, body: CodeId }
+    Choose { bound: Bound, body: CodeId }
+    /// An expression that fails as soon as something evaluates it.
+    Refused(Refusal)
+}
+
+@derive(Copy)
+priv enum Refusal {
+    Unsupported(sema.Text)
+    Temporal(sema.Text)
+    Undefined(sema.Text)
+    UnboundedChoose
+    UnboundedQuantifier(syntax.Quantifier)
+    NotAnExpression
+}
+
+@derive(Copy)
+priv struct Callee {
+    priv operator: u32
+    /// The operator sees the bindings around the call without the last `hops`, or none at all.
+    priv hops: Option<u32>
+}
+
+@derive(Copy)
+priv struct Operator {
+    priv parameters: u32
+    priv kind: Implementation
+}
+
+@derive(Copy)
+priv enum Implementation {
+    Body(CodeId)
+    Primitive(Primitive)
+    /// Fails at the place of the call.
+    Refused(Refusal)
+}
+
+@derive(Copy)
+priv enum Argument {
+    Value(value.Value)
+    /// It gets its value when something needs it.
+    Delayed(CodeId)
+    /// It is a bound name itself, so it passes on what that stands for.
+    Same { hops: u32 }
+    Operator(Callee)
+}
+
+/// `names` is the number of names, which one element of the domain gives together if `pattern`.
+@derive(Copy)
+priv struct Bound {
+    priv names: u32
+    priv pattern: bool
+    priv domain: CodeId
+    /// The first of them, for messages.
+    priv first: sema.Place
+    /// The names as in `x` or `<<x, y>>`, and as in `x, y`.
+    priv shown: sema.Text
+    priv listed: sema.Text
+}
+
+@derive(Copy)
+priv struct Function {
+    priv code: CodeId
+    priv recursive: bool
+    priv bounds: syntax.List<Bound>
+    /// The domains of `bounds`, for a frame that evaluates a list.
+    priv domains: syntax.List<CodeId>
+    priv body: CodeId
+}
+
+@derive(Copy)
+priv struct Filter {
+    priv code: CodeId
+    priv bound: Bound
+    priv condition: CodeId
+}
+
+@derive(Copy)
+priv struct Update {
+    priv path: syntax.List<CodeId>
+    priv value: CodeId
+}
+
+@derive(Copy)
+priv struct Arm {
+    priv condition: CodeId
+    priv value: CodeId
+}
+
+/// An operator that gets its operands and has no body.
+@derive(Copy, Eq)
+priv enum Primitive {
+    Not
+    And
+    Or
+    Implies
+    Equiv
+    Equal
+    NotEqual
+    In
+    NotIn
+    SubsetEq
+    Cup
+    Cap
+    Diff
+    PowerSet
+    BigUnion
+    Domain
+    Times
+    Plus
+    Minus
+    Multiply
+    Divide
+    Modulo
+    Power
+    Negate
+    Less
+    LessEq
+    Greater
+    /// `symbol_is_greater` keeps a slip of TLC: without the module `Integers`, its message calls this `>`.
+    GreaterEq { symbol_is_greater: bool }
+    Range
+}
+
+priv fn code_at(p: Program, id: CodeId) -> Code { p.codes[id.index.to_u64()] }
+
+priv fn place_at(p: Program, id: CodeId) -> sema.Place { p.places[id.index.to_u64()] }

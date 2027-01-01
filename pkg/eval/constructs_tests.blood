@@ -1,0 +1,149 @@
+// Every construct by hand. The expected answers follow from the semantics that TLC has for them, and the corpus
+// holds TLC's own answers for many more.
+namespace eval
+
+/// Checks that each expression has the answer next to it.
+fn check_answers(definitions: str, cases: [(str, str)]) needs { std.test.Asserts } fails { Refused } {
+    let bodies: Vec<str> = []
+    for i in 0..cases.len() { bodies.push("E$i == ${cases[i].0}") }
+    let lab = lab([("M", "EXTENDS Integers\n$definitions\n${std.text.join(bodies, "\n")}")])?
+    for i in 0..cases.len() {
+        let found = lab.answer("E$i")?
+        if found != cases[i].1 { dbg("${cases[i].0}: $found") }
+        assert found == cases[i].1
+    }
+}
+
+const SETS: str = "RECURSIVE Sum(_)\nSum(S) == IF S = {} THEN 0 ELSE LET x == CHOOSE x \\in S : TRUE IN x + Sum(S \\ {x})\nTwice(F(_), x) == F(F(x))\nFold(F(_, _), x, y) == F(x, y)"
+
+test "logic stops at the first operand that decides" {
+    check_answers("", [
+        ("FALSE /\\ 1", "FALSE"), ("TRUE \\/ 1", "TRUE"), ("FALSE => 1", "TRUE"), ("~TRUE", "FALSE"),
+        ("TRUE /\\ FALSE", "FALSE"), ("FALSE \\/ TRUE", "TRUE"), ("TRUE => FALSE", "FALSE"),
+        ("TRUE <=> FALSE", "FALSE"), ("/\\ TRUE\n      /\\ FALSE\n      /\\ 1", "FALSE"),
+        ("\\/ FALSE\n      \\/ TRUE\n      \\/ 1", "TRUE"), ("IF TRUE THEN 1 ELSE 1 \\div 0", "1"),
+        ("CASE FALSE -> 1 [] TRUE -> 2 [] TRUE -> 3", "2"), ("CASE FALSE -> 1 [] OTHER -> 4", "4"),
+        ("1 # 2", "TRUE"), ("{1, 2} = {2, 1, 1}", "TRUE"), ("BOOLEAN", "{FALSE, TRUE}"), ("STRING", "STRING"),
+    ])?
+}
+
+test "integers" {
+    check_answers("", [
+        ("2 + 3 * 4", "14"), ("(-7) \\div 2", "-4"), ("-7 \\div 2", "-3"), ("-7 % 2", "1"), ("2 ^ 10", "1024"), ("- (3 - 5)", "2"),
+        ("1 < 2", "TRUE"), ("2 \\leq 1", "FALSE"), ("2 > 1", "TRUE"), ("1 \\geq 2", "FALSE"), ("2 .. 4", "2..4"),
+        ("5 \\in Nat", "TRUE"), ("-5 \\in Nat", "FALSE"), ("-5 \\in Int", "TRUE"), ("\\b101 + \\hF", "20"),
+        ("2147483647", "2147483647"), ("-2147483647 - 1", "-2147483648"), ("Nat", "Nat"), ("-3..-2", "-3..-2"),
+    ])?
+}
+
+test "sets" {
+    check_answers("", [
+        ("{1, 2} \\cup {3}", "{1, 2, 3}"), ("(1..5) \\cap {2, 9}", "{2}"), ("(1..3) \\ {2}", "{1, 3}"),
+        ("SUBSET {1, 2}", "{{}, {1}, {2}, {1, 2}}"), ("UNION {{1}, {2, 3}}", "{1, 2, 3}"),
+        ("{1} \\subseteq Nat", "TRUE"), ("3 \\notin {1, 2}", "TRUE"), ("{x * x : x \\in 1..3}", "{1, 4, 9}"),
+        ("{x + y : x \\in 1..2, y \\in {10, 20}}", "{11, 12, 21, 22}"), ("{x \\in 1..6 : x % 3 = 0}", "{3, 6}"),
+        ("{<<x, y>> \\in (1..2) \\X (1..2) : x < y}", "{<<1, 2>>}"), ("{1, 2} \\X {3}", "{<<1, 3>>, <<2, 3>>}"),
+        ("[{1} -> {2, 3}]", "{<<2>>, <<3>>}"), ("[a : {1}, b : BOOLEAN]", "{[a |-> 1, b |-> FALSE], [a |-> 1, b |-> TRUE]}"),
+        ("\\A x \\in 1..3 : x > 0", "TRUE"), ("\\E x, y \\in 1..3 : x + y = 6", "TRUE"),
+        ("\\A <<x, y>> \\in {<<1, 2>>} : x < y", "TRUE"), ("\\E x \\in {} : 1", "FALSE"),
+    ])?
+}
+
+test "functions, tuples and records" {
+    check_answers("f[i \\in 0..5] == IF i < 2 THEN i ELSE f[i - 1] + f[i - 2]\nr == [b |-> 1, a |-> <<1, 2>>]", [
+        ("[x \\in 1..3 |-> x * 2]", "<<2, 4, 6>>"), ("[x \\in {5, 7} |-> x]", "(5 :> 5 @@ 7 :> 7)"),
+        ("[x \\in 2..3, y \\in {1} |-> x + y][2, 1]", "3"), ("[<<x, y>> \\in {<<1, 2>>} |-> x][<<1, 2>>]", "1"),
+        ("f[5]", "5"), ("DOMAIN f", "0..5"), ("DOMAIN <<7, 8>>", "1..2"), ("DOMAIN r", "{\"b\", \"a\"}"),
+        ("r.a[2]", "2"), ("r[\"b\"]", "1"), ("[r EXCEPT !.a[1] = @ + 9, !.b = 0]", "[b |-> 0, a |-> <<10, 2>>]"),
+        ("[<<1, 2>> EXCEPT ![7] = 1 \\div 0]", "<<1, 2>>"), ("[[x \\in Nat |-> x] EXCEPT ![3] = 0][3]", "0"),
+        ("[[x \\in Nat |-> x] EXCEPT ![3] = 0][4]", "4"), ("<<1, \"a\">>[2]", "\"a\""), ("<<>> = [x \\in {} |-> x]", "TRUE"),
+        ("[a |-> 1].a", "1"), ("[x \\in {\"a\"} |-> 3].a", "3"),
+    ])?
+}
+
+test "operators, LET, LAMBDA and CHOOSE" {
+    check_answers(SETS, [
+        ("Sum({1, 2, 3})", "6"), ("Twice(LAMBDA x : x * 3, 2)", "18"), ("Fold(+, 1, 2)", "3"),
+        ("Fold(\\cup, {1}, {2})", "{1, 2}"), ("Fold(/\\, FALSE, 1)", "FALSE"), ("Fold(\\in, 1, {1})", "TRUE"),
+        ("LET a == 1 b == a + 1 F(x) == x + b IN F(a)", "3"), ("CHOOSE x \\in {3, 1, 2} : x > 1", "2"),
+        ("CHOOSE <<x, y>> \\in {<<1, 2>>, <<2, 1>>} : x > y", "<<2, 1>>"),
+        ("LET G(x) == Twice(LAMBDA y : y + x, x) IN G(5)", "15"),
+        ("{n \\in 1..3 : Twice(LAMBDA y : y + n, 0) = 4}", "{2}"),
+    ])?
+}
+
+// The normalized order is that of sets, which is not the order of the elements as written.
+test "CHOOSE takes the first element in TLC's order from every kind of set" {
+    check_answers("", [
+        ("CHOOSE x \\in 4..9 : x > 5", "6"), ("CHOOSE x \\in {9, 4} : TRUE", "4"),
+        ("CHOOSE x \\in SUBSET {2, 1} : x # {}", "{1}"), ("CHOOSE f \\in [1..2 -> 1..2] : f[1] # 1", "<<2, 1>>"),
+        ("CHOOSE r \\in [a : 1..2, b : 3..4] : r.a = 2", "[a |-> 2, b |-> 3]"),
+        ("CHOOSE p \\in (1..2) \\X (1..2) : p[2] = 2", "<<1, 2>>"), ("CHOOSE x \\in UNION SUBSET {3, 2} : TRUE", "2"),
+        ("CHOOSE x \\in (UNION SUBSET {3}) \\cup (UNION SUBSET {1}) : TRUE", "1"),
+        ("CHOOSE x \\in (UNION SUBSET {3, 1}) \\cap Nat : TRUE", "1"),
+        ("CHOOSE x \\in (UNION SUBSET {3, 1}) \\ {1} : TRUE", "3"),
+        ("CHOOSE x \\in {y \\in SUBSET {1, 2} : 2 \\in y} : TRUE", "{2}"),
+    ])?
+}
+
+test "definitions, theorems and assumptions by name, labels and selected parts" {
+    let names = "ASSUME Small == 1 < 2\nTHEOREM Fact == Small /\\ TRUE\nL(x) == lab :: x + 1"
+    check_answers(names, [
+        ("Small", "TRUE"), ("Fact", "TRUE"), ("L(2)", "3"), ("L(2)!lab", "3"), ("Fact!1", "TRUE"), ("L(4)!2", "1"),
+    ])?
+    let lab = lab([("M", "EXTENDS Integers\nASSUME 1 < 2\nASSUME 2 + 2 = 5")])?
+    let answers = [evaluate(lab.program, mut lab.arena, .Assumption(sema.Assumption.Id { index: i }), .None)? for i: u32 in 0..2]
+    assert answers[0] == lab.arena.bool(true)
+    assert answers[1] == lab.arena.bool(false)
+}
+
+test "an instance evaluates with its substitution" {
+    let lab = lab([
+        ("M", "EXTENDS Integers\nI(n) == INSTANCE Inner WITH C <- n + 1\nE == I(4)!Double + I(1)!Plus(3)"),
+        ("Inner", "EXTENDS Integers\nCONSTANT C\nDouble == C * 2\nPlus(x) == x + C"),
+    ])?
+    assert lab.answer("E")? == "15"
+}
+
+test "variables come from the state and constants from the caller" {
+    provide { std.sys.MemFs } {
+        write_modules([("M", "EXTENDS Integers\nCONSTANT N\nVARIABLES x, y\nE == x + N * y\nF == [i \\in Nat |-> i + x]")])?
+        let spec = sema.load("/spec/M.tla", [])?
+        let strings = value.Strings.new()
+        intern_names(spec, [], mut strings)
+        let a = value.Arena.new()
+        let ten = a.int(10)
+        let program = compile(spec, [(sema.Constant.Id { index: 0 }, ten)], mut a, strings)?
+        let lab = Lab { spec, program, arena: a, strings }
+        let root = root_named(lab, "E")?
+        let first = lab.arena.tuple([lab.arena.int(1), lab.arena.int(2)])
+        let second = lab.arena.tuple([lab.arena.int(7), lab.arena.int(0)])
+        assert evaluate(lab.program, mut lab.arena, root, .Some(first))? == lab.arena.int(21)
+        assert evaluate(lab.program, mut lab.arena, root, .Some(second))? == lab.arena.int(7)
+        assert lab.answer("E")? == "! In evaluation, the identifier x is either undefined or not an operator.\nline 5, col 6 to line 5, col 6 of module M"
+        // A lazy function keeps the state in which it was made.
+        let function = evaluate(lab.program, mut lab.arena, root_named(lab, "F")?, .Some(first))?
+        let others = lab.arena.functions(lab.arena.interval(1, 2), lab.arena.naturals())
+        assert lab.arena.is_open_function(function)
+        assert (try normalize(lab.program, mut lab.arena, others)) is .Err(_)
+        let same = evaluate(lab.program, mut lab.arena, root_named(lab, "F")?, .Some(second))?
+        assert same != function
+    }
+}
+
+// Smaller integers are part of their id and take no room in the arena, see `value.Arena.int`.
+test "integers that take room in the arena survive a membership test" {
+    check_answers("S == {600000000}\nBig == 600000000..600000009", [
+        ("(Big \\subseteq S) \\/ (Big \\subseteq S)", "FALSE"),
+        ("((536870920..536870925) \\subseteq {1, 536870920}) \\/ (536870920 + 1) = 3", "FALSE"),
+        ("<<Big \\cap S, 600000000 + 0, (-600000001..-600000000) \\cap {-600000000}>>", "<<{600000000}, 600000000, {-600000000}>>"),
+    ])?
+}
+
+// TLC answers 0 to both. There an operator argument sees the names at the place where it is applied, and `n` has
+// become 0. In TLA+ it means what it meant where it was written.
+test "an operator argument keeps the names that it was written with" {
+    check_answers("RECURSIVE R(_, _), Q(_, _)\nId(a) == a\nR(Op(_), n) == IF n = 0 THEN Op(0) ELSE R(LAMBDA z : z + n, n - 1)\nQ(Op(_), n) == LET K(z) == z + n IN IF n = 0 THEN Op(0) ELSE Q(K, n - 1)", [
+        ("R(Id, 3)", "1"), ("Q(Id, 3)", "1"),
+    ])?
+}

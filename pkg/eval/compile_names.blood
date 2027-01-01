@@ -1,0 +1,371 @@
+// The parts of an expression that bind names or refer to them.
+namespace eval
+
+/// How many bindings are between the current expression and `name`.
+priv fn hops_to(c: Compiler, name: Name) -> Option<u32> {
+    let count = c.scope.len()
+    for back in 0..count {
+        if c.scope[count - 1 - back] == name { return .Some(back.to_u32()) }
+    }
+    .None
+}
+
+priv fn compile_apply(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    operator: sema.Symbol
+    arguments: syntax.List<sema.Argument>
+) -> Code fails { Error } {
+    match operator {
+        .Builtin(builtin) => {
+            let operands = compile_operands(spec, mut c, mut a, strings, arguments)?
+            builtin_code(mut c, mut a, builtin, operands)
+        }
+        .Constant(id) => {
+            let _ = compile_list(spec, mut c, mut a, strings, arguments)?
+            if c.constants.lookup(id.index) is .Some(given) && arguments.count == 0 { return .Literal(given) }
+            .Refused(.Undefined(spec.constants[id.index.to_u64()].name))
+        }
+        .Variable(id) => {
+            vary(mut c)
+            .Variable { index: id.index, name: spec.variables[id.index.to_u64()].name }
+        }
+        .Local(id) => {
+            let (list, operands) = compile_bound_list(spec, mut c, mut a, strings, arguments)?
+            // `NEW` symbols of a sequent have no binding.
+            let .Some(hops) = hops_to(c, .Local(id)) else { return .Refused(.Undefined(spec.locals[id.index.to_u64()].name)) }
+            if spec.locals[id.index.to_u64()].arity == 0 { .Bound { hops } } else { .CallBound { hops, arguments: list, operands } }
+        }
+        .Definition(id) => compile_call(spec, mut c, mut a, strings, id, arguments)?
+    }
+}
+
+priv fn compile_call(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    id: sema.Definition.Id
+    arguments: syntax.List<sema.Argument>
+) -> Code fails { Error } {
+    if hops_to(c, .Definition(id)) is .Some(hops) { return .Bound { hops } }
+    use_global(mut c, id)
+    match native_of(spec, spec.definitions[id.index.to_u64()], c.has_integers) {
+        .Some(.Naturals) => return .Literal(a.naturals())
+        .Some(.Integers) => return .Literal(a.integers())
+        .Some(.Primitive(_)) => {
+            let operands = compile_operands(spec, mut c, mut a, strings, arguments)?
+            let operator = c.program.operators[id.index.to_u64()]
+            return match operator.kind {
+                .Primitive(primitive) => .Primitive { operator: primitive, operands }
+                .Refused(refusal) => .Refused(refusal)
+                .Body(_) => .Refused(.NotAnExpression)
+            }
+        }
+        _ => {}
+    }
+    let list = compile_list(spec, mut c, mut a, strings, arguments)?
+    let callee = callee_of(c, id)
+    if arguments.count == 0 && callee.hops.is_none() { return .Definition { operator: id.index, memo: .None } }
+    .Call { callee, arguments: list }
+}
+
+priv fn callee_of(c: Compiler, id: sema.Definition.Id) -> Callee {
+    let .Some(depth) = c.let_depths.lookup(id.index) else { return Callee { operator: id.index, hops: .None } }
+    Callee { operator: id.index, hops: .Some((c.scope.len() - depth).to_u32()) }
+}
+
+/// The operands of an operator that takes values only.
+priv fn compile_operands(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    arguments: syntax.List<sema.Argument>
+) -> syntax.List<CodeId> fails { Error } {
+    let codes: Vec<CodeId> = []
+    for i in arguments.start..arguments.start + arguments.count {
+        if spec.arguments[i.to_u64()] is .Expr(id) { codes.push(compile_expr(spec, mut c, mut a, strings, id)?) }
+    }
+    add_all(mut c.program.code_lists, codes)
+}
+
+priv fn compile_list(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    arguments: syntax.List<sema.Argument>
+) -> syntax.List<Argument> fails { Error } {
+    let list: Vec<Argument> = []
+    for i in arguments.start..arguments.start + arguments.count {
+        list.push(compile_argument(spec, mut c, mut a, strings, spec.arguments[i.to_u64()])?)
+    }
+    add_all(mut c.program.arguments, list)
+}
+
+/// The arguments for an operator that is a parameter, and the codes of those that are expressions.
+priv fn compile_bound_list(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    arguments: syntax.List<sema.Argument>
+) -> (syntax.List<Argument>, syntax.List<CodeId>) fails { Error } {
+    let list: Vec<Argument> = []
+    let codes: Vec<CodeId> = []
+    for i in arguments.start..arguments.start + arguments.count {
+        let argument = spec.arguments[i.to_u64()]
+        if argument is .Expr(id) {
+            let code = compile_expr(spec, mut c, mut a, strings, id)?
+            codes.push(code)
+            list.push(argument_of(c, code))
+        } else {
+            list.push(compile_argument(spec, mut c, mut a, strings, argument)?)
+        }
+    }
+    (add_all(mut c.program.arguments, list), add_all(mut c.program.code_lists, codes))
+}
+
+priv fn argument_of(c: Compiler, code: CodeId) -> Argument {
+    match code_at(c.program, code) {
+        .Literal(v) => .Value(v)
+        .Bound { hops } => .Same { hops }
+        _ => .Delayed(code)
+    }
+}
+
+priv fn compile_argument(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    argument: sema.Argument
+) -> Argument fails { Error } {
+    match argument {
+        .Expr(id) => {
+            let code = compile_expr(spec, mut c, mut a, strings, id)?
+            argument_of(c, code)
+        }
+        .Lambda { parameters, body } => {
+            let depth = c.scope.len()
+            for local in spec.local_lists.items(parameters) { c.scope.push(.Local(local)) }
+            let is_nested = c.in_operator_argument
+            c.in_operator_argument = true
+            let code = compile_expr(spec, mut c, mut a, strings, body)?
+            c.in_operator_argument = is_nested
+            c.scope.truncate(depth)
+            let operator = add_operator(mut c, parameters.count, .Body(code))
+            .Operator(Callee { operator, hops: .Some(0) })
+        }
+        .Operator(.Local(id)) => match hops_to(c, .Local(id)) {
+            .Some(hops) => .Same { hops }
+            .None => missing_operator(mut c, spec.locals[id.index.to_u64()].name)
+        }
+        .Operator(.Definition(id)) => {
+            let is_nested = c.in_operator_argument
+            c.in_operator_argument = true
+            use_global(mut c, id)
+            c.in_operator_argument = is_nested
+            .Operator(callee_of(c, id))
+        }
+        .Operator(.Constant(id)) => missing_operator(mut c, spec.constants[id.index.to_u64()].name)
+        .Operator(.Variable(id)) => missing_operator(mut c, spec.variables[id.index.to_u64()].name)
+        .Operator(.Builtin(builtin)) => {
+            let nothing = syntax.List<CodeId> { start: 0, count: 0 }
+            let kind: Implementation = match builtin_code(mut c, mut a, builtin, nothing) {
+                .Primitive { operator, .. } => Implementation.Primitive(operator)
+                .Refused(refusal) => Implementation.Refused(refusal)
+                _ => .Refused(.NotAnExpression)
+            }
+            .Operator(Callee { operator: add_operator(mut c, builtin.arity(), kind), hops: .None })
+        }
+    }
+}
+
+priv fn missing_operator(mut c: Compiler, name: sema.Text) -> Argument {
+    .Operator(Callee { operator: add_operator(mut c, 0, .Refused(.Undefined(name))), hops: .None })
+}
+
+priv fn add_operator(mut c: Compiler, parameters: u32, kind: Implementation) -> u32 {
+    c.program.operators.push(Operator { parameters, kind })
+    (c.program.operators.len() - 1).to_u32()
+}
+
+priv fn builtin_code(
+    mut c: Compiler
+    mut a: value.Arena
+    builtin: sema.Builtin
+    operands: syntax.List<CodeId>
+) -> Code {
+    let operator: Primitive = match builtin {
+        .Strings => return .Literal(a.strings())
+        .Booleans => return .Literal(a.booleans())
+        .True => return .Literal(a.bool(true))
+        .False => return .Literal(a.bool(false))
+        .Equal => .Equal
+        .NotEqual => .NotEqual
+        .Not => .Not
+        .And => .And
+        .Or => .Or
+        .Equiv => .Equiv
+        .Implies => .Implies
+        .PowerSet => .PowerSet
+        .BigUnion => .BigUnion
+        .Domain => .Domain
+        .SubsetEq => .SubsetEq
+        .In => .In
+        .NotIn => .NotIn
+        .SetMinus => .Diff
+        .Intersect => .Cap
+        .Union => .Cup
+        .Times => .Times
+        .Prime | .Enabled | .Unchanged | .Cdot => return refuse_action(mut c, builtin.name())
+        .LeadsTo => return refuse_temporal(mut c, "a ~> b")
+        .Always => return refuse_temporal(mut c, "[]A")
+        .Eventually => return refuse_temporal(mut c, "<>A")
+        .PlusArrow => return refuse_temporal(mut c, "a -+-> formula")
+    }
+    .Primitive { operator, operands }
+}
+
+priv fn push_names(spec: sema.Spec, mut c: Compiler, binder: sema.Binder) {
+    let .Names(names) | .Tuple(names) = binder
+    for local in spec.local_lists.items(names) { c.scope.push(.Local(local)) }
+}
+
+/// A bound whose domain is compiled already.
+priv fn bound_of(spec: sema.Spec, mut c: Compiler, binder: sema.Binder, domain: CodeId) -> Bound {
+    let .Names(names) | .Tuple(names) = binder
+    let pattern = binder is .Tuple(_)
+    let texts = [spec.text(spec.locals[local.index.to_u64()].name) for local in spec.local_lists.items(names)]
+    let listed = std.text.join(texts, ", ")
+    // TLC shows only the first of several names.
+    let shown = if pattern { "<<$listed>>" } else { texts[0].clone() }
+    Bound {
+        names: names.count
+        pattern
+        domain
+        first: spec.locals[spec.local_lists.items(names)[0].index.to_u64()].place
+        shown: add_text(mut c.program, shown)
+        listed: add_text(mut c.program, listed)
+    }
+}
+
+/// Compiles the domains, and puts the names in the scope.
+priv fn compile_bounds(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    bounds: syntax.List<sema.Bound>
+) -> Vec<Bound> fails { Error } {
+    let list: Vec<Bound> = []
+    for i in bounds.start..bounds.start + bounds.count {
+        let bound = spec.bounds[i.to_u64()]
+        let domain = compile_expr(spec, mut c, mut a, strings, bound.domain)?
+        list.push(bound_of(spec, mut c, bound.binder, domain))
+    }
+    for i in bounds.start..bounds.start + bounds.count { push_names(spec, mut c, spec.bounds[i.to_u64()].binder) }
+    list
+}
+
+priv fn compile_binder(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    expr: sema.Expr
+    place: sema.Place
+) -> Code fails { Error } {
+    let depth = c.scope.len()
+    let result: Code = match expr {
+        .SetMap { body, bounds } => {
+            let list = compile_bounds(spec, mut c, mut a, strings, bounds)?
+            let code = compile_expr(spec, mut c, mut a, strings, body)?
+            .Map { bounds: add_all(mut c.program.bounds, list), body: code }
+        }
+        .Quantified { quantifier, bounds, body } => {
+            let list = compile_bounds(spec, mut c, mut a, strings, bounds)?
+            let code = compile_expr(spec, mut c, mut a, strings, body)?
+            .Quantified { quantifier, bounds: add_all(mut c.program.bounds, list), body: code }
+        }
+        .SetFilter { bound, condition } => compile_filter(spec, mut c, mut a, strings, bound, condition, place)?
+        .Choose { binder, domain, body } => compile_choose(spec, mut c, mut a, strings, binder, domain, body)?
+        .Function { recursive, bounds, body } => {
+            compile_function(spec, mut c, mut a, strings, recursive, bounds, body, place)?
+        }
+        _ => .Refused(.NotAnExpression)
+    }
+    c.scope.truncate(depth)
+    result
+}
+
+priv fn compile_filter(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    bound: sema.Bound
+    condition: sema.Expr.Id
+    place: sema.Place
+) -> Code fails { Error } {
+    let domain = compile_expr(spec, mut c, mut a, strings, bound.domain)?
+    push_names(spec, mut c, bound.binder)
+    let code = compile_expr(spec, mut c, mut a, strings, condition)?
+    let compiled = bound_of(spec, mut c, bound.binder, domain)
+    // The set itself has no code of its own yet, and only its place matters.
+    let owner = add_code(mut c, .Refused(.NotAnExpression), place)
+    c.program.filters.push(Filter { code: owner, bound: compiled, condition: code })
+    .Filter((c.program.filters.len() - 1).to_u32())
+}
+
+priv fn compile_choose(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    binder: sema.Binder
+    domain: Option<sema.Expr.Id>
+    body: sema.Expr.Id
+) -> Code fails { Error } {
+    let set: Option<CodeId> = .None
+    if domain is .Some(id) { set = .Some(compile_expr(spec, mut c, mut a, strings, id)?) }
+    push_names(spec, mut c, binder)
+    let code = compile_expr(spec, mut c, mut a, strings, body)?
+    let .Some(compiled) = set else { return .Refused(.UnboundedChoose) }
+    .Choose { bound: bound_of(spec, mut c, binder, compiled), body: code }
+}
+
+priv fn compile_function(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    recursive: Option<sema.Local.Id>
+    bounds: syntax.List<sema.Bound>
+    body: sema.Expr.Id
+    place: sema.Place
+) -> Code fails { Error } {
+    let depth = c.scope.len()
+    let list = compile_bounds(spec, mut c, mut a, strings, bounds)?
+    // The function itself is bound outside of its parameters, and its domains do not see it.
+    if recursive is .Some(local) {
+        c.scope.truncate(depth)
+        c.scope.push(.Local(local))
+        for i in bounds.start..bounds.start + bounds.count { push_names(spec, mut c, spec.bounds[i.to_u64()].binder) }
+    }
+    let code = compile_expr(spec, mut c, mut a, strings, body)?
+    let domains = add_all(mut c.program.code_lists, [bound.domain for bound in list])
+    let owner = add_code(mut c, .Refused(.NotAnExpression), place)
+    c.program.functions.push(Function {
+        code: owner
+        recursive: recursive.is_some()
+        bounds: add_all(mut c.program.bounds, list)
+        domains
+        body: code
+    })
+    .Function((c.program.functions.len() - 1).to_u32())
+}

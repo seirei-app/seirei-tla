@@ -1,0 +1,616 @@
+namespace eval
+
+/// Turns `spec` into codes. `constants` gives the values of its constants, in `a`.
+///
+/// It fails for what TLC refuses before it evaluates anything: an integer above 2147483647 and a decimal
+/// number, also in a definition that nothing uses. What only a proof mentions is left out. Anything else that has no value fails when something
+/// evaluates it. `strings` has to hold the names already, see `intern_names`.
+pub fn compile(
+    spec: sema.Spec
+    constants: [(sema.Constant.Id, value.Value)]
+    mut a: value.Arena
+    strings: value.Strings
+) -> Program fails { Error } {
+    let c = new_compiler(spec, constants, mut a)
+    for module in spec.modules {
+        for id in module.definitions { need_global(mut c, id) }
+    }
+    for assumption in spec.assumptions {
+        let code = compile_expr(spec, mut c, mut a, strings, assumption.body)?
+        c.program.assumptions.push(code)
+    }
+    for theorem in spec.theorems {
+        // Nothing evaluates it, but its numbers have to fit.
+        if theorem.body is .Expr(body) { let _ = compile_expr(spec, mut c, mut a, strings, body)? }
+    }
+    // A definition can need others, such as the copies that an `INSTANCE` made.
+    while c.waiting.try_pop() is .Some(id) {
+        c.owner = id
+        compile_definition(spec, mut c, mut a, strings, sema.Definition.Id { index: id })?
+    }
+    remember_constants(spec, mut c, mut a)
+    c.program
+}
+
+priv const NO_OWNER: u32 = std.u32.MAX
+
+priv struct Compiler {
+    priv program: Program
+    priv constants: Map<u32, value.Value>
+    /// The definitions that are not in a `LET`, as far as something outside of the proofs leads to them.
+    priv is_global: Vec<bool>
+    /// Those of them that are not compiled yet.
+    priv waiting: Vec<u32>
+    /// How many names are around the `LET` of a definition, its own ones included.
+    priv let_depths: Map<u32, u64>
+    /// What SANY takes for the place of each `@`: its whole update, from the `!` on.
+    priv at_places: Map<u32, sema.Place>
+    /// The innermost name is the last one.
+    priv scope: Vec<Name>
+    /// The global definition that holds the current expression.
+    priv owner: u32
+    priv uses: Uses
+    /// The same without what an operator uses that is an argument. TLC overlooks that.
+    priv seen_uses: Uses
+    priv in_operator_argument: bool
+    priv has_integers: bool
+}
+
+/// What tells constant definitions from others.
+priv struct Uses {
+    /// The definition at the index uses a variable, an action or a temporal formula.
+    priv varying: Vec<bool>
+    /// The global definitions that use the one at the index.
+    priv users: Vec<Vec<u32>>
+}
+
+@derive(Copy, Eq)
+priv enum Name {
+    Local(sema.Local.Id)
+    /// A definition of a `LET` without parameters.
+    Definition(sema.Definition.Id)
+}
+
+priv fn new_compiler(
+    spec: sema.Spec
+    constants: [(sema.Constant.Id, value.Value)]
+    mut a: value.Arena
+) -> Compiler {
+    let count = spec.definitions.len()
+    let values: Map<u32, value.Value> = Map.new()
+    for (id, constant) in constants { values.insert(id.index, constant) }
+    let has_integers = false
+    for module in spec.modules { if module.name == "Integers" { has_integers = true } }
+    let program = Program {
+        codes: []
+        places: []
+        operators: Vec.filled(count, Operator { parameters: 0, kind: .Refused(.NotAnExpression) })
+        definition_count: count.to_u32()
+        assumptions: []
+        code_lists: []
+        arguments: []
+        bounds: []
+        functions: []
+        filters: []
+        updates: []
+        arms: []
+        names: []
+        texts: spec.texts.clone()
+        numerals: Map.new()
+        startup: []
+        files: [Source { module: file.name.clone(), bytes: file.source.clone() } for file in spec.files]
+    }
+    for i in 0..count { set_native(spec, mut program, i, has_integers) }
+    Compiler {
+        program
+        constants: values
+        is_global: Vec.filled(count, false)
+        waiting: []
+        let_depths: Map.new()
+        at_places: Map.new()
+        scope: []
+        owner: NO_OWNER
+        uses: no_uses(count)
+        seen_uses: no_uses(count)
+        in_operator_argument: false
+        has_integers
+    }
+}
+
+priv fn no_uses(count: u64) -> Uses {
+    let nobody: Vec<u32> = []
+    Uses { varying: Vec.filled(count, false), users: [nobody.clone() for _ in 0..count] }
+}
+
+/// Marks every definition that uses a varying one.
+priv fn Uses.spread(mut uses: Uses) {
+    let waiting: Vec<u32> = [id.to_u32() for id in 0..uses.varying.len() if uses.varying[id]]
+    while waiting.try_pop() is .Some(id) {
+        for user in uses.users[id.to_u64()].clone() {
+            if !uses.varying[user.to_u64()] {
+                uses.varying[user.to_u64()] = true
+                waiting.push(user)
+            }
+        }
+    }
+}
+
+/// The definition that `INSTANCE` statements copied to make this one.
+priv fn original(spec: sema.Spec, definition: sema.Definition) -> sema.Definition {
+    let result = definition
+    while result.origin is .Some(origin) { result = spec.definitions[origin.source.index.to_u64()] }
+    result
+}
+
+priv fn native_of(spec: sema.Spec, definition: sema.Definition, has_integers: bool) -> Option<Native> {
+    let source = original(spec, definition)
+    native(spec.modules[source.module.index.to_u64()].name, spec.text(source.name), has_integers)
+}
+
+priv fn set_native(spec: sema.Spec, mut program: Program, index: u64, has_integers: bool) {
+    let definition = spec.definitions[index]
+    let .Some(found) = native_of(spec, definition, has_integers) else { return }
+    let source = original(spec, definition)
+    let module = spec.modules[source.module.index.to_u64()].name
+    let parameters = definition.parameters.count
+    let missing = Implementation.Refused(.Unsupported(add_text(mut program, "$module!${spec.text(source.name)}")))
+    let kind: Implementation = match found {
+        // The parameters of an `INSTANCE` would come first, which TLC does not support either.
+        .Primitive(primitive) if parameters == source.parameters.count => .Primitive(primitive)
+        _ => missing
+    }
+    program.operators[index] = Operator { parameters, kind }
+}
+
+priv fn add_text(mut program: Program, text: str) -> sema.Text {
+    program.texts.push(text.clone())
+    sema.Text { index: (program.texts.len() - 1).to_u32() }
+}
+
+priv fn compile_definition(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    id: sema.Definition.Id
+) fails { Error } {
+    let definition = spec.definitions[id.index.to_u64()]
+    let .None = native_of(spec, definition, c.has_integers) else { return }
+    let depth = c.scope.len()
+    for local in spec.local_lists.items(definition.parameters) { c.scope.push(.Local(local)) }
+    let body = match definition.body {
+        .Expr(body) => compile_expr(spec, mut c, mut a, strings, body)?
+        .Sequent(_) => add_code(mut c, .Refused(.NotAnExpression), definition.place)
+    }
+    c.scope.truncate(depth)
+    c.program.operators[id.index.to_u64()] = Operator { parameters: definition.parameters.count, kind: .Body(body) }
+}
+
+/// Gives every definition that TLC evaluates once, before it starts, a place for its value.
+priv fn remember_constants(spec: sema.Spec, mut c: Compiler, mut a: value.Arena) {
+    c.uses.spread()
+    c.seen_uses.spread()
+    let memos: Map<u32, value.Env> = Map.new()
+    for id: u32 in 0..c.program.definition_count {
+        if !c.is_global[id.to_u64()] { continue }
+        let definition = spec.definitions[id.to_u64()]
+        let .Body(body) = c.program.operators[id.to_u64()].kind else { continue }
+        let seems_constant = !c.seen_uses.varying[id.to_u64()]
+        if !seems_constant || definition.kind != .Operator || definition.parameters.count > 0 { continue }
+        if is_in_open_module(spec, original(spec, definition)) { continue }
+        if !c.uses.varying[id.to_u64()] {
+            let empty = value.Env.empty()
+            memos.insert(id, a.bind(empty, .Delayed { code: body.index, env: empty }))
+        }
+        c.program.startup.push(Startup { body, memo: memos.lookup(id) })
+    }
+    for i in 0..c.program.codes.len() {
+        if c.program.codes[i] is .Definition { operator, .. } {
+            c.program.codes[i] = .Definition { operator, memo: memos.lookup(operator) }
+        }
+    }
+}
+
+/// Whether something instantiates the module of `definition`, and it has constants or variables. TLC does not
+/// evaluate the definitions of such a module before it starts.
+priv fn is_in_open_module(spec: sema.Spec, definition: sema.Definition) -> bool {
+    let module = spec.modules[definition.module.index.to_u64()]
+    if module.constants.is_empty() && module.variables.is_empty() { return false }
+    for instance in spec.instances { if instance.module == definition.module { return true } }
+    false
+}
+
+priv fn add_code(mut c: Compiler, code: Code, place: sema.Place) -> CodeId {
+    c.program.codes.push(code)
+    c.program.places.push(place)
+    CodeId { index: (c.program.codes.len() - 1).to_u32() }
+}
+
+priv fn add_all<T>(mut pool: Vec<T>, move items: Vec<T>) -> syntax.List<T> {
+    let list = syntax.List<T> { start: pool.len().to_u32(), count: items.len().to_u32() }
+    pool.append_move(move items)
+    list
+}
+
+/// The owner varies with the state, or is no state function at all.
+priv fn vary(mut c: Compiler) {
+    if c.owner == NO_OWNER { return }
+    c.uses.varying[c.owner.to_u64()] = true
+    if !c.in_operator_argument { c.seen_uses.varying[c.owner.to_u64()] = true }
+}
+
+/// Asks for the code of a definition. `compile_let` makes that of a definition in a `LET`.
+priv fn need_global(mut c: Compiler, id: sema.Definition.Id) {
+    if c.is_global[id.index.to_u64()] || c.let_depths.contains(id.index) { return }
+    c.is_global[id.index.to_u64()] = true
+    c.waiting.push(id.index)
+}
+
+priv fn use_global(mut c: Compiler, id: sema.Definition.Id) {
+    need_global(mut c, id)
+    if c.owner == NO_OWNER { return }
+    c.uses.users[id.index.to_u64()].push(c.owner)
+    if !c.in_operator_argument { c.seen_uses.users[id.index.to_u64()].push(c.owner) }
+}
+
+/// Helpers compile the parts, which keeps the stack of this function small. Expressions nest up to
+/// `sema.MAX_HEIGHT`.
+priv fn compile_expr(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    id: sema.Expr.Id
+) -> CodeId fails { Error } {
+    let place = spec.places[id.index.to_u64()]
+    if spec.exprs[id.index.to_u64()] is .Label { body, .. } {
+        return compile_expr(spec, mut c, mut a, strings, body)?
+    }
+    let code = compile_node(spec, mut c, mut a, strings, spec.exprs[id.index.to_u64()], place)?
+    add_code(mut c, code, shown_place(spec, mut c, spec.exprs[id.index.to_u64()], place))
+}
+
+/// The place that messages name for `expr`.
+priv fn shown_place(spec: sema.Spec, mut c: Compiler, expr: sema.Expr, place: sema.Place) -> sema.Place {
+    match expr {
+        .Integer { .. } => {
+            c.program.numerals.insert((place.file.index, place.start, place.end), source_text(spec, place))
+            place
+        }
+        .Apply { operator: .Local(id), .. } => c.at_places.lookup(id.index) ?? place
+        _ => place
+    }
+}
+
+priv fn source_text(spec: sema.Spec, place: sema.Place) -> str {
+    let source = spec.files[place.file.index.to_u64()].source
+    std.text.from_utf8_lossy(source[place.start.to_u64()..place.end.to_u64()])
+}
+
+priv fn compile_node(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    expr: sema.Expr
+    place: sema.Place
+) -> Code fails { Error } {
+    match expr {
+        .Apply { operator, arguments } => compile_apply(spec, mut c, mut a, strings, operator, arguments)?
+        .Integer { .. } | .Decimal(_) | .String(_) => compile_literal(spec, mut a, strings, expr, place)?
+        .Product(items) => .Product(compile_all(spec, mut c, mut a, strings, items)?)
+        .Conjunction(items) => .Conjunction(compile_all(spec, mut c, mut a, strings, items)?)
+        .Disjunction(items) => .Disjunction(compile_all(spec, mut c, mut a, strings, items)?)
+        .Tuple(items) => .Tuple(compile_all(spec, mut c, mut a, strings, items)?)
+        .Set(items) => .Set(compile_all(spec, mut c, mut a, strings, items)?)
+        .Record(fields) | .RecordSet(fields) => {
+            let names = c.program.names.len().to_u32()
+            let values = compile_fields(spec, mut c, mut a, strings, fields, place)?
+            if expr is .Record(_) { .Record { names, values } } else { .RecordSet { names, values } }
+        }
+        .SetFilter { .. } | .SetMap { .. } | .Function { .. } | .Quantified { .. } | .Choose { .. } => {
+            compile_binder(spec, mut c, mut a, strings, expr, place)?
+        }
+        .FunctionSet { domain, range } => {
+            .FunctionSet(compile_pair(spec, mut c, mut a, strings, domain, range)?)
+        }
+        .Index { function, arguments } => compile_index(spec, mut c, mut a, strings, function, arguments, place)?
+        .Member { record, field } => {
+            let code = compile_expr(spec, mut c, mut a, strings, record)?
+            .Field { record: code, name: name_of(spec, strings, field, place)? }
+        }
+        .Except { function, updates } => compile_except(spec, mut c, mut a, strings, function, updates, place)?
+        .If { condition, yes, no } => {
+            let first = compile_expr(spec, mut c, mut a, strings, condition)?
+            let second = compile_expr(spec, mut c, mut a, strings, yes)?
+            .If { condition: first, yes: second, no: compile_expr(spec, mut c, mut a, strings, no)? }
+        }
+        .Case { arms, other } => compile_case(spec, mut c, mut a, strings, arms, other)?
+        .Let { definitions, body } => compile_let(spec, mut c, mut a, strings, definitions, body)?
+        .Unbounded { quantifier, body, .. } => {
+            check_numbers(spec, mut c, mut a, strings, [body])?
+            .Refused(.UnboundedQuantifier(quantifier))
+        }
+        .BoxAction { action, subscript } => {
+            check_numbers(spec, mut c, mut a, strings, [action, subscript])?
+            refuse_action(mut c, "[A]_v")
+        }
+        .AngleAction { action, subscript } => {
+            check_numbers(spec, mut c, mut a, strings, [action, subscript])?
+            refuse_action(mut c, "<<A>>_v")
+        }
+        .Fairness { strength, subscript, action, .. } => {
+            check_numbers(spec, mut c, mut a, strings, [subscript, action])?
+            refuse_temporal(mut c, if strength == .Weak { "WF" } else { "SF" })
+        }
+        .Temporal { quantifier, body, .. } => {
+            check_numbers(spec, mut c, mut a, strings, [body])?
+            refuse_temporal(mut c, if quantifier == .ForAll { "\\AA" } else { "\\EE" })
+        }
+        .Label { body, .. } => {
+            let code = compile_expr(spec, mut c, mut a, strings, body)?
+            code_at(c.program, code)
+        }
+    }
+}
+
+/// Compiles parts that nothing can evaluate, because a number in them may be too big. Their names do not
+/// matter, so none is looked up.
+priv fn check_numbers(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    parts: [sema.Expr.Id]
+) fails { Error } {
+    for part in parts { let _ = compile_expr(spec, mut c, mut a, strings, part)? }
+}
+
+priv fn refuse_action(mut c: Compiler, construct: str) -> Code {
+    vary(mut c)
+    .Refused(.Unsupported(add_text(mut c.program, construct)))
+}
+
+priv fn refuse_temporal(mut c: Compiler, construct: str) -> Code {
+    vary(mut c)
+    .Refused(.Temporal(add_text(mut c.program, construct)))
+}
+
+priv fn compile_all(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    items: syntax.List<sema.Expr.Id>
+) -> syntax.List<CodeId> fails { Error } {
+    let codes: Vec<CodeId> = []
+    for i in items.start..items.start + items.count {
+        codes.push(compile_expr(spec, mut c, mut a, strings, spec.expr_lists[i.to_u64()])?)
+    }
+    add_all(mut c.program.code_lists, codes)
+}
+
+priv fn compile_pair(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    first: sema.Expr.Id
+    second: sema.Expr.Id
+) -> syntax.List<CodeId> fails { Error } {
+    let left = compile_expr(spec, mut c, mut a, strings, first)?
+    let right = compile_expr(spec, mut c, mut a, strings, second)?
+    add_all(mut c.program.code_lists, [left, right])
+}
+
+priv fn name_of(spec: sema.Spec, strings: value.Strings, text: sema.Text, place: sema.Place) -> value.Name fails { Error } {
+    let name = spec.text(text)
+    strings.find(name) ?? fail refuse(.NameNotInterned { name }, place)
+}
+
+priv fn compile_literal(
+    spec: sema.Spec
+    mut a: value.Arena
+    strings: value.Strings
+    expr: sema.Expr
+    place: sema.Place
+) -> Code fails { Error } {
+    match expr {
+        .Integer { radix, digits } => {
+            let text = spec.text(digits)
+            let base: u64 = match radix {
+                .Binary => 2
+                .Octal => 8
+                .Decimal => 10
+                .Hexadecimal => 16
+            }
+            let number: u64 = 0
+            for i in 0..text.len() {
+                number = number * base + digit(text.byte(i))
+                if number > std.i32.MAX.to_u64() {
+                    fail refuse(.NumberTooBig { digits: source_text(spec, place) }, place)
+                }
+            }
+            .Literal(a.int(number.to_i32()))
+        }
+        .String(text) => .Literal(a.string(name_of(spec, strings, text, place)?))
+        .Decimal(text) => fail refuse(.Decimal { digits: spec.text(text) }, place)
+        _ => .Refused(.NotAnExpression)
+    }
+}
+
+priv fn digit(byte: u8) -> u64 {
+    let value = if byte <= '9' { byte - '0' } else if byte <= 'F' { byte - 'A' + 10 } else { byte - 'a' + 10 }
+    value.to_u64()
+}
+
+priv fn compile_fields(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    fields: syntax.List<sema.Field>
+    place: sema.Place
+) -> syntax.List<CodeId> fails { Error } {
+    let names: Vec<value.Name> = []
+    for field in spec.fields.items(fields) { names.push(name_of(spec, strings, field.name, place)?) }
+    c.program.names.append_move(move names)
+    let codes: Vec<CodeId> = []
+    for i in fields.start..fields.start + fields.count {
+        codes.push(compile_expr(spec, mut c, mut a, strings, spec.fields[i.to_u64()].value)?)
+    }
+    add_all(mut c.program.code_lists, codes)
+}
+
+priv fn compile_index(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    function: sema.Expr.Id
+    arguments: syntax.List<sema.Expr.Id>
+    place: sema.Place
+) -> Code fails { Error } {
+    let code = compile_expr(spec, mut c, mut a, strings, function)?
+    .Index { function: code, argument: compile_arguments(spec, mut c, mut a, strings, arguments, place)? }
+}
+
+/// The argument of a function. Several arguments are one tuple.
+priv fn compile_arguments(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    arguments: syntax.List<sema.Expr.Id>
+    place: sema.Place
+) -> CodeId fails { Error } {
+    let codes = compile_all(spec, mut c, mut a, strings, arguments)?
+    if codes.count == 1 { return c.program.code_lists[codes.start.to_u64()] }
+    add_code(mut c, .Tuple(codes), place)
+}
+
+priv fn compile_except(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    function: sema.Expr.Id
+    updates: syntax.List<sema.Update>
+    place: sema.Place
+) -> Code fails { Error } {
+    let code = compile_expr(spec, mut c, mut a, strings, function)?
+    let list: Vec<Update> = []
+    for i in updates.start..updates.start + updates.count {
+        let update = spec.updates[i.to_u64()]
+        let path: Vec<CodeId> = []
+        for j in update.path.start..update.path.start + update.path.count {
+            path.push(match spec.update_steps[j.to_u64()] {
+                .Field(name) => {
+                    let literal = Code.Literal(a.string(name_of(spec, strings, name, place)?))
+                    add_code(mut c, literal, place)
+                }
+                .Index(arguments) => compile_arguments(spec, mut c, mut a, strings, arguments, place)?
+            })
+        }
+        c.scope.push(.Local(update.at))
+        let start = spec.locals[update.at.index.to_u64()].place
+        let end = end_of_update(spec, spec.places[update.value.index.to_u64()])
+        c.at_places.insert(update.at.index, sema.Place { end, ..start })
+        let value = compile_expr(spec, mut c, mut a, strings, update.value)?
+        c.scope.truncate(c.scope.len() - 1)
+        list.push(Update { path: add_all(mut c.program.code_lists, path), value })
+    }
+    .Except { function: code, updates: add_all(mut c.program.updates, list) }
+}
+
+/// Where the update ends whose new value is at `value`. Only closing parentheses can come after it, which the
+/// place of an expression leaves out.
+priv fn end_of_update(spec: sema.Spec, value: sema.Place) -> u32 {
+    let source = spec.files[value.file.index.to_u64()].source
+    let end = value.end.to_u64()
+    let at = end
+    while at < source.len() {
+        let rest = source[at..]
+        if rest.starts_with(b")") {
+            at += 1
+            end = at
+        } else if rest.starts_with(b"(*") {
+            at = comment_end(source, at)
+        } else if rest.starts_with(b"\\*") {
+            while at < source.len() && source[at] != '\n' && source[at] != '\r' { at += 1 }
+        } else if std.text.is_ascii_space(source[at]) {
+            at += 1
+        } else {
+            break
+        }
+    }
+    end.to_u32()
+}
+
+/// The end of the comment that starts at `start`. Comments nest.
+priv fn comment_end(source: [u8], start: u64) -> u64 {
+    let depth: u64 = 0
+    let at = start
+    while at < source.len() {
+        if source[at..].starts_with(b"(*") {
+            depth += 1
+            at += 2
+        } else if source[at..].starts_with(b"*)") {
+            depth -= 1
+            at += 2
+            if depth == 0 { break }
+        } else {
+            at += 1
+        }
+    }
+    at
+}
+
+priv fn compile_case(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    arms: syntax.List<sema.Arm>
+    other: Option<sema.Expr.Id>
+) -> Code fails { Error } {
+    let list: Vec<Arm> = []
+    for i in arms.start..arms.start + arms.count {
+        let arm = spec.arms[i.to_u64()]
+        let condition = compile_expr(spec, mut c, mut a, strings, arm.condition)?
+        list.push(Arm { condition, value: compile_expr(spec, mut c, mut a, strings, arm.value)? })
+    }
+    let last: Option<CodeId> = .None
+    if other is .Some(body) { last = .Some(compile_expr(spec, mut c, mut a, strings, body)?) }
+    .Case { arms: add_all(mut c.program.arms, list), other: last }
+}
+
+priv fn compile_let(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    definitions: syntax.List<sema.Definition.Id>
+    body: sema.Expr.Id
+) -> Code fails { Error } {
+    let depth = c.scope.len()
+    let ids = spec.definition_lists.items(definitions).to_vec()
+    for id in ids {
+        if spec.definitions[id.index.to_u64()].parameters.count == 0 { c.scope.push(.Definition(id)) }
+    }
+    for id in ids { c.let_depths.insert(id.index, c.scope.len()) }
+    let codes: Vec<CodeId> = []
+    for id in ids {
+        compile_definition(spec, mut c, mut a, strings, id)?
+        let operator = c.program.operators[id.index.to_u64()]
+        if operator.parameters > 0 { continue }
+        codes.push(match operator.kind {
+            .Body(code) => code
+            .Refused(refusal) => add_code(mut c, .Refused(refusal), spec.definitions[id.index.to_u64()].place)
+            .Primitive(_) => add_code(mut c, .Refused(.NotAnExpression), spec.definitions[id.index.to_u64()].place)
+        })
+    }
+    let result = compile_expr(spec, mut c, mut a, strings, body)?
+    c.scope.truncate(depth)
+    .Let { definitions: add_all(mut c.program.code_lists, codes), body: result }
+}

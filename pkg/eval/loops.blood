@@ -1,0 +1,201 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/ContextEnumerator.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, contexts and evalApplImpl for the constructs that bind
+// names only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// Evaluates the domain of bound `next`, or starts to loop when all are there.
+priv fn domain(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    bounds: syntax.List<Bound>
+    next: u32
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    if next < bounds.count {
+        let bound = p.bounds[(bounds.start + next).to_u64()]
+        return m.descend(.Domain { task, bounds, next }, task, bound.domain)?
+    }
+    let last = m.loops.len() - 1
+    let sources = std.mem.take(mut m.loops[last].sources)
+    for elements in move sources { m.loops[last].wheels.add(mut a, move elements)? }
+    next_round(p, mut a, mut m, task)?
+}
+
+priv fn take_domain(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    bounds: syntax.List<Bound>
+    next: u32
+    set: value.Value
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    let bound = p.bounds[(bounds.start + next).to_u64()]
+    m.place = place_at(p, bound.domain)
+    if !a.is_enumerable(set) { fail m.refuse(.NotEnumerableBound { bound: set }) }
+    let last = m.loops.len() - 1
+    for _ in 0..(if bound.pattern { 1 } else { bound.names }) {
+        m.loops[last].sources.push(value.elements(mut a, set, .Normal)?)
+    }
+    domain(p, mut a, mut m, task, bounds, next + 1)?
+}
+
+/// Evaluates the body of the last loop for the next elements, or ends the loop.
+priv fn next_round(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    m.place = place_at(p, task.code)
+    let (bounds, body, at_end): (syntax.List<Bound>, CodeId, bool) = match code_at(p, task.code) {
+        .Map { bounds, body } => (bounds, body, false)
+        .Quantified { quantifier, bounds, body } => (bounds, body, quantifier == .ForAll)
+        _ => fail m.refuse(.NotAnExpression)
+    }
+    let last = m.loops.len() - 1
+    let .Some(elements) = m.loops[last].wheels.next(mut a)? else {
+        let result = a.bool(at_end)
+        if code_at(p, task.code) is .Map { .. } { result = a.set(m.loops[last].items) }
+        m.loops.truncate(last)
+        return .Return(result)
+    }
+    let env = task.env
+    let at: u64 = 0
+    for bound in p.bounds.items(bounds) {
+        for _ in 0..(if bound.pattern { 1 } else { bound.names }) {
+            let element = elements[at]
+            at += 1
+            if !bound.pattern {
+                env = a.bind(env, .Value { value: element })
+                continue
+            }
+            // TLC takes a tuple apart here only if it is written as one.
+            if a.view(element) != (.Tuple { len: bound.names }) {
+                m.place = bound.first
+                fail m.refuse(.PatternMismatch { element })
+            }
+            for i in 0..bound.names { env = a.bind(env, .Value { value: a.item(element, i) }) }
+        }
+    }
+    m.push(.Loop { task })?
+    .Evaluate(Task { code: body, env, lazy: task.lazy })
+}
+
+priv fn resume_loop(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    result: value.Value
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    m.place = place_at(p, task.code)
+    let last = m.loops.len() - 1
+    a.release(m.loops[last].bindings)
+    if code_at(p, task.code) is .Quantified { quantifier, .. } {
+        let goes_on = quantifier == .ForAll
+        if truth(a, mut m, result, .Body)? != goes_on {
+            m.loops.truncate(last)
+            return .Return(a.bool(!goes_on))
+        }
+    } else {
+        a.check_growth(m.loops[last].items.len())?
+        m.loops[last].items.push(result)
+    }
+    next_round(p, mut a, mut m, task)?
+}
+
+/// Starts a `CHOOSE` or a filter over `set`.
+priv fn start_search(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    set: value.Value
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    m.place = place_at(p, task.code)
+    let order: value.ElementOrder = .Written
+    if code_at(p, task.code) is .Filter(index) {
+        if !a.is_explicit_set(set) {
+            let scope = a.scope(task.env, m.state)
+            return .Return(value.filter(mut a, set, open_number(index, task.lazy), scope)?)
+        }
+    } else {
+        if !a.is_enumerable(set) { fail m.refuse(.NotEnumerableChoice { set }) }
+        order = .Choice
+    }
+    let elements = value.elements(mut a, set, order)?
+    m.searches.push(Search { elements, current: set, kept: [], bindings: a.binding_count() })
+    next_candidate(p, mut a, mut m, task)?
+}
+
+/// Evaluates the condition of the last search for the next element, or ends the search.
+priv fn next_candidate(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    m.place = place_at(p, task.code)
+    let (bound, condition, is_choice): (Bound, CodeId, bool) = match code_at(p, task.code) {
+        .Filter(index) => {
+            let filter = p.filters[index.to_u64()]
+            (filter.bound, filter.condition, false)
+        }
+        .Choose { bound, body } => (bound, body, true)
+        _ => fail m.refuse(.NotAnExpression)
+    }
+    let last = m.searches.len() - 1
+    while m.searches[last].elements.next(mut a)? is .Some(element) {
+        m.searches[last].current = element
+        let parts: Vec<value.Value> = [element]
+        if bound.pattern {
+            let items = value.tuple_items(mut a, element)?
+            if is_choice && (items ?? []).len() != bound.names.to_u64() { fail m.refuse(.ChoiceNotATuple) }
+            let .Some(list) = items else {
+                fail m.refuse(.FilterElementNotATuple { element, width: bound.names })
+            }
+            // A filter over an explicit set skips tuples of another length.
+            if list.len() != bound.names.to_u64() { continue }
+            parts = list
+        }
+        m.push(.Search { task })?
+        return .Evaluate(Task { code: condition, env: bind_all(mut a, task.env, parts), lazy: task.lazy })
+    }
+    if is_choice { fail m.refuse(.NothingToChoose) }
+    let result = a.sorted_set(m.searches[last].kept)
+    m.searches.truncate(last)
+    .Return(result)
+}
+
+priv fn resume_search(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    result: value.Value
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    let last = m.searches.len() - 1
+    a.release(m.searches[last].bindings)
+    let current = m.searches[last].current
+    if code_at(p, task.code) is .Filter(index) {
+        m.place = place_at(p, p.filters[index.to_u64()].condition)
+        if truth(a, mut m, result, .Filter)? {
+            a.check_growth(m.searches[last].kept.len())?
+            m.searches[last].kept.push(current)
+        }
+    } else {
+        m.place = place_at(p, task.code)
+        if truth(a, mut m, result, .Body)? {
+            m.searches.truncate(last)
+            return .Return(current)
+        }
+    }
+    next_candidate(p, mut a, mut m, task)?
+}
