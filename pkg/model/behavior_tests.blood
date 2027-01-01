@@ -7,6 +7,7 @@ test "INIT and NEXT are definitions of the sources" {
     assert model.next is .Some(next) && next.name == "Next"
     assert property_names(model.invariants) == "Small:Small"
     assert !model.check_deadlock
+    assert model.specification is .None
     assert holds_in(mut model, model.init[0], 0)? == "TRUE"
     assert holds_in(mut model, model.init[0], 1)? == "FALSE"
 }
@@ -19,6 +20,9 @@ test "a specification is divided into its initial predicate, its steps and its t
     assert model.fairness.len() == 3
     assert model.temporal.len() == 1
     assert model.warnings.is_empty()
+    let .Some(named) = model.specification else { return assert false }
+    assert named.name == "Full"
+    assert eval.place_text(model.program, named.place) == "line 12, col 1 to line 12, col 49 of module M"
 }
 
 test "a part inside of an operator keeps its arguments" {

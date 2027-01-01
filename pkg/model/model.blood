@@ -13,6 +13,8 @@ pub struct Model {
     /// What the configuration gives the constants of the root module, in the order of their declaration. After
     /// them come the constants that `bind` added for the elements of a quantifier in a PROPERTY.
     pub constants: Vec<(sema.Constant.Id, eval.Meaning)>
+    /// The definition that SPECIFICATION names. Its place is that of the whole definition.
+    pub specification: Option<Part>
     /// The conjuncts of the initial predicate.
     pub init: Vec<Part>
     pub next: Option<Part>

@@ -141,6 +141,7 @@ priv fn finish(move b: Binder, move liveness: Option<Liveness>) -> Model fails {
         if b.given.lookup(.Constant(id)) is .Some(entry) { constants.push((id, meaning_of(b, entry))) }
     }
     let .Some(program) = std.mem.take(mut b.program) else { fail error_of(.TooDeep) }
+    let specification = specification_part(b)
     let parts = b.parts
     Model {
         spec: b.spec
@@ -148,6 +149,7 @@ priv fn finish(move b: Binder, move liveness: Option<Liveness>) -> Model fails {
         arena: b.arena
         strings: b.strings
         constants
+        specification
         init: parts.init
         next: parts.next
         fairness: parts.fairness
@@ -169,6 +171,12 @@ priv fn finish(move b: Binder, move liveness: Option<Liveness>) -> Model fails {
         check_deadlock: b.settings.check_deadlock ?? true
         warnings: parts.warnings
     }
+}
+
+priv fn specification_part(b: Binder) -> Option<Part> {
+    let .Specification(name) = b.settings.behavior else { return .None }
+    let id = b.specification?
+    .Some(Part { name: name.text.clone(), formula: id, place: whole_place(b, id) })
 }
 
 priv fn root_module(b: Binder) -> view sema.Module { b.spec.modules[b.spec.root.index.to_u64()] }
