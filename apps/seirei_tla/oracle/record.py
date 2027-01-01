@@ -52,8 +52,8 @@ def answer(tlc, case, folder):
     (work / "tmp").mkdir()
     command = [*tlc[:-1], f"-Djava.io.tmpdir={work / 'tmp'}", tlc[-1], "-tool", "-noGenerateSpecTE", *case["arguments"]]
     run = subprocess.run(command, cwd=work, capture_output=True, text=True, timeout=100)
-    if run.stderr:
-        raise SystemExit(f"{case['name']}: TLC says on its error output:\n{run.stderr}")
+    if "Exception" in run.stderr:
+        raise SystemExit(f"{case['name']}: TLC crashes, which is no answer:\n{run.stderr}")
     said = "".join(f"parser: {line}\n" for line in parser_lines(run.stdout))
     text = runs.reduced(run.stdout, work)
     printed = "".join(f"file: {line}\n" for line in (work / case["file"]).read_text().splitlines()) if "file" in case else ""

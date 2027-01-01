@@ -170,9 +170,14 @@ priv fn read_model(
     if std.sys.Env.var("TLA_LIBRARY") is .Some(folders) {
         for folder in folders.split(":") { if !folder.is_empty() { include.push(folder.clone()) } }
     }
-    // Without the module, its error matters more than that of a configuration that is not there either.
-    if (try std.sys.Fs.exists(options.module)) is .Ok(false) { let _ = sema.parse(options.module, include)? }
-    let settings = read_config(config_path)?
+    // TLC reads the configuration first too, so its error decides the status when neither file is there.
+    let settings = read_config(config_path) catch {
+        Unfit { message, code, status } => {
+            let has_module = try std.sys.Fs.exists(options.module)
+            let rest = if has_module is .Ok(false) { "\n${options.module} is not there either." } else { "" }
+            fail Unfit { message: "$message$rest", code, status }
+        }
+    }
     Output.say(.ParserStarts)?
     let parsed = try sema.parse(options.module, include)
     if parsed is .Err(_) { Output.say(.ParserEnds)? }

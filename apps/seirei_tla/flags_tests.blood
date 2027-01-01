@@ -222,7 +222,8 @@ test "the help and the version never call this tool by the name of another one" 
         }
         assert run_captured(["--version"])?.out.contains(VERSION)
         // The rule itself finds the wrong names.
-        let wrong = std.text.join(["This tool is", "TLC"], " ")
+        let other = "TLC"
+        let wrong = "This tool is $other, version 1"
         assert !gate.violations([gate.SourceFile { path: "help.txt", text: .Some(wrong) }]).is_empty()
     }
 }
