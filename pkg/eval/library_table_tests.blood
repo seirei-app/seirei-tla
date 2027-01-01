@@ -3,7 +3,7 @@ namespace eval
 
 /// Where TLC has no value for an operator, or none that can be recorded: a module, an operator and the reason. `*` stands
 /// for every operator of the module. An entry for an operator that has a recorded value fails the test.
-const WITHOUT_VALUE: [(str, str, str); 7] = [
+const WITHOUT_VALUE: [(str, str, str); 19] = [
     ("Reals", "/", "TLC chooses from `Real`, which cannot be enumerated.")
     ("Reals", "Infinity", "TLC refuses an unbounded `CHOOSE`.")
     ("RealTime", "RTBound", "It is a temporal formula.")
@@ -11,6 +11,18 @@ const WITHOUT_VALUE: [(str, str, str); 7] = [
     ("Toolbox", "_TETrace", "TLC chooses from a set that cannot be enumerated.")
     ("Toolbox", "_TEPosition", "It needs `_TETrace`.")
     ("TLCExt", "PickSuccessor", "It asks a person.")
+    ("NaturalsInduction", "NatInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("NaturalsInduction", "FiniteNatInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("NaturalsInduction_proofs", "NatInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("NaturalsInduction_proofs", "FiniteNatInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("WellFoundedInduction", "WFDefOn", "TLC refuses an unbounded `\\A`.")
+    ("WellFoundedInduction", "OpDefinesFcn", "TLC refuses an unbounded `CHOOSE`.")
+    ("WellFoundedInduction", "WFInductiveUnique", "TLC refuses an unbounded `\\A`.")
+    ("WellFoundedInduction_proofs", "WFDefOn", "TLC refuses an unbounded `\\A`.")
+    ("WellFoundedInduction_proofs", "OpDefinesFcn", "TLC refuses an unbounded `CHOOSE`.")
+    ("WellFoundedInduction_proofs", "WFInductiveUnique", "TLC refuses an unbounded `\\A`.")
+    ("DifferentialEquations", "Integrate", "TLC refuses an unbounded `CHOOSE`.")
+    ("SVG", "NodesOfDirectedMultiGraph", "It is refused here. TLC uses the layout algorithms of a Java library.")
 ]
 
 /// SANY 1.8.0 refuses these modules too: they define an operator of `Bags` again.

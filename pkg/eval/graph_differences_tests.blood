@@ -1,0 +1,42 @@
+// Where the operators on graphs, numbers and drawings differ from TLC on purpose. `library/README.md` lists the cases.
+namespace eval
+
+const CLOCKS: str = "LOCAL INSTANCE Sequences\nLOCAL INSTANCE VectorClocks\nClock(e) == e[2]\nNode(e) == e[1]\nDom(c) == DOMAIN c"
+
+test "concurrent events come in the order in which the log names their nodes" {
+    let order = "CausalOrder(log, Clock, Node, Dom)"
+    let given = "log == <<<<3, <<1, 1, 1>>>>, <<2, <<0, 1, 0>>>>, <<1, <<1, 0, 0>>>>>>"
+    assert answer("$CLOCKS\n$given", order)? == "<<<<2, <<0, 1, 0>>>>, <<1, <<1, 0, 0>>>>, <<3, <<1, 1, 1>>>>>>"
+    let swapped = "log == <<<<1, <<1, 0, 0>>>>, <<3, <<1, 1, 1>>>>, <<2, <<0, 1, 0>>>>>>"
+    assert answer("$CLOCKS\n$swapped", order)? == "<<<<1, <<1, 0, 0>>>>, <<2, <<0, 1, 0>>>>, <<3, <<1, 1, 1>>>>>>"
+    assert answer("$CLOCKS\n$swapped", "IsCausalOrder($order, Clock)")? == "TRUE"
+}
+
+test "events that depend on each other have no causal order" {
+    let given = "log == <<<<1, <<1, 1>>>>, <<2, <<1, 1>>>>>>"
+    let found = answer("$CLOCKS\n$given", "CausalOrder(log, Clock, Node, Dom)")?
+    assert found == "! CausalOrder found no order: some events of the log depend on each other."
+}
+
+test "a binomial coefficient is right for a large n" {
+    let module = "LOCAL INSTANCE Combinatorics"
+    assert answer(module, "<<choose(65536, 2), choose(50000, 3) = 0, choose(65536, 65535)>>")?
+        == "! Overflow when computing 50000choose3"
+    assert answer(module, "<<choose(65536, 2), choose(2147483647, 1)>>")? == "<<2147450880, 2147483647>>"
+    assert answer(module, "choose(2147483647, 2)")? == "! Overflow when computing 2147483647choose2"
+}
+
+test "the distance of two points does not wrap around" {
+    let found = answer("LOCAL INSTANCE SVG", "PointOnLine([x |-> -2000000000, y |-> 0], [x |-> 2000000000, y |-> 0], 2)")?
+    assert found == "! Overflow when computing 2000000000--2000000000"
+}
+
+test "a significance level is a decimal number" {
+    let module = "LOCAL INSTANCE Statistics"
+    assert answer(module, "ChiSquare(<<1, 2>>, <<1, 2>>, \"0x1p-3\")")? == "! For input string: \"0x1p-3\""
+}
+
+test "the layout of a graph is refused by name" {
+    let found = answer("LOCAL INSTANCE SVG", "NodesOfDirectedMultiGraph({1}, {}, [algo |-> \"Tree\"])")?
+    assert found.starts_with("! seirei-tla does not evaluate SVG!NodesOfDirectedMultiGraph yet.")
+}

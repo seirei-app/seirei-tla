@@ -1,0 +1,309 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/SVG.java
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/GraphViz.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13, without the layout of graphs.
+// Copyright (c) 2019, 2023 Microsoft Research. All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// An element whose children are being written.
+priv struct OpenElement {
+    priv record: value.Value
+    priv name: str
+    /// `<name a='1'>`
+    priv start: str
+    priv children: Vec<value.Value>
+    priv next: u64
+    /// The text of the children before `next`.
+    priv inside: str
+}
+
+/// `SVGElemToString`
+priv fn svg_text(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    element: value.Value
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let open: Vec<OpenElement> = []
+    open.push(open_element(p, mut a, mut m, element)?)
+    while true {
+        let last = open.len() - 1
+        if open[last].next < open[last].children.len() {
+            let child = open[last].children[open[last].next]
+            open[last].next += 1
+            open.push(open_element(p, mut a, mut m, child)?)
+            continue
+        }
+        let .Some(done) = open.try_pop() else { break }
+        let inner = text_field(p, mut a, mut m, done.record, "innerText")?
+        let text = done.start.clone()
+        text.push(inner.replace("<<", "&lt;&lt;").replace(">>", "&gt;&gt;"))
+        text.push(done.inside)
+        text.push("</${done.name}>")
+        if open.is_empty() { return string_value(p, mut a, text) }
+        open[open.len() - 1].inside.push(text)
+    }
+    fail m.refuse(.NotAnExpression)
+}
+
+priv fn open_element(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    element: value.Value
+) -> OpenElement needs { value.Predicates, World } fails { value.Error } {
+    if !a.is_record(element) {
+        let text = "An SVG element must be a record. Value given is of type: ${java_class(a, element)}"
+        fail m.refuse(.OperatorFailed { operator: "SVGElemToString", text })
+    }
+    let name = text_field(p, mut a, mut m, element, "name")?
+    let attributes = needed_field(p, mut a, element, "attrs")?
+    let .Some(record) = as_record(mut a, attributes)? else {
+        fail unconvertible(p, mut a, mut m, "a record", attributes)?
+    }
+    let start = "<$name"
+    let .Record { len } = a.view(record) else { fail m.refuse(.NotAnExpression) }
+    for i in 0..len {
+        let key = a.text(a.field(record, i), p.strings).to_owned().replace("_", "-")
+        start.push(" $key='${text_of(p, mut a, mut m, a.item(record, i))?}'")
+    }
+    start.push(">")
+    let given = needed_field(p, mut a, element, "children")?
+    let children = written_items(mut a, given)?
+        ?? fail unconvertible(p, mut a, mut m, "a tuple or (function) record", given)?
+    OpenElement { record: element, name, start, children, next: 0, inside: "" }
+}
+
+/// The values of a tuple, a record or a function, in the order in which it holds them.
+priv fn written_items(
+    mut a: value.Arena
+    v: value.Value
+) -> Option<Vec<value.Value>> needs { value.Predicates } fails { value.Error } {
+    if !a.is_applicable(v) { return .None }
+    let given = value.built(mut a, v)?
+    match a.view(given) {
+        .Tuple { len } | .Record { len } | .Function { len } | .Range { len, .. } => .Some([a.item(given, i) for i in 0..len])
+        _ => .None
+    }
+}
+
+priv fn unconvertible(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    wanted: str
+    found: value.Value
+) -> value.Error needs { value.Predicates } fails { value.Error } {
+    let shown = value.print_open(mut a, found, p.strings)?
+    m.refuse(.OperatorFailed { operator: "SVGElemToString", text: "Was unable to convert element to $wanted: $shown" })
+}
+
+/// The field `name` of a record, or the error that it has none.
+priv fn needed_field(
+    p: Program
+    mut a: value.Arena
+    record: value.Value
+    name: str
+) -> value.Value needs { World } fails { value.Error } {
+    if field_of(p, a, record, name) is .Some(found) { return found }
+    fail .NoSuchField { record, name: text_name(p, mut a, name) }
+}
+
+priv fn text_field(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    record: value.Value
+    name: str
+) -> str needs { value.Predicates, World } fails { value.Error } {
+    let found = needed_field(p, mut a, record, name)?
+    text_of(p, mut a, mut m, found)?
+}
+
+priv fn text_of(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    v: value.Value
+) -> str needs { value.Predicates } fails { value.Error } {
+    if a.view(v) is .Str { name } { return a.text(name, p.strings).to_owned() }
+    let text = "A name, an attribute and a text of an SVG element should be strings, but one of them is:\n${wrapped(mut a, v, p.strings)?}"
+    fail m.refuse(.Broken { operator: "SVGElemToString", is_cast: true, text })
+}
+
+/// `NodeOfRingNetwork(cx, cy, r, n, m)`: where the node `n` of `m` nodes on a circle is.
+priv fn ring_node(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { World } fails { value.Error } {
+    let numbers = [number.to_f64() for number in integer_operands(a, mut m, "NodeOfRingNetwork", values)?]
+    let angle = 2.0 * std.f64.PI / numbers[4] * numbers[3]
+    // Without nodes the angle is no number, and neither is the place. That becomes 0, as in Java.
+    let x = numbers[0] + numbers[2] * std.f64.cos(angle)
+    let y = numbers[1] + numbers[2] * std.f64.sin(angle)
+    point(p, mut a, x, y)
+}
+
+/// Cuts the fractions off. A number that is too big becomes the nearest integer that is not.
+priv fn point(p: Program, mut a: value.Arena, x: f64, y: f64) -> value.Value needs { World } {
+    let fields = [(text_name(p, mut a, "x"), a.int(x.to_i32_sat())), (text_name(p, mut a, "y"), a.int(y.to_i32_sat()))]
+    a.record(fields)
+}
+
+/// `PointOnLine(from, to, segment)`
+priv fn point_on_line(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    for end in values[0..2] {
+        if !a.is_record(end) { fail no_point(p, mut a, mut m, true, end)? }
+    }
+    let .Some(segment) = integer(a, values[2]) else {
+        fail m.refuse(.NotAnInteger { operator: "PointOnLine", operand: 3, found: values[2] })
+    }
+    let places: Vec<i32> = []
+    for end in values[0..2] {
+        for name in ["x", "y"] {
+            let .Some(found) = field_of(p, a, end, name) else { fail no_point(p, mut a, mut m, false, end)? }
+            places.push(integer(a, found) ?? fail no_point(p, mut a, mut m, true, end)?)
+        }
+    }
+    let ends: Vec<f64> = []
+    for i in 0..2 {
+        let distance = value.subtract(places[i + 2], places[i]) catch { e => fail m.refuse(.Arithmetic(e)) }
+        ends.push(places[i].to_f64() + distance.to_f64() / segment.to_f64())
+    }
+    point(p, mut a, ends[0], ends[1])
+}
+
+priv fn no_point(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    is_cast: bool
+    found: value.Value
+) -> value.Error needs { value.Predicates } fails { value.Error } {
+    let shown = wrapped(mut a, found, p.strings)?
+    let text = "PointOnLine needs records with the integers x and y, but instead one is:\n$shown"
+    m.refuse(.Broken { operator: "PointOnLine", is_cast, text })
+}
+
+/// The class that TLC has for a value, which some messages name.
+priv fn java_class(a: value.Arena, v: value.Value) -> str {
+    let name = match a.view(v) {
+        .Bool { .. } => "BoolValue"
+        .Int { .. } => "IntValue"
+        .Str { .. } => "StringValue"
+        .Model { .. } => "ModelValue"
+        .Interval { .. } => "IntervalValue"
+        .Set { .. } => "SetEnumValue"
+        .Tuple { .. } => "TupleValue"
+        .Record { .. } => "RecordValue"
+        .Function { .. } | .Range { .. } => if a.open_function(v).is_some() { "FcnLambdaValue" } else { "FcnRcdValue" }
+        .Lazy { form, .. } => match form {
+            .Subset => "SubsetValue"
+            .Functions => "SetOfFcnsValue"
+            .Records => "SetOfRcdsValue"
+            .Product => "SetOfTuplesValue"
+            .Union => "UnionValue"
+            .Cup => "SetCupValue"
+            .Cap => "SetCapValue"
+            .Diff => "SetDiffValue"
+            .Filter { .. } => "SetPredValue"
+        }
+        .Endless { .. } => "UserValue"
+    }
+    "tlc2.value.impl.$name"
+}
+
+/// The fingerprint that `FP64.New()` starts with for the first polynomial of TLC.
+priv const EMPTY_FINGERPRINT: u64 = 0x911498AE0E66BAD6
+
+/// Starts `DotDiGraph(G, VL(_), EL(_))`. The course goes through the nodes first, then through the edges.
+priv fn start_dot(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut course: Course
+) -> Turn needs { value.Predicates, World } fails { value.Error } {
+    a.enter(STANDARD_COST)?
+    defer a.leave(STANDARD_COST)
+    let graph = course.operands[0]
+    if !a.is_record(graph) {
+        let text = "An DiGraph must be a record. Value given is of type: ${java_class(a, graph)}"
+        fail m.refuse(.OperatorFailed { operator: "DotDiGraph", text })
+    }
+    course.text.push("digraph MyGraph {")
+    course.items = dot_items(p, mut a, mut m, graph, "node")?
+    next_dot(p, mut a, mut m, mut course)?
+}
+
+/// Writes the label that the last application gave.
+priv fn resume_dot(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut course: Course
+    label: value.Value
+) -> Turn needs { value.Predicates, World } fails { value.Error } {
+    a.enter(STANDARD_COST)?
+    defer a.leave(STANDARD_COST)
+    course.text.push("${value.print_strictly(mut a, label, p.strings)?}];")
+    next_dot(p, mut a, mut m, mut course)?
+}
+
+/// Starts the next node or edge. `course.which` tells which of the two have their turn.
+priv fn next_dot(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut course: Course
+) -> Turn needs { value.Predicates, World } fails { value.Error } {
+    if course.which == 0 && course.at == course.items.len() {
+        course.items = dot_items(p, mut a, mut m, course.operands[0], "edge")?
+        course.at = 0
+        course.which = 1
+    }
+    if course.at == course.items.len() {
+        course.text.push("}")
+        return .Done(string_value(p, mut a, course.text))
+    }
+    let item = course.items[course.at]
+    course.at += 1
+    if course.which == 0 {
+        course.text.push("${dot_name(p, mut a, item)?}[label=")
+        return .Apply { which: 0, values: [item] }
+    }
+    let ends = value.tuple_items(mut a, item)? ?? []
+    if ends.len() < 2 {
+        let text = "DotDiGraph needs edges that are pairs of nodes, but instead one is:\n${wrapped(mut a, item, p.strings)?}"
+        fail m.refuse(.Broken { operator: "DotDiGraph", is_cast: false, text })
+    }
+    course.text.push("${dot_name(p, mut a, ends[0])?}->${dot_name(p, mut a, ends[1])?}[label=")
+    .Apply { which: 1, values: [a.tuple(ends)] }
+}
+
+priv fn dot_name(
+    p: Program
+    mut a: value.Arena
+    node: value.Value
+) -> str needs { value.Predicates, World } fails { value.Error } {
+    "${tlc_fingerprint(p, mut a, node, EMPTY_FINGERPRINT)?.to_i64()}"
+}
+
+priv fn dot_items(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    graph: value.Value
+    field: str
+) -> Vec<value.Value> needs { value.Predicates } fails { value.Error } {
+    if field_as_set(p, mut a, graph, field)? is .Some(set) { return value.sorted_elements(mut a, set)? ?? [] }
+    let text = "DotDiGraph needs a record whose $field field is a set, but instead it is:\n${wrapped(mut a, graph, p.strings)?}"
+    fail m.refuse(.Broken { operator: "DotDiGraph", is_cast: false, text })
+}

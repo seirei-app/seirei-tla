@@ -6,10 +6,18 @@ namespace eval
 
 /// The operators that apply the operators that they get to values of their own choice, such as a fold.
 @derive(Copy, Eq)
-priv enum Applying { FoldLeft }
+priv enum Applying {
+    FoldLeft
+    CausalOrder
+    DotDiGraph
+}
 
-/// The module and the name of each. `OPERANDS` says what its parameters are.
-priv const APPLYING: [(str, str, Applying); 1] = [("SequencesExt", "FoldLeft", .FoldLeft)]
+/// The module and the name of each.
+priv const APPLYING: [(str, str, Applying); 3] = [
+    ("SequencesExt", "FoldLeft", .FoldLeft)
+    ("VectorClocks", "CausalOrder", .CausalOrder)
+    ("GraphViz", "DotDiGraph", .DotDiGraph)
+]
 
 /// An `Applying` that is under way.
 priv struct Course {
@@ -21,6 +29,10 @@ priv struct Course {
     priv items: Vec<value.Value>
     priv at: u64
     priv results: Vec<value.Value>
+    /// The text that it has written so far.
+    priv text: str
+    /// The operator that has its turn, if the order is not enough to tell.
+    priv which: u64
 }
 
 /// What a course does next.
@@ -43,7 +55,7 @@ priv fn gather(
     m.place = place_at(p, task.code)
     let applied: Vec<(u32, value.Env)> = []
     for argument in p.arguments.items(arguments) { applied.push(applied_by(p, a, mut m, task, argument)?) }
-    let course = Course { applied, operands: m.take_operands(items.count), items: [], at: 0, results: [] }
+    let course = Course { applied, operands: m.take_operands(items.count), items: [], at: 0, results: [], text: "", which: 0 }
     let turn = first_turn(p, mut a, mut m, operator, mut course)?
     m.courses.push(move course)
     take_turn(p, mut a, mut m, task, turn)?
@@ -119,6 +131,8 @@ priv fn first_turn(
                 ?? fail wrong_operand(mut m, "FoldLeft", 3, "a sequence", given, .Argument)
             fold_left(mut course, course.operands[0])
         }
+        .CausalOrder => start_causal_order(p, mut a, mut m, mut course)?
+        .DotDiGraph => start_dot(p, mut a, mut m, mut course)?
     }
 }
 
@@ -131,7 +145,11 @@ priv fn next_turn(
     mut course: Course
     result: value.Value
 ) -> Turn needs { value.Predicates, World } fails { value.Error } {
-    match operator { .FoldLeft => fold_left(mut course, result) }
+    match operator {
+        .FoldLeft => fold_left(mut course, result)
+        .CausalOrder => resume_causal_order(p, mut a, mut m, mut course, result)?
+        .DotDiGraph => resume_dot(p, mut a, mut m, mut course, result)?
+    }
 }
 
 priv fn fold_left(mut course: Course, so_far: value.Value) -> Turn {

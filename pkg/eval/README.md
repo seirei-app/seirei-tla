@@ -178,7 +178,7 @@ Without `prepare`, a message can differ too. An argument outside of the domain o
 |---|---|---|
 | `MAX_FRAMES` | 400,000 | Expressions, calls and functions inside each other. A recursive operator such as `F(n) == IF n = 0 THEN 0 ELSE 1 + F(n - 1)` can go about 200,000 levels deep. |
 | `value.STACK_BUDGET` | 6 MiB | Lazy values whose evaluation leads to each other, values inside values, `ENABLED` and `\cdot` inside each other, and definitions inside each other that `actions` splits. A filtered set whose condition asks another one can go about 530 levels deep, and an `ENABLED` 370. |
-| `value.MAX_FUNCTION_SIZE` | 16,777,216 | Elements of the domain of a function that gets built, of an interval that `TLCEval` or `SetToBag` lists, and of `Permutations(S)` |
+| `value.MAX_FUNCTION_SIZE` | 16,777,216 | Elements of the domain of a function that gets built, of an interval that `TLCEval` or `SetToBag` lists, of `Permutations(S)`, and of `SimplePath(G)` |
 | `value.DEFAULT_MAX_SET_SIZE` | 1,000,000 | Elements of a set that gets listed, as in TLC |
 
 Beyond the first two an evaluation fails with `TooDeep`, in every build and on every thread. Only `actions` goes on, and takes what is too deep as one action. The evaluator and the search keep their own stacks, and do not call themselves for a part of a formula. Only a lazy value that asks for its elements, an `ENABLED` and a `\cdot` start another evaluation inside the first.
@@ -197,6 +197,7 @@ Beyond the first two an evaluation fails with `TooDeep`, in every build and on e
 | `coverage_tests.blood` | Every operator of the nine standard modules has a value and an error in the corpus, or a reason why TLC has none |
 | `agreement_tests.blood` | The native operators against the text of the standard modules, on generated operands |
 | `world_tests.blood` | Output, strings made by several workers, registers, and operators of the language as arguments |
+| `graph_differences_tests.blood` | Where the operators on graphs, numbers and drawings differ from TLC on purpose |
 | `given_tests.blood` | What a configuration gives the names, and definitions that are added later |
 | `recursion_tests.blood` | Recursion without end and deep values, on the main thread and on a worker |
 | `fuzz_tests.blood` | Random expressions end with a value or a message |

@@ -178,7 +178,8 @@ priv fn describe(
         .ProgramNotAllowed { operator } => {
             "$operator would start a program, which a specification may not do. Allow it with --allow-programs if you trust the specification."
         }
-        .OperatorFailed { text, .. } => text.clone()
+        .OperatorFailed { text, .. } | .OperandRefused { text, .. } => text.clone()
+        .Broken { text, .. } => "$text\n$place"
         .NoCardinality { found } => "Attempted to compute cardinality of the value\n${wrapped(mut a, found, strings)?}"
         .NothingToPick { set } => {
             if a.view(set) is .Interval { .. } {

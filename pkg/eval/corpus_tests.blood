@@ -232,11 +232,27 @@ fn escape(text: str) -> str {
     text.replace("%", "%25").replace("\t", "%09").replace("\n", "%0A").replace("\r", "%0D")
 }
 
+/// The Java method of an operator, where it has another name.
+fn java_name(operator: str) -> str {
+    match operator {
+        "Not" => "NotR"
+        "Reduce" => "reduce"
+        "choose" => "chse"
+        "ChiSquare" => "chiSquare"
+        "NodeOfRingNetwork" => "ringNetwork"
+        "PointOnLine" => "pointOnLine"
+        "CausalOrder" => "causalOrder"
+        "DotDiGraph" => "dotDiGraph"
+        _ => operator.clone()
+    }
+}
+
 /// How TLC fails at this error, and the message or the operator, as `oracle/Failure.java` has them.
 fn Lab.failure(mut lab: Lab, e: Error) -> (str, str) needs { World } {
     match e.kind {
         .TooDeep => ("overflow", "")
-        .NotAnInteger { operator, .. } => ("cast", operator.clone())
+        .NotAnInteger { operator, .. } => ("cast", java_name(operator))
+        .Broken { operator, is_cast, .. } => (if is_cast { "cast" } else { "crash" }, java_name(operator))
         // A null pointer comes up for what is no function at all, and a class cast for a count that is no integer.
         .NotABag { operator, found, .. } => {
             let is_cast = lab.arena.is_applicable(found) || operator == "BagUnion"

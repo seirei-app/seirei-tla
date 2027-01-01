@@ -34,7 +34,7 @@ record Failure(String kind, String text) {
       if (message.startsWith("Cannot cast ") || message.matches("(?s)class \\S+ cannot be cast to class .*")) {
         return new Failure("cast", operator(method));
       }
-      if (message.matches("(?s)(Cannot (invoke|read|load) |Index -?\\d+ out of bounds).*")) {
+      if (message.matches("(?s)(Cannot (invoke|read|load) |Index -?\\d+ out of bounds|Index: -?\\d+, Size: |/ by zero).*")) {
         return new Failure("crash", operator(method));
       }
     }

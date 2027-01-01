@@ -1,0 +1,12 @@
+namespace eval
+
+/// The 64-bit fingerprint that TLC has for `v`, on top of `start`.
+priv fn tlc_fingerprint(
+    p: Program
+    mut a: value.Arena
+    v: value.Value
+    start: u64
+) -> u64 needs { value.Predicates, World } fails { value.Error } {
+    // A stub until this is ported. Without a `Machine` there is no text of its own to fail with.
+    fail .Evaluator { number: 0, undecided: false }
+}

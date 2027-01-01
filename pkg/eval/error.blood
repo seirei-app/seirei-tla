@@ -138,6 +138,10 @@ pub enum Error.Kind {
     ProgramNotAllowed { operator: str }
     /// An operator that TLC has in Java fails with a text of its own.
     OperatorFailed { operator: str, text: str }
+    /// The same for a text that TLC throws as an `EvalException`.
+    OperandRefused { operator: str, text: str }
+    /// The same where TLC stops with a class cast, or else with a null pointer, a bad index or a division by zero.
+    Broken { operator: str, is_cast: bool, text: str }
     SubsetOfNotEnumerable { set: value.Value }
     UnboundedChoose
     UnboundedQuantifier(syntax.Quantifier)
@@ -209,7 +213,7 @@ pub fn Error.undecided(e: Error, a: value.Arena) -> bool {
     match e.kind {
         .Arithmetic(_) | .NotComparable { .. } | .WrongOperand { .. } | .EmptySequence { .. } | .NotAnIndex { .. } => true
         .UnionOfOthers { .. } | .NoCardinality { .. } | .NotAPredicate { .. } | .AssertionFailed { .. } => true
-        .CountTooBig { .. } => true
+        .CountTooBig { .. } | .OperandRefused { .. } => true
         .Value(inner) => value.is_undecided(a, inner)
         _ => false
     }

@@ -1,11 +1,45 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/AbstractGraphs.java
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/Graphs.java
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/UndirectedGraphs.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13.
+// Copyright (c) 2026 NVIDIA Corporation. All rights reserved.
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/TransitiveClosure.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
 namespace eval
 
-/// The operators on graphs and numbers that take values and that Java code replaces: those of `Graphs`,
-/// `UndirectedGraphs`, `TransitiveClosure`, `Bitwise`, `Combinatorics`, `DyadicRationals` and `Statistics`.
+/// The operators on graphs, numbers and drawings that take values and that Java code replaces: those of `Graphs`,
+/// `UndirectedGraphs`, `TransitiveClosure`, `Bitwise`, `Combinatorics`, `DyadicRationals`, `Statistics` and `SVG`.
 @derive(Copy, Eq)
-priv enum GraphOperator { BitAnd }
+priv enum GraphOperator {
+    SimplePath(Edges), AreConnectedIn(Edges), IsStronglyConnected, ConnectedComponents, Warshall
+    BitAnd, BitOr, BitXor, BitNot, ShiftRight, Choose, Reduce, ChiSquare
+    SvgText, RingNode, PointOnLine
+}
 
-priv const GRAPHS: [(str, str, GraphOperator); 1] = [("Bitwise", "And", .BitAnd)]
+/// What an element of `G.edge` has to be.
+@derive(Copy, Eq)
+priv enum Edges {
+    /// `<<from, to>>`
+    Directed
+    /// `{a, b}`, or `{a}` for a loop.
+    Undirected
+}
+
+priv const GRAPHS: [(str, str, GraphOperator); 18] = [
+    ("Graphs", "SimplePath", .SimplePath(.Directed)), ("Graphs", "AreConnectedIn", .AreConnectedIn(.Directed))
+    ("Graphs", "IsStronglyConnected", .IsStronglyConnected)
+    ("UndirectedGraphs", "SimplePath", .SimplePath(.Undirected))
+    ("UndirectedGraphs", "AreConnectedIn", .AreConnectedIn(.Undirected))
+    ("UndirectedGraphs", "ConnectedComponents", .ConnectedComponents)
+    ("TransitiveClosure", "Warshall", .Warshall)
+    ("Bitwise", "And", .BitAnd), ("Bitwise", "Or", .BitOr), ("Bitwise", "Xor", .BitXor), ("Bitwise", "Not", .BitNot)
+    ("Bitwise", "shiftR", .ShiftRight)
+    ("Combinatorics", "choose", .Choose), ("DyadicRationals", "Reduce", .Reduce), ("Statistics", "ChiSquare", .ChiSquare)
+    ("SVG", "SVGElemToString", .SvgText), ("SVG", "NodeOfRingNetwork", .RingNode), ("SVG", "PointOnLine", .PointOnLine)
+]
 
 priv fn graph_value(
     p: Program
@@ -15,15 +49,282 @@ priv fn graph_value(
     values: [value.Value]
 ) -> value.Value needs { value.Predicates, World } fails { value.Error } {
     match operator {
-        .BitAnd => {
-            let numbers: Vec<i32> = []
-            for i in 0..values.len() {
-                let .Some(number) = integer(a, values[i]) else {
-                    fail m.refuse(.NotAnInteger { operator: "And", operand: i.to_u32() + 1, found: values[i] })
-                }
-                numbers.push(number)
+        .SimplePath(edges) => {
+            let graph = graph_of(p, mut a, mut m, "SimplePath", 1, edges, values[0])?
+            simple_paths(mut a, graph)?
+        }
+        .AreConnectedIn(edges) => are_connected(p, mut a, mut m, edges, values)?
+        .IsStronglyConnected => {
+            let graph = graph_of(p, mut a, mut m, "IsStronglyConnected", 1, .Directed, values[0])?
+            a.bool(is_strongly_connected(graph.next))
+        }
+        .ConnectedComponents => {
+            let graph = graph_of(p, mut a, mut m, "ConnectedComponents", 1, .Undirected, values[0])?
+            components(mut a, graph)
+        }
+        .Warshall => transitive_closure(p, mut a, mut m, values[0])?
+        .BitAnd | .BitOr | .BitXor | .BitNot | .ShiftRight => bitwise(mut a, mut m, operator, values)?
+        .Choose => choose(p, mut a, mut m, values)?
+        .Reduce => reduce(p, mut a, mut m, values[0])?
+        .ChiSquare => chi_square(p, mut a, mut m, values)?
+        .SvgText => svg_text(p, mut a, mut m, values[0])?
+        .RingNode => ring_node(p, mut a, mut m, values)?
+        .PointOnLine => point_on_line(p, mut a, mut m, values)?
+    }
+}
+
+/// A graph whose nodes are numbered in their order.
+priv struct Graph {
+    priv nodes: Vec<value.Value>
+    /// The nodes as a set.
+    priv set: value.Value
+    /// For each node, where its edges lead, in the order of the edges.
+    priv next: Vec<Vec<u64>>
+}
+
+/// Reads operand `operand` of `operator`. An edge that is none, or that leads out of the graph, does not count.
+priv fn graph_of(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    operand: u32
+    edges: Edges
+    given: value.Value
+) -> Graph needs { value.Predicates } fails { value.Error } {
+    let kind = if edges == .Directed { "a graph" } else { "a undirected graph" }
+    let .Some(record) = as_record(mut a, given)? else {
+        fail wrong_operand(mut m, operator, operand, "$kind record with a node and an edge field", given, .Argument)
+    }
+    let .Some(set) = field_as_set(p, mut a, record, "node")? else {
+        fail wrong_operand(mut m, operator, operand, "$kind record whose node field is a set", given, .Argument)
+    }
+    let .Some(links) = field_as_set(p, mut a, record, "edge")? else {
+        fail wrong_operand(mut m, operator, operand, "$kind record whose edge field is a set", given, .Argument)
+    }
+    let nodes = value.sorted_elements(mut a, set)? ?? []
+    let next: Vec<Vec<u64>> = []
+    for _ in nodes { next.push([]) }
+    let numbers: Map<value.Value, u64> = Map.new()
+    for link in value.sorted_elements(mut a, links)? ?? [] {
+        let .Some((from, to)) = ends_of(mut a, edges, link)? else { continue }
+        if !value.member(mut a, set, from)? || !value.member(mut a, set, to)? { continue }
+        if numbers.is_empty() { numbers = numbered(mut a, nodes)? }
+        let .Some(first) = numbers.lookup(value.normalize_open(mut a, from)?) else { continue }
+        let .Some(second) = numbers.lookup(value.normalize_open(mut a, to)?) else { continue }
+        next[first].push(second)
+        if edges == .Undirected && first != second { next[second].push(first) }
+    }
+    Graph { nodes, set, next }
+}
+
+/// The place of each value, by its normal form.
+priv fn numbered(
+    mut a: value.Arena
+    values: [value.Value]
+) -> Map<value.Value, u64> needs { value.Predicates } fails { value.Error } {
+    let numbers: Map<value.Value, u64> = Map.new()
+    for i in 0..values.len() { numbers.insert(value.normalize_open(mut a, values[i])?, i) }
+    numbers
+}
+
+/// The two ends of an edge, or none if `link` is no edge.
+priv fn ends_of(
+    mut a: value.Arena
+    edges: Edges
+    link: value.Value
+) -> Option<(value.Value, value.Value)> needs { value.Predicates } fails { value.Error } {
+    let found = if edges == .Directed { value.tuple_items(mut a, link)? } else { value.sorted_elements(mut a, link)? }
+    let .Some(ends) = found else { return .None }
+    if ends.len() == 2 { return .Some((ends[0], ends[1])) }
+    if edges == .Undirected && ends.len() == 1 { .Some((ends[0], ends[0])) } else { .None }
+}
+
+/// `toRcd`: `v` as a record with its fields in the order in which `v` holds them, or none if it is no record. A
+/// function on strings is one, and so is an empty tuple.
+priv fn as_record(
+    mut a: value.Arena
+    v: value.Value
+) -> Option<value.Value> needs { value.Predicates } fails { value.Error } {
+    if a.is_record(v) { return .Some(v) }
+    if a.view(v) == (.Tuple { len: 0 }) { return .Some(a.record([])) }
+    let .Some(function) = value.as_function(mut a, v)? else { return .None }
+    if !(a.view(function) is .Function { .. }) { return .None }
+    value.sort(mut a, function)?
+    let fields: Vec<(value.Name, value.Value)> = []
+    for (key, found) in value.function_pairs(mut a, function)? ?? [] {
+        let .Str { name } = a.view(key) else { return .None }
+        fields.push((name, found))
+    }
+    .Some(a.sorted_record(fields))
+}
+
+/// The field `name` of a record.
+priv fn field_of(p: Program, a: value.Arena, record: value.Value, name: str) -> Option<value.Value> {
+    let .Record { len } = a.view(record) else { return .None }
+    for i in 0..len { if a.text(a.field(record, i), p.strings) == name { return .Some(a.item(record, i)) } }
+    .None
+}
+
+priv fn field_as_set(
+    p: Program
+    mut a: value.Arena
+    record: value.Value
+    name: str
+) -> Option<value.Value> needs { value.Predicates } fails { value.Error } {
+    let .Some(found) = field_of(p, a, record, name) else { return .None }
+    value.as_explicit_set(mut a, found)?
+}
+
+/// A search through the nodes that a simple path visits.
+priv struct Walk {
+    priv path: Vec<u64>
+    /// For each node of the path, how many of its edges were tried.
+    priv tried: Vec<u64>
+    priv visited: Vec<bool>
+}
+
+/// The set of all paths without a repeated node, each one before those that go on from it.
+priv fn simple_paths(mut a: value.Arena, graph: Graph) -> value.Value fails { value.Error } {
+    let paths: Vec<value.Value> = []
+    let walk = Walk { path: [], tried: [], visited: Vec.filled(graph.nodes.len(), false) }
+    for start in 0..graph.nodes.len() {
+        walk.go_to(mut a, graph, start, mut paths)?
+        while !walk.path.is_empty() {
+            let last = walk.path.len() - 1
+            let next = graph.next[walk.path[last]].view_of()
+            let at = walk.tried[last]
+            if at == next.len() {
+                walk.visited[walk.path[last]] = false
+                walk.path.truncate(last)
+                walk.tried.truncate(last)
+                continue
             }
-            a.int(numbers[0] & numbers[1])
+            walk.tried[last] = at + 1
+            if !walk.visited[next[at]] { walk.go_to(mut a, graph, next[at], mut paths)? }
         }
     }
+    a.set(paths)
+}
+
+/// Adds `node` to the path, and the path to `paths`.
+priv fn Walk.go_to(
+    mut walk: Walk
+    mut a: value.Arena
+    graph: Graph
+    node: u64
+    mut paths: Vec<value.Value>
+) fails { value.Error } {
+    if paths.len() == value.MAX_FUNCTION_SIZE.to_u64() { fail .SetTooLarge { limit: value.MAX_FUNCTION_SIZE } }
+    walk.path.push(node)
+    walk.tried.push(0)
+    walk.visited[node] = true
+    paths.push(a.tuple([graph.nodes[i] for i in walk.path]))
+}
+
+priv fn are_connected(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    edges: Edges
+    values: [value.Value]
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let graph = graph_of(p, mut a, mut m, "AreConnectedIn", 3, edges, values[2])?
+    // Nothing compares the two nodes unless both are in the graph.
+    for i in 0..2 { if !value.member(mut a, graph.set, values[i])? { return a.bool(false) } }
+    let numbers = numbered(mut a, graph.nodes)?
+    let .Some(from) = numbers.lookup(value.normalize_open(mut a, values[0])?) else { return a.bool(false) }
+    let .Some(to) = numbers.lookup(value.normalize_open(mut a, values[1])?) else { return a.bool(false) }
+    a.bool(reached(graph.next, from)[to])
+}
+
+/// Which nodes a path leads to from `start`, with `start` itself.
+priv fn reached(next: Vec<Vec<u64>>, start: u64) -> Vec<bool> {
+    let seen = Vec.filled(next.len(), false)
+    seen[start] = true
+    let open: Vec<u64> = [start]
+    while open.try_pop() is .Some(node) {
+        for other in next[node] {
+            if !seen[other] {
+                seen[other] = true
+                open.push(other)
+            }
+        }
+    }
+    seen
+}
+
+/// Whether every node is reachable from the first one, and the first one from every node.
+priv fn is_strongly_connected(next: Vec<Vec<u64>>) -> bool {
+    if next.is_empty() { return true }
+    let reversed: Vec<Vec<u64>> = []
+    for _ in next { reversed.push([]) }
+    for from in 0..next.len() { for to in next[from] { reversed[to].push(from) } }
+    !reached(next, 0).contains(false) && !reached(reversed, 0).contains(false)
+}
+
+priv fn components(mut a: value.Arena, graph: Graph) -> value.Value {
+    let seen = Vec.filled(graph.nodes.len(), false)
+    let found: Vec<value.Value> = []
+    for start in 0..graph.nodes.len() {
+        if seen[start] { continue }
+        let together = reached(graph.next, start)
+        let members: Vec<value.Value> = []
+        for i in 0..together.len() {
+            if together[i] {
+                seen[i] = true
+                members.push(graph.nodes[i])
+            }
+        }
+        found.push(a.sorted_set(members))
+    }
+    a.set(found)
+}
+
+/// The transitive closure of a set of pairs.
+priv fn transitive_closure(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    relation: value.Value
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    if !a.is_enumerable(relation) {
+        fail wrong_operand(mut m, "TransitiveClosure", 1, "an enumerable set", relation, .Applying)
+    }
+    let pairs = value.sorted_elements(mut a, relation)?
+        ?? fail wrong_operand(mut m, "TransitiveClosure", 1, "an enumerable set", relation, .Applying)
+    let numbers: Map<value.Value, u64> = Map.new()
+    let values: Vec<value.Value> = []
+    let next: Vec<Vec<u64>> = []
+    for pair in pairs {
+        let ends = value.tuple_items(mut a, pair)? ?? []
+        if ends.len() != 2 {
+            let shown = wrapped(mut a, pair, p.strings)?
+            let text = "Attempted to apply TransitiveClosure to a set containing\nthe following value:\n$shown"
+            fail m.refuse(.OperandRefused { operator: "TransitiveClosure", text })
+        }
+        let places: Vec<u64> = []
+        for end in ends {
+            let normal = value.normalize_open(mut a, end)?
+            if !numbers.contains(normal) {
+                numbers.insert(normal, values.len())
+                values.push(end)
+                next.push([])
+            }
+            places.push(numbers.lookup(normal) ?? 0)
+        }
+        next[places[0]].push(places[1])
+    }
+    let closure: Vec<value.Value> = []
+    for from in 0..values.len() {
+        // A value is related to itself only if a path leads back to it.
+        let related = Vec.filled(values.len(), false)
+        for first in next[from] {
+            if related[first] { continue }
+            let beyond = reached(next, first)
+            for to in 0..beyond.len() { if beyond[to] { related[to] = true } }
+        }
+        for to in 0..related.len() { if related[to] { closure.push(a.tuple([values[from], values[to]])) } }
+    }
+    a.set(closure)
 }

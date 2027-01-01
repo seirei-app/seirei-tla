@@ -1,0 +1,92 @@
+E1	value	TRUE
+E2	value	FALSE
+E3	value	FALSE
+E4	error	assert	Attempted to select field "node" from a non-record value 1%0Aline 25, col 21 to line 25, col 26 of module Graphs
+E5	value	{[node |-> {}, edge |-> {}], [node |-> {1}, edge |-> {}], [node |-> {2}, edge |-> {}], [node |-> {1, 2}, edge |-> {}], [node |-> {1, 2}, edge |-> {<<1, 2>>}]}
+E6	value	[edge |-> {<<2, 1>>, <<3, 2>>}, node |-> {1, 2, 3}]
+E7	value	FALSE
+E8	value	TRUE
+E9	value	{[node |-> {}, edge |-> {}], [node |-> {1}, edge |-> {}], [node |-> {2}, edge |-> {}], [node |-> {1, 2}, edge |-> {}], [node |-> {1, 2}, edge |-> {<<1, 2>>, <<2, 1>>}]}
+E10	value	TRUE
+E11	value	FALSE
+E12	value	FALSE
+E20	value	{<<1>>, <<2>>, <<3>>, <<1, 2>>, <<2, 3>>, <<1, 2, 3>>}
+E21	value	{<<1>>, <<2>>, <<3>>, <<1, 2>>, <<2, 3>>, <<3, 1>>, <<1, 2, 3>>, <<2, 3, 1>>, <<3, 1, 2>>}
+E22	value	{<<1>>, <<2>>, <<3>>, <<4>>, <<2, 1>>, <<3, 1>>, <<4, 2>>, <<4, 3>>, <<4, 2, 1>>, <<4, 3, 1>>}
+E23	value	{<<1>>, <<2>>, <<1, 2>>}
+E24	value	{<<a>>, <<b>>, <<c>>, <<a, c>>, <<b, a>>, <<b, a, c>>}
+E25	value	{}
+E26	value	{<<{}>>, <<{1}>>}
+E27	value	{<<"x">>, <<"y">>, <<"y", "x">>}
+E28	value	{<<1>>, <<2>>, <<1, 2>>}
+E29	value	{<<1>>, <<2>>, <<2, 1>>}
+E30	value	{<<1>>, <<2>>, <<1, 2>>}
+E31	error	eval	The first argument of SimplePath should be a graph record with a node and an edge field, but instead it is:%0A1
+E32	error	eval	The first argument of SimplePath should be a graph record with a node and an edge field, but instead it is:%0A<<1, 2>>
+E33	error	eval	The first argument of SimplePath should be a graph record whose node field is a set, but instead it is:%0A<<>>
+E34	error	eval	The first argument of SimplePath should be a graph record whose edge field is a set, but instead it is:%0A[node |-> {1}]
+E35	error	eval	The first argument of SimplePath should be a graph record whose node field is a set, but instead it is:%0A[edge |-> {1}]
+E36	error	eval	The first argument of SimplePath should be a graph record whose node field is a set, but instead it is:%0A[node |-> 1, edge |-> {}]
+E37	error	eval	The first argument of SimplePath should be a graph record whose edge field is a set, but instead it is:%0A[node |-> {1}, edge |-> 1]
+E38	error	eval	The first argument of SimplePath should be a graph record whose node field is a set, but instead it is:%0A[node |-> Nat, edge |-> {}]
+E39	value	{<<1>>}
+E40	error	assert	Attempted to compare string "a" with non-string:%0A1
+E41	error	assert	Attempted to compare string "a" with non-string:%0A1
+E42	value	{<<1>>}
+E43	error	assert	Attempted to compare integer 1 with non-integer:%0A<<1, 1>>
+E44	value	{<<<<1>>>>, <<<<1, 2>>>>, <<<<1>>, <<1, 2>>>>}
+E45	value	{<<[x |-> 1, y |-> 2]>>, <<[x |-> 2, y |-> 1]>>, <<[x |-> 1, y |-> 2], [x |-> 2, y |-> 1]>>}
+E46	value	<<{<<1>>, <<2>>, <<1, 2>>, <<2, 1>>}, {1, 2}, [node |-> {1, 2}, edge |-> {<<1, 2>>, <<2, 1>>}]>>
+E47	error	eval	The first argument of SimplePath should be a graph record with a node and an edge field, but instead it is:%0A{}
+E60	value	TRUE
+E61	value	FALSE
+E62	value	TRUE
+E63	value	FALSE
+E64	value	FALSE
+E65	value	TRUE
+E66	value	FALSE
+E67	value	FALSE
+E68	error	assert	Attempted to compare string "x" with non-string:%0A2
+E69	error	eval	The third argument of AreConnectedIn should be a graph record with a node and an edge field, but instead it is:%0A3
+E70	error	eval	The third argument of AreConnectedIn should be a graph record whose edge field is a set, but instead it is:%0A[node |-> {1, 2}]
+E71	error	eval	The third argument of AreConnectedIn should be a graph record whose node field is a set, but instead it is:%0A[node |-> 5, edge |-> {}]
+E72	error	eval	The third argument of AreConnectedIn should be a graph record whose edge field is a set, but instead it is:%0A[node |-> {1, 2}, edge |-> Int]
+E73	value	TRUE
+E74	value	FALSE
+E75	value	TRUE
+E80	value	FALSE
+E81	value	TRUE
+E82	value	TRUE
+E83	value	TRUE
+E84	value	TRUE
+E85	error	eval	The first argument of IsStronglyConnected should be a graph record with a node and an edge field, but instead it is:%0A"a"
+E86	error	eval	The first argument of IsStronglyConnected should be a graph record whose edge field is a set, but instead it is:%0A[node |-> {1, 2}, edge |-> TRUE]
+E87	value	FALSE
+E88	value	FALSE
+E100	value	(<<1, 1>> :> TRUE @@ <<1, 2>> :> TRUE @@ <<1, 3>> :> TRUE @@ <<2, 1>> :> FALSE @@ <<2, 2>> :> TRUE @@ <<2, 3>> :> TRUE @@ <<3, 1>> :> FALSE @@ <<3, 2>> :> FALSE @@ <<3, 3>> :> TRUE)
+E101	value	<<>>
+E102	value	TRUE
+E103	value	TRUE
+E104	value	FALSE
+E105	value	FALSE
+E106	value	[node |-> {0, 1, 2, 3}, edge |-> {<<1, 2>>, <<2, 3>>, <<3, 0>>}]
+E107	value	TRUE
+E108	value	FALSE
+E109	value	<<FALSE, TRUE, FALSE, FALSE>>
+E110	value	<<TRUE, FALSE, TRUE, TRUE>>
+E111	value	{2, 3}
+E112	value	{1, 2, 3}
+E113	value	{2, 3}
+E114	value	{2, 3, 4}
+E115	value	{2, 3, 4}
+E116	value	{1, 2, 3}
+E117	value	{}
+E118	value	<<2, 0, 0, 2>>
+E119	value	<<{4}, {1}, {}, {}>>
+E120	value	[node |-> {}, edge |-> {}]
+E121	value	{[node |-> {1, 2}, edge |-> {}], [node |-> {1, 2}, edge |-> {<<1, 1>>}], [node |-> {1, 2}, edge |-> {<<1, 2>>}], [node |-> {1, 2}, edge |-> {<<2, 1>>}], [node |-> {1, 2}, edge |-> {<<2, 2>>}], [node |-> {1, 2}, edge |-> {<<1, 1>>, <<1, 2>>}], [node |-> {1, 2}, edge |-> {<<1, 1>>, <<2, 1>>}], [node |-> {1, 2}, edge |-> {<<1, 1>>, <<2, 2>>}], [node |-> {1, 2}, edge |-> {<<1, 2>>, <<2, 1>>}], [node |-> {1, 2}, edge |-> {<<1, 2>>, <<2, 2>>}], [node |-> {1, 2}, edge |-> {<<2, 1>>, <<2, 2>>}], [node |-> {1, 2}, edge |-> {<<1, 1>>, <<1, 2>>, <<2, 1>>}], [node |-> {1, 2}, edge |-> {<<1, 1>>, <<1, 2>>, <<2, 2>>}], [node |-> {1, 2}, edge |-> {<<1, 1>>, <<2, 1>>, <<2, 2>>}], [node |-> {1, 2}, edge |-> {<<1, 2>>, <<2, 1>>, <<2, 2>>}], [node |-> {1, 2}, edge |-> {<<1, 1>>, <<1, 2>>, <<2, 1>>, <<2, 2>>}]}
+E122	value	{[node |-> {}, edge |-> {}]}
+E123	value	{[node |-> {a}, edge |-> {}], [node |-> {a}, edge |-> {<<a, a>>}]}
+E124	error	assert	Attempted to compare string "a" with non-string:%0A2
+E125	value	TRUE
+E126	value	TRUE

@@ -1,0 +1,62 @@
+E1	value	[name |-> "line", attrs |-> [a |-> "b"], children |-> <<>>, innerText |-> "text"]
+E2	value	[name |-> "line", attrs |-> [x1 |-> "1", y1 |-> "2", x2 |-> "3", y2 |-> "4"], children |-> <<>>, innerText |-> ""]
+E3	value	[name |-> "line", attrs |-> [stroke |-> "black", x1 |-> "-1", y1 |-> "2", x2 |-> "3", y2 |-> "4"], children |-> <<>>, innerText |-> ""]
+E4	value	[name |-> "circle", attrs |-> [fill |-> "red", cx |-> "5", cy |-> "5", r |-> "2"], children |-> <<>>, innerText |-> ""]
+E5	value	[name |-> "rect", attrs |-> [fill |-> "red", width |-> "30", x |-> "1", y |-> "2", height |-> "40"], children |-> <<>>, innerText |-> ""]
+E6	value	[name |-> "text", attrs |-> [font_size |-> "12", x |-> "1", y |-> "2"], children |-> <<>>, innerText |-> "hello"]
+E7	value	[name |-> "image", attrs |-> ("width" :> "3" @@ "x" :> "1" @@ "y" :> "2" @@ "height" :> "4" @@ "xlink:href" :> "a.png"), children |-> <<>>, innerText |-> ""]
+E8	value	[name |-> "g", attrs |-> [id |-> "g"], children |-> <<[name |-> "circle", attrs |-> [cx |-> "1", cy |-> "2", r |-> "3"], children |-> <<>>, innerText |-> ""]>>, innerText |-> ""]
+E9	value	[name |-> "svg", attrs |-> <<>>, children |-> <<>>, innerText |-> ""]
+E10	value	[name |-> "svg", attrs |-> ("width" :> "5" @@ "xmlns:xlink" :> "http://www.w3.org/1999/xlink" @@ "xmlns" :> "http://www.w3.org/2000/svg" @@ "viewBox" :> "0 0 10 20"), children |-> <<[name |-> "circle", attrs |-> [cx |-> "1", cy |-> "2", r |-> "3"], children |-> <<>>, innerText |-> ""]>>, innerText |-> ""]
+E11	error	assert	Attempted to apply the operator DOMAIN to a non-function%0A(an integer)%0Aline 19, col 15 to line 19, col 23 of module SVG
+E20	value	"<line a='b'></line>"
+E21	value	"<t z-index='1' a-b-c='x_y' m=''>1 &lt;&lt; 2 &gt;&gt; &lt;&lt;<3&gt;&gt;> & <</t>"
+E22	value	"<line stroke='black' x1='1' y1='2' x2='3' y2='4'></line>"
+E23	value	"<image width='3' x='1' y='2' height='4' xlink:href='a.png'></image>"
+E24	value	"<g id='g'><circle cx='1' cy='2' r='3'></circle><text x='4' y='5'>six</text></g>"
+E25	value	"<svg width='5' xmlns:xlink='http://www.w3.org/1999/xlink' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 20'><g><rect width='3' x='1' y='2' height='4'></rect></g></svg>"
+E26	value	"<g>in<svg></svg><g></g></g>"
+E27	value	"<g><text x='2' y='2'>t</text><text x='3' y='3'>t</text></g>"
+E28	value	"<g><text x='3' y='3'>t</text><text x='2' y='2'>t</text></g>"
+E29	value	"<g a='2' b='1'></g>"
+E30	value	"<g x='x' y='y'></g>"
+E31	value	"<g></g>"
+E32	value	"<n>i</n>"
+E33	value	"<><n>1</n><n>2</n><n>3</n></>"
+E34	value	"<g q='%25s $1 \\ 'x' <<'>%25d $1 \\</g>"
+E35	error	assert	Was unable to convert element to a record: <<>>
+E36	value	"<g><svg></svg><svg></svg></g>"
+E50	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.IntValue
+E51	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.StringValue
+E52	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.TupleValue
+E53	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.FcnRcdValue
+E54	error	assert	Attempted to access nonexistent field 'name' of record%0A[x |-> 1]
+E55	cast	SVGElemToString
+E56	error	assert	Attempted to access nonexistent field 'attrs' of record%0A[name |-> "a"]
+E57	error	assert	Was unable to convert element to a record: <<1>>
+E58	error	assert	Was unable to convert element to a record: 1
+E59	cast	SVGElemToString
+E60	error	assert	Attempted to access nonexistent field 'children' of record%0A[name |-> "a", attrs |-> <<>>]
+E61	error	assert	Was unable to convert element to a tuple or (function) record: 5
+E62	error	assert	Was unable to convert element to a tuple or (function) record: {[name |-> "svg", attrs |-> <<>>, children |-> <<>>, innerText |-> ""]}
+E63	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.IntValue
+E64	error	assert	Attempted to access nonexistent field 'innerText' of record%0A[name |-> "a", attrs |-> <<>>, children |-> <<>>]
+E65	cast	SVGElemToString
+E66	error	assert	Was unable to convert element to a record: <<"x">>
+E67	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.BoolValue
+E68	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.SetEnumValue
+E69	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.IntervalValue
+E70	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.UserValue
+E71	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.SubsetValue
+E72	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.SetOfFcnsValue
+E73	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.SetOfRcdsValue
+E74	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.SetOfTuplesValue
+E75	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.FcnRcdValue
+E76	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.FcnLambdaValue
+E77	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.UnionValue
+E78	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.SetCupValue
+E79	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.SetEnumValue
+E80	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.SetDiffValue
+E81	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.SetPredValue
+E82	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.SetEnumValue
+E83	error	assert	An SVG element must be a record. Value given is of type: tlc2.value.impl.UserValue
