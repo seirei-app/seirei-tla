@@ -2,13 +2,21 @@
 
 A TLA+ model checker written in [BLOOD](https://github.com/anomalyco/blood). It aims to cover 100% of TLA+ and to replace [TLC](https://github.com/tlaplus/tlaplus), the Java model checker.
 
-There is no engine yet, so nothing here can check a model. One command reads a specification:
+There is no engine yet, so nothing here can check a model. Two commands work on a specification. The first one reads it:
 
 ```sh
 blood run seirei_tla.main -- parse -I path/to/library path/to/Spec.tla
 ```
 
 It resolves every name and checks the levels, also in proofs. It does not verify a proof, and it says how many it left unverified. It exits with 0 for a correct specification, with 150 for one that it refuses, and with 1 for wrong usage.
+
+The second one prints the value of definitions that depend on no variable and no constant:
+
+```sh
+blood run seirei_tla.main -- evaluate path/to/Spec.tla Limit Squares
+```
+
+As TLC does, it first evaluates every constant definition of the specification once, so what those print comes first. It has the standard modules that come with TLC, such as `Sequences`, `FiniteSets`, `Bags` and `TLC`. It exits with 75 if an evaluation fails, with 151 for a specification with a decimal number, and with 255 for one with a number above 2147483647. Those are the statuses of TLC. [`pkg/eval`](pkg/eval/README.md) lists the differences from it.
 
 ## Requirements
 

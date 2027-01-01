@@ -24,6 +24,10 @@ pub struct Program {
     /// The numbers in the sources as written, by the file, the start and the end of their place.
     priv numerals: Map<(u32, u32, u32), str>
     priv startup: Vec<Startup>
+    /// The strings when `compile` ran. They do not change anymore.
+    priv strings: value.Strings
+    /// A scope with a name that nothing refers to. See `global_scope`.
+    priv occupied: value.Env
     priv files: Vec<Source>
 }
 
@@ -31,6 +35,7 @@ pub struct Program {
 @derive(Copy)
 priv struct Startup {
     priv body: CodeId
+    priv env: value.Env
     /// Where its value is remembered. There is none for a definition that only seems to be constant.
     priv memo: Option<value.Env>
 }
@@ -60,6 +65,10 @@ priv enum Code {
     CallBound { hops: u32, arguments: syntax.List<Argument>, operands: syntax.List<CodeId> }
     /// An operator of the language, or one that TLC implements in Java.
     Primitive { operator: Primitive, operands: syntax.List<CodeId> }
+    /// An operator that applies `argument` to the elements of `operand`.
+    Repeated { operator: Repeated, operand: CodeId, argument: Argument }
+    /// `TLCEval(e)` for an `e` of the constant level. Where no name is bound, `memo` remembers its value for good.
+    EvaluatedOnce { operands: syntax.List<CodeId>, memo: value.Env }
     Conjunction(syntax.List<CodeId>)
     Disjunction(syntax.List<CodeId>)
     Tuple(syntax.List<CodeId>)
@@ -105,7 +114,11 @@ priv struct Callee {
 
 @derive(Copy)
 priv struct Operator {
+    /// As messages show it.
+    priv name: sema.Text
     priv parameters: u32
+    /// It comes from an `INSTANCE` that replaces constants or variables.
+    priv is_substituted: bool
     priv kind: Implementation
 }
 
@@ -202,6 +215,7 @@ priv enum Primitive {
     /// `symbol_is_greater` keeps a slip of TLC: without the module `Integers`, its message calls this `>`.
     GreaterEq { symbol_is_greater: bool }
     Range
+    Standard(Standard)
 }
 
 priv fn code_at(p: Program, id: CodeId) -> Code { p.codes[id.index.to_u64()] }

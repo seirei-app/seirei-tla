@@ -53,7 +53,16 @@ priv const PRINTED_BASE: u32 = 7
 pub fn print_open(mut a: Arena, v: Value, strings: Strings) -> str needs { Predicates } fails { Error } {
     let out = ""
     a.printed_too_deep = false
-    write(mut a, v, strings, mut out)?
+    write(mut a, v, strings, false, mut out)?
+    out
+}
+
+/// `print_open`, but it fails where that falls back to the written form of a lazy set, because the elements could
+/// not be listed or printed. TLC calls this `toStringUnchecked`. A function that is not built yet still falls back.
+pub fn print_strictly(mut a: Arena, v: Value, strings: Strings) -> str needs { Predicates } fails { Error } {
+    let out = ""
+    a.printed_too_deep = false
+    write(mut a, v, strings, true, mut out)?
     out
 }
 
@@ -66,34 +75,35 @@ priv fn enter_printing(mut a: Arena, cost: u32) fails { Error } {
     }
 }
 
-priv fn write(mut a: Arena, v: Value, strings: Strings, mut out: str) needs { Predicates } fails { Error } {
+/// `strict` is for `print_strictly`.
+priv fn write(mut a: Arena, v: Value, strings: Strings, strict: bool, mut out: str) needs { Predicates } fails { Error } {
     enter_printing(mut a, WRITE_COST)?
     defer a.leave(WRITE_COST)
     match node_at(a, v) {
         .Bool { value } => out.push(if value { "TRUE" } else { "FALSE" }),
         .Int { value } => out.push("$value"),
-        .Str { name } => write_quoted(strings.text(name), mut out),
-        .Model { name, .. } => out.push(strings.text(name)),
+        .Str { name } => write_quoted(a.text(name, strings), mut out),
+        .Model { name, .. } => out.push(a.text(name, strings)),
         .Interval { low, high } => out.push(if low <= high { "$low..$high" } else { "{}" }),
         .Set { .. } => {
             settle(mut a, v)?
-            write_items(mut a, v, strings, "{", "}", mut out)?
+            write_items(mut a, v, strings, strict, "{", "}", mut out)?
         }
-        .Tuple { .. } => write_items(mut a, v, strings, "<<", ">>", mut out)?,
+        .Tuple { .. } => write_items(mut a, v, strings, strict, "<<", ">>", mut out)?,
         .Range { low, items } => {
             if low == 1 || items.words == 0 {
-                return write_items(mut a, v, strings, "<<", ">>", mut out)?
+                return write_items(mut a, v, strings, strict, "<<", ">>", mut out)?
             }
             for i in 0..items.words {
                 out.push(if i == 0 { "(" } else { " @@ " })
                 out.push("${low.to_i64() + i.to_i64()} :> ")
-                write(mut a, a.item(v, i), strings, mut out)?
+                write(mut a, a.item(v, i), strings, strict, mut out)?
             }
             out.push(")")
         }
-        .Record { pairs, .. } => write_record(mut a, words_of(a, pairs), strings, mut out)?,
-        .Function { pairs, sorted } => write_function(mut a, words_of(a, pairs), sorted, strings, mut out)?,
-        .Lazy { form, .. } => write_lazy(mut a, v, form, strings, mut out)?,
+        .Record { pairs, .. } => write_record(mut a, words_of(a, pairs), strings, strict, mut out)?,
+        .Function { pairs, sorted } => write_function(mut a, words_of(a, pairs), sorted, strings, strict, mut out)?,
+        .Lazy { form, .. } => write_lazy(mut a, v, form, strings, strict, mut out)?,
         .Lambda { .. } => write_function_or_form(mut a, v, strings, mut out)?,
         .Endless { which } => match which {
             .Naturals => out.push("Nat"),
@@ -102,7 +112,7 @@ priv fn write(mut a: Arena, v: Value, strings: Strings, mut out: str) needs { Pr
             .Any => out.push("ANY"),
             .Sequences { range } => {
                 out.push("Seq(")
-                write(mut a, range, strings, mut out)?
+                write(mut a, range, strings, strict, mut out)?
                 out.push(")")
             }
         },
@@ -120,7 +130,7 @@ priv fn write_function_or_form(
     defer a.leave(WRITE_LAZY_COST)
     let built: Option<Value> = try as_built(mut a, v)
     if built is .Some(function) {
-        let whole = try write(mut a, function, strings, mut out)
+        let whole = try write(mut a, function, strings, false, mut out)
         let .Err(e) = whole else { return }
         end_if_too_deep(a, e)?
     }
@@ -141,7 +151,7 @@ priv fn write_bounds(mut a: Arena, v: Value, strings: Strings, mut out: str) nee
     for i in 0..parameter_count(a, v) {
         out.push(if i == 0 { "" } else { ", " })
         out.push("${names[i.to_u64()]} \\in ")
-        write(mut a, parameter(a, v, i).domain, strings, mut out)?
+        write(mut a, parameter(a, v, i).domain, strings, false, mut out)?
     }
 }
 
@@ -154,42 +164,47 @@ priv fn write_lazy(
     v: Value,
     form: LazyForm,
     strings: Strings,
+    strict: bool,
     mut out: str,
 ) needs { Predicates } fails { Error } {
     enter_printing(mut a, WRITE_LAZY_COST)?
     defer a.leave(WRITE_LAZY_COST)
     match form {
-        .Union => return write_listed(mut a, v, strings, mut out)?,
+        .Union => return write_listed(mut a, v, strings, strict, mut out)?,
         .Subset | .Functions | .Records | .Product => {
-            let few = has_few_elements(mut a, v, form) ?? false
+            let few = if strict { has_few_elements(mut a, v, form)? } else { has_few_elements(mut a, v, form) ?? false }
             if few && form == .Subset {
-                return write_listed(mut a, v, strings, mut out)?
+                return write_listed(mut a, v, strings, strict, mut out)?
             }
             // Only listing the elements may fail here, not printing them.
-            if few && (listed(mut a, v) ?? .None) is .Some(set) {
-                return write(mut a, set, strings, mut out)?
+            if few && (if strict { listed(mut a, v)? } else { listed(mut a, v) ?? .None }) is .Some(set) {
+                return write(mut a, set, strings, strict, mut out)?
             }
         }
         .Cup | .Cap | .Diff | .Filter { .. } => {
+            if strict {
+                return write_listed(mut a, v, strings, strict, mut out)?
+            }
             if (listed(mut a, v) ?? .None) is .Some(list) {
                 // What this wrote before it failed stays, as in TLC.
-                let whole = try write(mut a, list, strings, mut out)
+                let whole = try write(mut a, list, strings, strict, mut out)
                 let .Err(e) = whole else { return }
                 end_if_too_deep(a, e)?
             }
         }
     }
-    write_form(mut a, v, form, strings, mut out)?
+    write_form(mut a, v, form, strings, strict, mut out)?
 }
 
 priv fn write_listed(
     mut a: Arena,
     v: Value,
     strings: Strings,
+    strict: bool,
     mut out: str,
 ) needs { Predicates } fails { Error } {
     if listed(mut a, v)? is .Some(list) {
-        write(mut a, list, strings, mut out)?
+        write(mut a, list, strings, strict, mut out)?
     }
 }
 
@@ -237,6 +252,7 @@ priv fn write_form(
     v: Value,
     form: LazyForm,
     strings: Strings,
+    strict: bool,
     mut out: str,
 ) needs { Predicates } fails { Error } {
     match form {
@@ -244,34 +260,34 @@ priv fn write_form(
             out.push("SUBSET ")
             let base = a.item(v, 0)
             let grouped = node_at(a, base) is .Interval { .. } | .Lazy { form: .Cup | .Cap | .Diff, .. }
-            write_operand(mut a, base, grouped, strings, mut out)?
+            write_operand(mut a, base, grouped, strings, strict, mut out)?
         }
         .Functions => {
             out.push("[")
-            write(mut a, a.item(v, 0), strings, mut out)?
+            write(mut a, a.item(v, 0), strings, strict, mut out)?
             out.push(" -> ")
-            write(mut a, a.item(v, 1), strings, mut out)?
+            write(mut a, a.item(v, 1), strings, strict, mut out)?
             out.push("]")
         }
         .Records => {
             for i in 0..part_count(a, v) {
                 out.push(if i == 0 { "[" } else { ", " })
-                out.push(strings.text(a.field(v, i)))
+                out.push(a.text(a.field(v, i), strings))
                 out.push(": ")
-                write(mut a, a.item(v, i), strings, mut out)?
+                write(mut a, a.item(v, i), strings, strict, mut out)?
             }
             out.push("]")
         }
         .Product => {
             for i in 0..part_count(a, v) {
                 out.push(if i == 0 { "(" } else { " \\X " })
-                write(mut a, a.item(v, i), strings, mut out)?
+                write(mut a, a.item(v, i), strings, strict, mut out)?
             }
             out.push(")")
         }
         .Union => {
             out.push("UNION(")
-            write(mut a, a.item(v, 0), strings, mut out)?
+            write(mut a, a.item(v, 0), strings, strict, mut out)?
             out.push(")")
         }
         .Cup | .Cap | .Diff => {
@@ -282,14 +298,14 @@ priv fn write_form(
             }
             let left = a.item(v, 0)
             let right = a.item(v, 1)
-            write_operand(mut a, left, is_enumerable(a, left), strings, mut out)?
+            write_operand(mut a, left, is_enumerable(a, left), strings, strict, mut out)?
             out.push(operator)
-            write_operand(mut a, right, is_enumerable(a, right), strings, mut out)?
+            write_operand(mut a, right, is_enumerable(a, right), strings, strict, mut out)?
         }
         .Filter { predicate } => {
             let text = Predicates.text(predicate)?
             out.push("{${text.names} \\in ")
-            write(mut a, filter_base(a, v), strings, mut out)?
+            write(mut a, filter_base(a, v), strings, strict, mut out)?
             out.push(" : <expression ${text.body}> }")
         }
     }
@@ -300,12 +316,13 @@ priv fn write_operand(
     v: Value,
     grouped: bool,
     strings: Strings,
+    strict: bool,
     mut out: str,
 ) needs { Predicates } fails { Error } {
     if grouped {
         out.push("(")
     }
-    write(mut a, v, strings, mut out)?
+    write(mut a, v, strings, strict, mut out)?
     if grouped {
         out.push(")")
     }
@@ -316,6 +333,7 @@ priv fn write_items(
     mut a: Arena,
     v: Value,
     strings: Strings,
+    strict: bool,
     open: str,
     close: str,
     mut out: str,
@@ -325,21 +343,21 @@ priv fn write_items(
         if i > 0 {
             out.push(", ")
         }
-        write(mut a, a.item(v, i), strings, mut out)?
+        write(mut a, a.item(v, i), strings, strict, mut out)?
     }
     out.push(close)
 }
 
 /// Pairs of a name token and a value. Names are written without quotes.
-priv fn write_record(mut a: Arena, pairs: [u32], strings: Strings, mut out: str) needs { Predicates } fails { Error } {
+priv fn write_record(mut a: Arena, pairs: [u32], strings: Strings, strict: bool, mut out: str) needs { Predicates } fails { Error } {
     out.push("[")
     for i in 0..pairs.len() / 2 {
         if i > 0 {
             out.push(", ")
         }
-        out.push(strings.text(Name { token: pairs[2 * i] }))
+        out.push(a.text(Name { token: pairs[2 * i] }, strings))
         out.push(" |-> ")
-        write(mut a, Value { id: pairs[2 * i + 1] }, strings, mut out)?
+        write(mut a, Value { id: pairs[2 * i + 1] }, strings, strict, mut out)?
     }
     out.push("]")
 }
@@ -351,6 +369,7 @@ priv fn write_function(
     move pairs: Vec<u32>,
     sorted: bool,
     strings: Strings,
+    strict: bool,
     mut out: str,
 ) needs { Predicates } fails { Error } {
     if pairs.is_empty() {
@@ -358,7 +377,7 @@ priv fn write_function(
         return
     }
     if a.field_tokens(pairs, strings) is .Some(fields) {
-        return write_record(mut a, fields, strings, mut out)?
+        return write_record(mut a, fields, strings, strict, mut out)?
     }
     let integers = has_integer_keys(a, pairs)
     if integers && !sorted {
@@ -371,10 +390,10 @@ priv fn write_function(
             out.push(if sequence { ", " } else { " @@ " })
         }
         if !sequence {
-            write(mut a, Value { id: pairs[2 * i] }, strings, mut out)?
+            write(mut a, Value { id: pairs[2 * i] }, strings, strict, mut out)?
             out.push(" :> ")
         }
-        write(mut a, Value { id: pairs[2 * i + 1] }, strings, mut out)?
+        write(mut a, Value { id: pairs[2 * i + 1] }, strings, strict, mut out)?
     }
     out.push(if sequence { ">>" } else { ")" })
 }
@@ -385,7 +404,7 @@ priv fn Arena.field_tokens(a: Arena, pairs: [u32], strings: Strings) -> Option<V
     let fields = pairs.to_vec()
     for i in 0..pairs.len() / 2 {
         let .Str { name } = node_at(a, Value { id: pairs[2 * i] }) else { return .None }
-        if !is_field_name(strings.text(name)) {
+        if !is_field_name(a.text(name, strings)) {
             return .None
         }
         fields[2 * i] = name.token

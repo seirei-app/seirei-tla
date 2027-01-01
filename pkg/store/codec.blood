@@ -40,14 +40,20 @@ pub fn encode(
 }
 
 /// The state that `encode` gave `bytes` for, in normal form. The arena and `strings` need not be those
-/// that `encode` had. Texts that are new to `strings` get interned, even if this fails later.
+/// that `encode` had. `number` gives the number of a text that `strings` does not have, see
+/// `value.Arena.late_name`. With an evaluator it has to be `eval.World.number`, so that no text gets two names.
 ///
 /// Fails on bytes that stand for no state. It is meant for what `encode` wrote and does not notice
 /// every other spelling of a state, such as a set whose elements are out of order or do not mix.
-pub fn decode(mut a: value.Arena, mut strings: value.Strings, bytes: [u8]) -> Vec<value.Value> fails { std.Malformed } {
+pub fn decode(
+    mut a: value.Arena,
+    strings: value.Strings,
+    bytes: [u8],
+    number: |str| -> u32,
+) -> Vec<value.Value> fails { std.Malformed } {
     let from = std.bytes.Reader.new(bytes)
     let state: Vec<value.Value> = []
-    while !from.is_empty() { state.push(read_value(mut a, mut strings, mut from, 0)?) }
+    while !from.is_empty() { state.push(read_value(mut a, strings, mut from, 0, number)?) }
     state
 }
 
@@ -62,8 +68,8 @@ priv fn push_value(a: value.Arena, v: value.Value, strings: value.Strings, mut o
             out.push_byte(INT)
             push_int(value, mut out)
         }
-        .Str { name } => push_text(STRING, strings.text(name), mut out),
-        .Model { name } => push_text(MODEL, strings.text(name), mut out),
+        .Str { name } => push_text(STRING, a.text(name, strings), mut out),
+        .Model { name } => push_text(MODEL, a.text(name, strings), mut out),
         .Interval { low, high } => {
             out.push_byte(INTERVAL)
             push_int(low, mut out)
@@ -141,9 +147,10 @@ priv fn piece_order(all: [u8], x: (u64, u64), y: (u64, u64)) -> Ordering {
 /// The next value, in normal form.
 priv fn read_value(
     mut a: value.Arena,
-    mut strings: value.Strings,
+    strings: value.Strings,
     mut from: std.bytes.Reader,
     depth: u64,
+    number: |str| -> u32,
 ) -> value.Value fails { std.Malformed } {
     let start = from.pos()
     if depth > MAX_DEPTH { fail std.Malformed { at: start } }
@@ -154,9 +161,9 @@ priv fn read_value(
             _ => fail std.Malformed { at: start },
         },
         INT => a.int(read_int(mut from)?),
-        STRING => a.string(strings.intern(read_text(mut from)?)),
+        STRING => a.string(name_of(mut a, strings, read_text(mut from)?, number)),
         MODEL => {
-            let name = strings.intern(read_text(mut from)?)
+            let name = name_of(mut a, strings, read_text(mut from)?, number)
             a.model(name, strings)
         }
         INTERVAL => {
@@ -169,24 +176,24 @@ priv fn read_value(
         SET => {
             let items: Vec<(value.Value, value.Value)> = []
             for _ in 0..read_count(mut from, LEAST_BYTES)? {
-                let item = read_value(mut a, mut strings, mut from, depth + 1)?
+                let item = read_value(mut a, strings, mut from, depth + 1, number)?
                 items.push((item, item))
             }
             sort_by_first(mut a, mut items, start)?
             a.sorted_set([item.0 for item in items])
         }
-        TUPLE => a.tuple(read_values(mut a, mut strings, mut from, depth)?),
+        TUPLE => a.tuple(read_values(mut a, strings, mut from, depth, number)?),
         RANGE => {
             let low = read_int(mut from)?
-            let items = read_values(mut a, mut strings, mut from, depth)?
+            let items = read_values(mut a, strings, mut from, depth, number)?
             if low.to_i64() + items.len().to_i64() - 1 > std.i32.MAX.to_i64() { fail std.Malformed { at: start } }
             a.function_from(low, items)
         }
         FUNCTION => {
             let pairs: Vec<(value.Value, value.Value)> = []
             for _ in 0..read_count(mut from, 2 * LEAST_BYTES)? {
-                let key = read_value(mut a, mut strings, mut from, depth + 1)?
-                pairs.push((key, read_value(mut a, mut strings, mut from, depth + 1)?))
+                let key = read_value(mut a, strings, mut from, depth + 1, number)?
+                pairs.push((key, read_value(mut a, strings, mut from, depth + 1, number)?))
             }
             sort_by_first(mut a, mut pairs, start)?
             a.sorted_function(pairs)
@@ -196,14 +203,19 @@ priv fn read_value(
     value.normalize(mut a, v) catch { _ => fail std.Malformed { at: start } }
 }
 
+priv fn name_of(mut a: value.Arena, strings: value.Strings, text: str, number: |str| -> u32) -> value.Name {
+    if strings.find(text) is .Some(known) { known } else { a.late_name(number(text), text) }
+}
+
 priv fn read_values(
     mut a: value.Arena,
-    mut strings: value.Strings,
+    strings: value.Strings,
     mut from: std.bytes.Reader,
     depth: u64,
+    number: |str| -> u32,
 ) -> Vec<value.Value> fails { std.Malformed } {
     let count = read_count(mut from, LEAST_BYTES)?
-    [read_value(mut a, mut strings, mut from, depth + 1)? for _ in 0..count]
+    [read_value(mut a, strings, mut from, depth + 1, number)? for _ in 0..count]
 }
 
 priv fn needed<T>(move got: Option<T>, at: u64) -> T fails { std.Malformed } {

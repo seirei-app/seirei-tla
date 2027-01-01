@@ -47,6 +47,9 @@ pub fn compare_open(mut a: Arena, l: Value, r: Value) -> Ordering needs { Predic
     walk(mut a, l, r, .Order)?
 }
 
+/// Sorts `v` in place, or the parts of a lazy set. It looks no further down than it takes to compare.
+pub fn sort(mut a: Arena, v: Value) needs { Predicates } fails { Error } { settle(mut a, v)? }
+
 /// Sorts everything in `v` in place, as TLC does with the constant definitions
 /// of a specification. It builds no lazy sets and functions.
 pub fn sort_deeply(mut a: Arena, v: Value) needs { Predicates } fails { Error } {

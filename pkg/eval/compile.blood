@@ -11,7 +11,7 @@ pub fn compile(
     mut a: value.Arena
     strings: value.Strings
 ) -> Program fails { Error } {
-    let c = new_compiler(spec, constants, mut a)
+    let c = new_compiler(spec, constants, mut a, strings)
     for module in spec.modules {
         for id in module.definitions { need_global(mut c, id) }
     }
@@ -53,6 +53,10 @@ priv struct Compiler {
     /// The same without what an operator uses that is an argument. TLC overlooks that.
     priv seen_uses: Uses
     priv in_operator_argument: bool
+    /// Something in the current expression is above the constant level, as SANY has it.
+    priv is_above_constant: bool
+    /// Where the operand of each `TLCEval` is remembered. The copies of an `INSTANCE` share one.
+    priv once: Map<u32, value.Env>
     priv has_integers: bool
 }
 
@@ -75,6 +79,7 @@ priv fn new_compiler(
     spec: sema.Spec
     constants: [(sema.Constant.Id, value.Value)]
     mut a: value.Arena
+    strings: value.Strings
 ) -> Compiler {
     let count = spec.definitions.len()
     let values: Map<u32, value.Value> = Map.new()
@@ -84,7 +89,7 @@ priv fn new_compiler(
     let program = Program {
         codes: []
         places: []
-        operators: Vec.filled(count, Operator { parameters: 0, kind: .Refused(.NotAnExpression) })
+        operators: [new_operator(spec, definition) for definition in spec.definitions]
         definition_count: count.to_u32()
         assumptions: []
         code_lists: []
@@ -98,9 +103,16 @@ priv fn new_compiler(
         texts: spec.texts.clone()
         numerals: Map.new()
         startup: []
+        strings: strings.clone()
+        occupied: a.bind(value.Env.empty(), .Value { value: a.bool(true) })
         files: [Source { module: file.name.clone(), bytes: file.source.clone() } for file in spec.files]
     }
-    for i in 0..count { set_native(spec, mut program, i, has_integers) }
+    let uses = no_uses(count)
+    for i in 0..count {
+        set_native(spec, mut program, mut a, i, has_integers)
+        // For SANY it is a constant, but TLC knows better.
+        if program.operators[i].kind is .Primitive(.Standard(.TlcGet)) { uses.varying[i] = true }
+    }
     Compiler {
         program
         constants: values
@@ -110,9 +122,11 @@ priv fn new_compiler(
         at_places: Map.new()
         scope: []
         owner: NO_OWNER
-        uses: no_uses(count)
-        seen_uses: no_uses(count)
+        uses: uses.clone()
+        seen_uses: uses
         in_operator_argument: false
+        is_above_constant: false
+        once: Map.new()
         has_integers
     }
 }
@@ -147,19 +161,52 @@ priv fn native_of(spec: sema.Spec, definition: sema.Definition, has_integers: bo
     native(spec.modules[source.module.index.to_u64()].name, spec.text(source.name), has_integers)
 }
 
-priv fn set_native(spec: sema.Spec, mut program: Program, index: u64, has_integers: bool) {
+priv fn new_operator(spec: sema.Spec, definition: sema.Definition) -> Operator {
+    let is_substituted = false
+    let from = definition
+    while from.origin is .Some(origin) {
+        if spec.instances[origin.instance.index.to_u64()].substitutions.count > 0 { is_substituted = true }
+        from = spec.definitions[origin.source.index.to_u64()]
+    }
+    let parameters = definition.parameters.count
+    Operator { name: definition.name, parameters, is_substituted, kind: .Refused(.NotAnExpression) }
+}
+
+priv fn set_native(
+    spec: sema.Spec
+    mut program: Program
+    mut a: value.Arena
+    index: u64
+    has_integers: bool
+) {
     let definition = spec.definitions[index]
     let .Some(found) = native_of(spec, definition, has_integers) else { return }
     let source = original(spec, definition)
     let module = spec.modules[source.module.index.to_u64()].name
     let parameters = definition.parameters.count
+    let constant: Option<Code> = match found {
+        .Naturals => .Some(.Literal(a.naturals()))
+        .Integers => .Some(.Literal(a.integers()))
+        .Any => .Some(.Literal(a.any()))
+        .EmptyBag => .Some(.Literal(a.sorted_function([])))
+        .Primitive(primitive) if source.parameters.count == 0 => {
+            .Some(.Primitive { operator: primitive, operands: syntax.List<CodeId> { start: 0, count: 0 } })
+        }
+        _ => .None
+    }
+    if constant is .Some(code) && parameters == 0 {
+        program.operators[index].kind = .Body(program.add_code(code, definition.place))
+        return
+    }
     let missing = Implementation.Refused(.Unsupported(add_text(mut program, "$module!${spec.text(source.name)}")))
     let kind: Implementation = match found {
         // The parameters of an `INSTANCE` would come first, which TLC does not support either.
         .Primitive(primitive) if parameters == source.parameters.count => .Primitive(primitive)
+        // Only a call has use for it, and there `compile_repeated` takes over.
+        .Repeated(_) if parameters == source.parameters.count => .Refused(.NotAnExpression)
         _ => missing
     }
-    program.operators[index] = Operator { parameters, kind }
+    program.operators[index].kind = kind
 }
 
 priv fn add_text(mut program: Program, text: str) -> sema.Text {
@@ -183,7 +230,7 @@ priv fn compile_definition(
         .Sequent(_) => add_code(mut c, .Refused(.NotAnExpression), definition.place)
     }
     c.scope.truncate(depth)
-    c.program.operators[id.index.to_u64()] = Operator { parameters: definition.parameters.count, kind: .Body(body) }
+    c.program.operators[id.index.to_u64()].kind = .Body(body)
 }
 
 /// Gives every definition that TLC evaluates once, before it starts, a place for its value.
@@ -197,12 +244,13 @@ priv fn remember_constants(spec: sema.Spec, mut c: Compiler, mut a: value.Arena)
         let .Body(body) = c.program.operators[id.to_u64()].kind else { continue }
         let seems_constant = !c.seen_uses.varying[id.to_u64()]
         if !seems_constant || definition.kind != .Operator || definition.parameters.count > 0 { continue }
-        if is_in_open_module(spec, original(spec, definition)) { continue }
+        if native_of(spec, definition, c.has_integers).is_some() || is_in_open_module(spec, definition) { continue }
         if !c.uses.varying[id.to_u64()] {
             let empty = value.Env.empty()
             memos.insert(id, a.bind(empty, .Delayed { code: body.index, env: empty }))
         }
-        c.program.startup.push(Startup { body, memo: memos.lookup(id) })
+        let env = global_scope(c.program, id, value.Env.empty())
+        c.program.startup.push(Startup { body, env, memo: memos.lookup(id) })
     }
     for i in 0..c.program.codes.len() {
         if c.program.codes[i] is .Definition { operator, .. } {
@@ -212,7 +260,8 @@ priv fn remember_constants(spec: sema.Spec, mut c: Compiler, mut a: value.Arena)
 }
 
 /// Whether something instantiates the module of `definition`, and it has constants or variables. TLC does not
-/// evaluate the definitions of such a module before it starts.
+/// evaluate the definitions of such a module before it starts. What an `INSTANCE` makes of them belongs to the module
+/// that holds the statement.
 priv fn is_in_open_module(spec: sema.Spec, definition: sema.Definition) -> bool {
     let module = spec.modules[definition.module.index.to_u64()]
     if module.constants.is_empty() && module.variables.is_empty() { return false }
@@ -220,10 +269,12 @@ priv fn is_in_open_module(spec: sema.Spec, definition: sema.Definition) -> bool 
     false
 }
 
-priv fn add_code(mut c: Compiler, code: Code, place: sema.Place) -> CodeId {
-    c.program.codes.push(code)
-    c.program.places.push(place)
-    CodeId { index: (c.program.codes.len() - 1).to_u32() }
+priv fn add_code(mut c: Compiler, code: Code, place: sema.Place) -> CodeId { c.program.add_code(code, place) }
+
+priv fn Program.add_code(mut p: Program, code: Code, place: sema.Place) -> CodeId {
+    p.codes.push(code)
+    p.places.push(place)
+    CodeId { index: (p.codes.len() - 1).to_u32() }
 }
 
 priv fn add_all<T>(mut pool: Vec<T>, move items: Vec<T>) -> syntax.List<T> {
@@ -234,6 +285,7 @@ priv fn add_all<T>(mut pool: Vec<T>, move items: Vec<T>) -> syntax.List<T> {
 
 /// The owner varies with the state, or is no state function at all.
 priv fn vary(mut c: Compiler) {
+    c.is_above_constant = true
     if c.owner == NO_OWNER { return }
     c.uses.varying[c.owner.to_u64()] = true
     if !c.in_operator_argument { c.seen_uses.varying[c.owner.to_u64()] = true }
@@ -327,6 +379,25 @@ priv fn compile_node(
         }
         .Case { arms, other } => compile_case(spec, mut c, mut a, strings, arms, other)?
         .Let { definitions, body } => compile_let(spec, mut c, mut a, strings, definitions, body)?
+        .Unbounded { .. } | .BoxAction { .. } | .AngleAction { .. } | .Fairness { .. } | .Temporal { .. } => {
+            compile_refused(spec, mut c, mut a, strings, expr)?
+        }
+        .Label { body, .. } => {
+            let code = compile_expr(spec, mut c, mut a, strings, body)?
+            code_at(c.program, code)
+        }
+    }
+}
+
+/// What has no value, or none yet.
+priv fn compile_refused(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    expr: sema.Expr
+) -> Code fails { Error } {
+    match expr {
         .Unbounded { quantifier, body, .. } => {
             check_numbers(spec, mut c, mut a, strings, [body])?
             .Refused(.UnboundedQuantifier(quantifier))
@@ -347,10 +418,7 @@ priv fn compile_node(
             check_numbers(spec, mut c, mut a, strings, [body])?
             refuse_temporal(mut c, if quantifier == .ForAll { "\\AA" } else { "\\EE" })
         }
-        .Label { body, .. } => {
-            let code = compile_expr(spec, mut c, mut a, strings, body)?
-            code_at(c.program, code)
-        }
+        _ => .Refused(.NotAnExpression)
     }
 }
 
@@ -599,6 +667,8 @@ priv fn compile_let(
         if spec.definitions[id.index.to_u64()].parameters.count == 0 { c.scope.push(.Definition(id)) }
     }
     for id in ids { c.let_depths.insert(id.index, c.scope.len()) }
+    // Only the definitions that the body uses count for its level.
+    let was_above = c.is_above_constant
     let codes: Vec<CodeId> = []
     for id in ids {
         compile_definition(spec, mut c, mut a, strings, id)?
@@ -610,6 +680,7 @@ priv fn compile_let(
             .Primitive(_) => add_code(mut c, .Refused(.NotAnExpression), spec.definitions[id.index.to_u64()].place)
         })
     }
+    c.is_above_constant = was_above
     let result = compile_expr(spec, mut c, mut a, strings, body)?
     c.scope.truncate(depth)
     .Let { definitions: add_all(mut c.program.code_lists, codes), body: result }

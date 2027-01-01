@@ -603,8 +603,10 @@ priv fn resolve_open_instance(
         let copy = made.copies[i]
         // SANY starts again from the body here, without what a section added to the levels of its members.
         if copy == original && (!is_shared || local) {
-            let owner = if is_shared { definition.module } else { r.module }
-            copy = add_definition(mut r.b, Definition { module: owner, ..definition })
+            let again = if is_shared { definition } else {
+                Definition { module: r.module, origin: .Some(Origin { instance: id, source: original }), ..definition }
+            }
+            copy = add_definition(mut r.b, again)
             made.created.push(copy)
             let replacing: Option<Instance.Id> = if is_shared { .None } else { .Some(id) }
             r.b.outline.remade.insert(copy, Remade { original, instance: replacing, extra: syntax.List { start: 0, count: 0 } })

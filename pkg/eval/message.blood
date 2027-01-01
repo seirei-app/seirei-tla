@@ -4,6 +4,10 @@
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Naturals.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Integers.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Sequences.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/FiniteSets.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Bags.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/TLC.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/TLCGetSet.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/st/Location.java
 // Revision 76957193632dfd942458f266b907ed32d591e4fd, message texts only.
 // Copyright (c) 2003 Compaq Corporation.  All rights reserved.
@@ -16,7 +20,8 @@ namespace eval
 ///
 /// Printing a value can fail, for example because a set in it has no order. Then the text is that of the
 /// new failure, as in TLC, up to `value.MAX_FAILED_MESSAGES` in a row.
-pub fn message(program: Program, mut a: value.Arena, error: Error, strings: value.Strings) -> str {
+pub fn message(program: Program, mut a: value.Arena, error: Error, strings: value.Strings) -> str needs { World } {
+    if error.text is .Some(known) { return known.get() }
     provide { Log.Live, Live(program, 0) } {
         let current = error.clone()
         for _ in 0..value.MAX_FAILED_MESSAGES {
@@ -84,14 +89,12 @@ priv fn describe(
         .Arithmetic(e) => e.message()
         .NotABoolean { condition, found } => describe_condition(condition, a.kind_text(found), place)
         .NotComparable { operator, operand, found } => {
-            let which = if operand == 1 { "first" } else { "second" }
             let shown = wrapped(mut a, found, strings)?
-            "The $which argument of $operator should be an integer, but instead it is:\n$shown"
+            "The ${ordinal(operand)} argument of $operator should be an integer, but instead it is:\n$shown"
         }
         .NotAnInteger { operator, operand, found } => {
-            let which = if operand == 1 { "first" } else { "second" }
             let shown = wrapped(mut a, found, strings)?
-            "The $which argument of $operator should be an integer, but instead it is:\n$shown\n$place"
+            "The ${ordinal(operand)} argument of $operator should be an integer, but instead it is:\n$shown\n$place"
         }
         .NotEnumerableBound { bound } => describe_bound(mut a, bound, strings, place)?
         .NotEnumerableChoice { .. } => {
@@ -123,6 +126,46 @@ priv fn describe(
         .NoDomain { found } => {
             "Attempted to apply the operator DOMAIN to a non-function\n(${a.kind_text(found)})\n$place"
         }
+        .WrongOperand { operator, operand, wanted, found, wording } => {
+            let shown = wrapped(mut a, found, strings)?
+            let name = name_in_message(operator)
+            match wording {
+                .Argument => "The ${ordinal(operand)} argument of $name should be $wanted, but instead it is:\n$shown"
+                .OnlyArgument => "The argument of $name should be $wanted, but instead it is:\n$shown"
+                .Form => "Evaluating an expression of the form ${form_of(operator, operand)} when s is not $wanted:\n$shown"
+                .Applying => "Applying $name to the following value,\nwhich is not $wanted:\n$shown"
+            }
+        }
+        .NotABag { operator, operand, found } => {
+            let shown = wrapped(mut a, found, strings)?
+            "The ${ordinal(operand)} argument of ${name_in_message(operator)} should be a bag, but instead it is:\n$shown\n$place"
+        }
+        .EmptySequence { operator } => "Attempted to apply $operator to the empty sequence."
+        .NotAnIndex { operand, sequence, index } => {
+            let shown = wrapped(mut a, sequence, strings)?
+            let given = wrapped(mut a, index, strings)?
+            "The ${ordinal(operand)} argument of SubSeq must be in the domain of its first argument:\n$shown\n, but instead it is\n$given"
+        }
+        .UnionOfOthers { set } => {
+            let shown = wrapped(mut a, set, strings)?
+            "Attempted to apply BagUnion to the following set, whose\nelement is not a bag:\n$shown"
+        }
+        .NoCardinality { found } => "Attempted to compute cardinality of the value\n${wrapped(mut a, found, strings)?}"
+        .NothingToPick { set } => {
+            if a.view(set) is .Interval { .. } {
+                return "Attempted to retrieve out-of-bounds element from the interval value {}."
+            }
+            "Attempted to apply RandomElement to the empty set.\n$place"
+        }
+        .NotAPredicate { operator, used } => {
+            "The second argument of $operator should be a boolean-valued operator, but instead it is:\n<Operator $used>"
+        }
+        .AssertionFailed { out } => {
+            let shown = wrapped(mut a, out, strings)?
+            "The first argument of Assert evaluated to FALSE; the second argument was:\n$shown"
+        }
+        .EmptyRegister { register } => "TLCGet($register) was undefined."
+        .NotPrinted { reason } => "The output of Print could not be written: $reason\n$place"
         .SubsetOfNotEnumerable { .. } => {
             "Attempted to evaluate an expression of form S \\subseteq T, but S was not enumerable.\n$place"
         }
@@ -142,10 +185,42 @@ priv fn describe(
         }
         .NotAnExpression => "Attempted to evaluate an expression that cannot be evaluated.\n$place"
         .TooDeep => value.describe_open(mut a, .TooDeep, strings)?
+        .NumberTooBig { .. } | .Decimal { .. } | .NameNotInterned { .. } => compile_message(error)
+    }
+}
+
+/// The text of an error of `compile`, where there is no `Program` yet.
+pub fn compile_message(error: Error) -> str {
+    match error.kind {
         .NumberTooBig { digits } => "TLC can't handle a number this big.\n$digits"
         .Decimal { digits } => "TLC can't handle real numbers.\n$digits"
         .NameNotInterned { name } => "The name $name was never interned. Call intern_names before compile."
+        _ => "This error needs `message`."
     }
+}
+
+priv fn ordinal(operand: u32) -> str {
+    match operand {
+        1 => "first"
+        2 => "second"
+        _ => "third"
+    }
+}
+
+/// What TLC calls an operator of the standard modules in a message. For `SetToBag` it has a wrong name.
+priv fn name_in_message(operator: str) -> str {
+    match operator {
+        "\\oplus" => "(+)"
+        "\\ominus" => "(-)"
+        "SetToBag" => "BagToSet"
+        _ => operator.clone()
+    }
+}
+
+/// The form in which the operand is called `s`.
+priv fn form_of(operator: str, operand: u32) -> str {
+    if operator == "Append" { return "Append(s, v)" }
+    if operand == 1 { "s \\o t" } else { "t \\o s" }
 }
 
 priv fn describe_condition(condition: Condition, kind: str, place: str) -> str {

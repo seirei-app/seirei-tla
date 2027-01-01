@@ -15,8 +15,9 @@ corpus=$(cd "$oracle/../corpus" && pwd)
 mkdir "$out/modules" "$out/answers"
 cp "$corpus"/*.tla "$corpus"/*.cfg "$out/modules"
 "$java" -cp "$out/classes" RandomExpressions "$random_seed" "$random_count" "$out/modules" Random
+"$java" -cp "$out/classes" RandomExpressions "$random_seed" "$random_count" "$out/modules" RandomStandard standard
 record_folder "$out/modules" "$out/answers"
-cp "$out/modules/Random.tla" "$out/modules/Random.cfg" "$out/answers"
+cp "$out/modules"/Random*.tla "$out/modules"/Random*.cfg "$out/answers"
 
 if $check; then
   for recorded in "$out/answers"/*; do cmp "$recorded" "$corpus/$(basename "$recorded")"; done

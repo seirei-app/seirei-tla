@@ -84,6 +84,8 @@ pub enum Error {
     NoSize { value: Value },
     /// Whether this is empty is not a question to ask.
     NoEmptiness { value: Value },
+    /// Nothing can tell whether this is a finite set.
+    NoFiniteness { value: Value },
     /// A set with more than 2147483647 elements.
     SizeOverflow { set: Value },
     /// More elements to list than allowed. See `Arena.with_max_set_size`.
@@ -208,7 +210,7 @@ priv fn describe(mut a: Arena, e: Error, strings: Strings) -> str needs { Predic
             "The value\n${print_open(mut a, key, strings)?}\noccurs multiple times in the function domain."
         }
         .RepeatedField { name } => {
-            "Field name ${strings.text(name)} occurs multiple times in record."
+            "Field name ${a.text(name, strings)} occurs multiple times in record."
         }
         .OversizedInterval { low, high } => {
             let shown = wrap("$low..$high", DEFAULT_WIDTH)
@@ -247,7 +249,7 @@ priv fn describe(mut a: Arena, e: Error, strings: Strings) -> str needs { Predic
             let shown = shown_as_is(mut a, element, strings)?
             // Listing the elements of the union would only fail again.
             let whole = ""
-            write_form(mut a, union, .Union, strings, mut whole)?
+            write_form(mut a, union, .Union, strings, false, mut whole)?
             "Attempted to enumerate the nonenumerable set:\n$shown\nwhen enumerating:\n${wrap(whole, DEFAULT_WIDTH)}"
         }
         .NoSize { value } => {
@@ -257,13 +259,14 @@ priv fn describe(mut a: Arena, e: Error, strings: Strings) -> str needs { Predic
         .NoEmptiness { value } => {
             "Shouldn't call isEmpty() on value ${shown_as_is(mut a, value, strings)?}"
         }
+        .NoFiniteness { value } => describe_finiteness(mut a, value, strings)?,
         .SizeOverflow { set } => {
             let gap = if a.view(set) is .Lazy { form: .Product, .. } { " " } else { ":\n" }
             "Overflow when computing the number of elements in$gap${shown_as_is(mut a, set, strings)?}"
         }
         .SetTooLarge { limit } => "Attempted to construct a set with too many elements (>$limit).",
         .RepeatedSetField { name } => {
-            "Field name ${strings.text(name)} occurs multiple times in set of records."
+            "Field name ${a.text(name, strings)} occurs multiple times in set of records."
         }
         .NoEvaluator { predicate } => {
             "Attempted to evaluate predicate $predicate of a filtered set without an evaluator."
@@ -287,7 +290,7 @@ priv fn describe(mut a: Arena, e: Error, strings: Strings) -> str needs { Predic
             "Attempted to access record by a non-string argument: ${shown_as_is(mut a, argument, strings)?}"
         }
         .NoSuchField { record, name } => {
-            "Attempted to access nonexistent field '${strings.text(name)}' of record\n${shown_as_is(mut a, record, strings)?}"
+            "Attempted to access nonexistent field '${a.text(name, strings)}' of record\n${shown_as_is(mut a, record, strings)?}"
         }
         .NotAnIntegerKey { argument } => {
             let shown = shown_as_is(mut a, argument, strings)?
@@ -374,6 +377,21 @@ priv fn describe_non_element(
     "$intro\n$gap$shown\n$between${shown_as_is(mut a, set, strings)?}$after"
 }
 
+priv fn describe_finiteness(mut a: Arena, v: Value, strings: Strings) -> str needs { Predicates } fails { Error } {
+    let node = node_at(a, v)
+    if node is .Lazy { form: .Filter { .. }, .. } {
+        let base = shown_as_is(mut a, filter_base(a, v), strings)?
+        return "Attempted to check if expression of form {x \\in S : p(x)} is a finite set, but cannot check if S:\n$base\nis finite."
+    }
+    let shown = shown_as_is(mut a, v, strings)?
+    match node {
+        .Lazy { form: .Cap | .Diff, .. } => "Attempted to check if the set ${shown}is finite.",
+        .Lazy { .. } => "Attempted to check if the nonenumerable set:\n$shown\nis a finite set.",
+        .Lambda { .. } => "Attempted to check if the function:\n$shown\nis a finite set.",
+        _ => "Attempted to check if the ${kind_of(node)} $shown is a finite set.",
+    }
+}
+
 /// Why the lazy set `set` has no elements to list: its part `part`.
 priv fn describe_part(
     mut a: Arena,
@@ -393,7 +411,7 @@ priv fn describe_part(
             "Attempted to enumerate a set of the form [D -> R],but the $name:\n$shown\ncannot be enumerated."
         }
         .Records => {
-            let name = strings.text(a.field(set, part))
+            let name = a.text(a.field(set, part), strings)
             "Attempted to enumerate a set of the form [l1 : v1, ..., ln : vn],\nbut can't enumerate the value of the `$name' field:\n$shown"
         }
         .Product => {
@@ -422,7 +440,7 @@ priv fn describe_argument(mut a: Arena, e: Error, strings: Strings) -> str needs
     if fault == .Mismatch {
         write_lambda(mut a, function, strings, mut whole)?
     } else {
-        write(mut a, function, strings, mut whole)?
+        write(mut a, function, strings, false, mut whole)?
     }
     let which = if position == 0 { "first argument" } else { "argument number $position" }
     let given = shown_as_is(mut a, argument, strings)?

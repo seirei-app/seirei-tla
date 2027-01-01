@@ -1,0 +1,214 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Bags.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+priv const FINITE_FUNCTION: str = "a function with a finite domain"
+
+/// The operators of `Bags` that take values. A bag is a list of its elements with their counts here.
+priv fn bag_value(
+    mut a: value.Arena
+    mut m: Machine
+    operator: Standard
+    values: [value.Value]
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let x = values[0]
+    match operator {
+        .IsABag => {
+            let counts = value.function_pairs(mut a, x)?
+            a.bool(if counts is .Some(bag) { is_bag(a, bag) } else { false })
+        }
+        .BagCardinality => {
+            let counts = value.function_pairs(mut a, x)?
+                ?? fail wrong_operand(mut m, operator.symbol(), 1, FINITE_FUNCTION, x, .Applying)
+            let sum = a.int(0)
+            for entry in counts {
+                if !is_bag(a, [entry]) { fail wrong_operand(mut m, operator.symbol(), 1, "a bag", x, .Applying) }
+                sum = add_counts(mut a, mut m, "BagCardinality", sum, 1, entry.1, x)?
+            }
+            sum
+        }
+        .BagIn => {
+            let counts = value.function_pairs(mut a, values[1])?
+                ?? fail wrong_operand(mut m, operator.symbol(), 2, FINITE_FUNCTION, values[1], .Argument)
+            a.bool(entry_of(mut a, counts, counts.len(), x)? is .Some(_))
+        }
+        .CopiesIn => {
+            let counts = value.function_pairs(mut a, values[1])? ?? fail not_a_bag(mut m, "CopiesIn", 2, values[1])
+            let .Some(at) = entry_of(mut a, counts, counts.len(), x)? else { return a.int(0) }
+            if integer(a, counts[at].1) is .None { fail wrong_operand(mut m, operator.symbol(), 2, "a bag", values[1], .Argument) }
+            counts[at].1
+        }
+        .BagCup => {
+            let left = value.function_pairs(mut a, x)?
+            let right = value.function_pairs(mut a, values[1])?
+            // A null pointer comes up in TLC for what is no function at all.
+            let counts = left ?? fail not_a_bag(mut m, operator.symbol(), 1, x)
+            if !is_bag(a, counts) { fail wrong_operand(mut m, operator.symbol(), 1, "a bag", x, .Argument) }
+            let others = right ?? fail not_a_bag(mut m, operator.symbol(), 2, values[1])
+            if !is_bag(a, others) { fail wrong_operand(mut m, operator.symbol(), 2, "a bag", values[1], .Argument) }
+            merge(mut a, mut m, operator.symbol(), mut counts, others, counts.len(), values[1])?
+            a.function(counts)
+        }
+        .BagDiff => {
+            let (counts, others) = both(mut a, mut m, operator, values)?
+            let kept: Vec<(value.Value, value.Value)> = []
+            for entry in counts {
+                let rest = remaining(mut a, mut m, operator.symbol(), entry, others, values)?
+                if rest > 0 { kept.push((entry.0, a.int(rest))) }
+            }
+            a.function(kept)
+        }
+        .SubBagEq => {
+            let (counts, others) = both(mut a, mut m, operator, values)?
+            for entry in counts {
+                if remaining(mut a, mut m, operator.symbol(), entry, others, values)? > 0 { return a.bool(false) }
+            }
+            a.bool(true)
+        }
+        .BagUnion => bag_union(mut a, mut m, x)?
+        .BagToSet => {
+            let function = value.as_function(mut a, x)?
+                ?? fail wrong_operand(mut m, operator.symbol(), 1, FINITE_FUNCTION, x, .Applying)
+            value.sort(mut a, function)?
+            value.domain(mut a, function)?
+        }
+        _ => {
+            // TLC asks for a function here and calls the operator `BagToSet`.
+            let elements = value.sorted_elements(mut a, x)?
+                ?? fail wrong_operand(mut m, operator.symbol(), 1, FINITE_FUNCTION, x, .Applying)
+            let one = a.int(1)
+            a.sorted_function([(element, one) for element in elements])
+        }
+    }
+}
+
+priv fn not_a_bag(mut m: Machine, operator: str, operand: u32, found: value.Value) -> value.Error {
+    m.refuse(.NotABag { operator: operator.clone(), operand, found })
+}
+
+/// The entries of both operands of `\ominus` or `\sqsubseteq`.
+priv fn both(
+    mut a: value.Arena
+    mut m: Machine
+    operator: Standard
+    values: [value.Value]
+) -> (Vec<(value.Value, value.Value)>, Vec<(value.Value, value.Value)>) needs { value.Predicates } fails { value.Error } {
+    let left = value.function_pairs(mut a, values[0])?
+    let right = value.function_pairs(mut a, values[1])?
+    let found: Vec<Vec<(value.Value, value.Value)>> = []
+    for counts in [left, right] {
+        let operand = found.len().to_u32() + 1
+        let given = values[found.len()]
+        let .Some(entries) = counts else {
+            fail match operator {
+                .BagDiff => wrong_operand(mut m, operator.symbol(), operand, "a bag", given, .Argument)
+                _ => wrong_operand(mut m, operator.symbol(), operand, FINITE_FUNCTION, given, .Applying)
+            }
+        }
+        found.push(entries.clone())
+    }
+    (found[0].clone(), found[1].clone())
+}
+
+priv fn is_bag(a: value.Arena, counts: [(value.Value, value.Value)]) -> bool {
+    for entry in counts {
+        let .Some(count) = integer(a, entry.1) else { return false }
+        if count <= 0 { return false }
+    }
+    true
+}
+
+/// The place of the entry for `element` among the first `known` ones.
+priv fn entry_of(
+    mut a: value.Arena
+    counts: Vec<(value.Value, value.Value)>
+    known: u64
+    element: value.Value
+) -> Option<u64> needs { value.Predicates } fails { value.Error } {
+    for i in 0..std.num.min(known, counts.len()) {
+        if value.equal_open(mut a, element, counts[i].0)? { return .Some(i) }
+    }
+    .None
+}
+
+/// The integer that `count` is. TLC casts it without a check.
+priv fn count_of(
+    a: value.Arena
+    mut m: Machine
+    operator: str
+    operand: u32
+    count: value.Value
+    bag: value.Value
+) -> i32 fails { value.Error } {
+    integer(a, count) ?? fail not_a_bag(mut m, operator, operand, bag)
+}
+
+/// `left + right`, both counts of operand `operand`, which is `bag`.
+priv fn add_counts(
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    left: value.Value
+    operand: u32
+    right: value.Value
+    bag: value.Value
+) -> value.Value fails { value.Error } {
+    let x = count_of(a, mut m, operator, operand, left, bag)?
+    let y = count_of(a, mut m, operator, operand, right, bag)?
+    a.int(value.add(x, y) catch { e => fail m.refuse(.Arithmetic(e)) })
+}
+
+/// Adds the entries of `others`, which come from `bag`, to `counts`. They are looked up among the first `known`.
+priv fn merge(
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    mut counts: Vec<(value.Value, value.Value)>
+    others: Vec<(value.Value, value.Value)>
+    known: u64
+    bag: value.Value
+) needs { value.Predicates } fails { value.Error } {
+    for entry in others {
+        if entry_of(mut a, counts, known, entry.0)? is .Some(at) {
+            counts[at].1 = add_counts(mut a, mut m, operator, counts[at].1, 1, entry.1, bag)?
+        } else {
+            counts.push(entry)
+        }
+    }
+}
+
+/// How many copies of an element of the first bag are left without those of `others`.
+priv fn remaining(
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    entry: (value.Value, value.Value)
+    others: Vec<(value.Value, value.Value)>
+    values: [value.Value]
+) -> i32 needs { value.Predicates } fails { value.Error } {
+    let count = count_of(a, mut m, operator, 1, entry.1, values[0])?
+    let .Some(at) = entry_of(mut a, others, others.len(), entry.0)? else { return count }
+    let other = count_of(a, mut m, operator, 2, others[at].1, values[1])?
+    value.subtract(count, other) catch { e => fail m.refuse(.Arithmetic(e)) }
+}
+
+priv fn bag_union(
+    mut a: value.Arena
+    mut m: Machine
+    set: value.Value
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let bags = value.sorted_elements(mut a, set)?
+        ?? fail wrong_operand(mut m, "BagUnion", 1, "a finite enumerable set", set, .Applying)
+    if bags.is_empty() { return a.sorted_function([]) }
+    // TLC does not look at the only element.
+    if bags.len() == 1 { return bags[0] }
+    let sum: Vec<(value.Value, value.Value)> = []
+    for bag in bags {
+        let counts = value.function_pairs(mut a, bag)? ?? fail m.refuse(.UnionOfOthers { set })
+        if sum.is_empty() { sum = counts } else { merge(mut a, mut m, "BagUnion", mut sum, counts, std.u64.MAX, set)? }
+    }
+    a.function(sum)
+}

@@ -70,14 +70,16 @@ test "a bound variable cannot capture a substituted value" {
     }
 }
 
-test "what an instance does not replace is the same definition" {
+test "what an instance does not replace keeps its body, and says where it comes from" {
     provide { std.sys.MemFs } {
         let spec = resolve_modules([
             ("Root", "CONSTANT N\nINSTANCE M WITH c <- N\nINSTANCE Naturals"),
             ("M", "CONSTANT c\nFree(a) == {a}\nUses == Free(c)"),
         ])?
-        let free = definition_named(spec, "Free")?
-        assert spec.definitions[free.index.to_u64()].origin.is_none()
+        let free = spec.definitions[definition_named(spec, "Free")?.index.to_u64()]
+        let .Some(from) = free.origin else { fail NotFound {} }
+        assert spec.definitions[from.source.index.to_u64()].body == free.body
+        assert spec.instances[from.instance.index.to_u64()].substitutions.count == 1
         assert printed(spec, "Uses")? == "Uses == Free(N)"
         let uses = spec.definitions[definition_named(spec, "Uses")?.index.to_u64()]
         assert uses.origin is .Some(origin) && spec.print(origin.source) == "Uses == Free(c)"

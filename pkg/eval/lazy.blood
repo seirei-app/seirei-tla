@@ -24,7 +24,7 @@ layer Log.Live: Log {
 priv fn no_errors() -> Vec<Error> { [] }
 
 /// `frames` is the number of frames in the machines that wait.
-layer Live(p: view Program, frames: u32): value.Predicates needs { Log } {
+layer Live(p: view Program, frames: u32): value.Predicates needs { Log, World } {
     fn holds(
         mut a: value.Arena
         predicate: u32
@@ -69,7 +69,7 @@ priv fn holds(
     predicate: u32
     scope: value.Value
     element: value.Value
-) -> bool needs { Log } fails { value.Error } {
+) -> bool needs { Log, World } fails { value.Error } {
     let filter = p.filters[(predicate / 2).to_u64()]
     let parts: Vec<value.Value> = [element]
     if filter.bound.pattern {
@@ -95,7 +95,7 @@ priv fn evaluate_open(
     names: [value.Value]
     lazy: bool
     used: Use.Target
-) -> value.Value needs { Log } fails { value.Error } {
+) -> value.Value needs { Log, World } fails { value.Error } {
     let (env, state) = a.open_scope(scope)
     let bindings = a.binding_count()
     let inner = bind_all(mut a, env, names)

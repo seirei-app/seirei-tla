@@ -1,0 +1,108 @@
+ESeq1	value	Seq({1, 2})
+ESeq2	value	TRUE
+ESeq3	value	FALSE
+ESeq4	value	TRUE
+ESeq5	error	eval	Attempted to check if the value:%0A5%0Ais an element of Seq({1}).
+ESeq6	error	eval	Attempted to check if the value:%0A"ab"%0Ais an element of Seq({1}).
+ESeq7	error	assert	TLC encountered the non-enumerable quantifier bound%0ASeq({1})%0Aline 16, col 19 to line 16, col 26 of module SequenceOperators%0AIn TLA+, Seq(S) represents the set of all finite sequences whose elements come from the set S. Even when S%0Ais a finite set, the number of possible sequences in Seq(S) is unbounded because sequences can have any%0Afinite length (e.g., length 0, 1, 2, and so on). As a result, TLC cannot evaluate expressions that%0Auniversally (\A) or existentially (\E) quantify over Seq({1}), because this would require checking an%0Ainfinite number of cases. Note that for a finite set of sequences s, TLC handles s \subseteq Seq(S).%0ASee https://explain.tlapl.us/seq-unenumerable for additional details.
+ESeq8	error	eval	Attempted to check if the value:%0A"a"%0Ais an element of Nat.
+ESeq9	value	TRUE
+ESeq10	value	TRUE
+ESeq11	error	assert	Attempted to compare overridden value Seq(Nat) with non-overridden value:%0A{}
+ELen1	value	0
+ELen2	value	3
+ELen3	value	3
+ELen4	value	0
+ELen5	value	4
+ELen6	value	3
+ELen7	error	eval	The argument of Len should be a sequence, but instead it is:%0A(2 :> 2 @@ 3 :> 3 @@ 4 :> 4)
+ELen8	error	eval	The argument of Len should be a sequence, but instead it is:%0A5
+ELen9	error	eval	The argument of Len should be a sequence, but instead it is:%0A{1, 2}
+ELen10	error	eval	The argument of Len should be a sequence, but instead it is:%0A[a |-> 1]
+ELen11	error	assert	To convert a function of form [x \in S |-> f(x)] to a tuple, the set S must be enumerable.
+ELen12	error	eval	The second argument of \div is 0.
+ELen13	error	eval	The argument of Len should be a sequence, but instead it is:%0A({} :> {})
+ELen14	value	23
+ELen15	value	0
+ELen16	error	assert	Attempted to compare string "a" with non-string:%0A1
+ELenUnits	value	3
+ELen17	error	eval	The argument of Len should be a sequence, but instead it is:%0A(<<1, 1>> :> 1 @@ <<2, 1>> :> 2)
+ELen18	error	assert	To convert a function of form [x \in S |-> f(x)] to a tuple, the set S must be enumerable.
+EConcat1	value	<<1, 2, 3>>
+EConcat2	value	<<1>>
+EConcat3	value	<<1>>
+EConcat4	value	"abcd"
+EConcat5	value	""
+EConcat6	error	eval	Evaluating an expression of the form t \o s when s is not a string:%0A<<1>>
+EConcat7	error	eval	Evaluating an expression of the form t \o s when s is not a sequence:%0A"ab"
+EConcat8	error	eval	Evaluating an expression of the form s \o t when s is not a sequence:%0A5
+EConcat9	error	eval	Evaluating an expression of the form t \o s when s is not a sequence:%0A{1}
+EConcat10	value	TRUE
+EConcat11	value	TRUE
+EConcat12	value	<<10, 20, 1, 2>>
+EConcat13	value	{"zz", "zz1", "aa1"}
+EConcat14	value	[concat |-> 1]
+EConcat15	value	<<1, 2>>
+EConcat16	value	1
+EConcat17	error	eval	The first argument of < should be an integer, but instead it is:%0A"a"
+EConcat18	error	eval	Evaluating an expression of the form t \o s when s is not a sequence:%0A(2 :> 2 @@ 3 :> 3)
+EAppend1	value	<<1, 2>>
+EAppend2	value	<<{1, 2}>>
+EAppend3	error	eval	Evaluating an expression of the form Append(s, v) when s is not a sequence:%0A"ab"
+EAppend4	error	eval	Evaluating an expression of the form Append(s, v) when s is not a sequence:%0A5
+EAppend5	value	<<1, 2, "x">>
+EAppend6	error	eval	Evaluating an expression of the form Append(s, v) when s is not a sequence:%0A{}
+EAppend7	error	eval	Evaluating an expression of the form Append(s, v) when s is not a sequence:%0A[b |-> 1, a |-> 2]
+EHead1	value	3
+EHead2	error	eval	Attempted to apply Head to the empty sequence.
+EHead3	error	eval	The argument of Head should be a sequence, but instead it is:%0A"abc"
+EHead4	value	10
+EHead5	error	eval	The argument of Head should be a sequence, but instead it is:%0ANat
+EHead6	error	eval	The argument of Head should be a sequence, but instead it is:%0A[b |-> 1, a |-> 2]
+ETail1	value	<<1>>
+ETail2	value	<<>>
+ETail3	error	eval	Attempted to apply Tail to the empty sequence.
+ETail4	value	"bc"
+ETail5	error	eval	Attempted to apply Tail to the empty sequence.
+ETail6	error	eval	The argument of Tail should be a sequence, but instead it is:%0A{1}
+ETail7	value	<<2>>
+ETailUnits	value	"a"
+ETail8	value	TRUE
+ESubSeq1	value	<<2, 3>>
+ESubSeq2	value	<<>>
+ESubSeq3	error	eval	The second argument of SubSeq must be in the domain of its first argument:%0A<<1, 2, 3>>%0A, but instead it is%0A0
+ESubSeq4	error	eval	The third argument of SubSeq must be in the domain of its first argument:%0A<<1, 2, 3>>%0A, but instead it is%0A4
+ESubSeq5	error	eval	The second argument of SubSeq must be in the domain of its first argument:%0A<<1, 2, 3>>%0A, but instead it is%0A4
+ESubSeq6	value	"bc"
+ESubSeq7	error	eval	The third argument of SubSeq must be in the domain of its first argument:%0A"abc"%0A, but instead it is%0A9
+ESubSeq8	error	eval	The second argument of SubSeq must be in the domain of its first argument:%0A"abc"%0A, but instead it is%0A0
+ESubSeq9	value	""
+ESubSeqUnits	value	<<"😀", "b">>
+ESubSeq10	error	eval	The second argument of SubSeq should be a natural number, but instead it is:%0A"a"
+ESubSeq11	error	eval	The third argument of SubSeq should be a natural number, but instead it is:%0A"a"
+ESubSeq12	error	eval	The first argument of SubSeq should be a sequence, but instead it is:%0A5
+ESubSeq13	error	eval	The first argument of SubSeq should be a sequence, but instead it is:%0A5
+ESubSeq14	value	<<>>
+ESubSeq15	value	<<>>
+ESubSeq16	error	eval	The second argument of SubSeq must be in the domain of its first argument:%0A<<1, 2>>%0A, but instead it is%0A-7
+ESubSeq17	value	<<10>>
+ESelectSeq1	value	<<2, 3>>
+ESelectSeq2	value	<<1, 2>>
+ESelectSeq3	value	<<>>
+ESelectSeq4	error	eval	The second argument of SelectSeq should be a boolean-valued operator, but instead it is:%0A<Operator Inc>
+ESelectSeq5	error	eval	The second argument of SelectSeq should be a boolean-valued operator, but instead it is:%0A<Operator LAMBDA>
+ESelectSeq6	error	eval	The first argument of SelectSeq should be a sequence, but instead it is:%0A5
+ESelectSeq7	error	eval	The first argument of SelectSeq should be a sequence, but instead it is:%0A"abc"
+ESelectSeq8	error	eval	The first argument of > should be an integer, but instead it is:%0A"a"
+ESelectSeq9	error	eval	The second argument of \div is 0.
+ESelectSeq10	value	<<2>>
+ESelectSeq11	value	<<1>>
+ESelectSeq12	error	eval	The second argument of SelectSeq should be a boolean-valued operator, but instead it is:%0A<Operator Inc>
+ESelectSeq13	error	assert	Attempted to check equality of string "a" with non-string:%0A1
+ESelectSeq14	value	<<<<1, 2>>, <<2>>>>
+ESelectSeq15	value	<<2, 2>>
+ESelectSeq16	value	<<20>>
+ESelectSeq17	value	<<[b |-> 1, a |-> 2]>>
+ESelectSeq18	cast	+
+ESelectSeq19	value	<<2, 4>>
+ESelectSeq20	error	eval	The first argument of SelectSeq should be a sequence, but instead it is:%0A(2 :> 2 @@ 3 :> 3)

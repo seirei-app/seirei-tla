@@ -22,6 +22,7 @@ priv struct Machine {
     priv loops: Vec<Loop>
     priv searches: Vec<Search>
     priv builds: Vec<value.Build>
+    priv jobs: Vec<Job>
     priv heights: Vec<Heights>
     priv state: Option<value.Value>
     /// The frames of the machines that wait for this one.
@@ -30,6 +31,8 @@ priv struct Machine {
     priv place: sema.Place
     /// The failure behind `value.Error.Evaluator`, if it is one of this package.
     priv failure: Option<Error.Kind>
+    /// See `Error.wrapped`.
+    priv is_wrapping: bool
 }
 
 /// An expression to evaluate. `lazy` is `EvalControl.KeepLazy`: a function that gets applied at once is
@@ -87,6 +90,11 @@ priv enum Frame {
     SearchedSet { task: Task }
     Search { task: Task }
     Item { task: Task }
+    /// The operand of a `Repeated`, and then the value of its operator.
+    Repeated { task: Task }
+    Application { task: Task }
+    /// The operand of a `TLCEval` whose value `memo` remembers.
+    Once { task: Task, memo: value.Env, state: Option<value.Value> }
 }
 
 /// A quantifier or `{e : x \in S}`.
@@ -113,6 +121,7 @@ priv struct Heights {
     priv loops: u64
     priv searches: u64
     priv builds: u64
+    priv jobs: u64
 }
 
 priv fn new_machine(state: Option<value.Value>, frames_below: u32, place: sema.Place) -> Machine {
@@ -122,11 +131,13 @@ priv fn new_machine(state: Option<value.Value>, frames_below: u32, place: sema.P
         loops: []
         searches: []
         builds: []
+        jobs: []
         heights: []
         state
         frames_below
         place
         failure: .None
+        is_wrapping: false
     }
 }
 
@@ -136,7 +147,7 @@ priv fn run(
     mut a: value.Arena
     mut m: Machine
     start: Task
-) -> value.Value needs { Log } fails { Error } {
+) -> value.Value needs { Log, World } fails { Error } {
     let bindings = a.binding_count()
     let focus: Focus = .Evaluate(start)
     while true {
@@ -165,7 +176,7 @@ priv fn step(
     mut a: value.Arena
     mut m: Machine
     focus: Focus
-) -> Focus needs { Log } fails { value.Error } {
+) -> Focus needs { Log, World } fails { value.Error } {
     provide { Live(p, m.frames_below + m.frames.len().to_u32()) } {
         match focus {
             .Evaluate(task) => {
@@ -188,23 +199,25 @@ priv fn recover(
     mut a: value.Arena
     mut m: Machine
     e: value.Error
-) -> Focus needs { Log } fails { Error } {
-    let error = failure_of(mut m, e)
+) -> Focus needs { Log, World } fails { Error } {
+    let error = reported_failure(p, mut a, mut m, e)
     let is_final = error.kind is .TooDeep
     while m.frames.try_pop() is .Some(frame) {
         if frame is .Constant { task, operator, memo, state } {
-            let heights = m.heights.try_pop() ?? Heights { operands: 0, loops: 0, searches: 0, builds: 0 }
+            let heights = m.heights.try_pop() ?? Heights { operands: 0, loops: 0, searches: 0, builds: 0, jobs: 0 }
             if !is_final {
                 m.operands.truncate(heights.operands)
                 m.loops.truncate(heights.loops)
                 m.searches.truncate(heights.searches)
                 m.builds.truncate(heights.builds)
+                m.jobs.truncate(heights.jobs)
                 m.state = state
                 a.give_up(memo)
                 return .Evaluate(task)
             }
             add_use(mut error, Use { used: target(p, operator), place: place_at(p, task.code) })
         }
+        if frame is .Once { .. } | .Operands { primitive: .Some(.Standard(.TlcEval | .TlcGet)), .. } { error.wrapped = true }
         if frame is .Call { operator, place, .. } {
             add_use(mut error, Use { used: target(p, operator), place: place_at(p, place) })
         }
@@ -216,7 +229,40 @@ priv fn recover(
     fail error
 }
 
+/// The error for `e`. TLC makes the text of an error as soon as the error comes up. If a value in it cannot be
+/// printed, that failure takes its place. It is of another class, which `Error.undecided` shows.
+priv fn reported_failure(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    e: value.Error
+) -> Error needs { Log, World } {
+    // A callback has done this for its own errors.
+    let is_new = m.failure.is_some() || !(e is .Evaluator { .. })
+    let error = failure_of(mut m, e)
+    if !is_new { return error }
+    for _ in 0..value.MAX_FAILED_MESSAGES {
+        if !error.undecided(a) { break }
+        provide { Live(p, m.frames_below + m.frames.len().to_u32()) } {
+            match try describe(p, mut a, error, p.strings) {
+                .Ok(text) => {
+                    error.text = .Some(Box.new(text))
+                    return error
+                }
+                .Err(next) => error = failure_of(mut m, next)
+            }
+        }
+    }
+    error
+}
+
 priv fn failure_of(mut m: Machine, e: value.Error) -> Error needs { Log } {
+    let error = unwrapped_failure(mut m, e)
+    if std.mem.replace(mut m.is_wrapping, false) { error.wrapped = true }
+    error
+}
+
+priv fn unwrapped_failure(mut m: Machine, e: value.Error) -> Error needs { Log } {
     if std.mem.take(mut m.failure) is .Some(kind) { return refuse(kind, m.place) }
     match e {
         .Evaluator { number, .. } => {
@@ -277,7 +323,7 @@ priv fn evaluate_code(
     mut a: value.Arena
     mut m: Machine
     task: Task
-) -> Focus needs { value.Predicates } fails { value.Error } {
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
     match code_at(p, task.code) {
         .Literal(result) => .Return(result)
         .Bound { hops } => evaluate_bound(mut a, mut m, a.outer(task.env, hops), task.lazy)?
@@ -287,12 +333,14 @@ priv fn evaluate_code(
         }
         .Definition { operator, memo } => evaluate_definition(p, mut a, mut m, task, operator, memo)?
         .Call { callee, arguments } => {
-            call(p, mut a, mut m, task, callee.operator, callee_env(a, task.env, callee), arguments)?
+            call(p, mut a, mut m, task, callee.operator, callee_scope(p, a, task.env, callee), arguments)?
         }
         .CallBound { hops, arguments, .. } => {
             let .Operator { code, env } = a.binding(a.outer(task.env, hops)) else { fail m.refuse(.NotAnExpression) }
             call(p, mut a, mut m, task, code, env, arguments)?
         }
+        .Repeated { operand, .. } => m.descend(.Repeated { task }, task, operand)?
+        .EvaluatedOnce { operands, memo } => evaluate_once(p, mut a, mut m, task, operands, memo)?
         .Primitive { operator, operands } => start_primitive(p, mut a, mut m, task, operator, operands)?
         .Conjunction(items) => junction(p, mut a, mut m, task, items, 0, true)?
         .Disjunction(items) => junction(p, mut a, mut m, task, items, 0, false)?
@@ -359,7 +407,7 @@ priv fn evaluate_definition(
     task: Task
     operator: u32
     memo: Option<value.Env>
-) -> Focus needs { value.Predicates } fails { value.Error } {
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
     if memo is .Some(env) {
         match a.binding(env) {
             .Value { value: result } => return .Return(result)
@@ -371,17 +419,41 @@ priv fn evaluate_definition(
                     loops: m.loops.len()
                     searches: m.searches.len()
                     builds: m.builds.len()
+                    jobs: m.jobs.len()
                 })
-                return .Evaluate(Task { code: CodeId { index: code }, env: value.Env.empty(), lazy: false })
+                return .Evaluate(Task { code: CodeId { index: code }, env: global_scope(p, operator, value.Env.empty()), lazy: false })
             }
             .Operator { .. } => {}
         }
     }
-    call(p, mut a, mut m, task, operator, value.Env.empty(), syntax.List<Argument> { start: 0, count: 0 })?
+    call(p, mut a, mut m, task, operator, global_scope(p, operator, task.env), syntax.List<Argument> { start: 0, count: 0 })?
 }
 
-priv fn callee_env(a: value.Arena, env: value.Env, callee: Callee) -> value.Env {
-    if callee.hops is .Some(hops) { a.outer(env, hops) } else { value.Env.empty() }
+priv fn callee_scope(p: Program, a: value.Arena, env: value.Env, callee: Callee) -> value.Env {
+    if callee.hops is .Some(hops) { a.outer(env, hops) } else { global_scope(p, callee.operator, env) }
+}
+
+/// The scope in which a definition that is in no `LET` starts. It refers to no name outside of it. But TLC keeps
+/// the names of `around`, where the definition is used, and those that an `INSTANCE` replaces. `TLCEval` shows that,
+/// because it remembers a value only where there are no names.
+priv fn global_scope(p: Program, operator: u32, around: value.Env) -> value.Env {
+    if around == value.Env.empty() && !p.operators[operator.to_u64()].is_substituted { around } else { p.occupied }
+}
+
+/// Evaluates the operand of a `TLCEval` of the constant level.
+priv fn evaluate_once(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    items: syntax.List<CodeId>
+    memo: value.Env
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
+    if task.env != value.Env.empty() { return operands(p, mut a, mut m, task, .Some(.Standard(.TlcEval)), items, 0)? }
+    if a.binding(memo) is .Value { value: result } { return .Return(result) }
+    m.push(.Once { task, memo, state: m.state })?
+    m.state = .None
+    .Evaluate(Task { code: item_at(p, items, 0), env: task.env, lazy: false })
 }
 
 /// Applies an operator whose own names are in `env`. `task` is the application.
@@ -393,7 +465,7 @@ priv fn call(
     operator: u32
     env: value.Env
     arguments: syntax.List<Argument>
-) -> Focus needs { value.Predicates } fails { value.Error } {
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
     match p.operators[operator.to_u64()].kind {
         .Refused(refusal) => fail refused(p, mut m, refusal)
         .Primitive(primitive) => start_primitive_call(p, mut a, mut m, task, primitive)?
@@ -406,7 +478,7 @@ priv fn call(
                     .Delayed(code) => a.bind(inner, .Delayed { code: code.index, env: task.env })
                     .Same { hops } => a.bind_same(inner, a.outer(task.env, hops))
                     .Operator(callee) => {
-                        a.bind(inner, .Operator { code: callee.operator, env: callee_env(a, task.env, callee) })
+                        a.bind(inner, .Operator { code: callee.operator, env: callee_scope(p, a, task.env, callee) })
                     }
                 }
             }
@@ -422,7 +494,7 @@ priv fn resume(
     mut m: Machine
     frame: Frame
     result: value.Value
-) -> Focus needs { value.Predicates } fails { value.Error } {
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
     match frame {
         .Operands { task, primitive, items, next } => {
             m.operands.push(result)
@@ -431,12 +503,7 @@ priv fn resume(
         .Left { task, operator, right } => resume_left(p, mut a, mut m, task, operator, right, result)?
         .Right { task, operator } => {
             m.place = place_at(p, task.code)
-            let condition: Condition = match operator {
-                .And => .AndRight
-                .Or => .OrRight
-                _ => .ImpliesRight
-            }
-            let _ = truth(a, mut m, result, condition)?
+            let _ = truth(a, mut m, result, sides(operator).1)?
             .Return(result)
         }
         .Junction { task, items, next, all } => {
@@ -496,6 +563,18 @@ priv fn resume(
             m.builds[m.builds.len() - 1].push(result)
             next_item(p, mut a, mut m, task)?
         }
+        .Repeated { task } => start_job(p, mut a, mut m, task, result)?
+        .Application { task } => resume_job(p, mut a, mut m, task, result)?
+        .Once { task, memo, state } => {
+            m.state = state
+            m.place = place_at(p, task.code)
+            m.is_wrapping = true
+            let listed = explicit(mut a, result)?
+            value.sort_deeply(mut a, listed)?
+            m.is_wrapping = false
+            a.remember(memo, listed)
+            .Return(listed)
+        }
     }
 }
 
@@ -541,6 +620,15 @@ priv fn junction(
     m.descend(.Junction { task, items, next: next + 1, all }, task, item_at(p, items, next))?
 }
 
+/// The two operands of `/\`, `\/` or `=>`.
+priv fn sides(operator: Primitive) -> (Condition, Condition) {
+    match operator {
+        .And => (.AndLeft, .AndRight)
+        .Or => (.OrLeft, .OrRight)
+        _ => (.ImpliesLeft, .ImpliesRight)
+    }
+}
+
 priv fn resume_left(
     p: Program
     mut a: value.Arena
@@ -551,12 +639,7 @@ priv fn resume_left(
     result: value.Value
 ) -> Focus fails { value.Error } {
     m.place = place_at(p, task.code)
-    let (condition, decides, answer): (Condition, bool, bool) = match operator {
-        .And => (.AndLeft, false, false)
-        .Or => (.OrLeft, true, true)
-        _ => (.ImpliesLeft, false, true)
-    }
-    if truth(a, mut m, result, condition)? == decides { return .Return(a.bool(answer)) }
+    if truth(a, mut m, result, sides(operator).0)? == (operator == .Or) { return .Return(a.bool(operator != .And)) }
     m.descend(.Right { task, operator }, task, right)?
 }
 

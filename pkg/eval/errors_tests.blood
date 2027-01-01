@@ -4,7 +4,7 @@ namespace eval
 /// A short name for the kind of error that `expression` gives, or its value.
 fn kind_of(definitions: str, expression: str) -> str fails { Refused } {
     let lab = lab([("M", "EXTENDS Integers\n$definitions\nE == $expression")])?
-    match try evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .None) {
+    match try lab.evaluate(root_named(lab, "E")?, .None) {
         .Ok(_) => "a value"
         .Err(e) => match e.kind {
             .Value(_) => "Value"
@@ -23,6 +23,16 @@ fn kind_of(definitions: str, expression: str) -> str fails { Refused } {
             .NoField { .. } => "NoField"
             .NotARecord { .. } => "NotARecord"
             .NoDomain { .. } => "NoDomain"
+            .WrongOperand { operator, operand, wanted, .. } => "WrongOperand $operator $operand $wanted"
+            .NotABag { operator, operand, .. } => "NotABag $operator $operand"
+            .EmptySequence { operator } => "EmptySequence $operator"
+            .NotAnIndex { operand, .. } => "NotAnIndex $operand"
+            .UnionOfOthers { .. } => "UnionOfOthers"
+            .NoCardinality { .. } => "NoCardinality"
+            .NothingToPick { .. } => "NothingToPick"
+            .NotAPredicate { operator, used } => "NotAPredicate $operator $used"
+            .AssertionFailed { .. } => "AssertionFailed"
+            .EmptyRegister { register } => "EmptyRegister $register"
             .SubsetOfNotEnumerable { .. } => "SubsetOfNotEnumerable"
             .UnboundedChoose => "UnboundedChoose"
             .UnboundedQuantifier(_) => "UnboundedQuantifier"
@@ -68,24 +78,58 @@ test "each mistake has its own kind" {
     }
 }
 
-test "operators that TLC has in Java are refused by name, and the others of their modules are not" {
+test "each mistake with a standard operator has its own kind" {
+    let cases: Vec<(str, str)> = [
+        ("Len(5)", "WrongOperand Len 1 a sequence"), ("<<1>> \\o 5", "WrongOperand \\o 2 a sequence"),
+        ("SubSeq(<<1>>, 1, {})", "WrongOperand SubSeq 3 a natural number"), ("SubSeq(<<1>>, 1, 2)", "NotAnIndex 3"),
+        ("Head(<<>>)", "EmptySequence Head"), ("Cardinality(Nat)", "NoCardinality"), ("CopiesIn(1, 5)", "NotABag CopiesIn 2"),
+        ("<<1>> (-) <<{}>>", "NotABag \\ominus 2"), ("BagUnion({1, 2})", "UnionOfOthers"),
+        ("RandomElement({})", "NothingToPick"), ("SelectSeq(<<1>>, LAMBDA x : x)", "NotAPredicate SelectSeq LAMBDA"),
+        ("SortSeq(<<1, 2>>, +)", "WrongOperand SortSeq 2 a boolean function"), ("Assert(FALSE, 1)", "AssertionFailed"),
+        ("TLCGet(5)", "EmptyRegister 5"), ("TLCSet(-5, 1)", "WrongOperand TLCSet 1 a nonnegative integer"),
+    ]
+    for (expression, wanted) in cases {
+        let found = kind_of("LOCAL INSTANCE Sequences\nLOCAL INSTANCE FiniteSets\nLOCAL INSTANCE Bags\nLOCAL INSTANCE TLC", expression)?
+        if found != wanted { dbg("$expression: $found") }
+        assert found == wanted
+    }
+}
+
+test "operators that TLC has in Java and that are missing here are refused by name" {
     let cases: Vec<(str, str, str)> = [
-        ("Sequences", "Len(<<1>>)", "Unsupported Sequences!Len"),
-        ("Sequences", "<<1>> \\o <<2>>", "Unsupported Sequences!\\o"),
-        ("FiniteSets", "Cardinality({1})", "Unsupported FiniteSets!Cardinality"),
-        ("TLC", "1 :> 2", "Unsupported TLC!:>"), ("TLC", "TLCGet(1)", "Unsupported TLC!TLCGet"),
-        ("Bags", "EmptyBag", "Unsupported Bags!EmptyBag"), ("TLCExt", "TLCModelValue(\"m\")", "Unsupported TLCExt!TLCModelValue"),
-        ("Json", "ToJson(1)", "Unsupported Json!ToJson"), ("Reals", "Real", "a value"),
-        ("Randomization", "RandomSubset(1, {1})", "Unsupported Randomization!RandomSubset"),
+        ("TLCExt", "TLCModelValue(\"m\")", "TLCExt!TLCModelValue"), ("Json", "ToJson(1)", "Json!ToJson"),
+        ("Randomization", "RandomSubset(1, {1})", "Randomization!RandomSubset"),
+        ("TLC", "TLCGet(\"distinct\")", "TLCGet(\"distinct\")"), ("TLC", "TLCGet(\"-Dx\")", "TLCGet(\"-Dx\")"),
+        ("TLC", "TLCSet(\"-Dx\", 1)", "TLCSet(\"-Dx\", ..)"), ("TLC", "TLCSet(\"pause\", TRUE)", "TLCSet(\"pause\", ..)"),
+        ("Sequences", "Tail(\"😀\")", "Tail of a string where it cuts a character in half"),
+        ("Sequences", "SubSeq(\"a😀\", 1, 2)", "SubSeq of a string where it cuts a character in half"),
     ]
     for (module, expression, wanted) in cases {
         let lab = lab([("M", "EXTENDS $module\nE == $expression")])?
-        let found = match try evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .None) {
+        let found = match try lab.evaluate(root_named(lab, "E")?, .None) {
             .Ok(_) => "a value"
-            .Err(e) => if e.kind is .Unsupported { construct } { "Unsupported $construct" } else { "another error" }
+            .Err(e) => if e.kind is .Unsupported { construct } { construct } else { "another error" }
         }
         assert found == wanted
     }
+}
+
+test "an error has the exit status of TLC" {
+    let refused_at_once: Vec<(str, u8)> = [("E == 1.5", 151), ("E == 2147483648", 255)]
+    for (body, wanted) in refused_at_once {
+        let arena = value.Arena.new()
+        let refused = provide { std.sys.MemFs } {
+            write_modules([("M", "EXTENDS Reals\n$body")])?
+            let spec = sema.load("/spec/M.tla", [])?
+            let strings = value.Strings.new()
+            intern_names(spec, [], mut strings)
+            try compile(spec, [], mut arena, strings)
+        }
+        assert refused is .Err(e) && e.exit_status() == wanted
+    }
+    let lab = lab([("M", "EXTENDS Reals\nE == 1 / 2")])?
+    let failed = try lab.evaluate(root_named(lab, "E")?, .None)
+    assert failed is .Err(e) && e.exit_status() == 75 && e.kind is .NotEnumerableChoice { .. }
 }
 
 test "numbers that do not fit are refused before anything runs, also where nothing uses them" {
@@ -103,7 +147,7 @@ test "numbers that do not fit are refused before anything runs, also where nothi
 test "a theorem with assumptions and a definition with parameters are no roots" {
     let lab = lab([("M", "THEOREM T == ASSUME TRUE PROVE TRUE\nF(x) == x")])?
     for name in ["T", "F"] {
-        let refused = try evaluate(lab.program, mut lab.arena, root_named(lab, name)?, .None)
+        let refused = try lab.evaluate(root_named(lab, name)?, .None)
         assert refused is .Err(Error { kind: .NotAnExpression, .. })
     }
 }
@@ -121,7 +165,7 @@ test "compile asks for the names first" {
 test "an error lists the calls around it, innermost first" {
     let definitions = "Div(x) == 1 \\div x\nOuter(y) == 1 + Div(y)\nf[n \\in Nat] == Outer(n)"
     let lab = lab([("M", "EXTENDS Integers\n$definitions\nE == f[0]\nL == LET G(H(_)) == H(0) IN G(LAMBDA z : z \\div z)")])?
-    let failed = try evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .None)
+    let failed = try lab.evaluate(root_named(lab, "E")?, .None)
     assert failed is .Err(_)
     if failed is .Err(e) {
         assert location(lab.program, e.place ?? e.calls[0].place) == "line 3, col 11 to line 3, col 18 of module M"
@@ -129,7 +173,7 @@ test "an error lists the calls around it, innermost first" {
         assert seen == ["Div at 4", "Outer at 5", "function at 6"]
         assert e.omitted == 0
     }
-    let inner = try evaluate(lab.program, mut lab.arena, root_named(lab, "L")?, .None)
+    let inner = try lab.evaluate(root_named(lab, "L")?, .None)
     assert inner is .Err(_)
     if inner is .Err(e) { assert [describe_use(lab, entry) for entry in e.calls] == ["lambda at 7", "G at 7"] }
 }
@@ -146,7 +190,7 @@ fn describe_use(lab: Lab, entry: Use) -> str {
 
 test "the calls of a deep recursion are cut, and the rest is counted" {
     let lab = lab([("M", "EXTENDS Integers\nRECURSIVE F(_)\nF(n) == IF n = 0 THEN 1 \\div 0 ELSE 1 + F(n - 1)\nE == F(1000)")])?
-    let failed = try evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .None)
+    let failed = try lab.evaluate(root_named(lab, "E")?, .None)
     assert failed is .Err(_)
     if failed is .Err(e) {
         assert e.calls.len() == MAX_CALLS
@@ -156,7 +200,7 @@ test "the calls of a deep recursion are cut, and the rest is counted" {
 
 test "an error in a filtered set comes with the set" {
     let lab = lab([("M", "EXTENDS Integers\nE == {x \\in SUBSET {1} : 1 \\div 0 = 1} = {}")])?
-    let failed = try evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .None)
+    let failed = try lab.evaluate(root_named(lab, "E")?, .None)
     assert failed is .Err(_)
     if failed is .Err(e) {
         assert e.kind is .Arithmetic(_)

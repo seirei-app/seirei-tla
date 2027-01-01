@@ -13,7 +13,6 @@ import java.util.stream.Collectors;
 
 import tla2sany.semantic.OpDefNode;
 import tlc2.TLCGlobals;
-import tlc2.output.EC;
 import tlc2.tool.EvalException;
 import tlc2.tool.FingerprintException;
 import tlc2.tool.StateVec;
@@ -22,6 +21,8 @@ import tlc2.tool.impl.FastTool;
 import tlc2.tool.impl.TLARegistry;
 import tlc2.util.Context;
 import tlc2.util.FP64;
+import tlc2.util.IdThread;
+import tlc2.value.RandomEnumerableValues;
 import util.WrongInvocationException;
 import util.Assert.TLCRuntimeException;
 import util.InternTable;
@@ -38,26 +39,27 @@ import util.UniqueString;
  * TLC keeps its intern table and its model values in static fields, so every module needs its own JVM.
  */
 public final class Record {
-  /**
-   * A level of recursion looks names up in a context that every level makes longer, so a runaway recursion
-   * costs the square of its depth. This stack is at least eight times the default one, and takes seconds.
-   */
-  private static final long STACK_BYTES = 16L << 20;
+  /** How TLC wraps the failure of an operator that it has in Java: the method comes between the first two. */
+  private static final String WRAPPER = "Attempted to apply the operator overridden by the Java method\n";
+  private static final String WRAPPER_END = ",\nbut it produced the following error:\n";
 
   /** The cases that crash TLC or have another message in every run. The format has no class for them. */
   private static final List<String> unanswered = new ArrayList<>();
 
+  /** What TLC printed since the last case. */
+  private static final ByteArrayOutputStream log = new ByteArrayOutputStream();
+
   private static int status = 0;
 
   public static void main(String[] arguments) throws Exception {
-    Thread thread = new Thread(null, () -> run(arguments), "record", STACK_BYTES);
+    // TLCSet and TLCGet use the registers of a worker. The size of its stack comes from -Xss, see tlc.sh.
+    Thread thread = new IdThread(() -> run(arguments), "record", 0);
     thread.start();
     thread.join();
     System.exit(status);
   }
 
   private static void run(String[] arguments) {
-    ByteArrayOutputStream log = new ByteArrayOutputStream();
     PrintStream sink = new PrintStream(log, true, StandardCharsets.UTF_8);
     ToolIO.out = sink;
     ToolIO.err = sink;
@@ -82,6 +84,7 @@ public final class Record {
     }
     List<OpDefNode> cases = Arrays.stream(tool.getSpecProcessor().getRootModule().getOpDefs())
         .filter(d -> d.getArity() == 0 && d.getName().toString().startsWith("E"))
+        .filter(d -> d.getOriginallyDefinedInModuleNode().getName().toString().equals(module))
         .sorted(Comparator.comparingInt((OpDefNode d) -> d.getLocation().beginLine())
             .thenComparingInt(d -> d.getLocation().beginColumn()))
         .toList();
@@ -94,6 +97,14 @@ public final class Record {
   }
 
   private static String answer(FastTool tool, OpDefNode definition, TLCState state) {
+    log.reset();
+    RandomEnumerableValues.setSeed(0);
+    String outcome = outcome(tool, definition, state);
+    String printed = log.toString(StandardCharsets.UTF_8);
+    return printed.isEmpty() ? outcome : outcome + "\tprinted\t" + escape(printed);
+  }
+
+  private static String outcome(FastTool tool, OpDefNode definition, TLCState state) {
     try {
       return "value\t" + escape(tool.eval(definition.getBody(), Context.Empty, state).toString());
     } catch (Throwable e) {
@@ -105,20 +116,31 @@ public final class Record {
 
   private static String failure(OpDefNode definition, Throwable root) {
     String message = String.valueOf(root.getMessage());
-    // TLC prints the identity of a Java object in this one, which differs in every run.
-    boolean isStable = !message.contains("$Enumerator@");
     if (root instanceof StackOverflowError) return "overflow";
-    if (root instanceof EvalException && isStable) return "error\teval\t" + escape(message);
-    if (root instanceof TLCRuntimeException failed && isStable) {
-      if (failed.errorCode != EC.TLC_MODULE_VALUE_JAVA_METHOD_OVERRIDE) return "error\tassert\t" + escape(message);
-      // A failure inside a native operator. MethodValue puts the stack trace where there is no message.
-      if (failed.parameters[1].startsWith("Cannot cast ")) return "cast\t" + operator(failed.parameters[0]);
-      if (failed.parameters[1].startsWith("java.lang.StackOverflowError")) return "overflow";
-    }
     // TLC refuses to build a set of more than 1,000,000 elements. To a caller this is like `Assert.fail`.
-    if (root instanceof WrongInvocationException) return "error\tassert\t" + escape(message);
-    unanswered.add(definition.getName() + ": " + root.getClass().getSimpleName() + ": " + message);
-    return "";
+    boolean isKnown = root instanceof EvalException || root instanceof TLCRuntimeException
+        || root instanceof WrongInvocationException;
+    String method = null;
+    while (message.startsWith(WRAPPER)) {
+      int end = message.indexOf(WRAPPER_END);
+      method = message.substring(WRAPPER.length(), end);
+      message = message.substring(end + WRAPPER_END.length());
+    }
+    if (method != null) {
+      // Where Java has no message, MethodValue puts the stack trace, and EvaluatingValue the name of the class.
+      if (message.startsWith("java.lang.StackOverflowError")) return "overflow";
+      if (message.startsWith("Cannot cast ") || message.matches("(?s)class \\S+ cannot be cast to class .*")) {
+        return "cast\t" + operator(method);
+      }
+      if (message.matches("(?s)(Cannot (invoke|read|load) |Index -?\\d+ out of bounds).*")) return "crash\t" + operator(method);
+    }
+    // TLC prints the identity of a Java object in this one, which differs in every run.
+    if (!isKnown || message.contains("$Enumerator@") || message.contains("<Java Method: ")) {
+      unanswered.add(definition.getName() + ": " + root.getClass().getSimpleName() + ": " + message);
+      return "";
+    }
+    boolean isWrapped = method != null;
+    return (root instanceof EvalException && !isWrapped ? "error\teval\t" : "error\tassert\t") + escape(message);
   }
 
   /** `+` for `public static ... tlc2.module.Integers.Plus(...)`. */

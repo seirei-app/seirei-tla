@@ -16,8 +16,8 @@ pub struct Parameter {
     pub pattern: bool,
 }
 
-/// The most elements that the domain of a function may have when it gets built. TLC has no limit here and
-/// runs out of memory.
+/// The most elements that the domain of a function may have when it gets built, and that an interval or the set of
+/// permutations may have when it is listed. TLC has no limit here and runs out of memory.
 pub const MAX_FUNCTION_SIZE: u32 = 1 << 24
 
 /// The updates of an `EXCEPT` that a function has not applied yet, newest first, or none.

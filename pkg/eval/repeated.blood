@@ -1,0 +1,159 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Sequences.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/TLC.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Bags.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, SelectSeq, SortSeq and BagOfAll only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// A `SelectSeq`, `SortSeq` or `BagOfAll` that is under way.
+priv struct Job {
+    /// The operator that it applies, and the scope of that one.
+    priv applied: u32
+    priv env: value.Env
+    priv given: value.Value
+    /// The items of the sequence, or the elements of the bag with their counts.
+    priv items: Vec<(value.Value, value.Value)>
+    /// The item that the operator is applied to.
+    priv at: u64
+    /// For `SortSeq`, the place in `results` where that item may have to go.
+    priv place: u64
+    /// The items that are selected or sorted so far, or the values of the operator with their counts.
+    priv results: Vec<(value.Value, value.Value)>
+}
+
+/// Starts the work on the operand `given`.
+priv fn start_job(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    given: value.Value
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
+    m.place = place_at(p, task.code)
+    let .Repeated { operator, argument, .. } = code_at(p, task.code) else { fail m.refuse(.NotAnExpression) }
+    let (applied, env): (u32, value.Env) = match argument {
+        .Operator(callee) => (callee.operator, callee_scope(p, a, task.env, callee))
+        .Same { hops } => {
+            let .Operator { code, env } = a.binding(a.outer(task.env, hops)) else { fail m.refuse(.NotAnExpression) }
+            (code, env)
+        }
+        _ => fail m.refuse(.NotAnExpression)
+    }
+    let items: Vec<(value.Value, value.Value)> = []
+    if operator == .BagOfAll {
+        items = value.function_pairs(mut a, given)?
+            ?? fail wrong_operand(mut m, "BagOfAll", 2, FINITE_FUNCTION, given, .Argument)
+    } else {
+        // `SortSeq` asks for a natural number in TLC too.
+        let (name, wanted) = if operator == .SelectSeq { ("SelectSeq", "a sequence") } else { ("SortSeq", "a natural number") }
+        let list = value.tuple_items(mut a, given)?
+            ?? fail wrong_operand(mut m, name, 1, wanted, given, .Argument)
+        items = [(item, item) for item in list]
+    }
+    let job = Job { applied, env, given, items, at: 0, place: 0, results: [] }
+    if operator == .SortSeq && !job.items.is_empty() {
+        job.results.push(job.items[0])
+        job.at = 1
+        job.place = 1
+    }
+    m.jobs.push(move job)
+    next_application(p, mut a, mut m, task, operator)?
+}
+
+/// Applies the operator of the last job once more, or ends the job.
+priv fn next_application(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    operator: Repeated
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
+    m.place = place_at(p, task.code)
+    let last = m.jobs.len() - 1
+    let at = m.jobs[last].at
+    if at == m.jobs[last].items.len() {
+        let results = m.jobs[last].results.clone()
+        m.jobs.truncate(last)
+        return .Return(if operator == .BagOfAll { a.function(results) } else { a.tuple([item.0 for item in results]) })
+    }
+    let operands: Vec<value.Value> = [m.jobs[last].items[at].0]
+    if operator == .SortSeq { operands.push(m.jobs[last].results[m.jobs[last].place - 1].0) }
+    m.push(.Application { task })?
+    apply_to_values(p, mut a, mut m, task, m.jobs[last].applied, m.jobs[last].env, operands)?
+}
+
+/// Uses what the operator of the last job gave.
+priv fn resume_job(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    result: value.Value
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
+    m.place = place_at(p, task.code)
+    let .Repeated { operator, .. } = code_at(p, task.code) else { fail m.refuse(.NotAnExpression) }
+    let last = m.jobs.len() - 1
+    let item = m.jobs[last].items[m.jobs[last].at]
+    match operator {
+        .SelectSeq => {
+            let .Bool { value: selected } = a.view(result) else {
+                let used = p.texts[p.operators[m.jobs[last].applied.to_u64()].name.index.to_u64()].clone()
+                fail m.refuse(.NotAPredicate { operator: "SelectSeq", used })
+            }
+            if selected { m.jobs[last].results.push(item) }
+            m.jobs[last].at += 1
+        }
+        .SortSeq => {
+            let .Bool { value: is_before } = a.view(result) else {
+                fail wrong_operand(mut m, "SortSeq", 2, "a boolean function", result, .Argument)
+            }
+            if is_before { m.jobs[last].place -= 1 }
+            if !is_before || m.jobs[last].place == 0 {
+                m.jobs[last].results.insert_copy(m.jobs[last].place, item) ?? ()
+                m.jobs[last].at += 1
+                m.jobs[last].place = m.jobs[last].at
+            }
+        }
+        .BagOfAll => {
+            let results = m.jobs[last].results.clone()
+            if entry_of(mut a, results, results.len(), result)? is .Some(at) {
+                let sum = add_counts(mut a, mut m, "BagOfAll", results[at].1, 2, item.1, m.jobs[last].given)?
+                m.jobs[last].results[at].1 = sum
+            } else {
+                m.jobs[last].results.push((result, item.1))
+            }
+            m.jobs[last].at += 1
+        }
+    }
+    next_application(p, mut a, mut m, task, operator)?
+}
+
+/// Applies an operator to values. `task` is where that happens.
+priv fn apply_to_values(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    operator: u32
+    env: value.Env
+    values: [value.Value]
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
+    match p.operators[operator.to_u64()].kind {
+        .Refused(refusal) => fail refused(p, mut m, refusal)
+        .Body(body) => {
+            m.push(.Call { operator, place: task.code, bindings: a.binding_count() })?
+            .Evaluate(Task { code: body, env: bind_all(mut a, env, values), lazy: false })
+        }
+        .Primitive(primitive) => {
+            if primitive != .And && primitive != .Or && primitive != .Implies {
+                return .Return(primitive_value(p, mut a, mut m, primitive, values)?)
+            }
+            let (first, second) = sides(primitive)
+            if truth(a, mut m, values[0], first)? == (primitive == .Or) { return .Return(a.bool(primitive != .And)) }
+            .Return(a.bool(truth(a, mut m, values[1], second)?))
+        }
+    }
+}

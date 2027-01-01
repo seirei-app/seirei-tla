@@ -108,9 +108,37 @@ fn Writer.function(mut w: Writer, d: u64) -> str {
     "[$binder \\in $set |-> ${w.under(names, .Anything, d)}]"
 }
 
+/// Operators of the standard modules. `#` stands for an operand, `!` and `%` for new names, and `?` for a body that
+/// can use the name at `!`.
+const STANDARD_FORMS: [str; 36] = [
+    "(# \\in Seq(#))", "Len(#)", "(# \\o #)", "Append(#, #)", "Head(#)", "Tail(#)", "SubSeq(#, #, #)", "SelectSeq(#, LAMBDA ! : ?)"
+    "IsFiniteSet(#)", "Cardinality(#)", "IsABag(#)", "BagCardinality(#)", "BagIn(#, #)", "CopiesIn(#, #)", "(# (+) #)", "(# (-) #)"
+    "BagUnion(#)", "BagUnion({#, #})", "(# \\sqsubseteq #)", "BagToSet(#)", "SetToBag(#)", "BagOfAll(LAMBDA ! : ?, #)", "Print(#, #)"
+    "PrintT(#)", "ToString(#)", "Assert(#, #)", "(# :> #)", "(# @@ #)", "Permutations(#)", "SortSeq(#, LAMBDA !, % : ?)", "SortSeq(#, <)"
+    "RandomElement(#)", "TLCEval(#)", "TLCGet(#)", "TLCSet(#, #)", "SelectSeq(#, ~)"
+]
+
+/// A standard operator. Every other operand is a sequence or a bag, so that more of them fit.
+fn Writer.standard(mut w: Writer, d: u64) -> str {
+    let text = ""
+    let form = STANDARD_FORMS[w.pick(STANDARD_FORMS.len())]
+    let name = w.fresh()
+    for i in 0..form.len() {
+        match form.byte(i) {
+            '#' => text.push(if w.pick(2) == 0 { w.operand(.Function, d) } else { w.expression(d) })
+            '!' => text.push(name)
+            '%' => text.push(w.fresh())
+            '?' => text.push(w.under([name.clone()], .Truth, d))
+            _ => text.push(form[i..i + 1])
+        }
+    }
+    text
+}
+
 fn Writer.expression(mut w: Writer, depth: u64) -> str {
     if depth == 0 { return w.leaf() }
     let d = depth - 1
+    if w.pick(4) == 0 { return w.standard(d) }
     match w.pick(25) {
         0 | 1 => w.operand(.Number, depth)
         2 | 3 => w.operand(.Truth, depth)
@@ -178,10 +206,10 @@ fn run_module(mut w: Writer, cases: u64) -> Count fails { Refused } {
     }
     provide { std.sys.MemFs } {
         let count = Count { loaded: 0, values: 0 }
-        let written = try write_modules([("M", "EXTENDS Integers\n$HELPERS\n${std.text.join(bodies, "\n")}")])
+        let written = try write_modules([("M", "EXTENDS Integers, Sequences, FiniteSets, Bags, TLC\n$HELPERS\n${std.text.join(bodies, "\n")}")])
         assert written is .Ok(_)
         match try sema.load("/spec/M.tla", []) {
-            .Ok(spec) => count_answers(move spec, cases, mut count)?
+            .Ok(spec) => provide { World.Recording } { count_answers(move spec, cases, mut count)? }
             .Err(e) => {
                 dbg("$e")
                 fail Refused { message: "$e" }
@@ -191,14 +219,14 @@ fn run_module(mut w: Writer, cases: u64) -> Count fails { Refused } {
     }
 }
 
-fn count_answers(move spec: sema.Spec, cases: u64, mut count: Count) fails { Refused } {
+fn count_answers(move spec: sema.Spec, cases: u64, mut count: Count) needs { World } fails { Refused } {
     let strings = value.Strings.new()
     intern_names(spec, [], mut strings)
     let arena = value.Arena.with_max_set_size(300)
     let program = compile(spec, [], mut arena, strings) catch { e => fail Refused { message: kind_name(e.kind) } }
     let lab = Lab { spec, program, arena, strings }
     for i in 0..cases {
-        let found = lab.answer("E$i")?
+        let found = lab.answer_in_world("E$i")?
         assert !found.is_empty()
         // An error of the evaluator itself would show the number of a callback.
         assert !found.contains("failed with error")

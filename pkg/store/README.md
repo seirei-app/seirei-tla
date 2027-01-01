@@ -6,7 +6,8 @@ and both survive a crash.
 
 - `encode` gives equal states the same bytes and different states different ones, whatever the arena and
   the order in which names were interned. Fingerprint these bytes.
-- `decode` gives the values back in normal form, for any arena and any `value.Strings`.
+- `decode` gives the values back in normal form, for any arena and any `value.Strings`. It does not change the
+  strings: its caller numbers a text that they do not have, with `eval.World.number` if there is an evaluator.
 - `Store.record` adds a state to the trace: its fingerprint and the state it was found from.
 - `Store.push` and `Store.pop` are the queue, first in first out. Each entry has the bytes of a state and
   its `Position` in the trace.

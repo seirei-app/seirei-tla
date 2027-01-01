@@ -17,7 +17,7 @@ priv fn start_primitive(
     task: Task
     operator: Primitive
     items: syntax.List<CodeId>
-) -> Focus needs { value.Predicates } fails { value.Error } {
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
     if operator == .And || operator == .Or || operator == .Implies {
         return m.descend(.Left { task, operator, right: item_at(p, items, 1) }, task, item_at(p, items, 0))?
     }
@@ -31,7 +31,7 @@ priv fn start_primitive_call(
     mut m: Machine
     task: Task
     operator: Primitive
-) -> Focus needs { value.Predicates } fails { value.Error } {
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
     let .CallBound { operands: items, .. } = code_at(p, task.code) else { fail m.refuse(.NotAnExpression) }
     start_primitive(p, mut a, mut m, task, operator, items)?
 }
@@ -45,14 +45,17 @@ priv fn operands(
     primitive: Option<Primitive>
     items: syntax.List<CodeId>
     next: u32
-) -> Focus needs { value.Predicates } fails { value.Error } {
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
     if next < items.count {
         return m.descend(.Operands { task, primitive, items, next: next + 1 }, task, item_at(p, items, next))?
     }
     m.place = place_at(p, task.code)
     if primitive is .Some(operator) {
         let values = m.take_operands(items.count)
-        return .Return(primitive_value(mut a, mut m, operator, values)?)
+        m.is_wrapping = operator == .Standard(.TlcEval) || operator == .Standard(.TlcGet)
+        let result = primitive_value(p, mut a, mut m, operator, values)?
+        m.is_wrapping = false
+        return .Return(result)
     }
     let code = code_at(p, task.code)
     if code is .Function(index) { return make_function(p, mut a, mut m, task, index)? }
@@ -73,11 +76,13 @@ priv fn named(p: Program, names: u32, values: [value.Value]) -> Vec<(value.Name,
 
 /// The value of an operator that evaluates all of its operands first.
 priv fn primitive_value(
+    p: Program
     mut a: value.Arena
     mut m: Machine
     operator: Primitive
     values: [value.Value]
-) -> value.Value needs { value.Predicates } fails { value.Error } {
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    if operator is .Standard(standard) { return standard_value(p, mut a, mut m, standard, values)? }
     let x = values[0]
     match operator {
         .Not => a.bool(!truth(a, mut m, x, .Not)?)
@@ -105,6 +110,23 @@ priv fn primitive_value(
         }
         .Less | .LessEq | .Greater | .GreaterEq { .. } => compare_integers(a, mut m, operator, values)?
         _ => compute(mut a, mut m, operator, values)?
+    }
+}
+
+priv fn standard_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: Standard
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    match operator {
+        .Seq | .Len | .Concat | .Append | .Head | .Tail | .SubSeq => sequence_value(p, mut a, mut m, operator, values)?
+        .IsFiniteSet | .Cardinality => finite_set_value(mut a, mut m, operator, values[0])?
+        .IsABag | .BagCardinality | .BagIn | .CopiesIn | .BagCup | .BagDiff | .BagUnion | .SubBagEq | .BagToSet
+        | .SetToBag => bag_value(mut a, mut m, operator, values)?
+        .Print | .PrintT | .ToString | .Assert | .JavaTime | .MakeFunction | .Combine | .Permutations
+        | .RandomElement | .TlcEval | .TlcGet | .TlcSet => tlc_value(p, mut a, mut m, operator, values)?
     }
 }
 

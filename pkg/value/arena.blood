@@ -47,6 +47,12 @@ pub struct Arena {
     priv stack_in_use: u32,
     /// Printing itself has met `STACK_BUDGET`. See `end_if_too_deep`.
     priv printed_too_deep: bool,
+    /// The texts of `Arena.late_string`, by token.
+    priv late_texts: Map<u32, str>,
+    /// What `TLCSet` stored, as value ids.
+    priv registers: Map<Register, u32>,
+    /// See `Arena.random_below`.
+    priv random: u64,
 }
 
 /// The most elements that listing a lazy set may give, unless
@@ -166,6 +172,9 @@ pub fn Arena.with_max_set_size(limit: u32) -> Arena {
         updates: []
         stack_in_use: 0
         printed_too_deep: false
+        late_texts: Map.new()
+        registers: Map.new()
+        random: scrambled(0)
     }
 }
 
@@ -188,7 +197,7 @@ pub fn Arena.string(mut a: Arena, name: Name) -> Value {
 /// A model value. One named `t_x` has type `t` and compares only with untyped
 /// model values and those of its own type.
 pub fn Arena.model(mut a: Arena, name: Name, strings: Strings) -> Value {
-    add_node(mut a, .Model { name, family: family_of(strings.text(name)) })
+    add_node(mut a, .Model { name, family: family_of(a.text(name, strings)) })
 }
 
 /// `low..high`, which is empty when `high < low`.

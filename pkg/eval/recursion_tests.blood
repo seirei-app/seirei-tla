@@ -61,7 +61,7 @@ test "the message about a value without end ends" {
         ("RECURSIVE Z(_)\nZ(n) == UNION {y \\in SUBSET {{1}} : Z(n) + 1 = 2}", "Z(0) + 1"),
     ] {
         let lab = lab([("M", "EXTENDS Integers\n$definitions\nE == $expression")])?
-        prepare(lab.program, mut lab.arena, lab.strings)
+        lab.prepare()
         assert lab.answer("E")?.contains("nest too deeply")
     }
 }

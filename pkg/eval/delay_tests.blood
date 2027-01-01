@@ -36,8 +36,8 @@ test "an argument and a definition are evaluated once" {
 test "a constant definition is evaluated once, and its value is sorted" {
     let lab = lab([("M", "EXTENDS Integers\nNames(a, b) == a\nR == [b |-> 1, a |-> 2]\nE == <<R, [b |-> 1, a |-> 2]>>")])?
     assert lab.answer("E")? == "<<[a |-> 2, b |-> 1], [b |-> 1, a |-> 2]>>"
-    let first = evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .None)?
-    let second = evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .None)?
+    let first = lab.evaluate(root_named(lab, "E")?, .None)?
+    let second = lab.evaluate(root_named(lab, "E")?, .None)?
     assert lab.arena.item(first, 0) == lab.arena.item(second, 0)
     assert lab.arena.item(first, 1) != lab.arena.item(second, 1)
 }
@@ -52,11 +52,12 @@ test "a failure is not remembered" {
 
 test "prepare evaluates the constant definitions, and the answers stay the same" {
     let lab = lab([("M", "EXTENDS Integers\nSquares == [x \\in 0..9 |-> x * x]\nBad == 1 \\div 0\nE == Squares[7]\nG == Bad")])?
-    prepare(lab.program, mut lab.arena, lab.strings)
+    lab.prepare()
     let copy = lab.arena.clone()
     assert lab.answer("E")? == "49"
     assert lab.answer("G")? == "! The second argument of \\div is 0."
-    assert evaluate(lab.program, mut copy, root_named(lab, "E")?, .None)? == copy.int(49)
+    lab.arena = copy
+    assert lab.evaluate(root_named(lab, "E")?, .None)? == lab.arena.int(49)
 }
 
 test "a long quantifier leaves no bindings behind" {
@@ -75,13 +76,13 @@ test "a lazy value keeps what its names stood for" {
 
 test "normalize and equal build what evaluate left lazy" {
     let lab = lab([("M", "EXTENDS Integers\nLazy == {x \\in SUBSET {1, 2} : x # {}}\nPlain == {{2, 1}, {2}, {1}}\nOpen == [s \\in SUBSET {1} |-> 1 \\div 0]")])?
-    let lazy = evaluate(lab.program, mut lab.arena, root_named(lab, "Lazy")?, .None)?
-    let plain = evaluate(lab.program, mut lab.arena, root_named(lab, "Plain")?, .None)?
-    let open = evaluate(lab.program, mut lab.arena, root_named(lab, "Open")?, .None)?
-    assert equal(lab.program, mut lab.arena, lazy, plain)?
-    assert normalize(lab.program, mut lab.arena, lazy)? == normalize(lab.program, mut lab.arena, plain)?
-    assert (try equal(lab.program, mut lab.arena, open, plain)) is .Err(Error { kind: .Arithmetic(.DivisionByZero), .. })
-    assert (try normalize(lab.program, mut lab.arena, open)) is .Err(Error { kind: .Arithmetic(.DivisionByZero), .. })
+    let lazy = lab.evaluate(root_named(lab, "Lazy")?, .None)?
+    let plain = lab.evaluate(root_named(lab, "Plain")?, .None)?
+    let open = lab.evaluate(root_named(lab, "Open")?, .None)?
+    assert lab.equal(lazy, plain)?
+    assert lab.normalize(lazy)? == lab.normalize(plain)?
+    assert (try lab.equal(open, plain)) is .Err(Error { kind: .Arithmetic(.DivisionByZero), .. })
+    assert (try lab.normalize(open)) is .Err(Error { kind: .Arithmetic(.DivisionByZero), .. })
 }
 
 test "a remembered function does not depend on the state that first needed it" {
@@ -89,19 +90,19 @@ test "a remembered function does not depend on the state that first needed it" {
     let lab = lab([("M", module)])?
     let one = lab.arena.tuple([lab.arena.int(1)])
     let two = lab.arena.tuple([lab.arena.int(2)])
-    assert evaluate(lab.program, mut lab.arena, root_named(lab, "A")?, .Some(one))? == lab.arena.int(1)
-    assert evaluate(lab.program, mut lab.arena, root_named(lab, "B")?, .Some(two))? == lab.arena.int(2)
-    assert evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .Some(two))? == lab.arena.int(1002)
+    assert lab.evaluate(root_named(lab, "A")?, .Some(one))? == lab.arena.int(1)
+    assert lab.evaluate(root_named(lab, "B")?, .Some(two))? == lab.arena.int(2)
+    assert lab.evaluate(root_named(lab, "E")?, .Some(two))? == lab.arena.int(1002)
 }
 
 test "functions of two states can be applied in turn" {
     let module = "EXTENDS Integers\nVARIABLES x, g\nF == [n \\in Nat |-> n + x]\nG == [n \\in Nat |-> g[n] * 10 + x]\nE == G[1] + g[1] + x"
     let lab = lab([("M", module)])?
     let early = lab.arena.tuple([lab.arena.int(1), lab.arena.int(0)])
-    let function = evaluate(lab.program, mut lab.arena, root_named(lab, "F")?, .Some(early))?
+    let function = lab.evaluate(root_named(lab, "F")?, .Some(early))?
     let late = lab.arena.tuple([lab.arena.int(5), function])
     // `g[1]` is 2, so this is 25 + 2 + 5.
-    assert evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .Some(late))? == lab.arena.int(32)
+    assert lab.evaluate(root_named(lab, "E")?, .Some(late))? == lab.arena.int(32)
 }
 
 // A value that depends on the state and is remembered would be wrong in the next state.

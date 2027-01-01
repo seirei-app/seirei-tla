@@ -1,0 +1,131 @@
+// The operators that are native here against their text in the standard modules, on generated operands.
+namespace eval
+
+/// The name and the body for a standard module under another name, where no native code applies. `changes` let its
+/// text be evaluated, and nothing else differs from the file.
+fn pure_module(name: str, changes: [(str, str)]) -> (str, str) needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, checkout.Outside, NotFound }
+{
+    let text = std.sys.Fs.read_text(checkout.file("pkg/sema/modules/$name.tla")?)?
+    for (from, to) in changes {
+        assert text.contains(from)
+        text = text.replace(from, to)
+    }
+    // `lab` writes the first and the last line of a module.
+    let start = text.find("\n")?
+    ("Pure$name", text[start..text.find("\n=====")?].clone())
+}
+
+/// `Nat` cannot be enumerated, so the lengths that a text chooses from end at 9 here.
+fn pure_modules() -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, checkout.Outside, NotFound } {
+    [
+        pure_module("Sequences", [("n \\in Nat}", "n \\in 0..3}"), ("CHOOSE n \\in Nat :", "CHOOSE n \\in 0..9 :")])?
+        pure_module("FiniteSets", [("INSTANCE Sequences", "INSTANCE PureSequences"), ("CHOOSE x : x \\in T", "CHOOSE x \\in T : TRUE")])?
+        pure_module("Bags", [])?
+        pure_module("TLC", [("INSTANCE Sequences", "INSTANCE PureSequences"), ("INSTANCE FiniteSets", "INSTANCE PureFiniteSets")])?
+    ]
+}
+
+/// Draws operands that every operator accepts.
+struct Operands { tape: std.Tape }
+
+fn Operands.number(mut o: Operands) -> str { ["0", "1", "2", "3", "4", "(-1)", "(-2)"][o.tape.pick(7)].clone() }
+
+fn Operands.numbers(mut o: Operands, most: u64) -> str {
+    std.text.join([o.number() for _ in 0..o.tape.pick(most + 1)], ", ")
+}
+
+fn Operands.sequence(mut o: Operands) -> str { "<<${o.numbers(4)}>>" }
+
+fn Operands.set(mut o: Operands) -> str { "{${o.numbers(3)}}" }
+
+fn Operands.bag(mut o: Operands) -> str {
+    match o.tape.pick(5) {
+        0 => "<<>>"
+        1 => "<<${1 + o.tape.pick(3)}, ${1 + o.tape.pick(3)}>>"
+        _ => "[x \\in ${o.set()} |-> 1 + ((x + ${o.tape.pick(3)}) % 3)]"
+    }
+}
+
+/// A predicate of one integer.
+fn Operands.condition(mut o: Operands) -> str {
+    let n = o.number()
+    ["IsEven", "LAMBDA x : x > $n", "LAMBDA x : x % 3 = 0 \\/ x = $n", "LAMBDA x : TRUE"][o.tape.pick(4)].clone()
+}
+
+/// An operator from one integer to another.
+fn Operands.change(mut o: Operands) -> str {
+    ["Half", "LAMBDA x : x * ${o.number()}", "LAMBDA x : IF x > ${o.number()} THEN x ELSE -x"][o.tape.pick(3)].clone()
+}
+
+/// Every operator that has both versions, as a comparison of the two. `#` stands for the instance, `Pure` or `Native`.
+fn Operands.comparisons(mut o: Operands) -> Vec<str> {
+    let (s, t, set, x, n) = (o.sequence(), o.sequence(), o.set(), o.number(), 1 + o.tape.pick(4))
+    let (b, c, d) = (o.bag(), o.bag(), o.bag())
+    let (condition, change) = (o.condition(), o.change())
+    let order = ["LAMBDA a, b : a < b", "LAMBDA a, b : a > b", "Below"][o.tape.pick(3)]
+    let low = 1 + o.tape.pick(3)
+    let high = low + o.tape.pick(3)
+    let forms: Vec<str> = [
+        "$s \\in #S!Seq($set)", "#S!Len($s)", "#S!\\o($s, $t)", "#S!Append($s, $x)", "#S!Head(<<$x>> \\o $s)"
+        "#S!Tail(<<$x>> \\o $s)", "#S!SubSeq($s \\o <<1, 2, 3, 4, 5>>, $low, $high)", "#S!SubSeq($s, $n, ${n - 1})"
+        "#S!SelectSeq($s, $condition)"
+        "#F!IsFiniteSet($set)", "#F!Cardinality($set)", "#F!Cardinality({y \\in SUBSET $set : $x \\notin y})"
+        "#B!IsABag($b)", "#B!IsABag($s)", "#B!BagToSet($b)", "#B!SetToBag($set)", "#B!BagIn($x, $b)", "#B!EmptyBag"
+        "#B!\\oplus($b, $c)", "#B!\\ominus($b, $c)", "#B!BagUnion({$b, $c, $d})", "#B!\\sqsubseteq($b, $c)"
+        "#B!SubBag($b)", "#B!BagOfAll($change, $b)", "#B!BagCardinality($b)", "#B!CopiesIn($x, $b)"
+        "#T!Print($x, $s)", "#T!PrintT($b)", "#T!Assert(TRUE, $x)", "#T!:>($x, $s)", "#T!@@($b, $c)", "#T!@@($s, $t)"
+        "#T!Permutations($set)", "#T!SortSeq($s, $order)", "#T!TLCEval({y \\in SUBSET $set : $x \\notin y})"
+        "#T!TLCSet(1, $x)", "#T!RandomElement($set \\cup {$x}) \\in ($set \\cup {$x})"
+    ]
+    ["(${form.replace("#", "Pure")}) = (${form.replace("#", "Native")})" for form in forms]
+}
+
+const INSTANCES: str = "EXTENDS Integers, Sequences
+PureS == INSTANCE PureSequences
+PureF == INSTANCE PureFiniteSets
+PureB == INSTANCE PureBags
+PureT == INSTANCE PureTLC
+NativeS == INSTANCE Sequences
+NativeF == INSTANCE FiniteSets
+NativeB == INSTANCE Bags
+NativeT == INSTANCE TLC
+IsEven(x) == x % 2 = 0
+Half(x) == x \\div 2
+Below(x, y) == x < y"
+
+const ROUNDS: u64 = 4
+
+/// `blood test agreement_tests.blood --seeds START:COUNT` runs others.
+@timeout(ms: 120000)
+test "native operators agree with the text of the standard modules" (seed: u64) {
+    let o = Operands { tape: std.tape.fresh(seed) }
+    let comparisons: Vec<str> = []
+    for _ in 0..ROUNDS { comparisons.append_move(o.comparisons()) }
+    let root = INSTANCES.clone()
+    for i in 0..comparisons.len() { root.push("\nE$i == ${comparisons[i]}") }
+    let modules = provide { std.sys.Host } { pure_modules()? }
+    modules.insert(0, ("M", root))?
+    let lab = lab(modules) catch {
+        Refused { message } => {
+            dbg(message.clone())
+            fail Refused { message }
+        }
+    }
+    provide { World.Live, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+        for i in 0..comparisons.len() {
+            let found = lab.answer_in_world("E$i")?
+            if found != "TRUE" { dbg("${comparisons[i]}: $found") }
+            assert found == "TRUE"
+        }
+    }
+}
+
+test "the text under another name does not run native code" {
+    let modules = provide { std.sys.Host } { pure_modules()? }
+    modules.insert(0, ("M", "$INSTANCES\nE == PureS!Len([i \\in 1..10 |-> i])\nF == PureB!IsABag(5)"))?
+    let lab = lab(modules)?
+    // The native operators answer 10 and FALSE.
+    assert lab.answer("E")?.contains("no element of S satisfied P")
+    assert lab.answer("F")?.contains("Attempted to apply the operator DOMAIN to a non-function")
+}

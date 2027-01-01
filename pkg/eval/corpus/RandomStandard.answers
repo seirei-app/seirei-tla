@@ -1,0 +1,300 @@
+E0001	value	mod1	printed	"b"  TRUE%0A"b"  TRUE%0A
+E0002	value	TRUE
+E0003	value	<<{0, 1, 2}, {2, 3}, {}>>	printed	{2}  TRUE%0A<<2, FALSE>>  <<<<{0, 1, 2}, {2, 3}, {}>>, <<{1, 4}>>, <<0..1>>>>%0A<<TRUE>>  <<{0, 1, 2}, {2, 3}, {}>>%0A
+E0004	value	<<<<4, 4, 4>>, "a">>
+E0005	value	{<<3, "b">>}	printed	<<>>  <<{<<3, "b">>}>>%0A
+E0006	error	assert	TLC encountered a non-enumerable quantifier bound%0AFALSE.%0Aline 33, col 208 to line 33, col 212 of module RandomStandard
+E0007	value	[q |-> 6]
+E0008	value	TRUE
+E0009	value	FALSE
+E0010	value	<<2>>	printed	[b |-> "Sum", a |-> mod2]  [b |-> 2, a |-> mod2]%0A(2 :> 3)  [b |-> 2, a |-> mod2]%0A[b |-> 2, a |-> mod2]  [b |-> 2]%0A
+E0011	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 38, col 110 to line 38, col 223 of module RandomStandard
+E0012	error	assert	In applying the function%0A[Sum |-> <<>>],%0Athe first argument is:%0A"long text"%0Awhich is not in its domain.%0A
+E0013	value	{}
+E0014	error	eval	Attempted to apply Head to the empty sequence.
+E0015	error	assert	Attempted to apply Tail to the empty sequence.
+E0016	cast	..
+E0017	value	(1 :> 1 @@ 4 :> 1)
+E0018	error	assert	Attempted to enumerate S \cup T when S:%0A{"b", "Sum", "long text"}%0Aand T:%0A<<1, 1>>%0Aare not both enumerable
+E0019	error	assert	The second argument of \div is 0.
+E0020	value	[a |-> FALSE, b |-> [a |-> 1, q |-> 1]]
+E0021	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 48, col 189 to line 48, col 211 of module RandomStandard
+E0022	error	assert	In applying the function%0A<<>>,%0Athe first argument is:%0A3%0Awhich is not in its domain.%0A
+E0023	value	[a |-> (0 :> 1 @@ 1 :> 1 @@ 2 :> 2 @@ 3 :> 2), b |-> TRUE]
+E0024	value	<<TRUE, TRUE>>	printed	{}  <<TRUE, TRUE>>%0A
+E0025	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 52, col 199 to line 52, col 222 of module RandomStandard
+E0026	value	(2 :> 3)
+E0027	value	9
+E0028	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 55, col 75 to line 55, col 98 of module RandomStandard
+E0029	value	<<[a |-> 2, b |-> 1], [a |-> 0, b |-> 2], [b |-> 3, a |-> 2]>>
+E0030	error	eval	The first argument of Assert evaluated to FALSE; the second argument was:%0A(3 :> "q")	printed	mod1  (3 :> "q")%0A
+E0031	error	assert	In applying the function%0A[v1 \in Nat |-> <expression line 58, col 35 to line 58, col 65 of module RandomStandard>],%0Athe first argument is:%0A-3%0Awhich is not in its domain.%0A
+E0032	error	eval	Attempted to apply Tail to the empty sequence.	printed	<<FALSE, TRUE>>  {}%0A
+E0033	error	eval	The second argument of SubSeq must be in the domain of its first argument:%0A<<3>>%0A, but instead it is%0A2	printed	TRUE  <<3>>%0A
+E0034	value	(4 :> 4 @@ 6 :> 3)
+E0035	error	eval	The second argument of \div is 0.
+E0036	error	eval	Attempted to apply Head to the empty sequence.
+E0037	value	{[b |-> FALSE, a |-> 3], [b |-> FALSE, a |-> 4]}
+E0038	value	<<>>
+E0039	error	eval	The second argument of \div is 0.	printed	{mod2}  [q |-> 1]%0A[k2 |-> 2, q |-> 1]  <<TRUE>>%0A
+E0040	value	(2 :> 2)	printed	<<1, 1, 1>>  (2 :> 2)%0A
+E0041	value	(3 :> 2)
+E0042	value	{<<"a", "long text">>, <<"Sum", "long text">>}
+E0043	value	{<<"long text", "k2q">>}
+E0044	error	eval	Attempted to apply Head to the empty sequence.
+E0045	value	{{{1, 2}}, {1, 2, 3}}
+E0046	value	TRUE
+E0047	value	TRUE
+E0048	error	eval	The second argument of SubSeq must be in the domain of its first argument:%0A<<>>%0A, but instead it is%0A3
+E0049	value	(4 :> 3)
+E0050	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 77, col 19 to line 77, col 47 of module RandomStandard
+E0051	error	eval	The second argument of \div is 0.
+E0052	value	(2 :> 4)
+E0053	value	FALSE
+E0054	error	assert	Attempted to apply function:%0A(0 :> <<>> @@ 1 :> <<>>)%0Ato argument 2, which is not in the domain of the function.
+E0055	value	(0 :> <<"a", mod1>>)	printed	{1, 2, 3}  (-1 :> <<"long text", mod1>> @@ 0 :> <<"long text", mod1>>)%0A{1, 2, 3}  (-1 :> <<"long text", mod1>> @@ 0 :> <<"long text", mod1>>)%0A
+E0056	value	<<1, 2, 3>>
+E0057	value	<<<<2, 2, 3, -4>>>>
+E0058	value	<<{TRUE}>>	printed	<<>>  <<>>%0A<<3, mod2>>  <<{TRUE}>>%0A
+E0059	error	eval	The second argument of \div is 0.	printed	{}%0A
+E0060	error	assert	In applying the function%0A<<>>,%0Athe first argument is:%0A2%0Awhich is not in its domain.%0A
+E0061	value	("b" :> {"b"} @@ "long text" :> {"long text"})
+E0062	value	TRUE
+E0063	value	TRUE
+E0064	value	<<<<3, -1>>>>	printed	2  <<1, 0>>%0A
+E0065	value	<<>>
+E0066	value	<<{0}, <<2, 3, 4>>>>
+E0067	value	<<"b", "k2">>	printed	{FALSE, TRUE}  <<"a", "b", "k2">>%0A<<1, 1>>  <<"b", "Sum", "b">>%0A
+E0068	error	eval	Attempted to apply Head to the empty sequence.
+E0069	error	eval	The second argument of < should be an integer, but instead it is:%0A[b |-> 3, a |-> "k2"]
+E0070	error	assert	In applying the function%0A(4 :> <<>>),%0Athe first argument is:%0A1%0Awhich is not in its domain.%0A
+E0071	value	[a |-> <<>>]	printed	[b |-> "k2", a |-> 1]  {"a"}%0A
+E0072	value	<<[a |-> "b", b |-> "b"], [a |-> "b", b |-> "b"], [a |-> "b", b |-> "b"]>>
+E0073	error	assert	The second argument of \div is 0.
+E0074	error	eval	The second argument of \div is 0.
+E0075	error	eval	Attempted to apply Head to the empty sequence.
+E0076	value	(0 :> 1 @@ 1 :> 1 @@ 2 :> 1 @@ 3 :> 1)	printed	"b"  {(0 :> 1 @@ 1 :> 1 @@ 2 :> 1 @@ 3 :> 1)}%0A
+E0077	value	{}
+E0078	value	{{}, {2}, {3}, {4}, {5}, {2, 3}, {2, 4}, {2, 5}, {3, 4}, {3, 5}, {4, 5}, {2, 3, 4}, {2, 3, 5}, {2, 4, 5}, {3, 4, 5}, {2, 3, 4, 5}}
+E0079	error	assert	Attempted to apply function:%0A<<3, 2, 1>>%0Ato argument 4, which is not in the domain of the function.
+E0080	error	assert	Attempted to apply Head to the empty sequence.
+E0081	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 108, col 147 to line 108, col 170 of module RandomStandard
+E0082	value	<<{"a", "Sum", "k2"}, {}>>	printed	0  2%0A
+E0083	value	{{}, {0}, {1}, {3}, {0, 1}, {0, 3}, {1, 3}, {0, 1, 3}}
+E0084	error	eval	The second argument of \div is 0.
+E0085	cast	..
+E0086	error	assert	Attempted to apply Head to the empty sequence.
+E0087	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 114, col 292 to line 114, col 314 of module RandomStandard
+E0088	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 115, col 221 to line 115, col 285 of module RandomStandard
+E0089	error	eval	The second argument of \div is 0.
+E0090	value	{<<"b">>, (4 :> "Sum")}
+E0091	value	TRUE
+E0092	value	<<>>
+E0093	value	<<1, 1, 1>>
+E0094	value	{<<"<<TRUE, 3>>", "b", "long text">>}
+E0095	value	<<{"Sum"}, {mod2, mod1}>>
+E0096	value	<<[b |-> 3, a |-> FALSE], <<FALSE, 2>>>>
+E0097	value	"long text"	printed	FALSE  "long text"%0A
+E0098	error	eval	The second argument of SubSeq must be in the domain of its first argument:%0A<<<<>>>>%0A, but instead it is%0A2
+E0099	value	<<<<TRUE, TRUE>>>>	printed	<<>>  <<<<FALSE, FALSE>>, <<TRUE, TRUE>>>>%0A
+E0100	value	TRUE
+E0101	error	eval	Attempted to apply Head to the empty sequence.
+E0102	value	(0 :> 1)
+E0103	error	assert	Attempted to evaluate a CASE with no conditions true.%0Aline 130, col 36 to line 130, col 88 of module RandomStandard
+E0104	value	FALSE	printed	<<1, 2, 3>>%0A
+E0105	value	<<TRUE, FALSE>>	printed	<<3, 2, 1>>  {{}}%0A
+E0106	value	FALSE
+E0107	error	assert	Attempted to evaluate a CASE with no conditions true.%0Aline 134, col 18 to line 134, col 52 of module RandomStandard
+E0108	error	eval	Attempted to apply Head to the empty sequence.
+E0109	error	eval	Attempted to apply Head to the empty sequence.	printed	TRUE  <<>>%0A
+E0110	cast	%
+E0111	value	<<>>
+E0112	error	eval	Attempted to apply Head to the empty sequence.
+E0113	error	assert	Attempted to check if the value:%0A[b |-> <<"k2", "k2", "k2">>, a |-> FALSE]%0Ais an element of the function [a |-> 2]
+E0114	value	[a |-> <<0, 3, 3>>, b |-> <<>>]	printed	<<1, 1>>%0A
+E0115	error	assert	In evaluation, the identifier rec is either undefined or not an operator.%0Aline 142, col 53 to line 142, col 55 of module RandomStandard
+E0116	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 143, col 11 to line 143, col 161 of module RandomStandard	printed	<<>>  {{}}%0A
+E0117	value	[a |-> [Sum |-> 1, k2 |-> 1], b |-> FALSE]
+E0118	error	eval	The second argument of \div is 0.
+E0119	value	<<<<"long text", "long text", "long text">>, (2 :> 3)>>
+E0120	value	{FALSE, TRUE}
+E0121	error	eval	Attempted to apply Head to the empty sequence.
+E0122	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 149, col 11 to line 149, col 291 of module RandomStandard	printed	4  {<<3>>, <<1, 3>>, <<3, 1>>}%0A
+E0123	error	assert	In applying the function%0A<<>>,%0Athe first argument is:%0A"a"%0Awhich is not in its domain.%0A
+E0124	value	[b |-> <<>>, a |-> {1, 2, 3, 4}]
+E0125	value	<<>>
+E0126	value	FALSE
+E0127	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 154, col 32 to line 154, col 61 of module RandomStandard
+E0128	error	assert	In applying the function%0A[v1 \in Nat |-> <expression line 155, col 33 to line 155, col 138 of module RandomStandard>],%0Athe first argument is:%0A-2%0Awhich is not in its domain.%0A
+E0129	error	assert	Attempted to compare the set {"long text"} with the value:%0A(0 :> 1 @@ 1 :> 1 @@ 2 :> 1 @@ 3 :> 1)
+E0130	error	assert	In applying the function%0A[v1 \in Nat |-> <expression line 157, col 28 to line 157, col 56 of module RandomStandard>],%0Athe first argument is:%0A-1%0Awhich is not in its domain.%0A
+E0131	value	{{}, {"b"}}
+E0132	value	[a |-> (0 :> 2), b |-> [k2 |-> 3, a |-> 1]]
+E0133	value	<<1, 4, -27>>
+E0134	value	TRUE
+E0135	value	[k2 |-> 1]
+E0136	value	<<>>
+E0137	value	mod2	printed	6  mod2%0A
+E0138	value	"a"	printed	<<2, 0>>  mod1%0A
+E0139	value	[q |-> 3]
+E0140	value	{<<1>>, <<1, 2>>}
+E0141	value	<<<<TRUE, "a">>, <<TRUE, "a">>, <<TRUE, "a">>>>
+E0142	error	eval	Attempted to apply Head to the empty sequence.
+E0143	error	eval	Attempted to apply Head to the empty sequence.
+E0144	value	<<1, 1, 1>>
+E0145	error	eval	The second argument of \div is 0.
+E0146	error	eval	Attempted to apply Head to the empty sequence.
+E0147	value	{}
+E0148	value	<<[a |-> 4, b |-> "k2"], -1..0>>
+E0149	value	<<{"b", "q"}, {TRUE}>>
+E0150	value	(2 :> TRUE @@ 4 :> TRUE)
+E0151	value	[b |-> (6 :> mod1), a |-> (2 :> 1)]
+E0152	value	{0..1, 0..2}
+E0153	value	{<<>>}
+E0154	value	(2 :> 3 @@ 3 :> 1)
+E0155	value	{<<>>}
+E0156	value	[a |-> <<4, TRUE>>, b |-> "k2"]	printed	(-1 :> 1)  [b |-> "k2", a |-> <<4, TRUE>>]%0A<<>>  [b |-> "k2", a |-> <<4, TRUE>>]%0A
+E0157	value	<<>>
+E0158	value	(-1 :> 1 @@ 0 :> 3 @@ 2 :> 1 @@ 3 :> 1 @@ 4 :> 2)	printed	[a |-> 3, k2 |-> 4]  (-1 :> 1 @@ 0 :> 3 @@ 2 :> 1 @@ 3 :> 1 @@ 4 :> 2)%0A
+E0159	error	eval	Attempted to apply Head to the empty sequence.	printed	[a |-> 2]  <<>>%0A
+E0160	value	<<[a |-> 3], [b |-> 2], [Sum |-> 2, b |-> 1]>>
+E0161	value	[a |-> 1, Sum |-> 1]
+E0162	value	[b |-> 4, a |-> <<>>]
+E0163	error	eval	Attempted to apply Head to the empty sequence.
+E0164	value	TRUE
+E0165	value	"q"
+E0166	value	<<<<TRUE, "long text">>, <<FALSE, "k2">>>>
+E0167	value	TRUE	printed	mod1  {FALSE, TRUE}%0A
+E0168	error	assert	The first argument of SubSeq should be a sequence, but instead it is:%0A{0, 4}
+E0169	error	eval	Attempted to apply Head to the empty sequence.
+E0170	value	[b |-> {}, a |-> <<TRUE, 5>>]	printed	{1, 2, 3}  [b |-> {}, a |-> <<TRUE, -3>>]%0A
+E0171	error	eval	The second argument of \div is 0.
+E0172	error	assert	Attempted to check if the value:%0A"long text"%0Ais an element of the function <<>>
+E0173	value	<<[b |-> 2, a |-> 0], <<>>>>
+E0174	value	{<<"k2">>, <<"q", "k2">>, <<"long text", "k2">>}
+E0175	value	(0 :> 1)
+E0176	error	assert	Attempted to enumerate S \cup T when S:%0A{FALSE}%0Aand T:%0AFALSE%0Aare not both enumerable
+E0177	error	assert	In evaluation, the identifier num is either undefined or not an operator.%0Aline 204, col 53 to line 204, col 55 of module RandomStandard
+E0178	error	eval	The second argument of (+) should be a bag, but instead it is:%0A(0 :> -3)	printed	"b"  {1, 2, 3}%0A
+E0179	error	eval	Attempted to apply Head to the empty sequence.
+E0180	error	eval	Attempted to apply Head to the empty sequence.
+E0181	value	<<>>	printed	"long text"  "a"%0A"a"  <<<<>>, ("long text" :> 1)>>%0A
+E0182	value	<<1, 1, 1>>
+E0183	value	<<(0 :> "b")>>
+E0184	value	[a |-> (0 :> 1 @@ 1 :> 1 @@ 2 :> 1 @@ 3 :> 1), Sum |-> <<1>>]	printed	<<2, 3>>  {<<>>}%0A
+E0185	value	<<TRUE, (-1 :> 1 @@ 0 :> 1 @@ 1 :> 1 @@ 2 :> 1)>>
+E0186	error	assert	TLCGet(2) was undefined.	printed	"b"  -1..0%0A
+E0187	value	{}
+E0188	value	[b |-> <<1, 0>>, a |-> <<>>]
+E0189	error	assert	In applying the function%0A(0 :> 1 @@ 1 :> 2 @@ 2 :> 4 @@ 3 :> 8 @@ 4 :> 16),%0Athe first argument is:%0A-1%0Awhich is not in its domain.%0A
+E0190	value	{}	printed	2  {TRUE}%0A
+E0191	error	eval	Attempted to apply Head to the empty sequence.
+E0192	value	0	printed	<<3, 2, 1>>  <<>>%0A
+E0193	error	eval	The second argument of SubSeq must be in the domain of its first argument:%0A<<{"a", "Sum", "long text"}>>%0A, but instead it is%0A2	printed	2  [b |-> "k2", a |-> 1]%0A
+E0194	value	<<<<>>, <<0, 4>>>>
+E0195	value	<<[a |-> mod2, k2 |-> mod2, q |-> mod2]>>	printed	[b |-> 4]  <<[a |-> mod2, k2 |-> mod2, q |-> mod2]>>%0A
+E0196	value	"long text"
+E0197	value	TRUE
+E0198	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 225, col 12 to line 225, col 218 of module RandomStandard
+E0199	value	(3 :> 3)
+E0200	error	eval	The second argument of \div is 0.
+E0201	error	eval	The second argument of \div is 0.
+E0202	error	eval	Attempted to apply Tail to the empty sequence.
+E0203	value	TRUE
+E0204	value	<<(0 :> 1 @@ 2 :> 1), <<"q", "b">>>>
+E0205	error	assert	In applying the function%0A(3 :> "long text"),%0Athe first argument is:%0A4%0Awhich is not in its domain.%0A	printed	<<TRUE>>  <<>>%0A
+E0206	value	[b |-> <<mod2>>, a |-> 8]
+E0207	value	<<>>
+E0208	value	[v1 \in <<3, 2, 1>> |-> <expression line 235, col 84 to line 235, col 207 of module RandomStandard>]
+E0209	value	{}
+E0210	error	eval	The argument of Head should be a sequence, but instead it is:%0A(2 :> 1 @@ 3 :> 1)	printed	<<mod1, mod2, mod1>>  {"b"}%0A
+E0211	value	<<1, 2>>	printed	{}  2%0A[b |-> 4, a |-> "q"]  <<<<1>>, <<3>>>>%0A3  <<1, 2>>%0A
+E0212	error	eval	The second argument of SubSeq must be in the domain of its first argument:%0A<<[Sum |-> 1]>>%0A, but instead it is%0A3
+E0213	error	eval	Attempted to apply Head to the empty sequence.	printed	(1 :> mod1 @@ 3 :> mod1)  <<>>%0A
+E0214	value	mod1
+E0215	error	eval	The first argument of (+) should be a bag, but instead it is:%0A[b |-> 0, a |-> mod1]
+E0216	value	1
+E0217	error	assert	Attempted to check equality of integer 0 with non-integer:%0A<<>>
+E0218	value	<<1, (0 :> 1)>>
+E0219	value	"Sum"
+E0220	value	{}
+E0221	error	eval	Attempted to apply Head to the empty sequence.	printed	[b |-> "b", a |-> 4]  <<<<<<2, -1>>, ("long text" :> 1)>>, <<<<4, -2, 0>>, <<>>>>>>%0A
+E0222	value	16
+E0223	value	<<2, -2, 1, 2>>
+E0224	value	1
+E0225	error	eval	The second argument of SubSeq must be in the domain of its first argument:%0A"a"%0A, but instead it is%0A0	printed	[Sum |-> "b", k2 |-> "b", q |-> "b"]  {}%0A
+E0226	value	6
+E0227	error	assert	In applying the function%0A(-1 :> <<mod2, mod1>> @@ 0 :> <<mod2, mod1>>),%0Athe first argument is:%0A1%0Awhich is not in its domain.%0A
+E0228	error	assert	In applying the function%0A(-1 :> mod2 @@ 0 :> mod2 @@ 1 :> mod2),%0Athe first argument is:%0A2%0Awhich is not in its domain.%0A
+E0229	error	eval	Attempted to apply Head to the empty sequence.
+E0230	value	FALSE
+E0231	value	(4 :> 2 @@ 6 :> 2)
+E0232	value	(2 :> 2)
+E0233	value	<<-1..0, (0 :> -1 @@ 1 :> -1)>>
+E0234	error	eval	The second argument of SubSeq must be in the domain of its first argument:%0A<<>>%0A, but instead it is%0A2
+E0235	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 262, col 19 to line 262, col 108 of module RandomStandard	printed	{mod2, mod1}  {}%0A
+E0236	error	assert	In applying the function%0A(-1 :> TRUE @@ 0 :> TRUE @@ 1 :> TRUE),%0Athe first argument is:%0A3%0Awhich is not in its domain.%0A	printed	FALSE  (-1 :> TRUE @@ 0 :> TRUE @@ 1 :> TRUE)%0A
+E0237	value	{<<1, "b">>, <<1, "k2">>, <<1, "q">>, <<2, "b">>, <<2, "k2">>, <<2, "q">>, <<4, "b">>, <<4, "k2">>, <<4, "q">>}
+E0238	value	mod2	printed	[b |-> FALSE, a |-> 2]  "Sum"%0A
+E0239	value	2
+E0240	value	<<[b |-> "a", a |-> "b"], [a |-> "a", b |-> "aSum"], [a |-> "a", b |-> "q"]>>	printed	<<3>>  <<[b |-> "b", a |-> "b"], [b |-> "a", a |-> "q"]>>%0A
+E0241	value	[b |-> mod1, a |-> [Sum |-> 2]]	printed	{}  [b |-> mod1, a |-> [Sum |-> 2]]%0A
+E0242	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 269, col 12 to line 269, col 113 of module RandomStandard
+E0243	value	<<[a |-> 3, b |-> 2], [k2 |-> 1, q |-> 1]>>
+E0244	error	eval	Attempted to apply Head to the empty sequence.
+E0245	value	TRUE	printed	<<FALSE, mod1>>  <<2, mod1>>%0A<<>>  {TRUE}%0A
+E0246	error	assert	In applying the function%0A[q |-> "q"],%0Athe first argument is:%0A"Sum"%0Awhich is not in its domain.%0A
+E0247	error	eval	Attempted to apply Head to the empty sequence.
+E0248	error	eval	Attempted to apply Head to the empty sequence.
+E0249	value	[b |-> 7, a |-> <<"q", FALSE>>]	printed	[b |-> "k2", a |-> 1]  <<"q", FALSE>>%0A
+E0250	value	<<>>	printed	[b |-> 2, a |-> 2]  <<>>%0A
+E0251	error	assert	Attempted to check equality of the set {mod2, mod1} with the value:%0A[Sum |-> 1]
+E0252	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 279, col 319 to line 279, col 354 of module RandomStandard
+E0253	error	eval	Attempted to apply Head to the empty sequence.	printed	{1, 2, 3}%0ATRUE  <<1, 1, 1>>%0A
+E0254	value	"q"
+E0255	error	assert	Attempted to compare the function [b |-> 1, q |-> 1] with the value:%0A{(2 :> 1 @@ 3 :> 1), <<1, 1, 1, 1>>}
+E0256	value	"k2"
+E0257	value	TRUE
+E0258	value	<<TRUE>>
+E0259	error	assert	In applying the function%0A<<"b", "b", "b">>,%0Athe first argument is:%0A4%0Awhich is not in its domain.%0A
+E0260	value	<<<<"k2", 0>>, <<"k2", 0>>, <<"k2", 0>>>>
+E0261	value	{[b |-> mod2]}
+E0262	value	{(4 :> 2)}
+E0263	error	assert	In applying the function%0A(-1 :> {mod2, mod1}),%0Athe first argument is:%0A1%0Awhich is not in its domain.%0A
+E0264	value	<<>>
+E0265	value	TRUE
+E0266	error	assert	Attempted to apply function:%0A(2 :> (-2 :> 3))%0Ato argument 1, which is not in the domain of the function.
+E0267	error	eval	Attempted to apply Head to the empty sequence.
+E0268	error	eval	The second argument of ^ should be a natural number, but instead it is:%0A-3
+E0269	value	<<2, <<>>>>	printed	{1, 2, 3}  <<TRUE, {<<2, <<>>>>}>>%0A
+E0270	value	[b |-> mod1, a |-> TRUE]
+E0271	error	assert	Attempted to apply function:%0A<<>>%0Ato argument "q", which is not in the domain of the function.
+E0272	error	eval	Attempted to apply Head to the empty sequence.	printed	<<1, 1, 3>>  TRUE%0A
+E0273	value	0
+E0274	error	assert	Attempted to apply function:%0A(0 :> 1 @@ 1 :> 2 @@ 2 :> 4 @@ 3 :> 8 @@ 4 :> 16)%0Ato argument -4, which is not in the domain of the function.
+E0275	error	assert	In applying the function%0A( "a" :> <<<<>>, (1 :> 1 @@ 4 :> 1), <<>>>> @@%0A  "q" :> <<<<>>, (1 :> 1 @@ 4 :> 1), <<>>>> @@%0A  "long text" :> <<<<>>, (1 :> 1 @@ 4 :> 1), <<>>>> ),%0Athe first argument is:%0A"k2"%0Awhich is not in its domain.%0A
+E0276	error	assert	In applying the function%0A(0 :> <<>> @@ 4 :> <<>>),%0Athe first argument is:%0A2%0Awhich is not in its domain.%0A	printed	[b |-> "long text", a |-> 4]  {0, 4}%0A
+E0277	error	eval	The first argument of Assert evaluated to FALSE; the second argument was:%0A{1, 2, 3}
+E0278	value	<<1, 1, 1>>
+E0279	value	{{}, {"a"}, {"k2"}, {"long text"}, {"b", "k2"}, {"a", "long text"}, {"q", "long text"}}
+E0280	value	{}	printed	<<3, 1, 2>>  ("k2" :> 1 @@ "q" :> 1 @@ "long text" :> 1)%0A("k2" :> 1 @@ "q" :> 1 @@ "long text" :> 1)  {}%0A
+E0281	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 308, col 27 to line 308, col 92 of module RandomStandard
+E0282	value	{FALSE}	printed	<<3, 2, 1>>  TRUE%0ATRUE  FALSE%0A
+E0283	error	assert	In applying the function%0A[v3 \in Nat |-> <expression line 310, col 117 to line 310, col 143 of module RandomStandard>],%0Athe first argument is:%0A-2%0Awhich is not in its domain.%0A
+E0284	error	assert	Attempted to access index 2 of tuple%0A<<>>%0Awhich is out of bounds.	printed	<<4, 3, 2>>  <<>>%0A
+E0285	value	<<2>>
+E0286	value	<<{mod2, mod1}, [a |-> mod2, Sum |-> mod2]>>
+E0287	value	<<<<3, 3, 4>>, <<>>>>	printed	(1 :> 3 @@ 4 :> 1)  {<<>>, <<<<1, -1, 1>>, <<3>>>>, <<<<3, 3, 4>>, <<>>>>}%0A
+E0288	value	9
+E0289	value	(2 :> <<>>)
+E0290	error	eval	Attempted to check if the value:%0AFALSE%0Ais an element of Nat.
+E0291	value	<<>>	printed	<<TRUE, "Sum">>  (0 :> 3)%0A
+E0292	value	FALSE
+E0293	value	<<("Sum" :> 1 @@ "long text" :> 1), <<1, 1, 1>>>>
+E0294	value	"k2"
+E0295	value	[Sum |-> (4 :> 2)]
+E0296	value	(-1 :> mod1 @@ 0 :> mod1)
+E0297	error	eval	Attempted to apply Head to the empty sequence.
+E0298	value	<<>>
+E0299	value	TRUE
+E0300	error	eval	Attempted to apply Tail to the empty sequence.

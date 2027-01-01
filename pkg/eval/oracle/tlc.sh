@@ -17,9 +17,11 @@ use_tlc() {
 }
 
 # Runs a class of this folder. Each JVM has its own folder for the modules that TLC unpacks.
+# A level of recursion looks names up in a context that every level makes longer, so a runaway recursion costs the
+# square of its depth. This stack is at least eight times the default one, and takes seconds.
 tlc() {
   scratch=$(mktemp -d "$out/tmp/XXXXXX")
-  nice "$java" -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xmx1g -Djava.io.tmpdir="$scratch" \
+  nice "$java" -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xmx1g -Xss16m -Djava.io.tmpdir="$scratch" \
     -cp "$jar:$out/classes" "$@"
 }
 

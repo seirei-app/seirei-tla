@@ -71,6 +71,8 @@ ELessEqual == 2 < 2
 ELessString == 1 < "a"
 ELessStringFirst == "a" < 1
 ELessBoth == "a" < {1}
+ELessUnprintable == 3 \leq {"a", 1}
+ELessUndecided == 1 \in {n \in 1..2 : 3 \leq {"a", n}}
 ELessOrEqual == 2 <= 2
 ELessOrEqualSpelling == 3 =< 2
 ELessOrEqualString == "a" <= 1

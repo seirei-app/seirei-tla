@@ -1,0 +1,112 @@
+// Every operator of the standard modules has a value and an error that TLC 1.8.0 gave, or a reason why not.
+namespace eval
+
+const MODULES_COVERED: [str; 9] = [
+    "Naturals", "Integers", "Reals", "Sequences", "FiniteSets", "Bags", "RealTime", "TLC", "Toolbox",
+]
+
+@derive(Copy, Eq)
+enum Outcome { Value, Failure }
+
+/// The operators for which TLC has no value, or no error of their own.
+const WITHOUT: [(str, str, Outcome, str); 14] = [
+    ("Naturals", "Nat", .Failure, "It is a set that always has a value.")
+    ("Integers", "Int", .Failure, "It is a set that always has a value.")
+    ("Reals", "Real", .Failure, "Its text is a string.")
+    ("Reals", "/", .Value, "It chooses from Real, which cannot be enumerated.")
+    ("Reals", "Infinity", .Value, "It is an unbounded CHOOSE.")
+    ("RealTime", "RTBound", .Value, "It is a temporal formula.")
+    ("RealTime", "RTnow", .Value, "It asks whether a value is in Real, which is a string.")
+    ("Toolbox", "_TETrace", .Value, "It chooses from a set that cannot be enumerated.")
+    ("Toolbox", "_TEPosition", .Value, "It needs _TETrace.")
+    ("Sequences", "Seq", .Failure, "It takes any value. Only a question about the set can fail.")
+    ("Bags", "EmptyBag", .Failure, "It is a constant.")
+    ("TLC", ":>", .Failure, "It takes any values.")
+    ("TLC", "Any", .Failure, "It is a set that always has a value.")
+    ("TLC", "JavaTime", .Failure, "It has no operand.")
+]
+
+/// `Sequences!Len` for the definition, whichever `INSTANCE` it came through.
+fn full_name(spec: sema.Spec, id: sema.Definition.Id) -> str {
+    let source = original(spec, spec.definitions[id.index.to_u64()])
+    "${spec.modules[source.module.index.to_u64()].name}!${spec.text(source.name)}"
+}
+
+fn exported() -> Vec<str> fails { Refused } {
+    provide { std.sys.MemFs } {
+        let written = try write_modules([("All", "EXTENDS ${std.text.join([name.clone() for name in MODULES_COVERED], ", ")}")])
+        assert written is .Ok(_)
+        let spec = sema.load("/spec/All.tla", []) catch { e => fail Refused { message: "$e" } }
+        let names: Vec<str> = []
+        for module in spec.modules {
+            if !std.slice.any(MODULES_COVERED, { name => name == module.name }) { continue }
+            for id in module.definitions {
+                // `LOCAL INSTANCE Naturals` puts those of `Naturals` here too.
+                let name = full_name(spec, id)
+                if !spec.definitions[id.index.to_u64()].local && name.starts_with("${module.name}!") { names.push(name) }
+            }
+        }
+        names
+    }
+}
+
+/// Adds the operators for which the cases of `module` have a value or an error.
+///
+/// A value counts for every operator that the case names. An error counts only for the operator at the root of
+/// the case, and not in a case that divides: in the corpus `1 \div 0` stands for an operand that fails.
+fn add_covered(folder: str, module: str, mut values: Set<str>, mut failures: Set<str>)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, sema.Error }
+{
+    let spec = sema.load("$folder/$module.tla", [])?
+    for line in std.sys.Fs.read_text("$folder/$module.answers")?.lines() {
+        let fields = line.split("\t")
+        let .Some(.Definition(id)) = spec.find(spec.root, fields[0]) else { continue }
+        let definition = spec.definitions[id.index.to_u64()]
+        let .Expr(body) = definition.body else { continue }
+        let used: Set<str> = Set.new()
+        let inside = spec.places[body.index.to_u64()]
+        for reference in spec.references {
+            let .Symbol(.Definition(other)) = reference.target else { continue }
+            if reference.place.file == inside.file && reference.place.start >= inside.start && reference.place.end <= inside.end {
+                used.insert(full_name(spec, other))
+            }
+        }
+        if fields[1] == "value" {
+            for name in used.items() { values.insert(name.clone()) }
+            continue
+        }
+        let .Apply { operator: .Definition(root), .. } = spec.exprs[body.index.to_u64()] else { continue }
+        let name = full_name(spec, root)
+        if name == "Naturals!\\div" || !used.contains("Naturals!\\div") { failures.insert(name) }
+    }
+}
+
+test "every operator of the standard modules has a value and an error from TLC" {
+    provide { std.sys.Host } {
+        let folder = checkout.file("pkg/eval/corpus")?
+        let values: Set<str> = Set.new()
+        let failures: Set<str> = Set.new()
+        for entry in std.sys.Fs.list(folder)? {
+            if entry.name.ends_with(".answers") {
+                add_covered(folder, entry.name[0..entry.name.len() - 8], mut values, mut failures)?
+            }
+        }
+        let excused: Map<str, str> = Map.new()
+        for (module, name, outcome, reason) in WITHOUT {
+            excused.insert("${if outcome == .Value { "value" } else { "error" }} $module!$name", reason.clone())
+        }
+        let names = exported()?
+        let wrong: Vec<str> = []
+        for name in names {
+            for (kind, covered) in [("value", values.contains(name)), ("error", failures.contains(name))] {
+                // An excuse that a recorded case contradicts is as wrong as a missing case.
+                if excused.contains("$kind $name") == covered { wrong.push("$kind $name") }
+            }
+        }
+        std.sys.Stdio.eprintln("${names.len()} operators of ${MODULES_COVERED.len()} modules, ${excused.len()} times without a value or an error")
+        for entry in wrong { std.sys.Stdio.eprintln("wrong coverage: $entry") }
+        assert wrong.is_empty()
+        assert names.len() == 58
+    }
+}

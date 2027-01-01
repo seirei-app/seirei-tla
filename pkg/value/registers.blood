@@ -1,0 +1,42 @@
+// The values that a worker keeps from one evaluation to the next, and its random numbers.
+namespace value
+
+/// Where `TLCSet` stores a value. Every arena has its own registers, and a clone starts with the same values.
+@derive(Copy, Eq, Hash)
+pub enum Register {
+    Number { index: u32 },
+    Named { name: Name },
+}
+
+pub fn Arena.set_register(mut a: Arena, register: Register, value: Value) { a.registers.insert(register, value.id) }
+
+pub fn Arena.register(a: Arena, register: Register) -> Option<Value> {
+    let .Some(id) = a.registers.lookup(register) else { return .None }
+    .Some(Value { id })
+}
+
+priv const RANDOM_MASK: u64 = (1 << 48) - 1
+
+priv const RANDOM_MULTIPLIER: u64 = 0x5DEECE66D
+
+/// The state that the Java class `Random` has after `setSeed`, as its documentation defines it.
+priv fn scrambled(seed: i64) -> u64 { (seed.to_u64() ^ RANDOM_MULTIPLIER) & RANDOM_MASK }
+
+/// Starts the random numbers over. A new arena has the seed 0, and a clone goes on with its own copy.
+pub fn Arena.seed_random(mut a: Arena, seed: i64) { a.random = scrambled(seed) }
+
+/// A random number below `count`. The same seed gives the same numbers as TLC's `(int) (nextDouble() * count)`.
+pub fn Arena.random_below(mut a: Arena, count: u32) -> u32
+requires count > 0
+{
+    let high = a.random_bits(26)
+    let low = a.random_bits(27)
+    let fraction = ((high << 27) + low).to_f64() / 9007199254740992.0
+    (fraction * count.to_f64()).to_u32()
+}
+
+priv fn Arena.random_bits(mut a: Arena, count: u64) -> u64 {
+    // The product of two numbers below 2 ^ 48 and 2 ^ 35 does not fit in 64 bits, and only the low 48 matter.
+    a.random = (a.random.wrapping_mul(RANDOM_MULTIPLIER) + 0xB) & RANDOM_MASK
+    a.random >> (48 - count)
+}

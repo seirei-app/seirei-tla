@@ -10,6 +10,23 @@ struct Lab {
 
 struct Refused { message: str }
 
+/// For evaluations that reach nothing outside. It stops the test if one prints, makes a new string, or asks for
+/// the time. A test about those provides `World.Live`, with captured output, and calls what ends in `_in_world`.
+layer World.Still: World {
+    fn print(text: str) fails { std.sys.IoError } { assert false }
+    fn seconds() -> i64 {
+        assert false
+        0
+    }
+    fn number(text: str) -> u32 {
+        assert false
+        0
+    }
+    fn stop() { assert false }
+    fn is_stopped() -> bool { false }
+    fn fact(mut a: value.Arena, name: str) -> Option<value.Value> { .None }
+}
+
 /// Loads modules, given as names and bodies, from a file system in memory. The first one is the root.
 fn lab(modules: [(str, str)]) -> Lab fails { Refused } {
     provide { std.sys.MemFs } {
@@ -53,8 +70,26 @@ fn root_named(lab: Lab, name: str) -> Root fails { Refused } {
     .Definition(id)
 }
 
+fn Lab.evaluate(mut lab: Lab, root: Root, state: Option<value.Value>) -> value.Value fails { Error } {
+    provide { World.Still } { evaluate(lab.program, mut lab.arena, root, state)? }
+}
+
+fn Lab.normalize(mut lab: Lab, v: value.Value) -> value.Value fails { Error } {
+    provide { World.Still } { normalize(lab.program, mut lab.arena, v)? }
+}
+
+fn Lab.equal(mut lab: Lab, l: value.Value, r: value.Value) -> bool fails { Error } {
+    provide { World.Still } { equal(lab.program, mut lab.arena, l, r)? }
+}
+
+fn Lab.prepare(mut lab: Lab) { provide { World.Still } { prepare(lab.program, mut lab.arena, lab.strings) } }
+
 /// The text of the value, or `! ` and the message of the error.
 fn Lab.answer(mut lab: Lab, name: str) -> str fails { Refused } {
+    provide { World.Still } { lab.answer_in_world(name)? }
+}
+
+fn Lab.answer_in_world(mut lab: Lab, name: str) -> str needs { World } fails { Refused } {
     let root = root_named(lab, name)?
     let answer = try {
         let result = evaluate(lab.program, mut lab.arena, root, .None)?

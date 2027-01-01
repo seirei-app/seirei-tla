@@ -92,7 +92,7 @@ test "definitions, theorems and assumptions by name, labels and selected parts" 
         ("Small", "TRUE"), ("Fact", "TRUE"), ("L(2)", "3"), ("L(2)!lab", "3"), ("Fact!1", "TRUE"), ("L(4)!2", "1"),
     ])?
     let lab = lab([("M", "EXTENDS Integers\nASSUME 1 < 2\nASSUME 2 + 2 = 5")])?
-    let answers = [evaluate(lab.program, mut lab.arena, .Assumption(sema.Assumption.Id { index: i }), .None)? for i: u32 in 0..2]
+    let answers = [lab.evaluate(.Assumption(sema.Assumption.Id { index: i }), .None)? for i: u32 in 0..2]
     assert answers[0] == lab.arena.bool(true)
     assert answers[1] == lab.arena.bool(false)
 }
@@ -118,15 +118,15 @@ test "variables come from the state and constants from the caller" {
         let root = root_named(lab, "E")?
         let first = lab.arena.tuple([lab.arena.int(1), lab.arena.int(2)])
         let second = lab.arena.tuple([lab.arena.int(7), lab.arena.int(0)])
-        assert evaluate(lab.program, mut lab.arena, root, .Some(first))? == lab.arena.int(21)
-        assert evaluate(lab.program, mut lab.arena, root, .Some(second))? == lab.arena.int(7)
+        assert lab.evaluate(root, .Some(first))? == lab.arena.int(21)
+        assert lab.evaluate(root, .Some(second))? == lab.arena.int(7)
         assert lab.answer("E")? == "! In evaluation, the identifier x is either undefined or not an operator.\nline 5, col 6 to line 5, col 6 of module M"
         // A lazy function keeps the state in which it was made.
-        let function = evaluate(lab.program, mut lab.arena, root_named(lab, "F")?, .Some(first))?
+        let function = lab.evaluate(root_named(lab, "F")?, .Some(first))?
         let others = lab.arena.functions(lab.arena.interval(1, 2), lab.arena.naturals())
         assert lab.arena.is_open_function(function)
-        assert (try normalize(lab.program, mut lab.arena, others)) is .Err(_)
-        let same = evaluate(lab.program, mut lab.arena, root_named(lab, "F")?, .Some(second))?
+        assert (try lab.normalize(others)) is .Err(_)
+        let same = lab.evaluate(root_named(lab, "F")?, .Some(second))?
         assert same != function
     }
 }

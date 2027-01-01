@@ -1,0 +1,184 @@
+EPrint1	value	{1, 2}	printed	"x"  {1, 2}%0A
+EPrint2	value	[zeta |-> 1, alpha |-> 2]	printed	<<1, [zeta |-> 1, alpha |-> 2]>>  [zeta |-> 1, alpha |-> 2]%0A
+EPrint3	error	assert	Attempted to compare string "a" with non-string:%0A1
+EPrint4	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+EPrint5	error	eval	The second argument of \div is 0.
+EPrint6	value	3	printed	"b"  3%0A"a"  3%0A
+EPrint7	value	8	printed	7  8%0A
+EPrint8	value	<<[zeta |-> 1, alpha |-> 2], [zeta |-> 1, alpha |-> 2]>>	printed	[zeta |-> 1, alpha |-> 2]  [zeta |-> 1, alpha |-> 2]%0A
+EPrint9	value	<<{[zeta |-> 1, alpha |-> 2]}, [zeta |-> 1, alpha |-> 2]>>	printed	{[zeta |-> 1, alpha |-> 2]}  {[zeta |-> 1, alpha |-> 2]}%0A
+EPrintT1	value	TRUE	printed	<<"a", 3>>%0A
+EPrintT2	value	TRUE	printed	<< 1000,%0A   2000,%0A   3000,%0A   4000,%0A   5000,%0A   6000,%0A   7000,%0A   8000,%0A   9000,%0A   10000,%0A   11000,%0A   12000,%0A   13000,%0A   14000,%0A   15000,%0A   16000,%0A   17000,%0A   18000,%0A   19000,%0A   20000,%0A   21000,%0A   22000,%0A   23000,%0A   24000,%0A   25000,%0A   26000,%0A   27000,%0A   28000,%0A   29000,%0A   30000,%0A   31000,%0A   32000,%0A   33000,%0A   34000,%0A   35000,%0A   36000,%0A   37000,%0A   38000,%0A   39000,%0A   40000 >>%0A
+EPrintT3	error	assert	Attempted to compare string "a" with non-string:%0A1
+EPrintT4	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+EPrintT5	value	TRUE	printed	1%0A2%0A3%0A
+EPrintT6	value	TRUE	printed	"line\nbreak"%0A
+EPrintT7	value	TRUE	printed	[n \in Nat |-> <expression line 36, col 35 to line 36, col 42 of module TlcOperators>]%0A
+EPrintT8	error	eval	The second argument of \div is 0.	printed	"yes"%0A
+EPrintT9	value	TRUE	printed	m1%0ANat%0AANY%0A
+EPrintT10	value	TRUE	printed	"ab"%0A
+EPrintT11	value	TRUE	printed	{1, 2}%0A
+EPrintT12	value	TRUE	printed	SUBSET (1..9)%0A
+EPrintT13	error	assert	Attempted to compare string "a" with non-string:%0A1
+EPrintT14	error	assert	Attempted to enumerate S \cup T when S:%0A{1}%0Aand T:%0ANat%0Aare not both enumerable
+EToString1	value	"<<{1, 2}, [zeta |-> 1, alpha |-> 2]>>"
+EToString2	value	"\"quote \\\" end\""
+EToString3	value	"5!"
+EToString4	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+EToString5	error	assert	Attempted to compare string "a" with non-string:%0A1
+EToString6	value	"[n \\in Nat |-> <expression line 50, col 39 to line 50, col 46 of module TlcOperators>]"
+EToString7	value	"Nat"
+EToString8	value	"<<1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60>>"
+EToString9	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EToString10	error	assert	Attempted to enumerate S \cup T when S:%0A{1}%0Aand T:%0ANat%0Aare not both enumerable
+EToString11	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EToString12	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EToString13	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EToString14	value	"<<[n \\in {{}, {1}} |-> <expression line 58, col 49 to line 58, col 56 of module TlcOperators>]>>"
+EToString15	value	TRUE
+EToString16	value	"m2"
+EToString17	value	"SUBSET (1..9)"
+EAssert1	value	TRUE
+EAssert2	error	eval	The first argument of Assert evaluated to FALSE; the second argument was:%0A<<"wrong", 3>>
+EAssert3	error	eval	The first argument of Assert evaluated to FALSE; the second argument was:%0A2
+EAssert4	error	eval	The second argument of \div is 0.
+EAssert5	error	eval	The second argument of \div is 0.
+EAssert6	value	TRUE
+EAssert7	error	assert	Attempted to compare string "a" with non-string:%0A1
+EAssert8	error	eval	The first argument of Assert evaluated to FALSE; the second argument was:%0A"expected 1"
+EJavaTime1	value	TRUE
+EJavaTime2	value	TRUE
+EMakeFunction1	value	<<2>>
+EMakeFunction2	value	(2 :> 1)
+EMakeFunction3	value	[a |-> 1]
+EMakeFunction4	value	("two words" :> 1)
+EMakeFunction5	value	3
+EMakeFunction6	error	assert	Attempted to apply function:%0A<<2>>%0Ato argument 2, which is not in the domain of the function.
+EMakeFunction7	value	TRUE
+EMakeFunction8	value	({1, 2} :> {1, 2})
+EMakeFunction9	error	eval	The second argument of \div is 0.
+ECombine1	value	<<2, 6>>
+ECombine2	value	<<5, 6>>
+ECombine3	error	eval	The second argument of @@ should be a function, but instead it is:%0A3
+ECombine4	error	eval	The first argument of @@ should be a function, but instead it is:%0A3
+ECombine5	value	[b |-> 1, a |-> 2]
+ECombine6	error	assert	Attempted to check equality of string "a" with non-string:%0A1
+ECombine7	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+ECombine8	value	[zeta |-> 1, alpha |-> 2]
+ECombine9	value	<<>>
+ECombine10	value	<<"a", "b", "c">>
+ECombine11	value	(1 :> "a" @@ 3 :> "c")
+ECombine12	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+ECombine13	value	({1} :> 1 @@ {} :> 2)
+ECombine14	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+ECombine15	error	eval	The second argument of \div is 0.
+ECombine16	value	9
+ESortSeq1	value	<<1, 2, 3>>
+ESortSeq2	value	<<3, 2, 1>>
+ESortSeq3	value	<<>>
+ESortSeq4	error	eval	The first argument of SortSeq should be a natural number, but instead it is:%0A5
+ESortSeq5	error	eval	The second argument of SortSeq should be a boolean function, but instead it is:%0A3
+ESortSeq6	error	eval	The second argument of SortSeq should be a boolean function, but instead it is:%0A3
+ESortSeq7	value	<<<<1, "b">>, <<1, "d">>, <<2, "a">>, <<2, "c">>>>
+ESortSeq8	error	eval	The first argument of < should be an integer, but instead it is:%0A"a"
+ESortSeq9	value	<<1>>
+ESortSeq10	value	<<3, 2, 1>>
+ESortSeq11	value	<<7, 8>>
+ESortSeq12	value	<<1, 1, 2, 2>>
+ESortSeq13	error	eval	The first argument of SortSeq should be a natural number, but instead it is:%0A"abc"
+ESortSeq14	value	<<1, 2, 3>>	printed	<<1, 3>>%0A<<2, 3>>%0A<<2, 1>>%0A
+ESortSeq15	error	eval	The second argument of \div is 0.
+EPermutations1	value	{<<1, 2, 3>>, <<1, 3, 2>>, <<2, 1, 3>>, <<2, 3, 1>>, <<3, 1, 2>>, <<3, 2, 1>>}
+EPermutations2	value	{<<>>}
+EPermutations3	value	{(m1 :> m1 @@ m2 :> m2), (m1 :> m2 @@ m2 :> m1)}
+EPermutations4	error	eval	Applying Permutations to the following value,%0Awhich is not a finite set:%0ANat
+EPermutations5	error	eval	Applying Permutations to the following value,%0Awhich is not a finite set:%0A5
+EPermutations6	error	assert	Attempted to compare string "a" with non-string:%0A1
+EPermutations7	value	{(2 :> 2 @@ 3 :> 3), (2 :> 3 @@ 3 :> 2)}
+EPermutations8	value	{(2 :> 2)}
+EPermutations9	value	TRUE
+EPermutations11	value	TRUE
+EPermutations10	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+ERandomElement1	value	731
+ERandomElement2	value	5
+ERandomElement3	value	<<74, 25>>
+ERandomElement4	value	[zeta |-> 74, alpha |-> 25]
+ERandomElement5	value	<<74, 25>>
+ERandomElement6	crash	RandomElement
+ERandomElement7	error	assert	Attempted to retrieve out-of-bounds element from the interval value {}.
+ERandomElement8	error	eval	Applying RandomElement to the following value,%0Awhich is not a finite set:%0ANat
+ERandomElement9	error	eval	Applying RandomElement to the following value,%0Awhich is not a finite set:%0A5
+ERandomElement10	value	<<8, 3, 7, 6, 6>>
+ERandomElement11	value	{1, 2, 3}
+ERandomElement12	value	<<(3 :> TRUE @@ 4 :> FALSE), (3 :> TRUE @@ 4 :> TRUE)>>
+ERandomElement13	error	eval	Applying RandomElement to the following value,%0Awhich is not a finite set:%0A[Nat -> {1}]
+ERandomElement14	error	eval	Applying RandomElement to the following value,%0Awhich is not a finite set:%0ANat
+ERandomElement15	crash	RandomElement
+ERandomElement16	value	<<>>
+ERandomElement17	value	{2, 3}
+ERandomElement18	error	assert	Attempted to compare string "a" with non-string:%0A1
+ERandomElement19	crash	RandomElement
+ERandomElement20	value	461935575
+ERandomElement21	value	<<731, 241, 731>>
+ERandomElement22	value	"mm"
+ERandomElement23	error	assert	Size of interval value exceeds the maximum representable size (32bits): -2147483647..2147483647.
+EAny1	value	ANY
+EAny2	value	TRUE
+EAny3	value	TRUE
+EAny4	error	assert	Attempted to compare overridden value ANY with non-overridden value:%0A1
+EAny5	value	1
+EAny6	error	assert	TLC encountered a non-enumerable quantifier bound%0AANY.%0Aline 159, col 19 to line 159, col 21 of module TlcOperators
+EAny7	error	assert	Attempted to evaluate an expression of form S \subseteq T, but S was not enumerable.%0Aline 160, col 10 to line 160, col 26 of module TlcOperators
+ETLCEval1	value	{1, 2, 3}
+ETLCEval2	value	{{1}, {2}, {1, 2}}
+ETLCEval3	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+ETLCEval4	value	({} :> {} @@ {1} :> {1})
+ETLCEval5	value	[zeta |-> 1, alpha |-> 2]
+ETLCEval6	error	assert	Attempted to apply function:%0A[alpha |-> 1]%0Ato argument "b", which is not in the domain of the function.
+ETLCEval7	error	assert	Attempted to apply function:%0A<<1, 2>>%0Ato argument 3, which is not in the domain of the function.
+ETLCEval8	error	assert	The second argument of \div is 0.
+ETLCEval9	cast	+
+ETLCEval10	error	assert	Attempted to apply Head to the empty sequence.
+ETLCEval11	value	5
+ETLCEval12	value	Nat
+ETLCEval13	value	<<731, 241, 638>>
+ETLCEval14	value	{1, 2}
+ETLCEval15	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+ETLCEval16	value	{7, 8}
+ETLCEval17	error	assert	The second argument of \div is 0.
+ETLCEval18	error	assert	Attempted to check if the non-enumerable value%0A1%0Ais element of%0A{{}, {1}}
+ETLCEval19	error	assert	The second argument of \div is 0.
+ETLCEval20	error	assert	Cannot decide if element:%0A{1}%0A is element of:%0A{{}, {1}}%0Aand satisfies the predicate line 181, col 43 to line 181, col 54 of module TlcOperators
+ETLCEval21	error	assert	Attempted to compare string "a" with non-string:%0A1
+ETLCEval22	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+ETLCEval23	error	assert	Attempted to compare string "a" with non-string:%0A1
+ETLCEval25	value	[zeta |-> 1, alpha |-> 7]
+ETLCEval26	cast	+
+ETLCGet1	value	70
+ETLCGet2	error	assert	TLCGet(1000) was undefined.
+ETLCGet3	value	<<1, 2>>
+ETLCGet4	error	assert	TLCGet(s:other) was undefined.
+ETLCGet5	error	assert	TLCGet(foo) was undefined.
+ETLCGet6	error	assert	The argument of TLCGet should be a nonnegative integer, but instead it is:%0A-1
+ETLCGet7	error	assert	The argument of TLCGet should be a nonnegative integer, but instead it is:%0A{1, 2}
+ETLCGet8	error	assert	The second argument of \div is 0.
+ETLCGet9	value	1
+ETLCGet10	value	TRUE
+ETLCGet12	error	assert	TLCGet(1000) was undefined.
+ETLCGet13	error	assert	TLCGet(newregister) was undefined.
+ETLCGet14	error	assert	Attempted to compare string "a" with non-string:%0A1
+ETLCGet15	value	70
+ETLCGet16	value	TRUE
+ETLCGet18	value	<<71>>
+ETLCSet1	value	TRUE
+ETLCSet2	value	TRUE
+ETLCSet3	error	eval	The first argument of TLCSet should be a nonnegative integer, but instead it is:%0A"foo"
+ETLCSet4	error	eval	The first argument of TLCSet should be a nonnegative integer, but instead it is:%0A-1
+ETLCSet5	error	eval	The first argument of TLCSet should be a nonnegative integer, but instead it is:%0A{1}
+ETLCSet6	value	TRUE
+ETLCSet7	value	TRUE
+ETLCSet8	value	TRUE
+ETLCSet9	error	eval	The second argument of \div is 0.
+ETLCSet10	value	TRUE
+EStartOrder	value	"pp1"
+EMessageOnce	error	eval	The first argument of Assert evaluated to FALSE; the second argument was:%0A{{}, {1}}	printed	{}%0A{1}%0A
