@@ -21,7 +21,7 @@ A case is a `.cfg`. A line `\* MODULE Other` names its module. Without it, the m
 | `States*` | 40 | States that lack a value or have no fingerprint |
 | `Several*` | 24 | More than one violation or error in a run |
 | `Traces*` | 56 | Names and places of actions, `ALIAS`, and `-difftrace` |
-| `Facts*` | 47 | `TLCGet` of each name in each place, under a prime, in `TLCEval`, and in a definition that looks constant |
+| `Facts*` | 48 | `TLCGet` of each name in each place, under a prime, in `TLCEval`, and in a definition that looks constant |
 | `Registers*` | 8 | Registers that `ASSUME`, `Init` and `Next` write. Printing a trace writes them again. |
 | `Exit*` | 17 | `TLCSet("exit", TRUE)` in each place |
 | `Values*` | 71 | How a value is written after it went through the queue of states |

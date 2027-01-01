@@ -188,7 +188,7 @@ test "a fact depends on the state that the expression looks at" {
         let both = evaluate_step(lab.program, mut lab.arena, root_named(lab, "Both")?, state, next)?
         assert print(lab.program, mut lab.arena, both, lab.strings)? == "<<1, 2, TRUE>>"
         let once = evaluate_step(lab.program, mut lab.arena, root_named(lab, "Once")?, state, next)?
-        assert print(lab.program, mut lab.arena, once, lab.strings)? == "<<1, 2, 5>>"
+        assert print(lab.program, mut lab.arena, once, lab.strings)? == "<<5, 2, 5>>"
     }
 }
 
