@@ -74,6 +74,33 @@ An expression in an action can have another value in each state. `Arena.note` ke
 `Arena.recall` gives that back for the evaluator to compare with the states it is in. `Arena.remember` is for a value
 that holds in every state. A scope captures the current and the next state with the bindings.
 
+## Giving memory back
+
+An arena only grows, until `Arena.rewind` takes it back to a mark:
+
+```blood
+let mark = a.mark()
+let left: u64 = 0
+while next_state(mut a) is .Some(state) {
+    explore(mut a, state)
+    if a.growth(mark) > 2 * left + LEAST_GROWTH {
+        a.rewind(mark)
+        left = a.growth(mark)
+    }
+}
+```
+
+What came before the mark keeps its ids and its content. What came after it goes, except what something older or a
+register still reaches: the set that a lazy set remembers, a normal form, the value or the notes of a binding, and
+the scopes and late texts that these need. That gets other ids. So nothing outside of the arena may hold a value, an
+`Env` or a `Name` from after the mark. Call `rewind` between two evaluations, never inside one.
+
+A rewind takes time for everything after the mark, and a little for each node and binding before it. What it carries
+over, the next one carries again, so wait until the arena has grown to a multiple of that. The loop above does.
+
+Bindings that are carried over keep their numbers, because an evaluator tells uses of an instance apart by them. So
+the numbers go up for as long as every rewind finds a newer scope in use. They end at 2^31.
+
 ## The evaluator
 
 A filtered set `{x \in S : P}` holds a predicate number and a `scope`, a value with everything that `P`

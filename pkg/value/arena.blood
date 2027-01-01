@@ -39,7 +39,7 @@ pub struct Arena {
     priv max_set_size: u32,
     /// What evaluation captured or may still need. See `Env`.
     priv bound: Vec<Bound>,
-    /// The number of bindings that a value in the arena may refer to.
+    /// The number of the last binding that a value in the arena may refer to.
     priv captured: u32,
     /// What the bindings were in some states, in the order in which they got their first note.
     priv notes: Vec<Note>,
@@ -53,6 +53,8 @@ pub struct Arena {
     priv printed_too_deep: bool,
     /// The texts of `Arena.late_string`, by token.
     priv late_texts: Map<u32, str>,
+    /// The length of these texts together.
+    priv late_bytes: u64,
     /// What `TLCSet` stored, as value ids.
     priv registers: Map<Register, u32>,
     /// See `Arena.random_below`.
@@ -179,6 +181,7 @@ pub fn Arena.with_max_set_size(limit: u32) -> Arena {
         stack_in_use: 0
         printed_too_deep: false
         late_texts: Map.new()
+        late_bytes: 0
         registers: Map.new()
         random: scrambled(0)
     }
@@ -390,6 +393,20 @@ priv fn span_of(node: Node) -> Span {
         .Record { pairs, .. } | .Function { pairs, .. } => pairs,
         .Lazy { parts, .. } | .Lambda { parts, .. } => parts,
         _ => Span { start: 0, words: 0 },
+    }
+}
+
+/// The same node with its children in another place.
+fn Node.with_span(node: Node, span: Span) -> Node {
+    match node {
+        .Set { sorted, .. } => .Set { items: span, sorted },
+        .Tuple { .. } => .Tuple { items: span },
+        .Range { low, .. } => .Range { low, items: span },
+        .Record { sorted, .. } => .Record { pairs: span, sorted },
+        .Function { sorted, .. } => .Function { pairs: span, sorted },
+        .Lazy { form, built, .. } => .Lazy { form, parts: span, built },
+        .Lambda { function, pending, built, .. } => .Lambda { function, parts: span, pending, built },
+        _ => node,
     }
 }
 

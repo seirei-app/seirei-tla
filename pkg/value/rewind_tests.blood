@@ -1,0 +1,530 @@
+// Two arenas do the same work, and one of them goes back to its mark now and then. Everything that can be asked
+// afterwards has to have the same answer in both.
+namespace value
+
+/// Values and scopes that weigh more are not made, since their text grows with their weight.
+priv const HEAVIEST: u64 = 2000
+
+/// Gives its arguments and everything that the scope captured.
+priv const CAPTURED: u32 = 0
+/// Counts down to 0 by calling itself, if the argument is small.
+priv const COUNTING: u32 = 1
+
+priv layer Predicates.Scoped: Predicates {
+    /// Whether the element differs from all that the scope captured.
+    fn holds(mut a: Arena, predicate: u32, scope: Value, element: Value) -> bool fails { Error } {
+        provide { Predicates.Scoped } {
+            for known in captured(mut a, scope) { if equal_open(mut a, known, element) ?? false { return false } }
+            true
+        }
+    }
+    fn text(predicate: u32) -> PredicateText fails { Error } { PredicateText { names: "x", body: "P" } }
+    fn apply(mut a: Arena, function: u32, scope: Value, arguments: [Value]) -> Value fails { Error } {
+        provide { Predicates.Scoped } {
+            if function == CAPTURED {
+                let items = arguments.to_vec()
+                items.append_copy(captured(mut a, scope))
+                return a.tuple(items)
+            }
+            let x = as_integer(a, arguments[0]) ?? 0
+            if x <= 0 || x > 5 { return a.int(0) }
+            let (env, _, _) = a.open_scope(scope)
+            let .Value { value: itself } = a.binding(env) else { fail .NoEvaluator { predicate: function } }
+            let before = select(mut a, itself, a.int(x - 1))? ?? a.int(-9)
+            a.int((as_integer(a, before) ?? -9) + 1)
+        }
+    }
+    fn function_text(function: u32) -> FunctionText fails { Error } { FunctionText { bounds: ["x"], body: "e$function" } }
+}
+
+priv fn captured(mut a: Arena, scope: Value) -> Vec<Value> {
+    let (env, now, next) = a.open_scope(scope)
+    let found = contents(mut a, env)
+    for state in [now, next] { if state is .Some(known) { found.push(known) } }
+    found
+}
+
+/// What the bindings of `env` stand for, with their notes.
+priv fn contents(mut a: Arena, env: Env) -> Vec<Value> {
+    let found: Vec<Value> = []
+    let rest = env
+    while rest != Env.empty() {
+        match a.binding(rest) {
+            .Value { value } => found.push(value),
+            .Delayed { code, env: inner, shared } => {
+                found.push(a.int(code.to_i32()))
+                found.push(a.bool(shared))
+                found.append_copy(plain_contents(a, inner))
+            }
+            .Operator { code, env: inner } => {
+                found.push(a.int(-code.to_i32()))
+                found.append_copy(plain_contents(a, inner))
+            }
+        }
+        for primed in [false, true] {
+            let .Some(memory) = a.recall(rest, primed) else { continue }
+            found.push(memory.value)
+            for moment in [memory.now, memory.next] {
+                match moment {
+                    .Nowhere => found.push(a.int(-1)),
+                    .Fixed { state } => found.push(state),
+                    .Draft { number, copy } => {
+                        found.push(a.int(number.to_i32()))
+                        if copy is .Some(state) { found.push(state) }
+                    }
+                }
+            }
+        }
+        rest = a.outer(rest, 1)
+    }
+    found
+}
+
+/// The values among the bindings of `env`, which can contain the binding that it comes from.
+priv fn plain_contents(a: Arena, env: Env) -> Vec<Value> {
+    let found: Vec<Value> = []
+    let rest = env
+    while rest != Env.empty() {
+        if a.binding(rest) is .Value { value } { found.push(value) }
+        rest = a.outer(rest, 1)
+    }
+    found
+}
+
+@derive(Copy)
+priv struct Held<T> {
+    it: T,
+    weight: u64,
+}
+
+/// One of the two arenas, and what the test holds of it.
+priv struct Twin {
+    world: World,
+    values: Vec<Held<Value>>,
+    envs: Vec<Held<Env>>,
+    /// The weights of what the registers hold.
+    registers: Vec<u64>,
+    mark: Mark,
+    /// How many values and scopes were there at the mark.
+    old_values: u64,
+    old_envs: u64,
+}
+
+priv const REGISTERS: u32 = 3
+
+priv fn new_twin() -> Twin {
+    let world = new_world()
+    let mark = world.arena.mark()
+    Twin {
+        values: [Held { it: world.arena.int(1), weight: 1 }],
+        envs: [Held { it: Env.empty(), weight: 1 }],
+        registers: Vec.filled(REGISTERS.to_u64(), 0),
+        mark, old_values: 0, old_envs: 0, world,
+    }
+}
+
+priv fn Twin.late(mut s: Twin, mut t: std.Tape) -> Name {
+    let number = t.pick(5).to_u32()
+    s.world.arena.late_name(number, "late$number")
+}
+
+priv fn Twin.hold(mut s: Twin, it: Value, weight: u64) -> str {
+    s.values.push(Held { it, weight })
+    ""
+}
+
+priv fn Twin.pick(s: Twin, mut t: std.Tape) -> Held<Value> { s.values[draw_place(mut t, s.values.len())] }
+
+priv fn Twin.pick_env(s: Twin, mut t: std.Tape) -> Held<Env> { s.envs[draw_place(mut t, s.envs.len())] }
+
+/// Often the last place, so that new things refer to new things.
+priv fn draw_place(mut t: std.Tape, count: u64) -> u64 { if t.bool() { count - 1 } else { t.pick(count) } }
+
+/// A value that refers to no scope. So nothing that gets it can end up inside itself.
+priv fn Twin.draw_plain(mut s: Twin, mut t: std.Tape) -> Value {
+    match t.pick(5) {
+        0 => {
+            let name = s.late(mut t)
+            s.world.arena.string(name)
+        }
+        1 => s.world.arena.int(std.i32.MAX - t.pick(3).to_i32()),
+        2 => {
+            let fields = [(s.late(mut t), s.world.draw_any(mut t, 1)), (s.world.texts[0], s.world.draw_any(mut t, 1))]
+            s.world.arena.record(fields)
+        }
+        _ => s.world.draw_any(mut t, 2),
+    }
+}
+
+/// A plain value, or a function with a scope of its own.
+priv fn Twin.draw_apart(mut s: Twin, mut t: std.Tape) -> Value {
+    let plain = s.draw_plain(mut t)
+    if t.bool() { return plain }
+    let env = s.world.arena.bind(Env.empty(), .Value { value: plain })
+    s.open_over(mut t, env)
+}
+
+/// Arguments for functions. The large one is a node of its own in the arena.
+priv const KEYS: [i32; 4] = [0, 1, 2, std.i32.MAX]
+
+priv fn Twin.draw_key(mut s: Twin, mut t: std.Tape) -> Value {
+    s.world.arena.int(KEYS[t.pick(KEYS.len())])
+}
+
+priv fn Twin.scope_of(mut s: Twin, mut t: std.Tape, env: Env) -> Value {
+    let now: Option<Value> = if t.bool() { .Some(s.world.draw_any(mut t, 1)) } else { .None }
+    let next: Option<Value> = if t.bool() { .Some(s.world.draw_any(mut t, 1)) } else { .None }
+    s.world.arena.scope(env, now, next)
+}
+
+priv fn Twin.small_domain(mut s: Twin, mut t: std.Tape) -> Value {
+    if t.pick(4) == 0 { s.world.arena.naturals() } else { s.world.arena.interval(t.pick(3).to_i32(), 2) }
+}
+
+priv fn Twin.open_over(mut s: Twin, mut t: std.Tape, env: Env) -> Value {
+    let domain = s.small_domain(mut t)
+    let scope = s.scope_of(mut t, env)
+    s.world.arena.lambda(CAPTURED, scope, [Parameter { domain, names: 1, pattern: false }])
+}
+
+priv fn Twin.make_lazy(mut s: Twin, mut t: std.Tape) -> str needs { Predicates } fails { Error } {
+    let (l, r) = (s.pick(mut t), s.pick(mut t))
+    let weight = 10 * (l.weight + r.weight)
+    if weight > HEAVIEST { return "heavy" }
+    let made = match t.pick(9) {
+        0 => {
+            // The subsets of a set have no limit.
+            let base = match s.world.arena.view(l.it) {
+                .Set { len } if len <= 4 => l.it,
+                _ => s.world.arena.interval(1, 3),
+            }
+            s.world.arena.subset(base)
+        }
+        1 => s.world.arena.functions(s.world.arena.interval(1, 2), r.it),
+        2 => {
+            let fields = [(s.late(mut t), l.it), (s.world.texts[1], r.it)]
+            s.world.arena.records(fields)?
+        }
+        3 => s.world.arena.product([l.it, r.it]),
+        4 => union(mut s.world.arena, l.it)?,
+        5 => cup(mut s.world.arena, l.it, r.it)?,
+        6 => cap(mut s.world.arena, l.it, r.it)?,
+        7 => diff(mut s.world.arena, l.it, r.it)?,
+        _ => s.world.arena.sequences(l.it),
+    }
+    s.hold(made, weight)
+}
+
+/// Something with a scope: a filtered set, a function, a recursive one, or an update of a function.
+priv fn Twin.make_open(mut s: Twin, mut t: std.Tape) -> str needs { Predicates } fails { Error } {
+    let env = s.pick_env(mut t)
+    let weight = 5 * (env.weight + 4)
+    if weight > HEAVIEST { return "heavy" }
+    match t.pick(5) {
+        0 => {
+            let base = s.world.arena.subset(s.world.arena.interval(1, 3))
+            let scope = s.scope_of(mut t, env.it)
+            s.hold(filter(mut s.world.arena, base, 0, scope)?, weight)
+        }
+        1 => {
+            let domain = s.small_domain(mut t)
+            let f = s.world.arena.lambda(COUNTING, s.world.arena.int(0), [Parameter { domain, names: 1, pattern: false }])
+            let inner = s.world.arena.bind(env.it, .Value { value: f })
+            s.world.arena.tie(f, s.world.arena.scope(inner, .None, .None))
+            s.hold(f, 10)
+        }
+        2 | 3 => {
+            let f = if t.bool() { s.pick(mut t) } else { Held { it: s.open_over(mut t, env.it), weight } }
+            for _ in 0..1 + t.pick(3) {
+                let new = s.pick(mut t)
+                f.weight += new.weight
+                if f.weight > HEAVIEST { return "heavy" }
+                let path: Vec<Value> = [s.draw_key(mut t)]
+                if t.pick(3) == 0 { path.push(s.world.arena.int(1)) }
+                f.it = except(mut s.world.arena, f.it, path, new.it)?
+            }
+            s.hold(f.it, f.weight)
+        }
+        _ => s.hold(s.open_over(mut t, env.it), weight),
+    }
+}
+
+priv fn Twin.make_binding(mut s: Twin, mut t: std.Tape) -> str {
+    let (env, other) = (s.pick_env(mut t), s.pick_env(mut t))
+    let code = 1 + t.pick(9).to_u32()
+    let value = s.pick(mut t)
+    let weight = env.weight + other.weight + value.weight + 20
+    if weight > HEAVIEST / 10 { return "heavy" }
+    let it = match t.pick(7) {
+        0 => s.world.arena.bind(env.it, .Delayed { code, env: other.it, shared: t.bool() }),
+        1 => s.world.arena.bind(env.it, .Operator { code, env: other.it }),
+        2 => s.world.arena.bind_together(env.it, [code, code + 1], t.bool()),
+        3 | 4 if other.it != Env.empty() => s.world.arena.bind_same(env.it, other.it),
+        _ => s.world.arena.bind(env.it, .Value { value: value.it }),
+    }
+    s.envs.push(Held { it, weight })
+    ""
+}
+
+priv fn Twin.change_binding(mut s: Twin, mut t: std.Tape) -> str {
+    let env = s.pick_env(mut t).it
+    if env == Env.empty() || !(s.world.arena.binding(env) is .Delayed { .. }) { return "none" }
+    let value = s.draw_apart(mut t)
+    match t.pick(6) {
+        0 => s.world.arena.remember(env, value),
+        1 => s.world.arena.give_up(env),
+        _ => {
+            let state = s.world.draw_any(mut t, 1)
+            let number = s.world.arena.next_number()
+            let now = if t.bool() { Moment.Fixed { state } } else { Moment.Nowhere }
+            let copy: Option<Value> = if t.bool() { .Some(s.draw_plain(mut t)) } else { .None }
+            let mode = if t.bool() { Mode.Primed } else { Mode.Plain }
+            s.world.arena.note(env, Memory {
+                value, now, next: .Draft { number, copy }, reads: Reads { now: t.bool(), next: true }, mode,
+            })
+        }
+    }
+    ""
+}
+
+priv fn Twin.register_at(s: Twin, i: u32) -> Register {
+    if i == 0 { .Named { name: Name { token: LATE_TOKENS + 4 } } } else { .Number { index: i } }
+}
+
+priv fn Twin.use_register(mut s: Twin, mut t: std.Tape) -> str {
+    let i = t.pick(REGISTERS.to_u64()).to_u32()
+    if t.bool() {
+        let held = s.pick(mut t)
+        if i == 0 { let _ = s.world.arena.late_name(4, "late4") }
+        s.world.arena.set_register(s.register_at(i), held.it)
+        s.registers[i.to_u64()] = held.weight
+        return ""
+    }
+    let .Some(found) = s.world.arena.register(s.register_at(i)) else { return "empty" }
+    s.hold(found, s.registers[i.to_u64()])
+}
+
+priv fn Twin.show(mut s: Twin, v: Value) -> str needs { Predicates } {
+    print_open(mut s.world.arena, v, s.world.strings) catch { e => s.failure(e) }
+}
+
+/// The text of a function without end says nothing about its values, so this adds some of them.
+priv fn Twin.show_well(mut s: Twin, v: Value) -> str needs { Predicates } {
+    let text = s.show(v)
+    if !s.world.arena.is_open_function(v) { return text }
+    for key in KEYS {
+        match try select(mut s.world.arena, v, s.world.arena.int(key)) {
+            .Ok(.Some(item)) => text.push(" $key: ${s.show(item)}"),
+            .Ok(.None) => {}
+            .Err(e) => text.push(s.failure(e)),
+        }
+    }
+    text
+}
+
+priv fn Twin.failure(mut s: Twin, e: Error) -> str needs { Predicates } {
+    "! ${message_open(mut s.world.arena, e, s.world.strings)}"
+}
+
+/// Asks something about two values that are there.
+priv fn Twin.ask(mut s: Twin, mut t: std.Tape) -> str needs { Predicates } fails { Error } {
+    let (l, r) = (s.pick(mut t).it, s.pick(mut t).it)
+    match t.pick(9) {
+        0 => s.show(l),
+        1 => if equal_open(mut s.world.arena, l, r)? { "equal" } else { "different" },
+        2 => match compare_open(mut s.world.arena, l, r)? {
+            .Less => "less",
+            .Equal => "same",
+            .Greater => "greater",
+        },
+        3 => {
+            let x = normalize_open(mut s.world.arena, l)?
+            let y = normalize_open(mut s.world.arena, r)?
+            "${x == y} ${s.show(x)}"
+        }
+        4 => {
+            sort_deeply(mut s.world.arena, l)?
+            s.show(l)
+        }
+        5 => "${size(mut s.world.arena, l)?}",
+        6 => "${member(mut s.world.arena, l, r)?}",
+        7 => {
+            let found = select(mut s.world.arena, l, s.draw_key(mut t))?
+            if found is .Some(v) { s.show(v) } else { "nothing" }
+        }
+        _ => "${s.world.arena.next_number()} ${s.world.arena.random_below(100)}",
+    }
+}
+
+priv fn Twin.act(mut s: Twin, seed: u64) -> str needs { Predicates } {
+    let t = std.tape.fresh(seed)
+    let answer = try {
+        match t.pick(18) {
+            0 | 1 => s.hold(s.draw_plain(mut t), 20),
+            2 | 3 => s.make_lazy(mut t)?,
+            4 | 5 | 6 => s.make_open(mut t)?,
+            7 | 8 => s.make_binding(mut t),
+            9 | 10 => s.change_binding(mut t),
+            11 | 12 => s.use_register(mut t),
+            13 | 14 => "${s.make_binding(mut t)}${s.make_open(mut t)?}${s.use_register(mut t)}",
+            _ => s.ask(mut t)?,
+        }
+    }
+    match answer {
+        .Ok(text) => text,
+        .Err(e) => s.failure(e),
+    }
+}
+
+/// The text of everything that is still there without a value from after the mark.
+priv fn Twin.show_all(mut s: Twin) -> str needs { Predicates } {
+    let lines = [s.show_well(held.it) for held in s.values.clone()]
+    for held in s.envs.clone() { for v in contents(mut s.world.arena, held.it) { lines.push(s.show(v)) } }
+    for i in 0..REGISTERS {
+        let register = s.register_at(i)
+        let .Some(v) = s.world.arena.register(register) else { continue }
+        lines.push("$i: ${s.show_well(v)}")
+        if register is .Named { name } { lines.push(s.world.arena.text(name, s.world.strings).to_owned()) }
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn Twin.forget(mut s: Twin) {
+    s.values.truncate(s.old_values)
+    s.envs.truncate(s.old_envs)
+}
+
+priv fn Twin.set_mark(mut s: Twin) {
+    s.mark = s.world.arena.mark()
+    s.old_values = s.values.len()
+    s.old_envs = s.envs.len()
+}
+
+test "an arena that rewinds gives the same answers as one that never does" (seed: u64, mut t: std.Tape) {
+    let carried: u64 = 0
+    let dropped: u64 = 0
+    let answers: u64 = 0
+    for _ in 0..2 {
+        let twins = [new_twin(), new_twin()]
+        provide { Predicates.Scoped } {
+            for round in 0..12 {
+                for _ in 0..t.pick(30) {
+                    let step = t.pick_any()
+                    let kept = twins[0].act(step)
+                    let rewound = twins[1].act(step)
+                    assert kept == rewound
+                    if kept != "" { answers += 1 }
+                }
+                if round == 0 || t.pick(5) == 0 {
+                    for i: u64 in 0..2 { twins[i].set_mark() }
+                    continue
+                }
+                for i: u64 in 0..2 { twins[i].forget() }
+                let mark = twins[1].mark
+                let before = twins[1].world.arena.growth(mark)
+                twins[1].world.arena.rewind(mark)
+                let after = twins[1].world.arena.growth(mark)
+                if after > 0 { carried += 1 }
+                if after < before { dropped += 1 }
+                assert twins[0].show_all() == twins[1].show_all()
+            }
+        }
+    }
+    assert carried > 0 && dropped > 0 && answers > 0
+}
+
+/// What a state may leave behind: a register with a filtered set, the note of a definition, a set that remembers its
+/// elements, and a text.
+priv fn leave_traces(mut a: Arena, memo: Env, lazy: Value, round: u32) needs { Predicates } fails { Error } {
+    let states = [a.tuple([a.int(i), a.set([a.int(round.to_i32()), a.int(i)])]) for i: i32 in 0..200]
+    for state in states { let _ = normalize(mut a, state)? }
+    let text = a.late_string(round, "text $round")
+    let env = a.bind(a.bind(Env.empty(), .Value { value: text }), .Value { value: states[7] })
+    let open = filter(mut a, a.subset(a.interval(1, 3)), 0, a.scope(env, .Some(states[3]), .None))?
+    a.set_register(.Number { index: 1 }, open)
+    let now = Moment.Fixed { state: states[5] }
+    a.note(memo, Memory { value: text, now, next: .Nowhere, reads: Reads { now: true, next: false }, mode: .Plain })
+    let _ = normalize_open(mut a, lazy)?
+}
+
+test "memory stays bounded however many states leave something behind" {
+    let a = Arena.new()
+    let lazy = a.subset(a.interval(1, 5))
+    let memo = a.bind(Env.empty(), .Delayed { code: 1, env: Env.empty(), shared: true })
+    let mark = a.mark()
+    provide { Predicates.Scoped } {
+        let kept: u64 = 0
+        for round: u32 in 0..300 {
+            leave_traces(mut a, memo, lazy, round)?
+            let grown = a.growth(mark)
+            a.rewind(mark)
+            let left = a.growth(mark)
+            // The texts of later rounds have more digits.
+            if round == 100 { kept = left }
+            if round > 100 { assert left == kept }
+            assert 4 * left < grown
+            let .Some(open) = a.register(.Number { index: 1 }) else { fail Error.TooDeep }
+            assert member(mut a, open, a.set([a.int(1)]))?
+        }
+    }
+}
+
+test "without traces a rewind leaves nothing" {
+    let a = Arena.new()
+    let old = a.tuple([a.int(1), a.int(2)])
+    let _ = normalize(mut a, old)?
+    let mark = a.mark()
+    assert a.growth(mark) == 0
+    let _ = normalize(mut a, a.tuple([a.int(4), old, a.late_string(0, "gone")]))?
+    let _ = a.bind(Env.empty(), .Value { value: old })
+    assert a.growth(mark) > 0
+    a.rewind(mark)
+    assert a.growth(mark) == 0
+    assert a.view(old) == .Tuple { len: 2 }
+}
+
+test "a dropped name can come again, and one in a register keeps its text" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let mark = a.mark()
+    let kept = a.late_string(0, "kept")
+    let _ = a.late_string(1, "dropped")
+    a.set_register(.Number { index: 1 }, a.record([(a.late_name(2, "field"), kept)]))
+    a.rewind(mark)
+    let .Some(found) = a.register(.Number { index: 1 }) else { fail Error.TooDeep }
+    assert print(mut a, found, strings)? == "[field |-> \"kept\"]"
+    let again = a.late_string(1, "dropped")
+    assert print(mut a, again, strings)? == "\"dropped\""
+    assert compare(mut a, a.item(found, 0), again)? == .Less
+}
+
+test "a scope that is carried over keeps its number, and no new one gets it" {
+    let a = Arena.new()
+    let old = a.bind(Env.empty(), .Value { value: a.int(0) })
+    let mark = a.mark()
+    for i: i32 in 0..50 { let _ = a.bind(old, .Value { value: a.int(i) }) }
+    let env = a.bind(old, .Value { value: a.int(7) })
+    a.set_register(.Number { index: 1 }, a.scope(env, .None, .None))
+    a.rewind(mark)
+    // A scope in a register is a tuple like any other. Only a lazy value tells that it is a scope.
+    assert a.binding_count() == 1
+    let next = a.bind(old, .Value { value: a.int(8) })
+    a.set_register(.Number { index: 1 }, a.lambda(CAPTURED, a.scope(next, .None, .None), [Parameter {
+        domain: a.naturals(), names: 1, pattern: false,
+    }]))
+    for i: i32 in 0..50 { let _ = a.bind(old, .Value { value: a.int(i) }) }
+    let last = a.bind(next, .Value { value: a.int(9) })
+    a.set_register(.Number { index: 2 }, a.lambda(CAPTURED, a.scope(last, .None, .None), [Parameter {
+        domain: a.naturals(), names: 1, pattern: false,
+    }]))
+    a.rewind(mark)
+    let .Some((_, scope)) = a.open_function(a.register(.Number { index: 2 }) ?? a.int(0)) else { fail Error.TooDeep }
+    let (carried, _, _) = a.open_scope(scope)
+    assert carried == last && a.outer(carried, 1) == next && a.outer(carried, 2) == old
+    let count = a.binding_count()
+    let newer = a.bind(old, .Value { value: a.int(10) })
+    assert newer != old && newer != next && newer != last
+    assert a.binding(newer) == .Value { value: a.int(10) } && a.binding(last) == .Value { value: a.int(9) }
+    a.release(count)
+    assert a.binding(carried) == .Value { value: a.int(9) } && a.binding(next) == .Value { value: a.int(8) }
+}
