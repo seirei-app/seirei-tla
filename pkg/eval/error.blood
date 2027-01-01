@@ -128,6 +128,8 @@ pub enum Error.Kind {
     AssertionFailed { out: value.Value }
     /// `TLCGet(register)` before any `TLCSet`, or for a name that TLC does not know.
     EmptyRegister { register: str }
+    /// `TLCGet` of a count above 2147483647.
+    CountTooBig { count: u64 }
     /// The output of `Print` or `PrintT` could not be written.
     NotPrinted { reason: str }
     SubsetOfNotEnumerable { set: value.Value }
@@ -201,19 +203,24 @@ pub fn Error.undecided(e: Error, a: value.Arena) -> bool {
     match e.kind {
         .Arithmetic(_) | .NotComparable { .. } | .WrongOperand { .. } | .EmptySequence { .. } | .NotAnIndex { .. } => true
         .UnionOfOthers { .. } | .NoCardinality { .. } | .NotAPredicate { .. } | .AssertionFailed { .. } => true
+        .CountTooBig { .. } => true
         .Value(inner) => value.is_undecided(a, inner)
         _ => false
     }
 }
 
-/// The exit status of TLC after this error. There is none for most of the errors that end a search, because TLC has
-/// several there. Issue #21 decides those.
-pub fn Error.exit_status(e: Error) -> Option<u8> {
+/// The exit status of TLC after this error. After one in a next-state relation TLC generates the states again, and its
+/// status is that of what fails then. So an `Assert` has a status of its own, and so have the other errors of its Java
+/// modules. Everywhere else it is the same for all.
+pub fn Error.exit_status(e: Error, a: value.Arena) -> u8 {
     match e.kind {
-        .Incomplete { phase, .. } => .Some(if phase == .Initial { 255 } else { 75 })
-        .ConstantRelation { .. } | .Decimal { .. } => .Some(151)
-        .NumberTooBig { .. } => .Some(255)
-        _ => if e.phase.is_some() { .None } else { .Some(75) }
+        .Incomplete { phase, .. } => if phase == .Initial { 255 } else { 75 }
+        .ConstantRelation { .. } | .Decimal { .. } => 151
+        .NumberTooBig { .. } => 255
+        _ if e.phase != .Some(.Next) => 75
+        .TooDeep => 255
+        .AssertionFailed { .. } if !e.wrapped => 14
+        _ => if e.undecided(a) { 255 } else { 75 }
     }
 }
 

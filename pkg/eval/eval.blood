@@ -43,7 +43,7 @@ priv fn sorted_constant(
     env: value.Env
     frames: u32
 ) -> Option<value.Value> needs { Log, World } fails { Error } {
-    let m = new_machine(.Nowhere, .Nowhere, frames, place_at(p, code))
+    let m = new_machine(BLANK, BLANK, frames, place_at(p, code))
     let found = run(p, mut a, mut m, Task { code, env, lazy: false })?
     provide { Live(p, frames) } {
         if (try value.sort_deeply(mut a, found)) is .Ok(_) { .Some(found) } else { .None }
@@ -97,7 +97,18 @@ pub fn evaluate(
             if a.binding(entry.memo) is .Value { value: known } { return known }
         }
     }
-    provide { Log.Live } { run_root(program, mut a, code, env, state_of(state), .Nowhere)? }
+    provide { Log.Live } { run_root(program, mut a, code, env, if state is .Some(known) { fixed(known, .Current) } else { NOWHERE }, BLANK)? }
+}
+
+/// The value of the definition `id` for what the configuration defines with it. For TLC that is in a state without
+/// values, and not without a state as for an assumption. `TLCGet("level")` tells the difference.
+pub fn evaluate_constant(
+    program: Program
+    mut a: value.Arena
+    id: sema.Definition.Id
+) -> value.Value needs { World } fails { Error } {
+    let (code, env) = start_of(program, a, .Definition(id))?
+    provide { Log.Live } { run_root(program, mut a, code, env, BLANK, BLANK)? }
 }
 
 /// The value of `root` in the step from `now` to `next`, two states as in `evaluate`.
@@ -109,7 +120,7 @@ pub fn evaluate_step(
     next: value.Value
 ) -> value.Value needs { World } fails { Error } {
     let (code, env) = start_of(program, a, root)?
-    provide { Log.Live } { run_root(program, mut a, code, env, .Fixed(now), .Fixed(next))? }
+    provide { Log.Live } { run_root(program, mut a, code, env, fixed(now, .Current), fixed(next, .Next))? }
 }
 
 /// The expression of `root`, and the scope in which it starts.

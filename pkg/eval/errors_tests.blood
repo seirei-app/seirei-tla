@@ -128,11 +128,11 @@ test "an error has the exit status of TLC" {
             intern_names(spec, [], mut strings)
             try compile(spec, [], mut arena, strings)
         }
-        assert refused is .Err(e) && e.exit_status() == .Some(wanted)
+        assert refused is .Err(e) && e.exit_status(arena) == wanted
     }
     let lab = lab([("M", "EXTENDS Reals\nE == 1 / 2")])?
     let failed = try lab.evaluate(root_named(lab, "E")?, .None)
-    assert failed is .Err(e) && e.exit_status() == .Some(75) && e.kind is .NotEnumerableChoice { .. }
+    assert failed is .Err(e) && e.exit_status(lab.arena) == 75 && e.kind is .NotEnumerableChoice { .. }
 }
 
 test "numbers that do not fit are refused before anything runs, also where nothing uses them" {

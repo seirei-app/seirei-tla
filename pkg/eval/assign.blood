@@ -40,7 +40,7 @@ priv fn variable_of(
             }
             .Replaced { shadow, value: replacement, .. } => {
                 is_replaced = true
-                if has_shadow(p, a, s.machine, .Draft, env, shadow) {
+                if has_shadow(p, a, s.machine, s.draft, env, shadow) {
                     return if needs_prime { .None } else { .Some(Target { slot: shadow.slot, is_replaced }) }
                 }
                 code = replacement
@@ -180,7 +180,7 @@ priv fn compare_goal(
 ) -> Step needs { Log, value.Predicates, World } fails { Error } {
     let task = Task { code: goal.code, env: goal.env, lazy: false }
     let is_enabled = s.phase == .Enabled
-    s.look(goal.now, .Nowhere, if is_enabled { .Enabled } else { .Plain })
+    s.look(goal.now, BLANK, if is_enabled { .Enabled } else { .Plain })
     let before = run(p, mut a, mut s.machine, task)?
     // TLC remembers the values in `v'` of `<<A>>_v`, but not in that of `UNCHANGED v`. Under `ENABLED` it is the other
     // way round.
@@ -189,7 +189,7 @@ priv fn compare_goal(
         (.Unchanged, false) | (_, true) => .Primed
         _ => .Plain
     }
-    s.look(.Draft, .Nowhere, mode)
+    s.look(s.draft, BLANK, mode)
     s.machine.in_subscript = is_enabled
     let next = run(p, mut a, mut s.machine, task)?
     s.machine.in_subscript = false

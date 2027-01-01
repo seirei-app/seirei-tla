@@ -1,0 +1,52 @@
+namespace check
+
+/// Hears what a run finds, when it finds it. What the specification prints goes to `eval.World` in between.
+pub shareable service Listener {
+    fn report(event: Event) fails { std.sys.IoError };
+}
+
+pub enum Event {
+    /// The assumptions hold, and the initial states come next.
+    ComputingInitial
+    /// So many initial states are there and more may come. It comes at each power of two from 2 on.
+    InitialProgress { count: u64 }
+    InitialDone { generated: u64, distinct: u64 }
+    /// The search goes on for long.
+    Progress(Counts)
+    /// A violation or an error, with the code that TLC has for it. See `code.blood`.
+    Problem { code: u32, text: str }
+    /// The states of a behavior follow, from an initial one to the one where the last problem came up.
+    BehaviorStarts
+    /// `number` counts from 1. `action` names the action that led to the state, with its place. `state` has one line
+    /// or more for each variable, or for each field of the ALIAS.
+    BehaviorState { number: u64, action: str, state: str }
+    /// The last state of a behavior, where generating the states again did not give it. Nobody knows its action then.
+    LostState { state: str }
+    /// The search visited every state and found nothing.
+    Success(fpset.Collisions)
+    /// The last counts. They do not come after a violation in an initial state.
+    Finished(Counts)
+    /// How many new states the explored states led to. It comes after the last counts, if nothing stopped the search.
+    OutDegree(Degrees)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Degrees {
+    pub minimum: u64
+    /// Rounded.
+    pub average: u64
+    pub percentile_95: u64
+    /// A state that led to more than 31 counts as 31.
+    pub maximum: u64
+}
+
+@derive(Copy, Eq, Show)
+pub struct Counts {
+    /// Every state that an initial predicate or an action gave, with its duplicates and those that a constraint cut.
+    pub generated: u64
+    pub distinct: u64
+    /// The distinct states whose next states were not generated.
+    pub queued: u64
+    /// The number of states in the longest behavior that the search followed.
+    pub depth: u64
+}

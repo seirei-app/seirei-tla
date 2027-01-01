@@ -1,0 +1,326 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/Worker.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/ModelChecker.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, run, addElement, doNextFailed and
+// doNext only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2024, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// How many states are explored between two looks at the clock.
+priv const CLOCK_INTERVAL: u64 = 256
+
+/// The seconds until the first progress message, and between the later ones.
+priv const FIRST_PROGRESS: i64 = 3
+
+priv const NEXT_PROGRESS: i64 = 60
+
+/// Explores the states in the queue until there is none, or until something ends the search.
+priv fn explore(
+    mut run: Run
+    mut bound: model.Model
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    let report_at = eval.World.seconds() + FIRST_PROGRESS
+    let explored: u64 = 0
+    while !run.finished && !eval.World.is_stopped() {
+        explored += 1
+        if explored % CLOCK_INTERVAL == 0 && eval.World.seconds() >= report_at {
+            report_at = eval.World.seconds() + NEXT_PROGRESS
+            Listener.report(.Progress(run.counts()))?
+        }
+        run.shrink_arena(mut bound)
+        let .Some(from) = run.dequeue(mut bound)? else { return }
+        let before = run.tally.followers
+        let known = run.tally.distinct
+        expand(mut run, mut bound, from)?
+        if run.checks_deadlock && run.tally.followers == before {
+            if run.set_error(DEADLOCK, from, false) {
+                report_problem(DEADLOCK, "Deadlock reached.")?
+                print_trace_and_stop(mut run, mut bound, from, .None)?
+            }
+            recheck_postconditions(mut run, mut bound, from, .None)?
+        }
+        run.degrees.add(run.tally.distinct - known)
+    }
+}
+
+/// Generates the next states of `from`, and visits each one before the next one is generated.
+priv fn expand(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    restart_random(run, mut bound, from)
+    for i in 0..run.actions.len() {
+        let search = eval.next_states(bound.program, mut bound.arena, run.actions[i], from.state)
+        while true {
+            run.look(from.level, from.level + 1)
+            let found = match try search.next(bound.program, mut bound.arena) {
+                .Ok(.None) => break
+                .Ok(.Some(state)) => Found { state, level: from.level + 1, print: 0, at: .None, complete: true }
+                .Err(error) => {
+                    if !(error.kind is .Incomplete { .. }) {
+                        let failure = failure_of(mut bound, error)
+                        fail_next(mut run, mut bound, from, .None, failure)?
+                        return
+                    }
+                    run.tally.followers += 1
+                    let .Incomplete { state, .. } = error.kind else { return }
+                    let found = Found { state, level: from.level + 1, print: 0, at: .None, complete: false }
+                    let text = failure_of(mut bound, error).text
+                    refuse_incomplete(mut run, mut bound, from, found, text)?
+                    return
+                }
+            }
+            run.tally.followers += 1
+            let goes_on = try { visit(mut run, mut bound, from, mut found)? } catch {
+                Failure { kind, text, calls } => {
+                    fail_next(mut run, mut bound, from, .Some(found), Failure { kind, text, calls })?
+                    false
+                }
+                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+            }
+            if !goes_on { return }
+        }
+    }
+}
+
+/// Checks a next state of `from`, and queues it if it is new. Gives false if the search has to end. Once the trace has
+/// the state, `found` knows its place, also when a check fails then.
+priv fn visit(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    mut found: Found
+) -> bool needs { Board, eval.World, Listener, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    let inside = is_inside(mut run, mut bound, .Some(from), found)?
+    let is_new = true
+    if inside {
+        let print = fingerprint(mut run, mut bound, found.state)?
+        is_new = run.seen.insert(0, print)?
+        if is_new {
+            run.tally.distinct += 1
+            if !run.replaying { run.tally.depth = std.num.max(run.tally.depth, found.level) }
+            found.at = .Some(run.states.record(from.at, print)?)
+            found.print = print
+        }
+    }
+    if is_new && !check_step(mut run, mut bound, from, found, .Invariant)? { return false }
+    if !check_step(mut run, mut bound, from, found, .ActionProperty)? { return false }
+    if inside && is_new { run.enqueue(mut bound, found)? }
+    true
+}
+
+/// The two kinds of formulas that are checked on the way.
+@derive(Copy, Eq)
+priv enum Kind {
+    Invariant
+    ActionProperty
+}
+
+fn Kind.violated(kind: Kind) -> u32 { if kind == .Invariant { INVARIANT_VIOLATED } else { ACTION_PROPERTY_VIOLATED } }
+
+fn Kind.failed(kind: Kind) -> u32 { if kind == .Invariant { INVARIANT_FAILED } else { ACTION_PROPERTY_FAILED } }
+
+/// Checks the formulas of one kind in the state `found`, which came from `from`. Gives false after a violation that
+/// ends the search. If the search goes on, the first violation hides the others of this kind, as in TLC.
+priv fn check_step(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    found: Found
+    kind: Kind
+) -> bool needs { Board, eval.World, Listener, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    let count = if kind == .Invariant { run.formulas.invariants.len() } else { run.formulas.action_properties.len() }
+    for i in 0..count {
+        let answer = if kind == .Invariant {
+            try holds(mut run, mut bound, run.formulas.invariants[i], found, .None)
+        } else {
+            try holds(mut run, mut bound, run.formulas.action_properties[i], from, .Some(found))
+        }
+        if answer is .Ok(true) { continue }
+        let name = if kind == .Invariant { bound.invariants[i].name.clone() } else { bound.implied_actions[i].name.clone() }
+        if answer is .Err(failure) {
+            fail_check(mut run, mut bound, from, found, kind, name, failure)?
+            fail failure
+        }
+        let text = if kind == .Invariant { "Invariant $name is violated." } else { "Action property $name is violated." }
+        if run.options.goes_on {
+            if run.passed.is_none() { run.passed = .Some(kind.violated()) }
+            report_problem(kind.violated(), text)?
+            print_checked(mut run, mut bound, from, found, kind, name)?
+            return true
+        }
+        if run.set_error(kind.violated(), from, false) {
+            report_problem(kind.violated(), text)?
+            print_trace_and_stop(mut run, mut bound, from, .Some(found))?
+        }
+        if !run.replaying { recheck_postconditions(mut run, mut bound, from, .Some(found))? }
+        return false
+    }
+    true
+}
+
+/// Shows the behavior to a violation after which the search goes on. For TLC an error in it is one of the formula.
+priv fn print_checked(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    found: Found
+    checked: Kind
+    name: str
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    try { print_steps(mut run, mut bound, from, .Some(found))? } catch {
+        Failure { kind: .Lost, text, .. } => report_problem(LOST_STATE, text)?
+        Failure { kind, text, calls } => {
+            let failure = Failure { kind, text, calls }
+            fail_check(mut run, mut bound, from, found, checked, name, failure)?
+            fail failure
+        }
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+}
+
+/// Reports that a formula could not be evaluated in `found`.
+priv fn fail_check(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    found: Found
+    kind: Kind
+    name: str
+    failure: Failure
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    if failure.kind == .TooDeep || !run.set_error(kind.failed(), from, true) { return }
+    let title = if kind == .Invariant { "invariant" } else { "action property" }
+    report_problem(kind.failed(), "Evaluating $title $name failed.\n${failure.text}")?
+    print_trace_and_stop(mut run, mut bound, from, .Some(found))?
+}
+
+/// A next state has no value for some variable, which ends the search. If the search goes on after errors, TLC then
+/// also looks for this state in the trace, where it cannot be, and reports that as another error.
+priv fn refuse_incomplete(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    found: Found
+    text: str
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    if !run.set_error(INCOMPLETE_NEXT, from, false) { return }
+    report_problem(INCOMPLETE_NEXT, text)?
+    print_trace_and_stop(mut run, mut bound, from, .Some(found))?
+    if run.options.goes_on && !run.replaying {
+        fail_next(mut run, mut bound, from, .Some(found), plain_failure("A state without a value for some variable is not in the trace."))?
+    }
+}
+
+/// An error ended the generation or the checks of the next states of `from`. `next` is the one at hand.
+priv fn fail_next(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    next: Option<Found>
+    failure: Failure
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    if !run.set_error(failure.code(), from, failure.kind != .TooDeep) { return }
+    // `report_replay` has the reason, when the states are generated for the second time.
+    if !run.replaying || failure.kind != .NoFingerprint { report_problem(failure.code(), failure.text)? }
+    print_trace_and_stop(mut run, mut bound, from, next)?
+}
+
+/// `doNext`: generates the next states of `from` another time after an error. What fails now decides how the run ends,
+/// and the states that come before it count. Gives the code, or `NO_ERROR` if nothing fails any more.
+priv fn replay(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    run.replaying = true
+    let at_hand: Option<Found> = .None
+    let failed: Option<Failure> = try {
+        replay_actions(mut run, mut bound, from, mut at_hand)?
+        .None
+    } catch {
+        Failure { kind, text, calls } => .Some(Failure { kind, text, calls })
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+    let .Some(failure) = failed else { return NO_ERROR }
+    fail_next(mut run, mut bound, from, at_hand, failure)?
+    report_replay(failure)?
+}
+
+/// Reports the expressions around an error that came up another time. Gives the code of the run.
+priv fn report_replay(failure: Failure) -> u32 needs { Listener } fails { std.sys.IoError } {
+    if failure.kind == .NoFingerprint {
+        let places = std.text.join(["$i) ${failure.calls[i]}" for i in 0..failure.calls.len()], "\n")
+        report_problem(NO_FINGERPRINT, "seirei-tla was unable to fingerprint.\n\nFingerprint Stack Trace:\n$places\n\nReason:\n${failure.text}")?
+        return NO_FINGERPRINT
+    }
+    let places = std.text.join(["$i. ${failure.calls[i]}" for i in 0..failure.calls.len()], "\n")
+    let title = "The error occurred when seirei-tla was evaluating the nested\nexpressions at the following positions:"
+    report_problem(NESTED_EXPRESSION, "$title\n$places\n")?
+    if failure.kind is .Module(code) { code } else { NESTED_EXPRESSION }
+}
+
+priv fn replay_actions(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    mut at_hand: Option<Found>
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    let is_dead = true
+    restart_random(run, mut bound, from)
+    for i in 0..run.actions.len() {
+        // Here TLC has all states of an action before it looks at the first one.
+        for reached in states_of(mut run, mut bound, run.actions[i], from)? {
+            let found = reached.found
+            is_dead = false
+            at_hand = .Some(found)
+            if !found.complete {
+                refuse_incomplete(mut run, mut bound, from, found, reached.refusal)?
+                return
+            }
+            let state = found
+            errdefer at_hand = .Some(state)
+            if !visit(mut run, mut bound, from, mut state)? { return }
+        }
+        at_hand = .None
+    }
+    if is_dead && run.checks_deadlock && run.set_error(DEADLOCK, from, false) {
+        report_problem(DEADLOCK, "Deadlock reached.")?
+        print_trace_and_stop(mut run, mut bound, from, .None)?
+    }
+}
+
+/// A next state, and what is wrong with it if it lacks a value.
+priv struct Reached {
+    priv found: Found
+    priv refusal: str
+}
+
+/// Every state that `action` leads to from `from`.
+priv fn states_of(
+    mut run: Run
+    mut bound: model.Model
+    action: eval.Action
+    from: Found
+) -> Vec<Reached> needs { Board, eval.World } fails { Failure } {
+    let list: Vec<Reached> = []
+    let search = eval.next_states(bound.program, mut bound.arena, action, from.state)
+    while true {
+        run.look(from.level, from.level + 1)
+        let (state, refusal) = match try search.next(bound.program, mut bound.arena) {
+            .Ok(.None) => break
+            .Ok(.Some(state)) => (state, "")
+            .Err(error) => {
+                let failure = failure_of(mut bound, error)
+                let .Incomplete { state, .. } = error.kind else { fail failure }
+                (state, failure.text)
+            }
+        }
+        let found = Found { state, level: from.level + 1, print: 0, at: .None, complete: refusal == "" }
+        list.push(Reached { found, refusal })
+    }
+    list
+}

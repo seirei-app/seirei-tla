@@ -39,7 +39,7 @@ pub struct Arena {
     priv max_set_size: u32,
     /// What evaluation captured or may still need. See `Env`.
     priv bound: Vec<Bound>,
-    /// The number of bindings that a value in the arena may refer to.
+    /// The number of the last binding that a value in the arena may refer to.
     priv captured: u32,
     /// What the bindings were in some states, in the order in which they got their first note.
     priv notes: Vec<Note>,
@@ -53,6 +53,8 @@ pub struct Arena {
     priv printed_too_deep: bool,
     /// The texts of `Arena.late_string`, by token.
     priv late_texts: Map<u32, str>,
+    /// The length of these texts together.
+    priv late_bytes: u64,
     /// What `TLCSet` stored, as value ids.
     priv registers: Map<Register, u32>,
     /// See `Arena.random_below`.
@@ -179,6 +181,7 @@ pub fn Arena.with_max_set_size(limit: u32) -> Arena {
         stack_in_use: 0
         printed_too_deep: false
         late_texts: Map.new()
+        late_bytes: 0
         registers: Map.new()
         random: scrambled(0)
     }
@@ -231,12 +234,14 @@ pub fn Arena.tuple(mut a: Arena, items: [Value]) -> Value {
 }
 
 pub fn Arena.record(mut a: Arena, fields: [(Name, Value)]) -> Value {
-    let start = narrow(a.pool.len())
-    for field in fields {
-        a.pool.push(field.0.token)
-        a.pool.push(field.1.id)
-    }
-    add_node(mut a, .Record { pairs: span_from(a, start), sorted: false })
+    let span = add_fields(mut a, fields)
+    add_node(mut a, .Record { pairs: span, sorted: false })
+}
+
+/// The same for fields whose names ascend already, without duplicates.
+pub fn Arena.sorted_record(mut a: Arena, fields: [(Name, Value)]) -> Value {
+    let span = add_fields(mut a, fields)
+    add_node(mut a, .Record { pairs: span, sorted: true })
 }
 
 /// A function that maps the first of each pair to the second.
@@ -280,6 +285,12 @@ pub fn Arena.view(a: Arena, v: Value) -> View {
         .Lambda { .. } => .Function { len: 0 },
         .Endless { which } => .Endless { which },
     }
+}
+
+/// Whether an explicit set, a record or a function went through sorting, or came from a constructor such as
+/// `Arena.sorted_set`. Any other value has no order to get into.
+pub fn Arena.is_in_order(a: Arena, v: Value) -> bool {
+    !(built_node(a, v) is .Set { sorted: false, .. } | .Record { sorted: false, .. } | .Function { sorted: false, .. })
 }
 
 /// Item `i` of a set, tuple, record or function, or part `i` of a lazy set,
@@ -364,6 +375,15 @@ priv fn add_pairs(mut a: Arena, pairs: [(Value, Value)]) -> Span {
     span_from(a, start)
 }
 
+priv fn add_fields(mut a: Arena, fields: [(Name, Value)]) -> Span {
+    let start = narrow(a.pool.len())
+    for field in fields {
+        a.pool.push(field.0.token)
+        a.pool.push(field.1.id)
+    }
+    span_from(a, start)
+}
+
 priv fn add_words(mut a: Arena, words: [u32]) -> Span {
     let start = narrow(a.pool.len())
     for word in words {
@@ -390,6 +410,20 @@ priv fn span_of(node: Node) -> Span {
         .Record { pairs, .. } | .Function { pairs, .. } => pairs,
         .Lazy { parts, .. } | .Lambda { parts, .. } => parts,
         _ => Span { start: 0, words: 0 },
+    }
+}
+
+/// The same node with its children in another place.
+fn Node.with_span(node: Node, span: Span) -> Node {
+    match node {
+        .Set { sorted, .. } => .Set { items: span, sorted },
+        .Tuple { .. } => .Tuple { items: span },
+        .Range { low, .. } => .Range { low, items: span },
+        .Record { sorted, .. } => .Record { pairs: span, sorted },
+        .Function { sorted, .. } => .Function { pairs: span, sorted },
+        .Lazy { form, built, .. } => .Lazy { form, parts: span, built },
+        .Lambda { function, pending, built, .. } => .Lambda { function, parts: span, pending, built },
+        _ => node,
     }
 }
 

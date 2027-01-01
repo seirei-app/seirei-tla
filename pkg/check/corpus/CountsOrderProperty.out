@@ -1,0 +1,90 @@
+"constant definition"
+"assume a"
+"assume b"
+@!@!@STARTMSG 2189:0 @!@!@
+Computing initial states...
+@!@!@ENDMSG 2189 @!@!@
+<<"init", 0>>
+<<"constraint a", 0>>
+<<"invariant a", 0>>
+<<"invariant b", 0>>
+<<"implied init a", 0>>
+<<"implied init b", 0>>
+<<"init", 1>>
+<<"constraint a", 1>>
+<<"invariant a", 1>>
+<<"invariant b", 1>>
+<<"implied init a", 1>>
+<<"implied init b", 1>>
+<<"init", 5>>
+@!@!@STARTMSG 2269:0 @!@!@
+Computed 2 initial states...
+@!@!@ENDMSG 2269 @!@!@
+<<"constraint a", 5>>
+<<"invariant a", 5>>
+<<"invariant b", 5>>
+<<"implied init a", 5>>
+<<"implied init b", 5>>
+@!@!@STARTMSG 2191:0 @!@!@
+Finished computing initial states: 3 states generated, with 2 of them distinct.
+@!@!@ENDMSG 2191 @!@!@
+<<"first", 0, 1>>
+<<"constraint a", 1>>
+<<"wrong property", 0, 1>>
+<<"property a", 0, 1>>
+<<"property b", 0, 1>>
+<<"second", 0, 0>>
+<<"constraint a", 0>>
+<<"wrong property", 0, 0>>
+<<"property a", 0, 0>>
+<<"property b", 0, 0>>
+<<"second", 0, 5>>
+<<"constraint a", 5>>
+<<"invariant a", 5>>
+<<"invariant b", 5>>
+<<"wrong property", 0, 5>>
+<<"property a", 0, 5>>
+<<"property b", 0, 5>>
+<<"first", 1, 2>>
+<<"constraint a", 2>>
+<<"invariant a", 2>>
+<<"invariant b", 2>>
+<<"wrong property", 1, 2>>
+@!@!@STARTMSG 2112:1 @!@!@
+Action property WrongStep is violated.
+@!@!@ENDMSG 2112 @!@!@
+@!@!@STARTMSG 2121:1 @!@!@
+The behavior up to this point is:
+@!@!@ENDMSG 2121 @!@!@
+<<"alias", 1>>
+@!@!@STARTMSG 2217:4 @!@!@
+1: <Initial predicate>
+/\ x = 1
+/\ text = TRUE
+
+@!@!@ENDMSG 2217 @!@!@
+<<"first", 1, 2>>
+<<"alias", 2>>
+@!@!@STARTMSG 2217:4 @!@!@
+2: <First line 7, col 10 to line 7, col 55 of module CountsOrder>
+/\ x = 2
+/\ text = TRUE
+
+@!@!@ENDMSG 2217 @!@!@
+<<"init", 0>>
+<<"init", 1>>
+<<"init", 5>>
+<<"first", 1, 2>>
+<<"alias", 1>>
+<<"alias", 2>>
+<<"postcondition", 0, 3>>
+@!@!@STARTMSG 2200:0 @!@!@
+Progress(2): 7 states generated, 3 distinct states found, 0 states left on queue.
+@!@!@ENDMSG 2200 @!@!@
+@!@!@STARTMSG 2199:0 @!@!@
+7 states generated, 3 distinct states found, 0 states left on queue.
+@!@!@ENDMSG 2199 @!@!@
+@!@!@STARTMSG 2194:0 @!@!@
+The depth of the complete state graph search is 2.
+@!@!@ENDMSG 2194 @!@!@
+status 13

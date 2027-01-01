@@ -1,0 +1,47 @@
+@!@!@STARTMSG 2189:0 @!@!@
+Computing initial states...
+@!@!@ENDMSG 2189 @!@!@
+@!@!@STARTMSG 2190:0 @!@!@
+Finished computing initial states: 1 distinct state generated.
+@!@!@ENDMSG 2190 @!@!@
+@!@!@STARTMSG 1000:1 @!@!@
+TLC threw an unexpected exception.
+This was probably caused by an error in the spec or model.
+See the User Output or TLC Console for clues to what happened.
+The exception was a java.lang.RuntimeException
+: Attempted to compute the number of elements in the overridden value Nat.
+@!@!@ENDMSG 1000 @!@!@
+@!@!@STARTMSG 2121:1 @!@!@
+The behavior up to this point is:
+@!@!@ENDMSG 2121 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+1: <Initial predicate>
+/\ x = 0
+/\ y = 0
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+2: <ToNatFunction line 26, col 19 to line 26, col 29 of module States>
+/\ x = 1
+/\ y = 0
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+3: <ToNatFunction line 26, col 19 to line 26, col 29 of module States>
+/\ x = 2
+/\ y = 0
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2123:1 @!@!@
+Failed to recover the initial state from its fingerprint.
+@!@!@ENDMSG 2123 @!@!@
+@!@!@STARTMSG 2128:1 @!@!@
+This is probably a TLC bug(5).
+@!@!@ENDMSG 2128 @!@!@
+@!@!@STARTMSG 2216:4 @!@!@
+:
+/\ x = 3
+/\ y = [i \in Nat |-> <expression line 26, col 75 to line 26, col 75 of module States>]
+
+@!@!@ENDMSG 2216 @!@!@
+status 1

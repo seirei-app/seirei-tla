@@ -2,9 +2,9 @@ Package {
     name: "seirei_tla"
     entry: "seirei_tla.main"
     deps: [
-        Dep { name: "config", caps: [] }, Dep { name: "eval", caps: [] }, Dep { name: "model", caps: [] }
+        Dep { name: "check", caps: [.Fs], allow_ffi: true }, Dep { name: "config", caps: [] }, Dep { name: "eval", caps: [] }, Dep { name: "fpset", caps: [.Fs], allow_ffi: true }, Dep { name: "model", caps: [] }
         Dep { name: "sema", caps: [] }, Dep { name: "value", caps: [] }
     ]
     test_deps: [Dep { name: "checkout", caps: [] }]
-    caps: [.Clock, .Env, .Fs, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
 }

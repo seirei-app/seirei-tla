@@ -105,7 +105,7 @@ pub fn print_action(
 
 /// The states that `action` leads to from `state`.
 pub fn next_states(program: Program, mut a: value.Arena, action: Action, state: value.Value) -> Search {
-    let s = search_for(program, mut a, .Next, .Fixed(state), [], 0, action.code, action.env)
+    let s = search_for(program, mut a, .Next, fixed(state, .Current), .Next, [], 0, action.code, action.env)
     s.action = action.shown.clone()
     s
 }
@@ -339,7 +339,7 @@ priv fn constant_value_of(
     code: CodeId
     env: value.Env
 ) -> Option<value.Binding> needs { Log, World } {
-    let m = new_machine(.Nowhere, .Nowhere, 0, place_at(p, code))
+    let m = new_machine(BLANK, BLANK, 0, place_at(p, code))
     match try run(p, mut a, mut m, Task { code, env, lazy: false }) {
         .Ok(found) => .Some(.Value { value: found })
         .Err(_) => .None
@@ -362,7 +362,7 @@ priv fn split_all_rounds(
     env: value.Env
 ) needs { Log, World } fails { Unsplit } {
     let .Quantified { bounds, body, .. } = code_at(p, code) else { fail .Failed }
-    let m = new_machine(.Nowhere, .Nowhere, 0, place_at(p, code))
+    let m = new_machine(BLANK, BLANK, 0, place_at(p, code))
     let wheels = value.Wheels.new()
     for bound in p.bounds.items(bounds) {
         let set = run(p, mut a, mut m, Task { code: bound.domain, env, lazy: false }) catch { _ => fail Unsplit.Failed }

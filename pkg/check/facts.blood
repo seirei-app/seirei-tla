@@ -1,0 +1,252 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/TLCGetSet.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/AbstractChecker.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the names of TLCGet, getStatistics, createConfig and records of
+// actions only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2021 Microsoft Research. All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// What `TLCGet` tells about the search at this moment.
+@derive(Copy)
+priv struct Tally {
+    /// The initial states so far, with their duplicates.
+    priv initial: u64
+    /// The same for the states that came from others.
+    priv followers: u64
+    priv distinct: u64
+    priv queued: u64
+    priv depth: u64
+    /// The levels of the two states that an expression looks at. An initial state has level 1.
+    priv level: u64
+    priv next_level: u64
+}
+
+priv const EMPTY_TALLY: Tally = Tally { initial: 0, followers: 0, distinct: 0, queued: 0, depth: 1, level: 0, next_level: 0 }
+
+fn Tally.generated(t: Tally) -> u64 { t.initial + t.followers }
+
+/// Takes the tally from `Run`, its owner, to the evaluations.
+shareable service Board {
+    fn post(tally: Tally);
+    fn read() -> Tally;
+}
+
+layer Board.Live: Board {
+    let posted: std.sync.Mutex<Tally> = std.sync.Mutex.new(EMPTY_TALLY)
+    fn post(tally: Tally) { posted.with { mut last => last = tally } }
+    fn read() -> Tally { posted.with { mut last => last } }
+}
+
+/// What `TLCGet` tells about the model, which never changes.
+priv struct About {
+    priv started: i64
+    priv checks_deadlock: bool
+    priv seed: i64
+    /// The polynomial of the fingerprints, as a signed number.
+    priv polynomial: i64
+    /// A set of `Described` for each field of `TLCGet("spec")`.
+    priv parts: Vec<(str, Vec<Described>)>
+}
+
+priv struct Described {
+    priv name: str
+    priv area: eval.Area
+    priv parameters: Vec<(str, value.Value)>
+}
+
+/// The world of a search: the given one, which also knows the facts.
+layer Facts(move about: About, move strings: value.Strings): eval.World needs { Board, eval.World } {
+    fn print(text: str) fails { std.sys.IoError } { eval.World.print(text)? }
+    fn seconds() -> i64 { eval.World.seconds() }
+    fn number(text: str) -> u32 { eval.World.number(text) }
+    fn stop() { eval.World.stop() }
+    fn is_stopped() -> bool { eval.World.is_stopped() }
+    fn has_registers() -> bool { eval.World.has_registers() }
+    fn fact(mut a: value.Arena, name: str, at: eval.Viewpoint) -> eval.Fact {
+        fact_of(mut a, about, strings, Board.read(), name, at)
+    }
+}
+
+/// The names in the records, in the order in which TLC first uses them. Records are printed in this order.
+priv const FACT_NAMES: [str; 35] = [
+    "name", "location", "beginLine", "beginColumn", "endLine", "endColumn", "module", "context", "parameters", "install", "mode",
+    "deadlock", "seed", "fingerprint", "worker", "impliedinits", "impliedactions", "invariants", "impliedtemporals",
+    "temporals", "actions", "inits", "variables", "actionconstraints", "constraints", "duration", "generated", "diameter",
+    "distinct", "initial", "queue", "bfs", "UnnamedAction", "--TLA+ BUILTINS--", "",
+]
+
+priv fn fact_of(
+    mut a: value.Arena
+    about: About
+    strings: value.Strings
+    tally: Tally
+    name: str
+    at: eval.Viewpoint
+) -> eval.Fact needs { eval.World } {
+    let duration = eval.World.seconds() - about.started
+    let number: u64 = match name {
+        "level" => match at {
+            .Nowhere => 0
+            .Blank => 1
+            .Current => tally.level
+            .Next => tally.next_level
+        }
+        "generated" => tally.generated()
+        "distinct" => tally.distinct
+        "queue" => tally.queued
+        "diameter" => tally.depth
+        "duration" => duration.to_u64()
+        _ => return record_of(mut a, about, strings, tally, name)
+    }
+    if number > std.i32.MAX.to_u64() { return .TooBig(number) }
+    .Known(count_value(mut a, number))
+}
+
+priv fn record_of(
+    mut a: value.Arena
+    about: About
+    strings: value.Strings
+    tally: Tally
+    name: str
+) -> eval.Fact needs { eval.World } {
+    for text in FACT_NAMES { let _ = name_of(mut a, strings, text) }
+    match name {
+        "stats" => {
+            let duration = (eval.World.seconds() - about.started).to_u64()
+            let counts: Vec<(str, u64)> = [
+                ("worker", 0), ("duration", duration), ("generated", tally.generated()), ("diameter", tally.depth)
+                ("distinct", tally.distinct), ("initial", tally.initial), ("queue", tally.queued)
+            ]
+            let fields: Vec<(str, value.Value)> = []
+            for (key, count) in counts { fields.push((key.clone(), count_value(mut a, count))) }
+            .Known(record(mut a, strings, fields))
+        }
+        "config" => {
+            let fields: Vec<(str, value.Value)> = []
+            // There is no folder to name, because one file holds the whole program.
+            fields.push(("install", text_value(mut a, strings, "")))
+            fields.push(("mode", text_value(mut a, strings, "bfs")))
+            fields.push(("deadlock", a.bool(about.checks_deadlock)))
+            fields.push(("seed", text_value(mut a, strings, "${about.seed}")))
+            fields.push(("fingerprint", text_value(mut a, strings, "${about.polynomial}")))
+            fields.push(("worker", a.int(1)))
+            .Known(record(mut a, strings, fields))
+        }
+        "spec" => {
+            let fields: Vec<(str, value.Value)> = []
+            for (key, list) in about.parts {
+                let items: Vec<value.Value> = []
+                for one in list { items.push(described_value(mut a, strings, one)) }
+                fields.push((key.clone(), a.set(items)))
+            }
+            .Known(record(mut a, strings, fields))
+        }
+        // TLC knows the action of a state only when it simulates or debugs.
+        "action" => .Known(described_value(mut a, strings, unknown_action()))
+        _ => .Unsupported
+    }
+}
+
+priv fn unknown_action() -> Described {
+    let area = eval.Area { module: "--TLA+ BUILTINS--", line: 0, column: 0, last_line: 0, last_column: 0 }
+    Described { name: eval.UNNAMED_ACTION.clone(), area, parameters: [] }
+}
+
+priv fn described_value(mut a: value.Arena, strings: value.Strings, one: Described) -> value.Value needs { eval.World } {
+    let place: Vec<(str, value.Value)> = [
+        ("beginLine", a.int(one.area.line.to_i32())), ("beginColumn", a.int(one.area.column.to_i32()))
+        ("endLine", a.int(one.area.last_line.to_i32())), ("endColumn", a.int(one.area.last_column.to_i32()))
+        ("module", text_value(mut a, strings, one.area.module))
+    ]
+    let fields: Vec<(str, value.Value)> = [
+        ("name", text_value(mut a, strings, one.name)), ("location", record(mut a, strings, place))
+    ]
+    if !one.parameters.is_empty() {
+        let names: Vec<value.Value> = []
+        for (name, _) in one.parameters { names.push(text_value(mut a, strings, name)) }
+        fields.push(("context", record(mut a, strings, one.parameters)))
+        fields.push(("parameters", a.tuple(names)))
+    }
+    record(mut a, strings, fields)
+}
+
+/// A count as a number of the language, or the greatest one, as in the records of TLC.
+priv fn count_value(mut a: value.Arena, count: u64) -> value.Value {
+    a.int(std.num.min(count, std.i32.MAX.to_u64()).to_i32())
+}
+
+priv fn record(
+    mut a: value.Arena
+    strings: value.Strings
+    fields: [(str, value.Value)]
+) -> value.Value needs { eval.World } {
+    let named: Vec<(value.Name, value.Value)> = []
+    for (name, held) in fields { named.push((name_of(mut a, strings, name), held)) }
+    a.record(named)
+}
+
+priv fn text_value(mut a: value.Arena, strings: value.Strings, text: str) -> value.Value needs { eval.World } {
+    a.string(name_of(mut a, strings, text))
+}
+
+priv fn name_of(mut a: value.Arena, strings: value.Strings, text: str) -> value.Name needs { eval.World } {
+    strings.find(text) ?? a.late_name(eval.World.number(text), text)
+}
+
+priv fn about_of(bound: model.Model, actions: [eval.Action], options: Options, polynomial: u64) -> About needs { eval.World } {
+    let variables: Vec<Described> = []
+    for id in bound.spec.modules[bound.spec.root.index.to_u64()].variables {
+        let variable = bound.spec.variables[id.index.to_u64()]
+        variables.push(described(bound, bound.spec.name(.Variable(id)), variable.place))
+    }
+    let temporals = [described(bound, part.name, part.place) for part in bound.temporal]
+    for part in bound.fairness { temporals.push(described(bound, part.name, part.place)) }
+    About {
+        started: eval.World.seconds()
+        checks_deadlock: options.check_deadlock && bound.check_deadlock
+        seed: options.seed
+        polynomial: polynomial.to_i64()
+        parts: [
+            ("impliedinits", described_properties(bound, bound.implied_inits))
+            ("impliedactions", described_properties(bound, bound.implied_actions))
+            ("invariants", described_properties(bound, bound.invariants)), ("impliedtemporals", []), ("temporals", temporals)
+            ("actions", [described_action(bound, action) for action in actions])
+            ("inits", [described(bound, part.name, part.place) for part in bound.init]), ("variables", variables)
+            ("actionconstraints", [described_definition(bound, part) for part in bound.action_constraints])
+            ("constraints", [described_definition(bound, part) for part in bound.constraints])
+        ]
+    }
+}
+
+/// `name` is that of a definition, or a place where the text has no name.
+priv fn described(bound: model.Model, name: str, place: sema.Place) -> Described {
+    let shown = if name.contains(" ") { eval.UNNAMED_ACTION.clone() } else { name.clone() }
+    Described { name: shown, area: eval.area_of(bound.program, place), parameters: [] }
+}
+
+priv fn described_properties(bound: model.Model, properties: [model.Property]) -> Vec<Described> {
+    [described(bound, one.listed_as, one.part.place) for one in properties]
+}
+
+/// The place of a constraint is its whole definition.
+priv fn described_definition(bound: model.Model, part: model.Part) -> Described {
+    let start = bound.spec.definitions[part.formula.index.to_u64()].place
+    described(bound, part.name, sema.Place { end: part.place.end, ..start })
+}
+
+priv fn described_action(bound: model.Model, action: eval.Action) -> Described {
+    let parameters: Vec<(str, value.Value)> = []
+    let name = eval.UNNAMED_ACTION.clone()
+    if action.name is .Some(symbol) { name = bound.spec.name(symbol) }
+    if action.name is .Some(.Definition(id)) {
+        let names = bound.spec.local_lists.items(bound.spec.definitions[id.index.to_u64()].parameters)
+        for i in 0..action.parameters.len() {
+            if action.parameters[i] is .Value(known) { parameters.push((bound.spec.name(.Local(names[i])), known)) }
+        }
+    }
+    Described { name, area: eval.area_of(bound.program, action.place), parameters }
+}

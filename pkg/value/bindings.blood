@@ -6,7 +6,7 @@ namespace value
 /// Adding a binding gives a new list and leaves the old one alone.
 @derive(Copy, Eq, Hash)
 pub struct Env {
-    /// The place of the last binding plus one, or 0 for none.
+    /// The number of the last binding, or 0 for none.
     priv last: u32,
 }
 
@@ -23,6 +23,9 @@ pub enum Binding {
 
 @derive(Copy)
 priv struct Bound {
+    /// Ascends, and counts from 1. It stays when `Arena.rewind` drops bindings before this one, since an
+    /// evaluator tells uses of an instance apart by it.
+    number: u32,
     outer: Env,
     binding: Binding,
     /// Where the binding really is, if this one stands for another.
@@ -74,7 +77,7 @@ pub enum Mode {
 
 /// What a binding was: the last time inside `'`, and the last time elsewhere.
 priv struct Note {
-    /// The binding, as its place plus one.
+    /// The number of the binding.
     owner: u32,
     primed: Option<Memory>,
     plain: Option<Memory>,
@@ -84,8 +87,9 @@ pub fn Env.empty() -> Env { Env { last: 0 } }
 
 /// `env` and one more binding.
 pub fn Arena.bind(mut a: Arena, env: Env, binding: Binding) -> Env {
-    a.bound.push(Bound { outer: env, binding, source: Env.empty(), memory: 0 })
-    Env { last: narrow(a.bound.len()) }
+    let number = narrow(a.binding_count().to_u64() + 1)
+    a.bound.push(Bound { number, outer: env, binding, source: Env.empty(), memory: 0 })
+    Env { last: number }
 }
 
 /// `env` and a binding that stands for the last one of `other`.
@@ -95,7 +99,7 @@ requires other != Env.empty()
     let source = owner(a, other)
     let result = a.bind(env, a.binding(source))
     if a.binding(source) is .Delayed { .. } {
-        a.bound[place(result)].source = source
+        a.bound[place(a, result)].source = source
     }
     result
 }
@@ -103,7 +107,7 @@ requires other != Env.empty()
 /// `env` and an expression for each of `codes`, which can all refer to each other. `shared` is that of
 /// `Binding.Delayed`.
 pub fn Arena.bind_together(mut a: Arena, env: Env, codes: [u32], shared: bool) -> Env {
-    let all = Env { last: narrow(a.bound.len() + codes.len()) }
+    let all = Env { last: narrow(a.binding_count().to_u64() + codes.len()) }
     let result = env
     for code in codes {
         result = a.bind(result, .Delayed { code, env: all, shared })
@@ -115,7 +119,7 @@ pub fn Arena.bind_together(mut a: Arena, env: Env, codes: [u32], shared: bool) -
 pub fn Arena.outer(a: Arena, env: Env, count: u32) -> Env {
     let result = env
     for _ in 0..count {
-        result = a.bound[place(result)].outer
+        result = a.bound[place(a, result)].outer
     }
     result
 }
@@ -124,7 +128,7 @@ pub fn Arena.outer(a: Arena, env: Env, count: u32) -> Env {
 pub fn Arena.binding(a: Arena, env: Env) -> Binding
 requires env != Env.empty()
 {
-    a.bound[place(owner(a, env))].binding
+    a.bound[place(a, owner(a, env))].binding
 }
 
 /// Whether `env` has a binding that is there for TLC too. Where it evaluates an expression again at each use, it binds
@@ -173,7 +177,7 @@ pub fn Arena.rebind(mut a: Arena, env: Env, base: Env) -> Env {
 pub fn Arena.remember(mut a: Arena, env: Env, value: Value)
 requires env != Env.empty()
 {
-    let at = place(owner(a, env))
+    let at = place(a, owner(a, env))
     a.bound[at].binding = .Value { value }
 }
 
@@ -183,11 +187,11 @@ pub fn Arena.note(mut a: Arena, env: Env, memory: Memory)
 requires env != Env.empty()
 {
     let owner = owner(a, env)
-    if a.bound[place(owner)].memory == 0 {
+    if a.bound[place(a, owner)].memory == 0 {
         a.notes.push(Note { owner: owner.last, primed: .None, plain: .None })
-        a.bound[place(owner)].memory = narrow(a.notes.len())
+        a.bound[place(a, owner)].memory = narrow(a.notes.len())
     }
-    let at = (a.bound[place(owner)].memory - 1).to_u64()
+    let at = (a.bound[place(a, owner)].memory - 1).to_u64()
     if memory.mode == .Primed { a.notes[at].primed = .Some(memory) } else { a.notes[at].plain = .Some(memory) }
 }
 
@@ -195,7 +199,7 @@ requires env != Env.empty()
 pub fn Arena.recall(a: Arena, env: Env, primed: bool) -> Option<Memory>
 requires env != Env.empty()
 {
-    let known = a.bound[place(owner(a, env))].memory
+    let known = a.bound[place(a, owner(a, env))].memory
     if known == 0 { return .None }
     let at = (known - 1).to_u64()
     if primed { a.notes[at].primed } else { a.notes[at].plain }
@@ -207,28 +211,38 @@ pub fn Arena.next_number(mut a: Arena) -> u64 {
     a.numbers
 }
 
-/// The number of bindings in the arena, for `release`.
-pub fn Arena.binding_count(a: Arena) -> u32 { narrow(a.bound.len()) }
+/// The number of the last binding in the arena, for `release`.
+pub fn Arena.binding_count(a: Arena) -> u32 {
+    if a.bound.is_empty() { 0 } else { a.bound[a.bound.len() - 1].number }
+}
 
 /// Forgets the bindings that came after `binding_count` gave `count`, unless a scope may refer to them.
 /// Nothing else may use them anymore.
 pub fn Arena.release(mut a: Arena, count: u32) {
     let rest = std.num.max(count, a.captured)
-    a.bound.truncate(rest.to_u64())
+    // The numbers have gaps only up to `captured`.
+    let last = a.binding_count()
+    if last > rest { a.bound.truncate(a.bound.len() - (last - rest).to_u64()) }
     while !a.notes.is_empty() && a.notes[a.notes.len() - 1].owner > rest { a.notes.truncate(a.notes.len() - 1) }
 }
 
 /// Keeps all bindings that are there now, for an evaluator that refers to them from outside of the arena.
-pub fn Arena.keep_bindings(mut a: Arena) { a.captured = narrow(a.bound.len()) }
+pub fn Arena.keep_bindings(mut a: Arena) { a.captured = a.binding_count() }
 
 /// A scope for a filtered set or a function that is not built yet: `env`, and the current and the next state
 /// as far as they are there. The arena keeps its bindings.
 pub fn Arena.scope(mut a: Arena, env: Env, now: Option<Value>, next: Option<Value>) -> Value {
+    a.noted_scope(env, now, next, 0)
+}
+
+/// `Arena.scope` with a small number of the evaluator, which `Arena.scope_note` gives back.
+pub fn Arena.noted_scope(mut a: Arena, env: Env, now: Option<Value>, next: Option<Value>, note: u32) -> Value {
     a.keep_bindings()
     let nothing = a.bool(false)
     let items: Vec<Value> = [a.int(env.last.to_i32())]
-    if now.is_some() || next.is_some() { items.push(now ?? nothing) }
-    if next is .Some(state) { items.push(state) }
+    if now.is_some() || next.is_some() || note != 0 { items.push(now ?? nothing) }
+    if next.is_some() || note != 0 { items.push(next ?? nothing) }
+    if note != 0 { items.push(a.int(note.to_i32())) }
     a.tuple(items)
 }
 
@@ -238,20 +252,39 @@ pub fn Arena.open_scope(a: Arena, scope: Value) -> (Env, Option<Value>, Option<V
     (env, captured_state(a, scope, 1), captured_state(a, scope, 2))
 }
 
+pub fn Arena.scope_note(a: Arena, scope: Value) -> u32 {
+    let .Tuple { len } = a.view(scope) else { return 0 }
+    if len < 4 { 0 } else { (as_integer(a, a.item(scope, 3)) ?? 0).to_u32() }
+}
+
 priv fn captured_state(a: Arena, scope: Value, i: u32) -> Option<Value> {
     let .Tuple { len } = a.view(scope) else { return .None }
     if i >= len || a.item(scope, i) == a.bool(false) { .None } else { .Some(a.item(scope, i)) }
 }
 
-priv fn place(env: Env) -> u64
-requires env.last > 0
-{
-    (env.last - 1).to_u64()
+/// The index of the last binding of `env`.
+priv fn place(a: Arena, env: Env) -> u64 { find_place(a, env) ?? std.u64.MAX }
+
+priv fn find_place(a: Arena, env: Env) -> Option<u64> {
+    let count = a.bound.len()
+    if env.last == 0 || env.last > a.binding_count() { return .None }
+    // Most bindings are before the first gap in the numbers or after the last one.
+    let first = (env.last - 1).to_u64()
+    if first < count && a.bound[first].number == env.last { return .Some(first) }
+    let back = (a.binding_count() - env.last).to_u64()
+    if back < count && a.bound[count - 1 - back].number == env.last { return .Some(count - 1 - back) }
+    let low: u64 = 0
+    let high = count
+    while low < high {
+        let middle = low + (high - low) / 2
+        if a.bound[middle].number < env.last { low = middle + 1 } else { high = middle }
+    }
+    if low < count && a.bound[low].number == env.last { .Some(low) } else { .None }
 }
 
 /// The list whose last binding is the one that `env` stands for.
 priv fn owner(a: Arena, env: Env) -> Env {
-    let source = a.bound[place(env)].source
+    let source = a.bound[place(a, env)].source
     if source == Env.empty() { env } else { source }
 }
 
@@ -259,7 +292,7 @@ priv fn owner(a: Arena, env: Env) -> Env {
 pub fn Arena.give_up(mut a: Arena, env: Env)
 requires env != Env.empty()
 {
-    let at = place(owner(a, env))
+    let at = place(a, owner(a, env))
     if a.bound[at].binding is .Delayed { code, env: inner, .. } {
         a.bound[at].binding = .Operator { code, env: inner }
     }

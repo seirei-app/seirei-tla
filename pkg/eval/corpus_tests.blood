@@ -13,8 +13,8 @@ layer World.Recording: World, World.Recorded {
     fn stop() {}
     fn is_stopped() -> bool { false }
     fn has_registers() -> bool { true }
-    fn fact(mut a: value.Arena, name: str) -> Option<value.Value> {
-        if name == "level" { .Some(a.int(1)) } else { .None }
+    fn fact(mut a: value.Arena, name: str, at: Viewpoint) -> Fact {
+        if name == "level" { .Known(a.int(1)) } else { .Unsupported }
     }
     fn take_output() -> str { output.with { mut all => std.mem.replace(mut all, "") } }
 }

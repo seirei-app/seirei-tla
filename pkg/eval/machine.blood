@@ -452,7 +452,7 @@ priv fn evaluate_definition(
             .Value { value: result } => return .Return(result)
             .Delayed { code, env: scope, .. } => {
                 m.push(.Constant { task, operator: callee.operator, memo: env })?
-                m.look_at(.Nowhere, .Nowhere, .Plain)
+                m.look_at(NOWHERE, NOWHERE, .Plain)
                 m.heights.push(Heights {
                     operands: m.operands.len()
                     loops: m.loops.len()
@@ -505,7 +505,7 @@ priv fn evaluate_once(
     if a.has_names(task.env) { return operands(p, mut a, mut m, task, .Some(.Standard(.TlcEval)), items, 0)? }
     if a.binding(memo) is .Value { value: result } { return .Return(result) }
     m.push(.Once { task, memo })?
-    m.look_at(.Nowhere, .Nowhere, .Plain)
+    m.look_at(BLANK, BLANK, .Plain)
     .Evaluate(Task { code: item_at(p, items, 0), env: task.env, lazy: false })
 }
 

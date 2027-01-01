@@ -1,0 +1,118 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/ModelChecker.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, doInit and DoInitFunctor only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// How the initial states came to an end.
+priv enum InitialEnd {
+    Done
+    /// A violation was reported.
+    Violated(u32)
+    /// `at` is the state at hand, if messages name it.
+    Failed { failure: Failure, at: Option<Found> }
+}
+
+/// Generates the initial states, checks them and queues them. `replaying` does it another time after an error, where
+/// every state gets checked although it is known.
+priv fn compute_initial(
+    mut run: Run
+    mut bound: model.Model
+) -> InitialEnd needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    run.tally.initial = 0
+    let roots = [eval.Root.Definition(part.formula) for part in bound.init]
+    let search = eval.initial_states(bound.program, mut bound.arena, roots) catch {
+        error => return .Failed { failure: failure_of(mut bound, error), at: .None }
+    }
+    // After some errors TLC still counts the other states.
+    let failed: Option<InitialEnd> = .None
+    while true {
+        run.look(0, 0)
+        let found = match try search.next(bound.program, mut bound.arena) {
+            .Ok(.None) => break
+            .Ok(.Some(state)) => Found { state, level: 1, print: 0, at: .None, complete: true }
+            .Err(error) => {
+                let eval.Error.Kind.Incomplete { state, .. } = error.kind else {
+                    return .Failed { failure: failure_of(mut bound, error), at: .None }
+                }
+                if failed.is_none() {
+                    report_problem(INITIAL_STATE, failure_of(mut bound, error).text)?
+                    run.tally.initial += 1
+                    return .Violated(INITIAL_STATE)
+                }
+                Found { state, level: 1, print: 0, at: .None, complete: false }
+            }
+        }
+        let count = run.tally.initial
+        if count > 1 && count.popcount() == 1 { Listener.report(.InitialProgress { count })? }
+        run.tally.initial += 1
+        if failed.is_some() { continue }
+        let violated = try { admit_initial(mut run, mut bound, found)? } catch {
+            Failure { kind, text, calls } => {
+                let failure = Failure { kind, text, calls }
+                match kind {
+                    .Module(_) => return .Failed { failure, at: .None }
+                    .Other | .Lost => return .Failed { failure, at: .Some(found) }
+                    .NoFingerprint if !run.replaying => return .Failed { failure, at: .Some(found) }
+                    .NoFingerprint | .TooDeep => failed = .Some(.Failed { failure, at: .Some(found) })
+                }
+                .None
+            }
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+        }
+        if violated is .Some(code) { return .Violated(code) }
+    }
+    failed ?? .Done
+}
+
+/// Checks one initial state and queues it. Gives the code of a violation that ends the run.
+priv fn admit_initial(
+    mut run: Run
+    mut bound: model.Model
+    found: Found
+) -> Option<u32> needs { Board, eval.World, Listener, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    let is_new = true
+    if is_inside(mut run, mut bound, .None, found)? {
+        let print = fingerprint(mut run, mut bound, found.state)?
+        is_new = run.seen.insert(0, print)?
+        if is_new {
+            run.tally.distinct += 1
+            let at = run.states.record(.None, print)?
+            run.enqueue(mut bound, Found { at: .Some(at), print, ..found })?
+        }
+    }
+    if !is_new && !run.replaying { return .None }
+    for i in 0..run.formulas.invariants.len() {
+        if holds(mut run, mut bound, run.formulas.invariants[i], found, .None)? { continue }
+        let shown = aliased_text(mut run, mut bound, found)?
+        report_problem(INVARIANT_VIOLATED_INITIALLY, "Invariant ${bound.invariants[i].name} is violated by the initial state:\n$shown")?
+        if !run.options.goes_on { return .Some(INVARIANT_VIOLATED_INITIALLY) }
+        if run.passed.is_none() { run.passed = .Some(INVARIANT_VIOLATED_INITIALLY) }
+    }
+    for i in 0..run.formulas.initial_properties.len() {
+        if holds(mut run, mut bound, run.formulas.initial_properties[i], found, .None)? { continue }
+        let shown = aliased_text(mut run, mut bound, found)?
+        report_problem(PROPERTY_VIOLATED_INITIALLY, "Property ${bound.implied_inits[i].name} is violated by the initial state:\n$shown")?
+        return .Some(PROPERTY_VIOLATED_INITIALLY)
+    }
+    .None
+}
+
+/// Whether every constraint holds in `found`, which came from `from` if it is no initial state.
+priv fn is_inside(
+    mut run: Run
+    mut bound: model.Model
+    from: Option<Found>
+    found: Found
+) -> bool needs { Board, eval.World } fails { Failure } {
+    for i in 0..run.formulas.constraints.len() {
+        if !holds(mut run, mut bound, run.formulas.constraints[i], found, .None)? { return false }
+    }
+    let .Some(before) = from else { return true }
+    for i in 0..run.formulas.action_constraints.len() {
+        if !holds(mut run, mut bound, run.formulas.action_constraints[i], before, .Some(found))? { return false }
+    }
+    true
+}

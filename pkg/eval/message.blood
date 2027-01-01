@@ -42,9 +42,27 @@ pub fn location(program: Program, place: sema.Place) -> str {
 
 /// `line 3, col 7 to line 3, col 11 of module M`
 pub fn place_text(program: Program, place: sema.Place) -> str {
+    let area = area_of(program, place)
+    "line ${area.line}, col ${area.column} to line ${area.last_line}, col ${area.last_column} of module ${area.module}"
+}
+
+/// A place by its first and its last character, which are counted from 1.
+@derive(Eq)
+pub struct Area {
+    pub module: str
+    pub line: u32
+    pub column: u32
+    pub last_line: u32
+    pub last_column: u32
+}
+
+pub fn area_of(program: Program, place: sema.Place) -> Area {
     let source = program.files[place.file.index.to_u64()]
     let (line, column) = last_position(source.bytes, place)
-    "line ${place.line}, col ${place.column} to line $line, col $column of module ${source.module}"
+    Area {
+        module: source.module.clone(), line: place.line, column: place.column
+        last_line: line.to_u32(), last_column: column.to_u32()
+    }
 }
 
 /// Line and column of the last character of `place`, counted as in `syntax.Position`.
@@ -116,6 +134,7 @@ priv fn describe(
             let shown = wrapped(mut a, element, strings)?
             "Attempted to check if the value:\n$shown\nis an element of a set of $width-tuples.\n$place"
         }
+        .CountTooBig { count } => "Overflow when computing $count"
         .NoCase => "Attempted to evaluate a CASE with no conditions true.\n$place"
         .NotAFunction { found } => "A non-function (${a.kind_text(found)}) was applied as a function.\n$place"
         .NoField { record, name } => {
@@ -254,6 +273,9 @@ priv fn form_of(operator: str, operand: u32) -> str {
     if operator == "Append" { return "Append(s, v)" }
     if operand == 1 { "s \\o t" } else { "t \\o s" }
 }
+
+/// Whether `found`, an item of a state, is the value of its variable. In an `Incomplete` state it can be none.
+pub fn is_assigned(program: Program, found: value.Value) -> bool { is_value(program, found) }
 
 /// The values of `state` as TLC prints a state, with one line for each variable. They come in the order of the root
 /// module, where TLC has that of a Java hash table.

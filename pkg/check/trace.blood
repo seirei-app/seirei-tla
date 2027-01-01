@@ -1,0 +1,301 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/TLCTrace.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/ConcurrentTLCTrace.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/Worker.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/output/StatePrinter.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, getTrace, printTrace, doPostCondition, getState and
+// checkPostCondition only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2018 Microsoft Research. All rights reserved.
+// Copyright (c) 2023, 2024, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// A state of a behavior with the action that led to it, as an index into `Run.actions`. An initial state has none.
+@derive(Copy)
+priv struct Step {
+    priv found: Found
+    priv action: Option<u64>
+}
+
+/// Reports the behavior up to the step from `from` to `next`, and ends the search.
+priv fn print_trace_and_stop(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    next: Option<Found>
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    run.finished = true
+    print_trace(mut run, mut bound, from, next)?
+}
+
+/// Reports the behavior up to the step from `from` to `next`. What fails here is one more problem, and the error that
+/// the behavior is about still decides how the run ends.
+priv fn print_trace(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    next: Option<Found>
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    try { print_steps(mut run, mut bound, from, next)? } catch {
+        Failure { kind, text, calls } => {
+            let code = if kind == .Lost { LOST_STATE } else { GENERAL }
+            report_problem(code, text)?
+        }
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+}
+
+priv fn print_steps(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    next: Option<Found>
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    run.traces.push(Trace { states: [], last_is_incomplete: false })
+    let is_initial = from.level == 1
+    let before = if is_initial { [] } else { trace_to(mut run, mut bound, from)? }
+    Listener.report(.BehaviorStarts)?
+    if is_initial {
+        let first = Step { found: from, action: .None }
+        let .Some(target) = next else {
+            let shown = plain_fields(bound, from)
+            print_step(mut run, mut bound, 1, first, shown, .None)?
+            return
+        }
+        let shown = alias(mut run, mut bound, from, target)?
+        print_step(mut run, mut bound, 1, first, shown, .None)?
+        let second = step_to(mut run, mut bound, target, from)? ?? fail lost()
+        let last = alias(mut run, mut bound, second.found, target)?
+        print_step(mut run, mut bound, 2, second, last, .None)?
+        return
+    }
+    let previous: Option<Fields> = .None
+    for i in 0..before.len() {
+        let after = if i + 1 < before.len() { before[i + 1].found } else { from }
+        let shown = alias(mut run, mut bound, before[i].found, after)?
+        print_step(mut run, mut bound, i + 1, before[i], shown, previous)?
+        previous = .Some(shown)
+    }
+    let last = step_by_fingerprint(mut run, mut bound, from.print, before[before.len() - 1].found)?
+    last.found.at = from.at
+    let shown = alias(mut run, mut bound, last.found, next ?? last.found)?
+    print_step(mut run, mut bound, before.len() + 1, last, shown, if next.is_some() { previous } else { .None })?
+    if next is .Some(target) {
+        let .Some(end) = step_to(mut run, mut bound, target, from)? else {
+            report_problem(LOST_STATE, LOST_TEXT)?
+            let shown = print_fields(mut bound, plain_fields(bound, target), .None)?
+            Listener.report(.LostState { state: shown })?
+            return
+        }
+        let fields = alias(mut run, mut bound, end.found, target)?
+        print_step(mut run, mut bound, before.len() + 2, end, fields, .None)?
+    }
+}
+
+priv fn print_step(
+    mut run: Run
+    mut bound: model.Model
+    number: u64
+    step: Step
+    shown: Fields
+    previous: Option<Fields>
+) needs { eval.World, Listener } fails { Failure, std.sys.IoError } {
+    let text = print_fields(mut bound, shown, if run.options.only_changes { previous } else { .None })?
+    let action = if step.action is .Some(i) { run.labels[i].clone() } else { "<Initial predicate>" }
+    Listener.report(.BehaviorState { number, action, state: text })?
+    let last = run.traces.len() - 1
+    if !step.found.complete {
+        run.traces[last].last_is_incomplete = true
+        return
+    }
+    let bytes = std.bytes.Bytes.new()
+    write_state(mut bound, step.found.state, mut bytes)?
+    run.traces[last].states.push(std.bytes.Bytes.into_vec(move bytes))
+}
+
+/// `getTrace`: the states from an initial one up to the one before `found`. An initial state has only itself.
+///
+/// Only fingerprints are kept, so this generates the states again. What the specification prints or stores while it
+/// does so happens again, as in TLC.
+priv fn trace_to(
+    mut run: Run
+    mut bound: model.Model
+    found: Found
+) -> Vec<Step> needs { Board, eval.World, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    let .Some(at) = found.at else { return [] }
+    if found.level == 1 { return [Step { found, action: .None }] }
+    let path = run.states.path(at) catch {
+        store.Damaged { path } => fail std.sys.io(.Invalid, path)
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+    let steps = [initial_by_fingerprint(mut run, mut bound, path[0])?]
+    for i in 1..path.len() - 1 {
+        steps.push(step_by_fingerprint(mut run, mut bound, path[i], steps[i - 1].found)?)
+    }
+    steps
+}
+
+/// For TLC a state that it found by its fingerprint is a mistake of its own if it does not come up again.
+priv fn lost_by_fingerprint() -> Failure { Failure { kind: .Lost, text: LOST_TEXT.clone(), calls: [] } }
+
+priv const LOST_TEXT: str = "Failed to recover the initial state from its fingerprint."
+
+priv fn lost() -> Failure { plain_failure("A state of the behavior did not come up when the states were generated again.") }
+
+priv fn initial_by_fingerprint(
+    mut run: Run
+    mut bound: model.Model
+    print: u64
+) -> Step needs { Board, eval.World } fails { Failure } {
+    let roots = [eval.Root.Definition(part.formula) for part in bound.init]
+    let result: Option<Found> = .None
+    bound.arena.seed_random(run.options.seed)
+    let search = eval.initial_states(bound.program, mut bound.arena, roots) catch { error => fail failure_of(mut bound, error) }
+    while true {
+        run.look(0, 0)
+        let next = search.next(bound.program, mut bound.arena) catch { error => fail failure_of(mut bound, error) }
+        let .Some(state) = next else { break }
+        if result.is_none() && fingerprint(mut run, mut bound, state)? == print {
+            result = .Some(Found { state, level: 1, print, at: .None, complete: true })
+        }
+    }
+    Step { found: result ?? fail lost_by_fingerprint(), action: .None }
+}
+
+priv fn step_by_fingerprint(
+    mut run: Run
+    mut bound: model.Model
+    print: u64
+    from: Found
+) -> Step needs { Board, eval.World } fails { Failure } {
+    restart_random(run, mut bound, from)
+    for i in 0..run.actions.len() {
+        for reached in states_of(mut run, mut bound, run.actions[i], from)? {
+            let found = reached.found
+            if found.complete && fingerprint(mut run, mut bound, found.state)? == print {
+                return Step { found: Found { print, ..found }, action: .Some(i) }
+            }
+        }
+    }
+    fail lost_by_fingerprint()
+}
+
+/// Fails if TLC cannot compare `target` with itself. It cannot for a set without end, and for one with too many elements.
+/// Values that do not compare among themselves are a failure only when the states are generated for the second time.
+/// Before that nothing equals them.
+priv fn refuse_incomparable(run: Run, mut bound: model.Model, target: Found) needs { eval.World } fails { Failure } {
+    if !target.complete { return }
+    let .Err(error) = try eval.normalize(bound.program, mut bound.arena, target.state) else { return }
+    let is_endless = error.kind is .Value(.NoNormalForm { .. } | .SizeOverflow { .. })
+    if is_endless || run.replaying && is_without_order(error) {
+        fail Failure { kind: if is_without_order(error) { .NoFingerprint } else { .Other }, ..failure_of(mut bound, error) }
+    }
+}
+
+/// The first step from `from` to a state that equals `target`, if there is one. An error after it does not matter.
+priv fn step_to(
+    mut run: Run
+    mut bound: model.Model
+    target: Found
+    from: Found
+) -> Option<Step> needs { Board, eval.World } fails { Failure } {
+    refuse_incomparable(run, mut bound, target)?
+    restart_random(run, mut bound, from)
+    for i in 0..run.actions.len() {
+        let result: Option<Found> = .None
+        let search = eval.next_states(bound.program, mut bound.arena, run.actions[i], from.state)
+        while true {
+            run.look(from.level, from.level + 1)
+            let (state, complete) = match try search.next(bound.program, mut bound.arena) {
+                .Ok(.None) => break
+                .Ok(.Some(state)) => (state, true)
+                .Err(error) => {
+                    if error.kind is .Incomplete { state, .. } {
+                        (state, false)
+                    } else {
+                        if result.is_none() { fail failure_of(mut bound, error) }
+                        break
+                    }
+                }
+            }
+            if result.is_some() || complete != target.complete { continue }
+            // States that do not compare differ.
+            if (try eval.equal(bound.program, mut bound.arena, target.state, state)) is .Ok(true) { result = .Some(Found { state, level: from.level + 1, print: target.print, at: target.at, complete }) }
+        }
+        if result is .Some(found) { return .Some(Step { found, action: .Some(i) }) }
+    }
+    .None
+}
+
+/// Checks the postconditions after a violation. What they give does not change how the run ends, but they can print.
+/// Before that TLC builds the behavior another time, and evaluates the ALIAS in each state of it.
+priv fn recheck_postconditions(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    next: Option<Found>
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        let steps = behavior_to(mut run, mut bound, from, next)?
+        for i in 0..steps.len() {
+            let after = if i + 1 < steps.len() { steps[i + 1].found } else { steps[i].found }
+            let _ = alias(mut run, mut bound, steps[i].found, after)?
+        }
+    } catch {
+        Failure { .. } => return
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+    let _ = check_postconditions(mut run, mut bound)?
+}
+
+priv fn behavior_to(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    next: Option<Found>
+) -> Vec<Step> needs { Board, eval.World, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    if next is .Some(target) && target.at.is_some() {
+        let steps = trace_to(mut run, mut bound, target)?
+        steps.push(step_to(mut run, mut bound, target, from)? ?? fail lost())
+        return steps
+    }
+    let steps: Vec<Step> = []
+    if from.level == 1 {
+        steps.push(initial_by_fingerprint(mut run, mut bound, from.print)?)
+    } else {
+        steps = trace_to(mut run, mut bound, from)?
+        steps.push(step_to(mut run, mut bound, from, steps[steps.len() - 1].found)? ?? fail lost())
+    }
+    if next is .Some(target) { steps.push(step_to(mut run, mut bound, target, from)? ?? fail lost()) }
+    steps
+}
+
+/// Gives the code of the first postcondition that does not hold, or `NO_ERROR`.
+priv fn check_postconditions(
+    mut run: Run
+    mut bound: model.Model
+) -> u32 needs { Board, eval.World, Listener } fails { std.sys.IoError } {
+    for i in 0..bound.postconditions.len() {
+        let formula = formula_of(bound.postconditions[i])
+        let title = "${bound.postconditions[i].name} at ${eval.place_text(bound.program, formula.place)}"
+        run.look(0, 0)
+        let answer: Result<bool, Failure> = match try eval.evaluate(bound.program, mut bound.arena, formula.root, .None) {
+            .Ok(found) => try truth_of(bound, formula, found)
+            .Err(error) => .Err(failure_of(mut bound, error))
+        }
+        match answer {
+            .Ok(true) => {}
+            .Ok(false) => {
+                report_problem(POSTCONDITION_FALSE, "Postcondition $title is false.")?
+                return POSTCONDITION_FALSE
+            }
+            .Err(failure) => {
+                report_problem(POSTCONDITION_FAILED, "Evaluating postcondition $title failed.\n${failure.text}")?
+                return POSTCONDITION_FAILED
+            }
+        }
+    }
+    NO_ERROR
+}

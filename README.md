@@ -2,7 +2,34 @@
 
 A TLA+ model checker written in [BLOOD](https://github.com/anomalyco/blood). It aims to cover 100% of TLA+ and to replace [TLC](https://github.com/tlaplus/tlaplus), the Java model checker.
 
-There is no search over all states yet, so nothing here can check a model. Four commands work on a specification. The first one reads it:
+It checks the safety of a model. It explores the states breadth-first with one worker, and checks the assumptions, the invariants, the action properties `[][A]_v` and the postconditions, and that there is no deadlock:
+
+```sh
+blood run --release seirei_tla.main -- check -I path/to/library --config path/to/Model.cfg path/to/Spec.tla
+```
+
+It gives the counts, the behavior and the exit status of TLC: 0 if nothing is wrong, 10 for an assumption or a postcondition, 11 for a deadlock, 12 for an invariant, 13 for an action property, and 14 for an `Assert` in the next-state relation. [`pkg/check`](pkg/check/README.md) has the other statuses and every difference. A model with a temporal property, `SYMMETRY`, `VIEW`, `_PERIODIC` or `_POSSIBLE` is refused with 255 and a message that names the construct.
+
+| Option | Effect |
+|---|---|
+| `--config FILE` | The configuration. Without it, the `.cfg` file next to the module. |
+| `-I FOLDER` | Another folder with modules. The variable `TLA_LIBRARY` can hold more, separated by colons. |
+| `--deadlock` | Turns the check for deadlocks off |
+| `--continue` | Goes on after a violation. The status still tells of the first one. |
+| `--difftrace` | Shows only what changed in each state of a behavior |
+| `--verify-trace` | Evaluates the specification on each behavior that was found, and fails with 255 if it does not allow one |
+| `--seed N`, `--fp N` | Where `RandomElement` starts, and the polynomial for the fingerprints. Both are 0 if you do not give them. |
+| `--metadir FOLDER` | Where states go that do not fit in memory |
+| `--tool` | Writes the messages of TLC's `-tool` mode, for programs that read those |
+
+`check` also takes the spelling of TLC with one dash, such as `-deadlock`, so [`oracle`](apps/oracle/README.md) can compare it:
+
+```sh
+blood build seirei_tla.main -o seirei-tla
+blood run oracle.main -- compare -- ./seirei-tla check
+```
+
+Four other commands work on a specification. The first one only reads it:
 
 ```sh
 blood run seirei_tla.main -- parse -I path/to/library path/to/Spec.tla
@@ -24,7 +51,7 @@ The third one prints the actions of a specification, its initial states, and the
 blood run seirei_tla.main -- states [-I FOLDER] [--init Init] [--next Next] [--allow-composition] path/to/Spec.tla
 ```
 
-It takes the definitions `Init` and `Next` unless you name others. It reads no configuration, so a constant has no value. When a state lacks the value of a variable it exits with 255 for an initial state and with 75 for a next one, as TLC does. It exits with 1 after another error while it generates states. `--allow-composition` evaluates `A \cdot B`.
+It takes the definitions `Init` and `Next` unless you name others. It reads no configuration, so a constant has no value. When a state lacks the value of a variable it exits with 255 for an initial state and with 75 for a next one. After another error it has the status of TLC too: 14 for an `Assert` in the next-state relation, 255 for an error of a standard module there, and 75 for the rest. `--allow-composition` evaluates `A \cdot B`.
 
 The fourth one fits a TLC configuration file to a specification:
 

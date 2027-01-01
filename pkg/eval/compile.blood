@@ -434,43 +434,84 @@ priv fn compile_node(
     match expr {
         .Apply { operator, arguments } => compile_apply(spec, mut c, mut a, strings, operator, arguments)?
         .Integer { .. } | .Decimal(_) | .String(_) => compile_literal(spec, mut a, strings, expr, place)?
-        .Product(items) => .Product(compile_all(spec, mut c, mut a, strings, items)?)
-        .Conjunction(items) => .Conjunction(compile_all(spec, mut c, mut a, strings, items)?)
-        .Disjunction(items) => .Disjunction(compile_all(spec, mut c, mut a, strings, items)?)
-        .Tuple(items) => .Tuple(compile_all(spec, mut c, mut a, strings, items)?)
-        .Set(items) => .Set(compile_all(spec, mut c, mut a, strings, items)?)
-        .Record(fields) | .RecordSet(fields) => {
-            let names = c.program.names.len().to_u32()
-            let values = compile_fields(spec, mut c, mut a, strings, fields, place)?
-            if expr is .Record(_) { .Record { names, values } } else { .RecordSet { names, values } }
+        .Product(items) | .Conjunction(items) | .Disjunction(items) | .Tuple(items) | .Set(items) => {
+            compile_items(spec, mut c, mut a, strings, expr, items)?
         }
+        .Record(fields) | .RecordSet(fields) => compile_record(spec, mut c, mut a, strings, expr, fields, place)?
         .SetFilter { .. } | .SetMap { .. } | .Function { .. } | .Quantified { .. } | .Choose { .. } => {
             compile_binder(spec, mut c, mut a, strings, expr, place)?
         }
-        .FunctionSet { domain, range } => {
-            .FunctionSet(compile_pair(spec, mut c, mut a, strings, domain, range)?)
-        }
         .Index { function, arguments } => compile_index(spec, mut c, mut a, strings, function, arguments, place)?
-        .Member { record, field } => {
-            let code = compile_expr(spec, mut c, mut a, strings, record)?
-            .Field { record: code, name: name_of(spec, strings, field, place)? }
-        }
         .Except { function, updates } => compile_except(spec, mut c, mut a, strings, function, updates, place)?
-        .If { condition, yes, no } => {
-            let first = compile_expr(spec, mut c, mut a, strings, condition)?
-            let second = compile_expr(spec, mut c, mut a, strings, yes)?
-            .If { condition: first, yes: second, no: compile_expr(spec, mut c, mut a, strings, no)? }
-        }
         .Case { arms, other } => compile_case(spec, mut c, mut a, strings, arms, other)?
         .Let { definitions, body } => compile_let(spec, mut c, mut a, strings, definitions, body)?
         .BoxAction { .. } | .AngleAction { .. } | .Enters { .. } | .Replaced { .. } | .Binds { .. } => {
             compile_step(spec, mut c, mut a, strings, expr)?
         }
         .Unbounded { .. } | .Fairness { .. } | .Temporal { .. } => compile_refused(spec, mut c, mut a, strings, expr)?
+        .FunctionSet { .. } | .Member { .. } | .If { .. } | .Label { .. } => {
+            compile_parts(spec, mut c, mut a, strings, expr, place)?
+        }
+    }
+}
+
+priv fn compile_items(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    expr: sema.Expr
+    items: syntax.List<sema.Expr.Id>
+) -> Code fails { Error } {
+    let codes = compile_all(spec, mut c, mut a, strings, items)?
+    match expr {
+        .Product(_) => .Product(codes)
+        .Conjunction(_) => .Conjunction(codes)
+        .Disjunction(_) => .Disjunction(codes)
+        .Tuple(_) => .Tuple(codes)
+        _ => .Set(codes)
+    }
+}
+
+priv fn compile_record(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    expr: sema.Expr
+    fields: syntax.List<sema.Field>
+    place: sema.Place
+) -> Code fails { Error } {
+    let names = c.program.names.len().to_u32()
+    let values = compile_fields(spec, mut c, mut a, strings, fields, place)?
+    if expr is .Record(_) { .Record { names, values } } else { .RecordSet { names, values } }
+}
+
+/// An expression with a fixed number of parts.
+priv fn compile_parts(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    expr: sema.Expr
+    place: sema.Place
+) -> Code fails { Error } {
+    match expr {
+        .FunctionSet { domain, range } => .FunctionSet(compile_pair(spec, mut c, mut a, strings, domain, range)?)
+        .Member { record, field } => {
+            let code = compile_expr(spec, mut c, mut a, strings, record)?
+            .Field { record: code, name: name_of(spec, strings, field, place)? }
+        }
+        .If { condition, yes, no } => {
+            let first = compile_expr(spec, mut c, mut a, strings, condition)?
+            let second = compile_expr(spec, mut c, mut a, strings, yes)?
+            .If { condition: first, yes: second, no: compile_expr(spec, mut c, mut a, strings, no)? }
+        }
         .Label { body, .. } => {
             let code = compile_expr(spec, mut c, mut a, strings, body)?
             code_at(c.program, code)
         }
+        _ => .Refused(.NotAnExpression)
     }
 }
 

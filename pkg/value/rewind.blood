@@ -1,0 +1,392 @@
+// Giving back the memory of values that nothing needs anymore.
+namespace value
+
+/// How much an arena held at some time. See `Arena.rewind`.
+@derive(Copy)
+pub struct Mark {
+    priv nodes: u32,
+    priv pool: u64,
+    priv shared: u64,
+    priv bound: u64,
+    priv updates: u64,
+    priv late_texts: u64,
+    priv late_bytes: u64,
+}
+
+/// A mark for `Arena.rewind`. Everything that is in the arena now stays in it, bindings included.
+pub fn Arena.mark(mut a: Arena) -> Mark {
+    a.keep_bindings()
+    Mark {
+        nodes: narrow(a.nodes.len()),
+        pool: a.pool.len(),
+        shared: a.shared.len(),
+        bound: a.bound.len(),
+        updates: a.updates.len(),
+        late_texts: a.late_texts.len(),
+        late_bytes: a.late_bytes,
+    }
+}
+
+/// About how many bytes the arena has taken since `mark`. After `rewind` this is what it carried over, and the
+/// next one carries that again. So wait until the arena has grown to a multiple of it.
+pub fn Arena.growth(a: Arena, mark: Mark) -> u64 {
+    // A node has an entry in `normal` too, and an entry of a map takes a slot next to its key and its value.
+    (a.nodes.len() - mark.nodes.to_u64()) * (std.mem.size_of<Node>() + 4)
+        + (a.pool.len() - mark.pool) * 4
+        + (a.shared.len() - mark.shared) * 20
+        + (a.bound.len() - mark.bound) * std.mem.size_of<Bound>()
+        + (a.updates.len() - mark.updates) * std.mem.size_of<Update>()
+        + (a.late_texts.len() - mark.late_texts) * 40
+        + (a.late_bytes - mark.late_bytes)
+}
+
+/// Drops what came into the arena after `mark`, except what the rest of the arena still reaches: from a register, from
+/// a binding that got a value or a note, or from an older value that got built, sorted or normalized.
+///
+/// Every `Value`, `Env` and `Name` from before the mark stays valid and means the same. No other one may be used
+/// anymore, nor anything that holds one, such as an `Elements`. Ask the arena again, for example with
+/// `Arena.register`. Marks that are older than this one stay good, and so does this one.
+///
+/// No call into this package may be under way. The numbers of `Arena.next_number` and the random numbers go on, and so
+/// do those of the bindings while newer ones are carried over.
+///
+/// The time it takes grows with what came after the mark and, much slower, with what was there before.
+pub fn Arena.rewind(mut a: Arena, mark: Mark)
+requires a.stack_in_use == 0 && a.pending.is_empty()
+{
+    let s = Survivors {
+        mark,
+        nodes: Vec.filled(a.nodes.len() - mark.nodes.to_u64(), UNKNOWN),
+        updates: Vec.filled(a.updates.len() - mark.updates, UNKNOWN),
+        bound: Vec.filled(a.bound.len() - mark.bound, false),
+        names: Set.new(),
+        changed: [],
+        waiting: [],
+        words: [],
+    }
+    s.find(a)
+    s.number()
+    // The hashes of the shared nodes come from the ids that change now.
+    while a.shared.len() > mark.shared {
+        let last = a.shared.keys_view()[a.shared.len() - 1]
+        let _ = a.shared.remove(last)
+    }
+    s.move_updates(mut a)
+    s.move_nodes(mut a)
+    a.pool.truncate(mark.pool)
+    a.pool.append_copy(s.words)
+    s.move_bindings(mut a)
+    for i in 0..a.registers.len() { a.registers.with_value_mut(i) { mut id => id = s.moved(id) } }
+    s.keep_texts(mut a)
+    for id in mark.nodes..narrow(a.nodes.len()) { if a.normal[id.to_u64()] == id { a.share_again(Value { id }) } }
+}
+
+/// What a rewind keeps of the things after the mark. Those before it all stay where they are.
+priv struct Survivors {
+    mark: Mark,
+    /// The new id of each node after the mark, or `UNKNOWN` for one to drop. `find` puts in any other number.
+    nodes: Vec<u32>,
+    /// The same for the updates.
+    updates: Vec<u32>,
+    /// Which bindings after the mark to keep.
+    bound: Vec<bool>,
+    /// The tokens of the late names to keep. Older ones can be among them.
+    names: Set<u32>,
+    /// The nodes before the mark that got built or normalized to one after it.
+    changed: Vec<u32>,
+    /// What is kept, but not looked into yet.
+    waiting: Vec<Reached>,
+    /// The new content of the pool after the mark.
+    words: Vec<u32>,
+}
+
+@derive(Copy)
+priv enum Reached {
+    Node { id: u32 },
+    Binding { at: u64 },
+    Update { at: u64 },
+}
+
+/// What a word among the children of a node is.
+@derive(Copy, Eq)
+priv enum Word {
+    Value,
+    Name,
+    /// A value that can begin with the number of a binding. See `Arena.scope`.
+    Scope,
+    /// The names of a `Parameter`.
+    Shape,
+}
+
+priv fn Node.word(node: Node, i: u32) -> Word {
+    match node {
+        .Record { .. } | .Lazy { form: .Records, .. } => if i % 2 == 0 { .Name } else { .Value },
+        .Lazy { form: .Filter { .. }, .. } => if i == 1 { .Scope } else { .Value },
+        .Lambda { .. } => if i == 0 { .Scope } else if i % 2 == 0 { .Shape } else { .Value },
+        _ => .Value,
+    }
+}
+
+/// Finds everything that the arena needs.
+priv fn Survivors.find(mut s: Survivors, a: Arena) {
+    for id in 0..s.mark.nodes {
+        let normal = a.normal[id.to_u64()]
+        let built = match a.nodes[id.to_u64()] {
+            .Lazy { built, .. } | .Lambda { built, .. } => built,
+            _ => UNKNOWN,
+        }
+        if s.is_new(normal) || s.is_new(built) { s.changed.push(id) }
+        s.see(normal)
+        s.see(built)
+    }
+    for at in 0..s.mark.bound { s.look_at_binding(a, at) }
+    for register in a.registers.keys_view() { if register is .Named { name } { s.see_name(name.token) } }
+    for id in a.registers.values_view() { s.see(id) }
+    while !s.waiting.is_empty() {
+        let next = s.waiting[s.waiting.len() - 1]
+        s.waiting.truncate(s.waiting.len() - 1)
+        match next {
+            .Node { id } => s.look_at_node(a, id),
+            .Binding { at } => s.look_at_binding(a, at),
+            .Update { at } => {
+                let update = a.updates[at]
+                s.see_update(update.earlier)
+                s.see(update.value.id)
+                for i in 0..update.path.words { s.see(word_at(a, update.path, i)) }
+            }
+        }
+    }
+}
+
+priv fn Survivors.look_at_node(mut s: Survivors, a: Arena, id: u32) {
+    s.see(a.normal[id.to_u64()])
+    let node = a.nodes[id.to_u64()]
+    match node {
+        .Str { name } | .Model { name, .. } => s.see_name(name.token),
+        .Endless { which: .Sequences { range } } => s.see(range.id),
+        .Lazy { built, .. } => s.see(built),
+        .Lambda { built, pending, .. } => {
+            s.see(built)
+            s.see_update(pending)
+        }
+        _ => {}
+    }
+    for i in 0..span_of(node).words {
+        let word = word_at(a, span_of(node), i)
+        match node.word(i) {
+            .Value => s.see(word),
+            .Name => s.see_name(word),
+            .Scope => s.see_scope(a, word),
+            .Shape => {}
+        }
+    }
+}
+
+priv fn Survivors.look_at_binding(mut s: Survivors, a: Arena, at: u64) {
+    let bound = a.bound[at]
+    s.see_env(a, bound.outer)
+    s.see_env(a, bound.source)
+    match bound.binding {
+        .Value { value } => s.see(value.id),
+        .Delayed { env, .. } | .Operator { env, .. } => s.see_env(a, env),
+    }
+    if bound.memory == 0 { return }
+    let place = (bound.memory - 1).to_u64()
+    for known in [a.notes[place].primed, a.notes[place].plain] {
+        let .Some(memory) = known else { continue }
+        s.see(memory.value.id)
+        for moment in [memory.now, memory.next] {
+            if moment is .Fixed { state } | .Draft { copy: .Some(state), .. } { s.see(state.id) }
+        }
+    }
+}
+
+/// Whether `id` belongs to a node after the mark.
+priv fn Survivors.is_new(s: Survivors, id: u32) -> bool { id >= s.mark.nodes && id < INT_IDS }
+
+priv fn Survivors.see(mut s: Survivors, id: u32) {
+    if !s.is_new(id) { return }
+    let at = (id - s.mark.nodes).to_u64()
+    if s.nodes[at] != UNKNOWN { return }
+    s.nodes[at] = 0
+    s.waiting.push(.Node { id })
+}
+
+priv fn Survivors.see_name(mut s: Survivors, token: u32) {
+    if token >= LATE_TOKENS { let _ = s.names.insert(token) }
+}
+
+/// A scope of another evaluator can begin with a number too. Then this keeps a binding for nothing.
+priv fn Survivors.see_scope(mut s: Survivors, a: Arena, id: u32) {
+    s.see(id)
+    let .Tuple { items } = node_at(a, Value { id }) else { return }
+    if items.words == 0 { return }
+    if as_integer(a, Value { id: word_at(a, items, 0) }) is .Some(last) && last > 0 {
+        s.see_env(a, Env { last: last.to_u32() })
+    }
+}
+
+priv fn Survivors.see_env(mut s: Survivors, a: Arena, env: Env) {
+    let .Some(at) = find_place(a, env) else { return }
+    if at < s.mark.bound || s.bound[at - s.mark.bound] { return }
+    s.bound[at - s.mark.bound] = true
+    s.waiting.push(.Binding { at })
+}
+
+priv fn Survivors.see_update(mut s: Survivors, pending: Pending) {
+    if pending == NOTHING || pending.last.to_u64() < s.mark.updates { return }
+    let at = pending.last.to_u64()
+    if s.updates[at - s.mark.updates] != UNKNOWN { return }
+    s.updates[at - s.mark.updates] = 0
+    s.waiting.push(.Update { at })
+}
+
+/// Gives new ids to what is kept, in the old order.
+priv fn Survivors.number(mut s: Survivors) {
+    let next = s.mark.nodes
+    for i in 0..s.nodes.len() {
+        if s.nodes[i] == UNKNOWN { continue }
+        s.nodes[i] = next
+        next += 1
+    }
+    next = narrow(s.mark.updates)
+    for i in 0..s.updates.len() {
+        if s.updates[i] == UNKNOWN { continue }
+        s.updates[i] = next
+        next += 1
+    }
+}
+
+priv fn Survivors.moved(s: Survivors, id: u32) -> u32 {
+    if s.is_new(id) { s.nodes[(id - s.mark.nodes).to_u64()] } else { id }
+}
+
+priv fn Survivors.moved_value(s: Survivors, v: Value) -> Value { Value { id: s.moved(v.id) } }
+
+priv fn Survivors.moved_update(s: Survivors, pending: Pending) -> Pending {
+    if pending == NOTHING || pending.last.to_u64() < s.mark.updates { return pending }
+    Pending { last: s.updates[pending.last.to_u64() - s.mark.updates] }
+}
+
+/// The place for children that go to the pool next.
+priv fn Survivors.span(s: Survivors, words: u32) -> Span {
+    Span { start: narrow(s.mark.pool + s.words.len()), words }
+}
+
+priv fn Survivors.move_updates(mut s: Survivors, mut a: Arena) {
+    let kept = s.mark.updates
+    for i in 0..s.updates.len() {
+        if s.updates[i] == UNKNOWN { continue }
+        let update = a.updates[s.mark.updates + i]
+        let path = s.span(update.path.words)
+        for j in 0..path.words { s.words.push(s.moved(word_at(a, update.path, j))) }
+        a.updates[kept] = Update { earlier: s.moved_update(update.earlier), path, value: s.moved_value(update.value) }
+        kept += 1
+    }
+    a.updates.truncate(kept)
+}
+
+priv fn Survivors.move_nodes(mut s: Survivors, mut a: Arena) {
+    for id in s.changed {
+        a.normal[id.to_u64()] = s.moved(a.normal[id.to_u64()])
+        a.nodes[id.to_u64()] = s.with_moved_parts(a.nodes[id.to_u64()])
+    }
+    let kept = s.mark.nodes.to_u64()
+    for i in 0..s.nodes.len() {
+        if s.nodes[i] == UNKNOWN { continue }
+        let id = s.mark.nodes.to_u64() + i
+        let node = a.nodes[id]
+        let old = span_of(node)
+        // Children from before the mark stay where they are, since an older node can have the same.
+        if old.start.to_u64() >= s.mark.pool {
+            let new = s.span(old.words)
+            for j in 0..old.words {
+                let word = word_at(a, old, j)
+                s.words.push(if node.word(j) is .Value | .Scope { s.moved(word) } else { word })
+            }
+            node = node.with_span(new)
+        }
+        a.nodes[kept] = s.with_moved_parts(node)
+        a.normal[kept] = s.moved(a.normal[id])
+        kept += 1
+    }
+    a.nodes.truncate(kept)
+    a.normal.truncate(kept)
+}
+
+/// `node` with new ids for what it refers to outside of its children.
+priv fn Survivors.with_moved_parts(s: Survivors, node: Node) -> Node {
+    match node {
+        .Endless { which: .Sequences { range } } => .Endless { which: .Sequences { range: s.moved_value(range) } },
+        .Lazy { form, parts, built } => .Lazy { form, parts, built: s.moved(built) },
+        .Lambda { function, parts, pending, built } => {
+            .Lambda { function, parts, pending: s.moved_update(pending), built: s.moved(built) }
+        }
+        _ => node,
+    }
+}
+
+priv fn Survivors.move_bindings(mut s: Survivors, mut a: Arena) {
+    let notes: Vec<Note> = []
+    let kept = s.mark.bound
+    for at in 0..a.bound.len() {
+        if at >= s.mark.bound && !s.bound[at - s.mark.bound] { continue }
+        let bound = a.bound[at]
+        if bound.binding is .Value { value } { bound.binding = .Value { value: s.moved_value(value) } }
+        if bound.memory != 0 {
+            let known = (bound.memory - 1).to_u64()
+            let primed = s.moved_memory(a.notes[known].primed)
+            notes.push(Note { owner: bound.number, primed, plain: s.moved_memory(a.notes[known].plain) })
+            bound.memory = narrow(notes.len())
+        }
+        if at < s.mark.bound {
+            a.bound[at] = bound
+        } else {
+            a.bound[kept] = bound
+            kept += 1
+        }
+    }
+    a.bound.truncate(kept)
+    a.notes = notes
+    a.keep_bindings()
+}
+
+priv fn Survivors.moved_memory(s: Survivors, known: Option<Memory>) -> Option<Memory> {
+    let .Some(memory) = known else { return .None }
+    let now = s.moved_moment(memory.now)
+    let next = s.moved_moment(memory.next)
+    .Some(Memory { value: s.moved_value(memory.value), now, next, ..memory })
+}
+
+priv fn Survivors.moved_moment(s: Survivors, moment: Moment) -> Moment {
+    match moment {
+        .Fixed { state } => .Fixed { state: s.moved_value(state) },
+        .Draft { number, copy: .Some(state) } => .Draft { number, copy: .Some(s.moved_value(state)) },
+        _ => moment,
+    }
+}
+
+priv fn Survivors.keep_texts(s: Survivors, mut a: Arena) {
+    let kept: Vec<(u32, str)> = []
+    while a.late_texts.len() > s.mark.late_texts {
+        let token = a.late_texts.keys_view()[a.late_texts.len() - 1]
+        let .Some(text) = a.late_texts.remove(token) else { break }
+        if s.names.contains(token) { kept.push((token, text)) }
+    }
+    a.late_bytes = s.mark.late_bytes
+    while !kept.is_empty() {
+        let (token, text) = kept.pop() ?? (0, "")
+        a.late_bytes += text.len()
+        a.late_texts.insert(token, text)
+    }
+}
+
+/// Puts `v`, which is its own normal form, back among the shared nodes.
+priv fn Arena.share_again(mut a: Arena, v: Value) {
+    let node = node_at(a, v)
+    for word in words_of(a, span_of(node)) { a.pending.push(word) }
+    let salt: u64 = 0
+    while a.shared.contains(a.hash_pending(node, 0, salt)) { salt += 1 }
+    a.shared.insert(a.hash_pending(node, 0, salt), v.id)
+    a.pending.clear()
+}

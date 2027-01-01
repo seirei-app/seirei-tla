@@ -53,6 +53,7 @@ requires number < LATE_TOKENS - 1
         assert known == text
     } else {
         a.late_texts.insert(token, text.clone())
+        a.late_bytes += text.len()
     }
     Name { token }
 }

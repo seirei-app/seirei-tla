@@ -237,7 +237,7 @@ test "values of one shape are totally ordered" (seed: u64, mut t: std.Tape) {
 
 /// Any value at all: mixed kinds, typed model values, duplicate keys and
 /// oversized intervals.
-priv fn World.draw_any(mut w: World, mut t: std.Tape, depth: u64) -> Value {
+fn World.draw_any(mut w: World, mut t: std.Tape, depth: u64) -> Value {
     match t.pick(if depth == 0 { 5 } else { 11 }) {
         0 => w.arena.bool(t.bool()),
         1 => w.arena.int(t.pick(3).to_i32()),

@@ -84,7 +84,7 @@ test "an error comes after the states before it, and ends the search" {
     assert lab.print(state)? == "<<1, 1>>"
     let failed = try lab.next(mut search)
     assert failed is .Err(Error { kind: .Arithmetic(_), phase: .Some(.Next), .. })
-    if failed is .Err(e) { assert e.exit_status() == .None }
+    if failed is .Err(e) { assert e.exit_status(lab.arena) == 255 }
     assert lab.next(mut search)?.is_none()
 }
 
@@ -93,7 +93,7 @@ test "an incomplete state is an error, and the search can go on" {
     let search = initial_states(lab.program, mut lab.arena, [root_named(lab, "Init")?])?
     let first = try lab.next(mut search)
     assert first is .Err(Error { kind: .Incomplete { phase: .Initial, missing, .. }, .. }) && missing == ["y"]
-    if first is .Err(e) { assert e.exit_status() == .Some(255) }
+    if first is .Err(e) { assert e.exit_status(lab.arena) == 255 }
     assert lab.next(mut search)?.is_some()
     assert lab.next(mut search)?.is_none()
     let now = lab.numbers([1, 5])
@@ -101,7 +101,7 @@ test "an incomplete state is an error, and the search can go on" {
         let steps = next_states(lab.program, mut lab.arena, action, now)
         let failed = try lab.next(mut steps)
         assert failed is .Err(Error { kind: .Incomplete { phase: .Next, action: .Some(_), .. }, .. })
-        if failed is .Err(e) { assert e.exit_status() == .Some(75) }
+        if failed is .Err(e) { assert e.exit_status(lab.arena) == 75 }
     }
 }
 
@@ -252,7 +252,7 @@ test "a constant definition is no initial predicate and no next-state relation o
     let lab = search_lab("Never == FALSE\nFails == 1 \\div 0 = 1", "x' = 1")?
     let refused = try lab.refuse_constant(root_named(lab, "Never")?)
     assert refused is .Err(Error { kind: .ConstantRelation { phase: .Next, name }, .. }) && name == "Never"
-    if refused is .Err(e) { assert e.exit_status() == .Some(151) }
+    if refused is .Err(e) { assert e.exit_status(lab.arena) == 151 }
     for name in ["Next", "Fails"] { lab.refuse_constant(root_named(lab, name)?)? }
 }
 

@@ -130,3 +130,12 @@ test "an answer without a verdict is a crash" {
     let noisy = std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "no such class\nmore\n" }
     assert outcome_of(noisy) == Outcome.Crashed { reason: "exited 1: no such class" }
 }
+
+test "only an error message of code 2156 refuses the model, and never with exit 0" {
+    let error = "@!@!@STARTMSG 2156:1 @!@!@\nVIEW is not\nsupported.\n@!@!@ENDMSG 2156 @!@!@\n"
+    let warning = error.replace(":1 ", ":3 ")
+    assert outcome_of(exited(255, error)) == Outcome.Unsupported { reason: "VIEW is not supported." }
+    assert outcome_of(exited(0, error)) == Outcome.Crashed { reason: "exited 0 but refused the model: VIEW is not supported." }
+    assert outcome_of(exited(255, warning)) == Outcome.Crashed { reason: "exited 255" }
+    assert outcome_of(exited(12, warning)) == Outcome.Finished { verdict: failure(.Safety, []), counts: .None, trace: .None }
+}

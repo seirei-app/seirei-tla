@@ -43,6 +43,8 @@ pub fn classify(oracle: Outcome, second: Outcome) -> Vec<Difference> {
 priv fn push_missing_answer(side: str, outcome: Outcome, mut found: Vec<Difference>) {
     match outcome {
         .Finished { .. } => {},
+        // `report_of` counts a refusal of the second command apart, unless the oracle has no answer either.
+        .Unsupported { reason } => found.push(Difference { kind: .Crash, detail: "$side refused the model: $reason" }),
         .TimedOut => found.push(Difference { kind: .Timeout, detail: "$side timed out" }),
         .Crashed { reason } => found.push(Difference { kind: .Crash, detail: "$side: $reason" }),
     }

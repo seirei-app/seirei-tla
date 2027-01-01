@@ -65,7 +65,8 @@ requires parameters.len() > 0
     add_node(mut a, .Lambda { function, parts, pending: NOTHING, built: UNKNOWN })
 }
 
-/// Gives `v` another scope, one that holds `v` itself. For a function that is defined by recursion.
+/// Gives `v` another scope, one that holds `v` itself. For a function that is defined by recursion, before anything but
+/// this scope refers to it.
 pub fn Arena.tie(mut a: Arena, v: Value, scope: Value) {
     assert a.is_open_function(v)
     a.pool[span_of(node_at(a, v)).start.to_u64()] = scope.id

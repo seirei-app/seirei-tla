@@ -25,7 +25,7 @@ priv fn enabled(
     a.enter(SEARCH_COST)?
     defer a.leave(SEARCH_COST)
     m.look.reads.now = true
-    let now = state_of(copy_of(p, mut a, mut m, m.look.now))
+    let now = frozen(p, mut a, mut m, m.look.now)
     let frames = m.frames_below + m.frames.len().to_u32()
     let bindings = a.binding_count()
     // TLC marks the start of an `ENABLED` in its context. It looks through one mark to see that there are no names, but
@@ -33,7 +33,7 @@ priv fn enabled(
     let is_nested = m.look.mode == .Enabled && task.env == value.Env.empty()
     let env = if is_nested { p.occupied } else { task.env }
     let marks = marks_of(p, a, binds, task.env)
-    let s = search_for(p, mut a, .Enabled, now, marks, frames, action, env)
+    let s = search_for(p, mut a, .Enabled, now, .Blank, marks, frames, action, env)
     let found = try advance(p, mut a, mut s)
     a.release(bindings)
     match found {
@@ -66,9 +66,9 @@ priv fn middles_of(
     if !p.composes { fail m.refuse(.NoComposition) }
     a.enter(SEARCH_COST)?
     defer a.leave(SEARCH_COST)
-    let start = state_of(copy_of(p, mut a, mut m, now))
+    let start = frozen(p, mut a, mut m, now)
     let bindings = a.binding_count()
-    let s = search_for(p, mut a, .Next, start, marks_of(p, a, binds, env), frames, action, env)
+    let s = search_for(p, mut a, .Next, start, .Blank, marks_of(p, a, binds, env), frames, action, env)
     let middles: Vec<value.Value> = []
     while true {
         match try advance(p, mut a, mut s) {
@@ -97,12 +97,12 @@ priv fn compose_step(
     let frames = m.frames_below + m.frames.len().to_u32()
     let now = m.look.now
     let middles = middles_of(p, mut a, mut m, now, first, task.env, binds, frames)?
-    let next = state_of(copy_of(p, mut a, mut m, m.look.next))
+    let next = frozen(p, mut a, mut m, m.look.next)
     m.read(value.Reads { now: true, next: true })
     a.enter(SEARCH_COST)?
     defer a.leave(SEARCH_COST)
     for middle in middles {
-        let inner = new_machine(.Fixed(middle), next, frames, place_at(p, second))
+        let inner = new_machine(fixed(middle, .Blank), next, frames, place_at(p, second))
         match try run(p, mut a, mut inner, Task { code: second, env: task.env, lazy: false }) {
             .Ok(found) => { if truth(a, mut m, found, .Composition)? { return true } }
             .Err(error) => {

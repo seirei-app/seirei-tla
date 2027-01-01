@@ -7,7 +7,7 @@ priv struct Ran {
 }
 
 priv fn run_captured(args: Vec<str>) -> Ran needs { std.sys.Fs } fails { std.Malformed } {
-    provide { std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+    provide { std.sys.Clock.Fixed, std.sys.Env.Empty, std.sys.Stdio.Capture } {
         let status = run(args)
         Ran { status, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()? }
     }
@@ -69,7 +69,7 @@ test "include folders are searched in their order" {
 
 test "wrong usage exits with 1 and a usage text, and help with 0" {
     provide { std.sys.MemFs } {
-        for line in ["", "parse", "check Root.tla", "parse --unknown Root.tla"] {
+        for line in ["", "parse", "check", "parse --unknown Root.tla"] {
             let ran = run_captured([word.clone() for word in line.split(" ") if !word.is_empty()])?
             assert ran.status == 1
             assert ran.err.contains("Usage: seirei-tla")
@@ -128,7 +128,7 @@ test "states takes other names, and allows composition only on request" {
     provide { std.sys.MemFs } {
         let body = "Start == x = 1 /\\ y = 1\nDouble == (x' = x + 1) \\cdot (x' = x + 1 /\\ y' = 0)"
         let refused = states_of(body, ["--init", "Start", "--next", "Double"])?
-        assert refused.status == 1
+        assert refused.status == 75
         assert refused.err.contains("only if that is allowed")
         let allowed = states_of(body, ["--init", "Start", "--next", "Double", "--allow-composition"])?
         assert allowed.status == 0
@@ -151,7 +151,7 @@ test "states prints what the actions print before the state, and uses registers 
 test "states stops at an assertion after the states before it, and at TLCSet exit after the state at work" {
     provide { std.sys.MemFs } {
         let failed = states_of("LOCAL INSTANCE TLC\nInit == x \\in 1..3 /\\ y = 0 /\\ Assert(x < 2, \"no\")\nNext == x' = 1", [])?
-        assert failed.status == 1
+        assert failed.status == 75
         assert failed.out.ends_with("initial state 1:\n/\\ x = 1\n/\\ y = 0\n")
         assert failed.err == "The first argument of Assert evaluated to FALSE; the second argument was:\n\"no\"\n"
         let stopped = states_of("LOCAL INSTANCE TLC\nInit == x \\in 1..2 /\\ y = 0\nNext == x' \\in 5..6 /\\ y' = y /\\ TLCSet(\"exit\", x' = 5)", [])?
@@ -164,7 +164,7 @@ test "states refuses what has no states" {
     provide { std.sys.MemFs } {
         let cases: Vec<(str, u8, str)> = [
             ("Init == x = 0", 1, "`Next` is not a definition"), ("Init == x = 0\nNext == FALSE", 151, "Next cannot be a constant"),
-            ("CONSTANT C\nInit == x = C /\\ y = 0\nNext == x' = 1", 1, "the identifier C is either undefined"),
+            ("CONSTANT C\nInit == x = C /\\ y = 0\nNext == x' = 1", 75, "the identifier C is either undefined"),
             ("Init == x = 99999999999\nNext == x' = 1", 255, "TLC can't handle a number this big.\n99999999999"),
             ("Init == nowhere\nNext == x' = 1", 150, "`nowhere` is not defined"),
         ]
@@ -248,5 +248,88 @@ test "evaluate stops at an error, at TLCSet exit, and at a name that is no defin
         assert unknown.status == 1
         assert unknown.err == "`Gone` is not a definition of the root module\n"
         assert evaluate_root("A == (1", ["A"])?.status == 150
+    }
+}
+
+/// Writes a module and its configuration to `/spec` and checks them, with `options` before the file.
+priv fn check_root(body: str, settings: str, options: [str]) -> Ran needs { std.sys.Fs } fails { std.Malformed, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/spec")?
+    std.sys.write_text("/spec/Root.tla", "---- MODULE Root ----\nEXTENDS Integers, TLC\nVARIABLE x\n$body\n====\n")?
+    std.sys.write_text("/spec/Root.cfg", settings)?
+    let args: Vec<str> = ["check"]
+    for option in options { args.push(option.clone()) }
+    args.push("/spec/Root.tla")
+    run_captured(args)?
+}
+
+priv const CYCLE: str = "Init == x = 0\nNext == x' = (x + 1) % 3\nSmall == x < 2"
+
+test "check shows the behavior that violates an invariant" {
+    provide { std.sys.MemFs } {
+        let ran = check_root(CYCLE, "INIT Init\nNEXT Next\nINVARIANT Small", [])?
+        assert ran.status == 12
+        assert ran.err == ""
+        assert ran.out == "Computing initial states...
+Finished computing initial states: 1 distinct state generated.
+Error: Invariant Small is violated.
+The behavior up to this point is:
+State 1: <Initial predicate>
+x = 0
+
+State 2: <Next line 5, col 9 to line 5, col 24 of module Root>
+x = 1
+
+State 3: <Next line 5, col 9 to line 5, col 24 of module Root>
+x = 2
+
+3 states generated, 3 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 3.
+"
+    }
+}
+
+test "check takes the arguments of the oracle and writes the messages of -tool" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/spec")?
+        std.sys.write_text("/spec/Other.cfg", "INIT Init\nNEXT Next")?
+        let words = "-tool -workers 1 -noGenerateSpecTE -seed 1 -fp 0 -metadir /meta -config /spec/Other.cfg".split(" ")
+        let ran = check_root(CYCLE, "", words)?
+        assert ran.status == 0
+        assert ran.out.starts_with("@!@!@STARTMSG 2185:0 @!@!@\nStarting... (")
+        assert ran.out.contains("@!@!@STARTMSG 2193:0 @!@!@\nModel checking completed. No error has been found.\n")
+        let counts = "4 states generated, 3 distinct states found, 0 states left on queue."
+        assert ran.out.contains("@!@!@STARTMSG 2199:0 @!@!@\n$counts\n@!@!@ENDMSG 2199 @!@!@\n")
+        assert ran.out.contains("@!@!@STARTMSG 2194:0 @!@!@\nThe depth of the complete state graph search is 3.\n")
+        assert std.sys.Fs.list("/meta")?.is_empty()
+    }
+}
+
+test "check refuses what it cannot do, also as a message" {
+    provide { std.sys.MemFs } {
+        let settings = "INIT Init\nNEXT Next\nPROPERTY Live"
+        let refused = check_root("$CYCLE\nLive == <>(x = 2)", settings, ["-tool"])?
+        assert refused.status == 255
+        assert refused.out.contains("@!@!@STARTMSG 2156:1 @!@!@\nseirei-tla does not check the temporal property Live yet.\n")
+        assert check_root(CYCLE, "INIT Init", ["--workers", "2"])?.status == 1
+        let incomplete = check_root(CYCLE, "NEXT Next", ["--tool"])?
+        assert incomplete.status == 151
+        assert incomplete.out.contains("@!@!@STARTMSG 2231:1 @!@!@\n")
+        let broken = check_root("Init == nowhere", "INIT Init", ["--tool"])?
+        assert broken.status == 150
+        assert broken.out.contains("@!@!@STARTMSG 3002:1 @!@!@\n")
+        assert broken.err.contains("`nowhere` is not defined")
+    }
+}
+
+test "check goes on, shows only changes and turns the deadlock check off on request" {
+    provide { std.sys.MemFs } {
+        let settings = "INIT Init\nNEXT Next\nINVARIANT Small"
+        let whole = check_root(CYCLE, settings, ["--continue", "--difftrace", "--verify-trace"])?
+        assert whole.status == 12
+        assert whole.out.contains("4 states generated, 3 distinct states found")
+        assert !whole.out.contains("No error")
+        let last = "Init == x = 0\nNext == x = 0 /\\ x' = 1"
+        assert check_root(last, "INIT Init\nNEXT Next", [])?.status == 11
+        assert check_root(last, "INIT Init\nNEXT Next", ["--deadlock"])?.status == 0
     }
 }

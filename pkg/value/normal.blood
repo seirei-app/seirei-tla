@@ -172,14 +172,7 @@ priv fn Arena.add_shared(mut a: Arena, node: Node, base: u64) -> Value {
         a.pool.push(a.pending[i])
     }
     let span = span_from(a, start)
-    let stored = match node {
-        .Set { .. } => Node.Set { items: span, sorted: true },
-        .Tuple { .. } => Node.Tuple { items: span },
-        .Range { low, .. } => Node.Range { low, items: span },
-        .Function { .. } => Node.Function { pairs: span, sorted: true },
-        _ => node,
-    }
-    let result = add_node(mut a, stored)
+    let result = add_node(mut a, node.with_span(span))
     a.normal[result.id.to_u64()] = result.id
     result
 }
@@ -198,7 +191,7 @@ priv fn Arena.matches_pending(a: Arena, v: Value, node: Node, base: u64) -> bool
     true
 }
 
-priv fn Arena.hash_pending(a: Arena, node: Node, base: u64, salt: u64) -> u64 {
+fn Arena.hash_pending(a: Arena, node: Node, base: u64, salt: u64) -> u64 {
     let (tag, content) = node.head()
     let hash = std.hash.mix64(std.hash.mix64(content) ^ (tag + (salt << 4)))
     for i in base..a.pending.len() {

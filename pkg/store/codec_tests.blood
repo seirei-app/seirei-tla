@@ -48,6 +48,14 @@ priv fn World.decode(mut w: World, bytes: [u8]) -> Vec<value.Value> fails { std.
     state?
 }
 
+/// The same for bytes of `encode_written`.
+priv fn World.decode_written(mut w: World, bytes: [u8]) -> Vec<value.Value> fails { std.Malformed } {
+    let late = std.mem.replace(mut w.late, Map.new())
+    let state = try { decode_written(mut w.arena, w.strings, bytes) { text => late.ensure_str(text, ()).to_u32() }? }
+    w.late = late
+    state?
+}
+
 /// A world that interned the texts above starting with number `first`.
 priv fn new_world(first: u64) -> World {
     let strings = value.Strings.new()
@@ -334,6 +342,146 @@ test "every kind of value comes back equal and in normal form" (seed: u64) {
         "record", "subset", "functions", "records", "product", "union", "cup", "cap", "diff", "filter",
     ] {
         assert written.contains(kind)
+    }
+}
+
+priv fn World.encode_written(
+    mut w: World,
+    state: [value.Value],
+) -> std.bytes.Bytes needs { value.Predicates } fails { value.Error } {
+    let out = std.bytes.Bytes.new()
+    encode_written(mut w.arena, state, w.strings, mut out)?
+    out
+}
+
+/// How `v` is written, down to its leaves: kinds, order of the parts, duplicates, and what is sorted. A lazy set or
+/// function counts as the one that it is when it is built.
+priv fn World.outline(mut w: World, given: value.Value) -> str needs { value.Predicates } fails { value.Error } {
+    let v = value.built(mut w.arena, given)?
+    let sorted = if w.arena.is_in_order(v) { "" } else { "unsorted " }
+    let (kind, len): (str, u32) = match w.arena.view(v) {
+        .Str { name } => return "\"${w.arena.text(name, w.strings)}\"",
+        .Model { name } => return "model ${w.arena.text(name, w.strings)}",
+        .Bool { value } => return if value { "T" } else { "F" },
+        .Int { value } => return "$value",
+        .Interval { low, high } => return "$low..$high",
+        .Set { len } => ("set", len),
+        .Tuple { len } => ("tuple", len),
+        .Record { len } => ("record", len),
+        .Function { len } => ("function", len),
+        .Range { low, len } => ("range $low", len),
+        .Lazy { .. } | .Endless { .. } => ("other", 0),
+    }
+    let parts: Vec<str> = []
+    for i in 0..len {
+        if kind == "function" { parts.push(w.outline(w.arena.key(v, i))?) }
+        if kind == "record" { parts.push(w.arena.text(w.arena.field(v, i), w.strings).to_owned()) }
+        parts.push(w.outline(w.arena.item(v, i))?)
+    }
+    "$sorted$kind(${std.text.join(parts, " ")})"
+}
+
+/// The printed text, which a clone makes because printing sorts.
+priv fn World.printed(w: World, v: value.Value) -> str needs { value.Predicates } fails { value.Error } {
+    let a = w.arena.clone()
+    value.print_open(mut a, v, w.strings)?
+}
+
+test "a written state comes back as it was written" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let seen: Set<str> = Set.new()
+    provide { NotScope } {
+        for trial in 0..TRIALS {
+            let w = new_world(t.pick(11))
+            let lazy = w.draw_lazy(mut t, trial % LAZY_FORMS)?
+            let state = [w.draw(mut t, 3) for _ in 0..3]
+            state.push(lazy)
+            state.push(w.arena.record([(w.strings.intern("b"), w.arena.tuple([lazy]))]))
+            // The evaluator sorts each state. Nothing here depends on that.
+            if t.pick(3) > 0 { for v in state { value.sort_deeply(mut w.arena, v)? } }
+            let bytes = w.encode_written(state)?
+            let there = World { strings: w.strings.clone(), ..empty_world() }
+            let back = there.decode_written(bytes)?
+            assert back.len() == state.len()
+            for i in 0..state.len() {
+                let outline = w.outline(state[i])?
+                assert there.outline(back[i])? == outline
+                assert there.printed(back[i])? == w.printed(state[i])?
+                for kind in ["unsorted set", "unsorted record", "unsorted function", "record", "set", "tuple", "range", "function", ".."] {
+                    if outline.contains(kind) { let _ = seen.insert(kind.clone()) }
+                }
+            }
+            assert std.bytes.eq(there.encode_written(back)?, bytes)
+            assert std.bytes.eq(there.encode(back)?, w.encode(state)?)
+            // In the arena that the state came from, it is equal to the original.
+            let here = w.decode_written(bytes)?
+            for i in 0..state.len() { assert value.equal_open(mut w.arena, here[i], state[i])? }
+        }
+    }
+    assert seen.len() == 9
+}
+
+test "the written form tells equal values apart" {
+    provide { value.Predicates.None } {
+        let w = new_world(0)
+        let one = w.arena.int(1)
+        let two = w.arena.int(2)
+        let (a, b) = (w.strings.intern("a"), w.strings.intern("b"))
+        let pairs = [(w.string("b"), two), (w.string("a"), one)]
+        let state = [
+            w.arena.set([one, two])
+            w.arena.interval(1, 2)
+            w.arena.set([two, one, two])
+            w.arena.set([])
+            w.arena.interval(3, 2)
+            w.arena.tuple([two])
+            w.arena.function_from(1, [two])
+            w.arena.function([(one, two)])
+            w.arena.record([(b, two), (a, one)])
+            w.arena.function(pairs)
+        ]
+        let back = w.decode_written(w.encode_written(state)?)?
+        assert [w.outline(v)? for v in back] == [
+            "unsorted set(1 2)"
+            "1..2"
+            "unsorted set(2 1 2)"
+            "unsorted set()"
+            "3..2"
+            "tuple(2)"
+            "range 1(2)"
+            "unsorted function(1 2)"
+            "unsorted record(b 2 a 1)"
+            "unsorted function(\"b\" 2 \"a\" 1)"
+        ]
+    }
+}
+
+test "a written set comes back without a comparison, even if its elements have no order" {
+    provide { value.Predicates.None } {
+        let w = new_world(0)
+        let typed = [w.model("x_1"), w.model("m"), w.model("y_1")]
+        let sorted = w.arena.sorted_set(typed)
+        let mixed = w.arena.set([w.arena.int(1), w.string("a")])
+        let bytes = w.encode_written([sorted, mixed])?
+        let back = w.decode_written(bytes)?
+        assert w.outline(back[0])? == "set(model x_1 model m model y_1)"
+        assert w.outline(back[1])? == "unsorted set(1 \"a\")"
+    }
+}
+
+test "late names keep their identity in a written state" {
+    provide { value.Predicates.None } {
+        let w = empty_world()
+        let field = w.arena.late_name(w.late.ensure_str("field", ()).to_u32(), "field")
+        let text = w.arena.late_string(w.late.ensure_str("made", ()).to_u32(), "made")
+        let record = w.arena.record([(field, text)])
+        let bytes = w.encode_written([record])?
+        // The arena forgot the texts, but the numbers stay.
+        let there = World { late: w.late.clone(), ..empty_world() }
+        let back = there.decode_written(bytes)?[0]
+        assert there.arena.field(back, 0) == field
+        assert there.arena.view(there.arena.item(back, 0)) == w.arena.view(text)
+        assert there.late.len() == 2
     }
 }
 
@@ -630,6 +778,53 @@ test "the bytes of a state never change" {
     ], "")
 }
 
+test "a written state marks what is not sorted" {
+    let w = new_world(0)
+    let bytes = provide { value.Predicates.None } {
+        let one = w.arena.int(1)
+        let b = w.strings.intern("b")
+        let pairs = [(w.string("b"), one)]
+        w.encode_written([
+            w.arena.sorted_set([one])
+            w.arena.set([one])
+            w.arena.sorted_function(pairs)
+            w.arena.function(pairs)
+            w.arena.sorted_record([(b, one)])
+            w.arena.record([(b, one)])
+        ])?
+    }
+    assert std.enc.hex_str(bytes) == std.text.join([
+        "06000000010280000001"
+        "0b000000010280000001"
+        "09000000010300000001620280000001"
+        "0c000000010300000001620280000001"
+        "0a0000000100000001620280000001"
+        "0d0000000100000001620280000001"
+    ], "")
+}
+
+/// Changes every byte to every other value, and cuts the bytes at every place. `bytes` hold one value.
+priv fn count_refused(bytes: std.bytes.Bytes, decodes: |mut World, [u8]| -> bool) -> u64 {
+    for end in 1..bytes.len() {
+        let w = new_world(0)
+        assert !decodes(mut w, bytes.view_range(0, end))
+    }
+    let refused: u64 = 0
+    let damaged = bytes.clone()
+    for at in 0..bytes.len() {
+        for change in 1u32..256 {
+            damaged.set(at, bytes.byte(at) ^ change.to_u8())
+            let w = new_world(0)
+            if !decodes(mut w, damaged) { refused += 1 }
+        }
+        damaged.set(at, bytes.byte(at))
+    }
+    damaged.push_byte(0)
+    let w = new_world(0)
+    assert !decodes(mut w, damaged)
+    refused
+}
+
 test "damaged bytes decode to something or fail, and never trap" {
     let w = new_world(0)
     let bytes = provide { value.Predicates.None } {
@@ -637,27 +832,28 @@ test "damaged bytes decode to something or fail, and never trap" {
         let nested = w.arena.tuple(state)
         w.encode([nested])?
     }
-    for end in 1..bytes.len() {
-        assert (try w.decode(bytes.view_range(0, end))) is .Err(_)
+    assert count_refused(bytes) { mut x, damaged => (try x.decode(damaged)).is_ok() } > 0
+}
+
+test "damaged bytes of a written state decode to something or fail, and never trap" {
+    let w = new_world(0)
+    let bytes = provide { value.Predicates.None } {
+        let state = w.sample()
+        let b = w.strings.intern("b")
+        state.push(w.arena.record([(b, w.arena.int(1))]))
+        state.push(w.arena.sorted_record([(b, w.arena.interval(3, 2))]))
+        state.push(w.arena.function([(w.string("b"), w.arena.set([w.arena.int(2), w.arena.int(2)]))]))
+        let nested = w.arena.tuple(state)
+        w.encode_written([nested])?
     }
-    let refused: u64 = 0
-    for at in 0..bytes.len() {
-        let old = bytes.byte(at)
-        for change in 1u32..256 {
-            bytes.set(at, old ^ change.to_u8())
-            let x = new_world(0)
-            if (try x.decode(bytes)).is_err() { refused += 1 }
-        }
-        bytes.set(at, old)
-    }
-    assert refused > 0
-    bytes.push_byte(0)
-    assert (try w.decode(bytes)) is .Err(_)
+    assert count_refused(bytes) { mut x, damaged => (try x.decode_written(damaged)).is_ok() } > 0
 }
 
 test "bytes that no state has are malformed" {
     for hex in [
-        "00", "0a", "0102",
+        "00", "0e", "0102",
+        // These are in written states only.
+        "0a00000000", "0b00000000", "0c00000000", "0d00000000",
         // The text is no UTF-8, or longer than the rest.
         "0300000001ff", "030000000261", "04ffffffff",
         // An interval of no element, of one, and of too many.
@@ -689,8 +885,15 @@ test "nesting is followed up to a limit" {
     let deep = nested_sets(1000)
     let state = w.decode(deep)?
     provide { value.Predicates.None } { assert std.bytes.eq(w.encode(state)?, deep) }
-    assert (try w.decode(nested_sets(1001))) is .Err(_)
-    assert (try w.decode(nested_sets(1_000_000))) is .Err(_)
+    provide { value.Predicates.None } { assert std.bytes.eq(w.encode_written(state)?, deep) }
+    assert w.decode_written(deep)?.len() == 1
+    for bytes in [nested_sets(1001), nested_sets(1_000_000)] {
+        assert (try w.decode(bytes)) is .Err(_)
+        assert (try w.decode_written(bytes)) is .Err(_)
+    }
+    // What could not be read again is not written.
+    let deeper = w.arena.set(state)
+    provide { value.Predicates.None } { assert (try w.encode_written([deeper])) is .Err(.TooDeep) }
 }
 
 test "a state that has no bytes leaves the buffer alone" {
@@ -704,5 +907,7 @@ test "a state that has no bytes leaves the buffer alone" {
             assert (try encode(mut w.arena, [one, bad], w.strings, mut out)) is .Err(_)
             assert std.bytes.eq(out, b"kept")
         }
+        assert (try encode_written(mut w.arena, [one, endless], w.strings, mut out)) is .Err(_)
+        assert std.bytes.eq(out, b"kept")
     }
 }

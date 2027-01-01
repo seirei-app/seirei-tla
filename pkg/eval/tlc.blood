@@ -174,9 +174,14 @@ priv fn explicit(mut a: value.Arena, v: value.Value) -> value.Value needs { valu
 }
 
 /// What `TLCGet` knows without a `TLCSet`.
-priv const FACTS: [str; 13] = [
-    "diameter", "generated", "distinct", "queue", "duration", "stats", "config", "revision", "spec", "level", "action", "all", "all:named",
+priv const FACTS: [str; 11] = [
+    "diameter", "generated", "distinct", "queue", "duration", "stats", "config", "revision", "spec", "level", "action",
 ]
+
+/// Where an arena lists the registers in use. `TLCSet` takes no number above 2147483647, so it cannot reach these.
+priv const NUMBERS_IN_USE: value.Register = value.Register.Number { index: std.u32.MAX }
+
+priv const NAMES_IN_USE: value.Register = value.Register.Number { index: std.u32.MAX - 1 }
 
 priv const NAMED_REGISTER: str = "s:"
 
@@ -197,10 +202,39 @@ priv fn read_register(
     }
     let text = a.text(name, p.strings).to_owned()
     if std.slice.any(FACTS, { fact => fact == text }) {
-        return World.fact(mut a, text) ?? fail m.refuse(.Unsupported { construct: "TLCGet(\"$text\")" })
+        match World.fact(mut a, text, m.look.now.viewpoint) {
+            .Known(answer) => return answer
+            .Undefined => fail m.refuse(.EmptyRegister { register: text })
+            .TooBig(count) => fail m.refuse(.CountTooBig { count })
+            .Unsupported => fail m.refuse(.Unsupported { construct: "TLCGet(\"$text\")" })
+        }
+    }
+    if text == "all" || text == "all:named" {
+        if !World.has_registers() { fail m.refuse(.EmptyRegister { register: text }) }
+        return all_registers(mut a, if text == "all" { NUMBERS_IN_USE } else { NAMES_IN_USE })
     }
     if text.starts_with(JAVA_PROPERTY) { fail m.refuse(.Unsupported { construct: "TLCGet(\"$text\")" }) }
     stored(a, .Named { name }) ?? fail m.refuse(.EmptyRegister { register: text })
+}
+
+/// A function from the registers that `list` names to a tuple with the value of each worker. There is one worker.
+priv fn all_registers(mut a: value.Arena, list: value.Register) -> value.Value {
+    let pairs: Vec<(value.Value, value.Value)> = []
+    for key in registers_in(a, list) {
+        let register = match a.view(key) {
+            .Int { value: number } => value.Register.Number { index: number.to_u32() }
+            .Str { name } => value.Register.Named { name }
+            _ => continue
+        }
+        if a.register(register) is .Some(found) { pairs.push((key, a.tuple([found]))) }
+    }
+    a.function(pairs)
+}
+
+priv fn registers_in(a: value.Arena, list: value.Register) -> Vec<value.Value> {
+    let .Some(keys) = a.register(list) else { return [] }
+    let .Tuple { len } = a.view(keys) else { return [] }
+    [a.item(keys, i) for i in 0..len]
 }
 
 priv fn stored(a: value.Arena, register: value.Register) -> Option<value.Value> needs { World } {
@@ -216,6 +250,15 @@ priv fn store(
     name: str
 ) needs { World } fails { value.Error } {
     if !World.has_registers() { fail m.refuse(.EmptyRegister { register: name.clone() }) }
+    if a.register(register).is_none() {
+        let (list, key) = match register {
+            .Number { index } => (NUMBERS_IN_USE, a.int(index.to_i32()))
+            .Named { name: key } => (NAMES_IN_USE, a.string(key))
+        }
+        let keys = registers_in(a, list)
+        keys.push(key)
+        a.set_register(list, a.tuple(keys))
+    }
     a.set_register(register, new)
 }
 

@@ -151,3 +151,60 @@ test "sets of random elements nest up to a limit, and long sorts and selections 
     let endless = "RECURSIVE R(_)\nR(n) == SelectSeq(<<n>>, LAMBDA i : R(i + 1) = <<>>)\nE == R(0)"
     assert still_answers(endless, ["E"])?[0].contains("nest too deeply")
 }
+
+/// Shows from where an expression asks for a fact.
+layer World.Asking: World {
+    fn print(text: str) fails { std.sys.IoError } {}
+    fn seconds() -> i64 { 0 }
+    fn number(text: str) -> u32 { 0 }
+    fn stop() {}
+    fn is_stopped() -> bool { false }
+    fn has_registers() -> bool { true }
+    fn fact(mut a: value.Arena, name: str, at: Viewpoint) -> Fact {
+        match (name, at) {
+            ("level", .Nowhere) => .Known(a.int(0))
+            ("level", .Current) => .Known(a.int(1))
+            ("level", .Next) => .Known(a.int(2))
+            ("level", .Blank) => .Known(a.int(5))
+            ("queue", _) => .Undefined
+            ("distinct", _) => .TooBig(2147483648)
+            _ => .Unsupported
+        }
+    }
+}
+
+test "a fact depends on the state that the expression looks at" {
+    let lab = lab([("M", "EXTENDS Integers\n$STANDARD_MODULES\nVARIABLE x\nL == TLCGet(\"level\")\nInit == x = L\nNext == x' = 10 * L + L'\nBoth == <<L, L', ENABLED (x' = 1 /\\ L = 1)>>\nOnce == <<TLCEval(L), TLCEval(L'), TLCEval(TLCGet(\"level\"))'>>")])?
+    provide { World.Asking } {
+        let level = root_named(lab, "L")?
+        let nowhere = evaluate(lab.program, mut lab.arena, level, .None)?
+        assert nowhere == lab.arena.int(0)
+        let first = initial_states(lab.program, mut lab.arena, [root_named(lab, "Init")?])?
+        let .Some(state) = first.next(lab.program, mut lab.arena)? else { fail Refused { message: "no state" } }
+        assert print(lab.program, mut lab.arena, state, lab.strings)? == "<<0>>"
+        let actions = actions(lab.program, mut lab.arena, root_named(lab, "Next")?)?
+        let steps = next_states(lab.program, mut lab.arena, actions[0], state)
+        let .Some(next) = steps.next(lab.program, mut lab.arena)? else { fail Refused { message: "no step" } }
+        assert print(lab.program, mut lab.arena, next, lab.strings)? == "<<12>>"
+        let both = evaluate_step(lab.program, mut lab.arena, root_named(lab, "Both")?, state, next)?
+        assert print(lab.program, mut lab.arena, both, lab.strings)? == "<<1, 2, TRUE>>"
+        let once = evaluate_step(lab.program, mut lab.arena, root_named(lab, "Once")?, state, next)?
+        assert print(lab.program, mut lab.arena, once, lab.strings)? == "<<5, 2, 5>>"
+    }
+}
+
+test "a fact can be undefined, too big or unsupported, and is undefined before a search starts" {
+    let lab = lab([("M", "$STANDARD_MODULES\nE == TLCGet(\"queue\")\nF == TLCGet(\"stats\")\nG == TLCGet(\"distinct\")")])?
+    provide { World.Asking } {
+        assert lab.answer_in_world("E")? == "! TLCGet(queue) was undefined."
+        assert lab.answer_in_world("F")?.contains("does not evaluate TLCGet(\"stats\")")
+        assert lab.answer_in_world("G")? == "! Overflow when computing 2147483648"
+        provide { World.Startup(true) } { assert lab.answer_in_world("F")? == "! TLCGet(stats) was undefined." }
+    }
+}
+
+test "the registers in use are listed with the value of the one worker" {
+    let set = "TLCSet(7, 1) /\\ TLCSet(2, \"b\") /\\ TLCSet(7, 3) /\\ TLCSet(\"s:k\", 4)"
+    let answers = still_answers("E == TLCGet(\"all\")\nF == $set\nG == TLCGet(\"all\")\nH == TLCGet(\"all:named\")", ["E", "F", "G", "H"])?
+    assert answers == ["<<>>", "TRUE", "(2 :> <<\"b\">> @@ 7 :> <<3>>)", "(\"s:k\" :> <<4>>)"]
+}

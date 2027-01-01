@@ -3,6 +3,7 @@ namespace oracle
 @derive(Eq, Show)
 pub enum Outcome {
     Finished { verdict: Verdict, counts: Option<Counts>, trace: Option<Trace> },
+    Unsupported { reason: str },
     TimedOut,
     Crashed { reason: str },
 }
@@ -112,6 +113,10 @@ pub fn outcome_of(output: std.sys.Output) -> Outcome {
         .Unknown => return .Crashed { reason: "did not start" },
     }
     let messages = messages_of(output.stdout)
+    if refusal(messages) is .Some(reason) {
+        if code == 0 { return .Crashed { reason: "exited 0 but refused the model: $reason" } }
+        return .Unsupported { reason }
+    }
     let counts = counts_of(messages)
     if code == 0 {
         if counts.is_none() { return .Crashed { reason: "exited 0 without state counts" } }
@@ -125,6 +130,14 @@ pub fn outcome_of(output: std.sys.Output) -> Outcome {
         return .Crashed { reason: if said.is_empty() { "exited $code" } else { "exited $code: ${said[0]}" } }
     }
     .Finished { verdict: .Failure { kind, properties: violated_properties(messages) }, counts, trace: trace_of(messages) }
+}
+
+/// The text of a message that refuses a construct of the model, on one line.
+priv fn refusal(messages: [Message]) -> Option<str> {
+    for message in messages {
+        if message.code == 2156 && message.is_error { return .Some(std.text.join(std.text.split_whitespace(message.text), " ")) }
+    }
+    .None
 }
 
 priv struct Message {
