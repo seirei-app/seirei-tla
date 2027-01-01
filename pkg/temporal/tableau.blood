@@ -1,33 +1,55 @@
 namespace temporal
 
-const START: u64 = 0
+/// The work that stands for one stored item, where one compared item is 1. It keeps an automaton at the
+/// default limit below 1 GB.
+const STORED: u64 = 32
 
+/// Node 0 stands for the whole negated formula.
 priv struct Tableau {
-    priv nodes: Map<Vec<u64>, ()>
+    /// The edges that leave node `n` are `edge_starts[n]..edge_starts[n + 1]`.
     priv edge_starts: Vec<u64>
     priv edges: Vec<TableauEdge>
+    /// The node where nothing is left to satisfy, if the formula leads there.
+    priv end: Option<u64>
 }
 
 priv struct TableauEdge {
-    priv guard: Vec<Literal>
+    priv state_guard: Vec<StateFact>
+    priv action_guard: Vec<ActionFact>
     priv next: u64
     priv postponed: Vec<u64>
 }
 
-priv fn build_tableau(terms: Terms, move start: Vec<u64>) -> Tableau {
-    let tableau = Tableau { nodes: Map.new(), edge_starts: [0], edges: [] }
-    tableau.nodes.ensure(sorted_set(start), ())
+fn Tableau.leaving(tableau: Tableau, node: u64) -> std.Range {
+    tableau.edge_starts[node]..tableau.edge_starts[node + 1]
+}
+
+priv fn build_tableau(terms: Terms, move start: Vec<u64>, limit: u64) -> Tableau fails { TooLarge } {
+    let budget = budget(.Formula, limit)
+    let expansion = new_expansion(terms)
+    let nodes: Map<Vec<u64>, ()> = Map.new()
+    nodes.ensure(sorted_set(start), ())
+    let edge_starts: Vec<u64> = [0]
+    let edges: Vec<TableauEdge> = []
     let node: u64 = 0
-    while node < tableau.nodes.len() {
-        let branches = without_dominated(expand(terms, tableau.nodes.keys_view()[node]))
+    while node < nodes.len() {
+        let branches = without_dominated(expansion.expand(terms, nodes.keys_view()[node], mut budget)?, mut budget)?
         for branch in move branches {
             let Branch { guard, next, postponed } = branch
-            tableau.edges.push(TableauEdge { guard, next: tableau.nodes.ensure(next, ()), postponed })
+            let state_guard: Vec<StateFact> = []
+            let action_guard: Vec<ActionFact> = []
+            for literal in guard {
+                match literal {
+                    .State(fact) => state_guard.push(fact)
+                    .Action(fact) => action_guard.push(fact)
+                }
+            }
+            edges.push(TableauEdge { state_guard, action_guard, next: nodes.ensure(next, ()), postponed })
         }
-        tableau.edge_starts.push(tableau.edges.len())
+        edge_starts.push(edges.len())
         node += 1
     }
-    tableau
+    Tableau { edge_starts, edges, end: nodes.index_of_opt([]) }
 }
 
 priv struct Branch {
@@ -35,6 +57,8 @@ priv struct Branch {
     priv next: Vec<u64>
     priv postponed: Vec<u64>
 }
+
+priv fn Branch.size(branch: Branch) -> u64 { branch.guard.len() + branch.next.len() + branch.postponed.len() }
 
 @derive(Copy)
 priv enum Task {
@@ -46,8 +70,10 @@ priv enum Task {
 priv struct Agenda { priv task: Task, priv rest: Option<u64> }
 
 @derive(Copy)
-priv struct Choice {
-    priv agenda: Agenda
+priv struct Choice { priv agenda: Agenda, priv lengths: Lengths }
+
+@derive(Copy)
+priv struct Lengths {
     priv done: u64
     priv guard: u64
     priv next: u64
@@ -64,18 +90,25 @@ priv struct Expansion {
     priv postponed: Vec<u64>
 }
 
-priv fn expand(terms: Terms, obligations: [u64]) -> Vec<Branch> {
-    let expansion = Expansion {
+priv fn new_expansion(terms: Terms) -> Expansion {
+    Expansion {
         agendas: [], choices: [], done: [], is_done: Vec.filled(terms.known.len(), false), guard: [], next: [], postponed: []
     }
+}
+
+priv fn Expansion.expand(
+    mut expansion: Expansion, terms: Terms, obligations: [u64], mut budget: Budget,
+) -> Vec<Branch> fails { TooLarge } {
+    expansion.rewind(Lengths { done: 0, guard: 0, next: 0, postponed: 0 })
+    expansion.agendas.clear()
     let start: Option<u64> = .None
     for term in obligations { start = expansion.plan(.Hold(term), start) }
     let branches: Vec<Branch> = []
-    expansion.run(terms, start, mut branches)
+    expansion.run(terms, start, mut branches, mut budget)?
     while (try expansion.choices.pop()).ok() is .Some(choice) {
-        expansion.rewind(choice)
+        expansion.rewind(choice.lengths)
         let agenda = expansion.plan(choice.agenda.task, choice.agenda.rest)
-        expansion.run(terms, agenda, mut branches)
+        expansion.run(terms, agenda, mut branches, mut budget)?
     }
     branches
 }
@@ -88,24 +121,29 @@ priv fn Expansion.plan(mut expansion: Expansion, task: Task, rest: Option<u64>) 
 priv fn Expansion.offer(mut expansion: Expansion, task: Task, rest: Option<u64>) {
     expansion.choices.push(Choice {
         agenda: Agenda { task, rest }
-        done: expansion.done.len()
-        guard: expansion.guard.len()
-        next: expansion.next.len()
-        postponed: expansion.postponed.len()
+        lengths: Lengths {
+            done: expansion.done.len()
+            guard: expansion.guard.len()
+            next: expansion.next.len()
+            postponed: expansion.postponed.len()
+        }
     })
 }
 
-priv fn Expansion.rewind(mut expansion: Expansion, choice: Choice) {
-    for i in choice.done..expansion.done.len() { expansion.is_done[expansion.done[i]] = false }
-    expansion.done.truncate(choice.done)
-    expansion.guard.truncate(choice.guard)
-    expansion.next.truncate(choice.next)
-    expansion.postponed.truncate(choice.postponed)
+priv fn Expansion.rewind(mut expansion: Expansion, lengths: Lengths) {
+    for i in lengths.done..expansion.done.len() { expansion.is_done[expansion.done[i]] = false }
+    expansion.done.truncate(lengths.done)
+    expansion.guard.truncate(lengths.guard)
+    expansion.next.truncate(lengths.next)
+    expansion.postponed.truncate(lengths.postponed)
 }
 
-priv fn Expansion.run(mut expansion: Expansion, terms: Terms, start: Option<u64>, mut branches: Vec<Branch>) {
+priv fn Expansion.run(
+    mut expansion: Expansion, terms: Terms, start: Option<u64>, mut branches: Vec<Branch>, mut budget: Budget,
+) fails { TooLarge } {
     let agenda = start
     while agenda is .Some(at) {
+        budget.spend(STORED)?
         let Agenda { task, rest } = expansion.agendas[at]
         agenda = rest
         let term = match task {
@@ -124,8 +162,12 @@ priv fn Expansion.run(mut expansion: Expansion, terms: Terms, start: Option<u64>
                 if complement(terms, literal) is .Some(negation) && expansion.is_done[negation] { return }
                 expansion.guard.push(literal)
             }
-            .All(parts) => for part in parts { agenda = expansion.plan(.Hold(part), agenda) }
+            .All(parts) => {
+                budget.spend(STORED * parts.len())?
+                for part in parts { agenda = expansion.plan(.Hold(part), agenda) }
+            }
             .Any(parts) => {
+                budget.spend(STORED * parts.len())?
                 for part in parts { expansion.offer(.Hold(part), agenda) }
                 return
             }
@@ -139,6 +181,7 @@ priv fn Expansion.run(mut expansion: Expansion, terms: Terms, start: Option<u64>
             }
         }
     }
+    budget.spend(STORED * (1 + expansion.guard.len() + expansion.next.len() + expansion.postponed.len()))?
     branches.push(Branch {
         guard: sorted_set(expansion.guard.clone())
         next: without_implied(terms, sorted_set(expansion.next.clone()))
@@ -155,13 +198,21 @@ priv fn without_implied(terms: Terms, move next: Vec<u64>) -> Vec<u64> {
     [term for term in next if !contains_sorted(implied, term)]
 }
 
-priv fn without_dominated(move branches: Vec<Branch>) -> Vec<Branch> {
-    branches.sort_by_key { branch => branch.guard.len() + branch.next.len() + branch.postponed.len() }
+priv fn without_dominated(move branches: Vec<Branch>, mut budget: Budget) -> Vec<Branch> fails { TooLarge } {
+    branches.sort_by_key { branch => branch.size() }
     let kept: Vec<Branch> = []
     for branch in move branches {
-        if !kept.view_of().any({ smaller => dominates(smaller, branch) }) { kept.push(branch) }
+        if !is_dominated(branch, kept, mut budget)? { kept.push(branch) }
     }
     kept
+}
+
+priv fn is_dominated(branch: Branch, kept: [Branch], mut budget: Budget) -> bool fails { TooLarge } {
+    for smaller in kept {
+        budget.spend(1 + branch.size())?
+        if dominates(smaller, branch) { return true }
+    }
+    false
 }
 
 priv fn dominates(smaller: Branch, larger: Branch) -> bool {

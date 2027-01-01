@@ -174,3 +174,30 @@ priv fn eventually_true(truth: u64, everywhere: u64, loop_start: u64) -> u64 {
     }
     result
 }
+
+test "one automaton searches a graph again and again while it grows" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let changed: u64 = 0
+    for number in 0..CASES_PER_SEED / 5 {
+        let problem = random_problem(mut random)
+        let whole = whole_claim(mut problem)
+        let (formulas, made) = to_formulas(problem.claims)
+        let automaton = Automaton.new(formulas, made[whole], Limits.DEFAULT)?
+        let complete = std.mem.replace(mut problem.model, Model { states: [], initial: [], steps: [] })
+        let before: Option<bool> = .None
+        for state in 0..complete.states.len() {
+            problem.model.states.push(complete.states[state])
+            if complete.initial.contains(state) { problem.model.initial.push(state) }
+            for edge in complete.steps {
+                if std.num.max(edge.source, edge.target) == state { problem.model.steps.push(edge) }
+            }
+            let found = automaton.find(to_graph(problem.model))?
+            if found is .Some(lasso) { expect_counterexample(problem, whole, lasso) }
+            let expected = any_short_lasso_violates(problem.model, problem.claims, whole)
+            std.test.assert_msg(found.is_some() == expected, "seed $seed case $number: wrong with ${state + 1} states")
+            if before == .Some(!expected) { changed += 1 }
+            before = .Some(expected)
+        }
+    }
+    assert changed > CASES_PER_SEED / 100
+}

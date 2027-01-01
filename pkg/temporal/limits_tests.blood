@@ -1,0 +1,80 @@
+namespace temporal
+
+priv fn many_diamonds(mut formulas: Formulas, count: u64) -> Formula {
+    let reached: Vec<Formula> = []
+    for id in 0..count {
+        let fact = formulas.state(StatePredicate { id })
+        reached.push(formulas.eventually(fact))
+    }
+    let all = formulas.all(reached)
+    formulas.not(all)
+}
+
+priv fn refusal(graph: Graph, formulas: Formulas, formula: Formula, limits: Limits) -> Option<TooLarge> {
+    try {
+        let automaton = Automaton.new(formulas, formula, limits)?
+        let _ = automaton.find(graph)?
+        .None
+    } catch { TooLarge { part, limit } => .Some(TooLarge { part, limit }) }
+}
+
+@timeout(ms: 60000)
+test "a formula whose automaton is too large fails with the default limits" {
+    let graph = Graph.new(1200, 0)
+    graph.add_initial(graph.add_state([]))
+    for count in [40u64, 1200] {
+        let formulas = Formulas.new()
+        let formula = many_diamonds(mut formulas, count)
+        assert refusal(graph, formulas, formula, Limits.DEFAULT) == .Some(TooLarge { part: .Formula, limit: Limits.DEFAULT.tableau })
+    }
+}
+
+test "a formula fails below the work that it needs and never above it" {
+    let graph = Graph.new(6, 0)
+    graph.add_initial(graph.add_state([]))
+    let formulas = Formulas.new()
+    let formula = many_diamonds(mut formulas, 6)
+    let low: u64 = 0
+    let high: u64 = 10_000_000
+    assert refusal(graph, formulas, formula, Limits { tableau: high, ..Limits.DEFAULT }) is .None
+    while high - low > 1 {
+        let limit = (low + high) / 2
+        if refusal(graph, formulas, formula, Limits { tableau: limit, ..Limits.DEFAULT }) is .None { high = limit } else { low = limit }
+    }
+    for limit in [1u64, low / 2, low - 1, low] {
+        assert refusal(graph, formulas, formula, Limits { tableau: limit, ..Limits.DEFAULT }) == .Some(TooLarge { part: .Formula, limit })
+    }
+    assert refusal(graph, formulas, formula, Limits { tableau: 2 * high, ..Limits.DEFAULT }) is .None
+}
+
+test "a graph with too many edges fails, and the same automaton still searches a smaller one" {
+    let formulas = Formulas.new()
+    let p = formulas.state(StatePredicate { id: 0 })
+    let reached = formulas.eventually(p)
+    let automaton = Automaton.new(formulas, reached, Limits { product: 1000, ..Limits.DEFAULT })?
+    for count in [10u64, 2000, 10] {
+        let graph = Graph.new(1, 0)
+        let states: Vec<State> = []
+        for _ in 0..count { states.push(graph.add_state([])) }
+        graph.add_initial(states[0])
+        for at in 1..count { graph.add_step(states[at - 1], states[at], []) }
+        let refused = try {
+            assert automaton.find(graph)? is .Some(_)
+            false
+        } catch { TooLarge { part, limit } => part == .Graph && limit == 1000 }
+        assert refused == (count == 2000)
+    }
+}
+
+test "the limit counts every step between the same two states" {
+    let formulas = Formulas.new()
+    let p = formulas.state(StatePredicate { id: 0 })
+    let reached = formulas.eventually(p)
+    let graph = Graph.new(1, 0)
+    let first = graph.add_state([])
+    let last = graph.add_state([StatePredicate { id: 0 }])
+    graph.add_initial(first)
+    for _ in 0..100 { graph.add_step(first, last, []) }
+    assert refusal(graph, formulas, reached, Limits { product: 50, ..Limits.DEFAULT }) == .Some(TooLarge { part: .Graph, limit: 50 })
+    assert refusal(graph, formulas, reached, Limits.DEFAULT) is .None
+}

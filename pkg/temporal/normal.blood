@@ -19,9 +19,15 @@ priv enum Term {
 
 @derive(Copy, Eq, Hash, Ord)
 priv enum Literal {
-    State { predicate: StatePredicate, holds: bool }
-    Action { predicate: ActionPredicate, holds: bool }
+    State(StateFact)
+    Action(ActionFact)
 }
+
+@derive(Copy, Eq, Hash, Ord)
+priv struct StateFact { priv predicate: StatePredicate, priv holds: bool }
+
+@derive(Copy, Eq, Hash, Ord)
+priv struct ActionFact { priv predicate: ActionPredicate, priv holds: bool }
 
 @derive(Copy)
 priv struct Polar { priv holds: u64, priv fails: u64 }
@@ -82,12 +88,12 @@ priv fn normalise(formulas: Formulas, formula: Formula, mut terms: Terms) -> Vec
                 fails: terms.all([polars[part.index].fails for part in formulas.parts[start..end]])
             }
             .Always(part) => Polar {
-                holds: terms.intern(.Always(polars[part.index].holds))
-                fails: terms.intern(.Eventually(polars[part.index].fails))
+                holds: terms.always(polars[part.index].holds)
+                fails: terms.eventually(polars[part.index].fails)
             }
             .Eventually(part) => Polar {
-                holds: terms.intern(.Eventually(polars[part.index].holds))
-                fails: terms.intern(.Always(polars[part.index].fails))
+                holds: terms.eventually(polars[part.index].holds)
+                fails: terms.always(polars[part.index].fails)
             }
             .Fair(fairness) => terms.fair(fairness)
         }
@@ -117,15 +123,15 @@ priv fn Terms.intern(mut terms: Terms, move term: Term) -> u64 { terms.known.ens
 
 priv fn Terms.state(mut terms: Terms, predicate: StatePredicate) -> Polar {
     Polar {
-        holds: terms.intern(.Literal(.State { predicate, holds: true }))
-        fails: terms.intern(.Literal(.State { predicate, holds: false }))
+        holds: terms.intern(.Literal(.State(StateFact { predicate, holds: true })))
+        fails: terms.intern(.Literal(.State(StateFact { predicate, holds: false })))
     }
 }
 
 priv fn Terms.action(mut terms: Terms, predicate: ActionPredicate) -> Polar {
     Polar {
-        holds: terms.intern(.Literal(.Action { predicate, holds: true }))
-        fails: terms.intern(.Literal(.Action { predicate, holds: false }))
+        holds: terms.intern(.Literal(.Action(ActionFact { predicate, holds: true })))
+        fails: terms.intern(.Literal(.Action(ActionFact { predicate, holds: false })))
     }
 }
 
@@ -158,20 +164,38 @@ priv fn Terms.fair(mut terms: Terms, fairness: Fairness) -> Polar {
     }
 }
 
+/// `[][]f` is `[]f`, and `[]<>[]f` is `<>[]f`.
+priv fn Terms.always(mut terms: Terms, term: u64) -> u64 {
+    match terms.known.keys_view()[term] {
+        .Always(_) => term
+        .Eventually(part) if terms.known.keys_view()[part] is .Always(_) => term
+        _ => terms.intern(.Always(term))
+    }
+}
+
+/// `<><>f` is `<>f`, and `<>[]<>f` is `[]<>f`.
+priv fn Terms.eventually(mut terms: Terms, term: u64) -> u64 {
+    match terms.known.keys_view()[term] {
+        .Eventually(_) => term
+        .Always(part) if terms.known.keys_view()[part] is .Eventually(_) => term
+        _ => terms.intern(.Eventually(term))
+    }
+}
+
 priv fn Terms.infinitely_often(mut terms: Terms, term: u64) -> u64 {
-    let later = terms.intern(.Eventually(term))
-    terms.intern(.Always(later))
+    let later = terms.eventually(term)
+    terms.always(later)
 }
 
 priv fn Terms.forever_after(mut terms: Terms, term: u64) -> u64 {
-    let onwards = terms.intern(.Always(term))
-    terms.intern(.Eventually(onwards))
+    let onwards = terms.always(term)
+    terms.eventually(onwards)
 }
 
 priv fn complement(terms: Terms, literal: Literal) -> Option<u64> {
     let negation: Literal = match literal {
-        .State { predicate, holds } => .State { predicate, holds: !holds }
-        .Action { predicate, holds } => .Action { predicate, holds: !holds }
+        .State(fact) => .State(StateFact { holds: !fact.holds, ..fact })
+        .Action(fact) => .Action(ActionFact { holds: !fact.holds, ..fact })
     }
     terms.known.index_of_opt(.Literal(negation))
 }

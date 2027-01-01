@@ -189,7 +189,7 @@ test "write the cases for TLC" {
             let property = random_formula(mut rng, mut formulas, 3, true)
             let assumption = formulas.all(assumed)
             let claim = formulas.implies(assumption, property.formula)
-            let verdict = if find_violation(model.graph(), formulas, claim).is_some() { "violated" } else { "holds" }
+            let verdict = if find_violation(model.graph(), formulas, claim)?.is_some() { "violated" } else { "holds" }
             let folder = std.path.join(root, "case-$seed")
             std.sys.Fs.make_dir_all(folder)?
             std.sys.write_text(std.path.join(folder, "Case.tla"), model.module(text, property.text))?

@@ -85,3 +85,29 @@ test "a formula with a hundred thousand nested diamonds" {
     })
     assert found is .None
 }
+
+priv fn nested_signs(mut claims: Claims, depth: u64, sign: (u64) -> bool) -> u64 {
+    let formula = claim(mut claims, .State(P))
+    for at in 0..depth { formula = claim(mut claims, if sign(at) { .Always(formula) } else { .Eventually(formula) }) }
+    formula
+}
+
+test "nested boxes and diamonds mean what the outer ones say" {
+    let back_and_forth = [edge(0, 1, [A]), edge(1, 0, [A])]
+    for depth in [1200u64, MANY_PARTS] {
+        for first in [label([P]), 0] {
+            let boxes = check_model([first, label([P])], [edge(0, 1, [A])], { claims => nested_signs(mut claims, depth, { _ => true }) })
+            assert boxes.is_none() == (first == label([P]))
+            let diamonds = check_model([first, 0], [edge(0, 1, [A])], { claims => nested_signs(mut claims, depth, { _ => false }) })
+            assert diamonds.is_none() == (first == label([P]))
+            let infinitely_often = check_model([label([P]), first], back_and_forth, { claims =>
+                nested_signs(mut claims, depth, { at => at % 2 == 1 })
+            })
+            assert infinitely_often.is_none() == (first == label([P]))
+            let in_the_end = check_model([first, label([P])], [edge(0, 1, [A])], { claims =>
+                nested_signs(mut claims, depth, { at => at % 2 == 0 })
+            })
+            assert in_the_end.is_none() == (first == label([P]))
+        }
+    }
+}

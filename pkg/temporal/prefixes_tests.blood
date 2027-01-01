@@ -1,0 +1,174 @@
+namespace temporal
+
+const GROWING_GRAPHS: u64 = 2500
+
+const LONGEST_BEGINNING: u64 = 6
+
+/// For each claim and each position of a beginning, whether every continuation makes the claim true, and
+/// whether every continuation makes it false.
+@derive(Copy)
+priv struct Certain { priv holds: bool, priv fails: bool }
+
+priv fn certain_from(claims: Claims, states: [u64]) -> Vec<Vec<Certain>> {
+    let certain: Vec<Vec<Certain>> = []
+    for node in claims.nodes {
+        certain.push([certain_at(node, states, certain, at) for at in 0..states.len()])
+    }
+    certain
+}
+
+priv fn certain_at(node: Claim, states: [u64], parts: [Vec<Certain>], at: u64) -> Certain {
+    let later = at..states.len()
+    match node {
+        .State(id) => Certain { holds: has(states[at], id), fails: !has(states[at], id) }
+        .Not(part) => Certain { holds: parts[part][at].fails, fails: parts[part][at].holds }
+        .All(all) => Certain {
+            holds: all.view_of().all({ part => parts[part][at].holds })
+            fails: all.view_of().any({ part => parts[part][at].fails })
+        }
+        .Any(any) => Certain {
+            holds: any.view_of().any({ part => parts[part][at].holds })
+            fails: any.view_of().all({ part => parts[part][at].fails })
+        }
+        .Implies(premise, conclusion) => Certain {
+            holds: parts[premise][at].fails || parts[conclusion][at].holds
+            fails: parts[premise][at].holds && parts[conclusion][at].fails
+        }
+        .Always(part) => Certain { holds: false, fails: [i for i in later if parts[part][i].fails].len() > 0 }
+        .Eventually(part) => Certain { holds: [i for i in later if parts[part][i].holds].len() > 0, fails: false }
+        .LeadsTo(_, _) | .Action(_) | .Fair(_) => Certain { holds: false, fails: false }
+    }
+}
+
+priv fn surely_violates(claims: Claims, property: u64, states: [u64]) -> bool {
+    certain_from(claims, states)[property][0].fails
+}
+
+priv fn random_state_property(mut random: std.rand.Rng, mut claims: Claims) -> u64 {
+    let property = random_claim(mut random, mut claims, 3)
+    for node in mut claims.nodes {
+        if node is .Action(_) || node is .Fair(_) { node = .State(random.below(3)) }
+    }
+    if random.below(2) == 0 { claim(mut claims, .Always(property)) } else { property }
+}
+
+/// The length of the shortest beginning in the explored states that decides the violation.
+priv fn shortest_by_force(model: Model, claims: Claims, property: u64, explored: [bool]) -> Option<u64> {
+    let paths: Vec<Vec<u64>> = [[state] for state in model.initial if explored[state]]
+    for length in 1..=LONGEST_BEGINNING {
+        let longer: Vec<Vec<u64>> = []
+        for path in paths {
+            if surely_violates(claims, property, [model.states[state] for state in path]) { return .Some(length) }
+            let last = path[path.len() - 1]
+            for target in 0..model.states.len() {
+                if target == last || !explored[target] || !joined(model, last, target) { continue }
+                let next = path.clone()
+                next.push(target)
+                longer.push(next)
+            }
+        }
+        paths = longer
+    }
+    .None
+}
+
+priv fn joined(model: Model, source: u64, target: u64) -> bool {
+    model.steps.view_of().any({ edge => edge.source == source && edge.target == target })
+}
+
+priv fn shuffled(mut random: std.rand.Rng, count: u64) -> Vec<u64> {
+    let order = [number for number in 0..count]
+    for at in 1..count { order.swap(at, random.below(at + 1)) }
+    order
+}
+
+priv fn explore_state(mut prefixes: Prefixes, model: Model, state: u64) -> Option<Vec<u64>> {
+    let holding = [StatePredicate { id } for id in bits(model.states[state])]
+    prefixes.explore(state, holding, [edge.target for edge in model.steps if edge.source == state])
+}
+
+test "a beginning is found as soon as one exists, and it is a shortest one" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let found_later: u64 = 0
+    let never_found: u64 = 0
+    for number in 0..GROWING_GRAPHS {
+        let claims = Claims { nodes: [] }
+        let property = random_state_property(mut random, mut claims)
+        let count = random.range_u64(1, 6)
+        let model = Model { states: [random.below(8) for _ in 0..count], initial: [random.below(count)], steps: [] }
+        if random.below(3) == 0 { model.initial.push(random.below(count)) }
+        for _ in 0..random.below(2 * count + 1) {
+            model.steps.push(Edge { source: random.below(count), target: random.below(count), label: 0 })
+        }
+        let (formulas, made) = to_formulas(claims)
+        let automaton = Automaton.new(formulas, made[property], Limits.DEFAULT)?
+        let explored = Vec.filled(count, false)
+        let search = automaton.prefixes()
+        if search is .None {
+            let expected = shortest_by_force(model, claims, property, Vec.filled(count, true))
+            std.test.assert_msg(expected is .None, "seed $seed case $number: no search, but a beginning exists")
+            continue
+        }
+        let .Some(prefixes) = automaton.prefixes() else { continue }
+        for state in model.initial { prefixes.add_initial(state) }
+        let order = shuffled(mut random, count)
+        for at in 0..count {
+            let found = explore_state(mut prefixes, model, order[at])
+            explored[order[at]] = true
+            let expected = shortest_by_force(model, claims, property, explored)
+            let .Some(states) = found else {
+                std.test.assert_msg(expected is .None, "seed $seed case $number: missed a beginning after state $at")
+                if at + 1 == count { never_found += 1 }
+                continue
+            }
+            if at > 0 { found_later += 1 }
+            assert model.initial.contains(states[0])
+            assert states.view_of().all({ state => explored[state] })
+            for i in 1..states.len() { assert states[i - 1] != states[i] && joined(model, states[i - 1], states[i]) }
+            let labels = [model.states[state] for state in states]
+            assert surely_violates(claims, property, labels)
+            assert !holds_on(claims, property, labels, Vec.filled<u64>(labels.len(), 0), labels.len() - 1)
+            let length = states.len()
+            std.test.assert_msg(
+                if length <= LONGEST_BEGINNING { expected == .Some(length) } else { expected is .None },
+                "seed $seed case $number: the beginning has $length states",
+            )
+        }
+    }
+    assert found_later > GROWING_GRAPHS / 10 && never_found > GROWING_GRAPHS / 10
+}
+
+priv fn search_for(write: (mut Claims) -> u64) -> Option<Prefixes> fails { TooLarge } {
+    let claims = Claims { nodes: [] }
+    let property = write(mut claims)
+    let (formulas, made) = to_formulas(claims)
+    Automaton.new(formulas, made[property], Limits.DEFAULT)?.prefixes()
+}
+
+test "only a formula over states without fairness has a search for beginnings" {
+    assert search_for({ claims => never(mut claims, .State(P)) })? is .Some(_)
+    assert search_for({ claims => never(mut claims, .Action(A)) })? is .None
+    assert search_for({ claims => property_claim(mut claims, .Reaches) })? is .None
+    assert search_for({ claims => property_claim(mut claims, .Responds) })? is .None
+    let under_fairness = search_for({ claims =>
+        let fair = claim(mut claims, .Fair(Condition { strong: false, enabled: READY_A, action: A }))
+        let absent = never(mut claims, .State(P))
+        claim(mut claims, .Implies(fair, absent))
+    })?
+    assert under_fairness is .None
+}
+
+test "the search for beginnings gives up at the limit of the product" {
+    let claims = Claims { nodes: [] }
+    let property = never(mut claims, .State(P))
+    let (formulas, made) = to_formulas(claims)
+    for limit in [20u64, 1000] {
+        let automaton = Automaton.new(formulas, made[property], Limits { product: limit, ..Limits.DEFAULT })?
+        let .Some(prefixes) = automaton.prefixes() else { fail NotFound {} }
+        prefixes.add_initial(0)
+        let last: u64 = 50
+        for state in 0..last { assert prefixes.explore(state, [], [state + 1]) is .None }
+        let found = prefixes.explore(last, [StatePredicate { id: P }], [])
+        assert found == (if limit == 20 { .None } else { .Some([state for state in 0..=last]) })
+    }
+}

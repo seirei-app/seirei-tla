@@ -200,7 +200,7 @@ test "labels past the first 64 predicates stay apart" {
     let reached = formulas.state(StatePredicate { id: 65 })
     let absent = formulas.not(reached)
     let property = formulas.always(absent)
-    let .Some(lasso) = find_violation(graph, formulas, property) else { fail NotFound {} }
+    let .Some(lasso) = find_violation(graph, formulas, property)? else { fail NotFound {} }
     assert lasso.stem == [Position { state: first, step: .Some(step) }]
     assert lasso.cycle == [Position { state: second, step: .None }]
 }
