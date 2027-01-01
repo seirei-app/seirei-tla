@@ -7,7 +7,7 @@ priv struct Ran {
 }
 
 priv fn run_captured(args: Vec<str>) -> Ran needs { std.sys.Fs } fails { std.Malformed } {
-    provide { std.sys.Stdio.Capture } {
+    provide { std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
         let status = run(args)
         Ran { status, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()? }
     }
@@ -76,5 +76,61 @@ test "wrong usage exits with 1 and a usage text, and help with 0" {
             assert ran.out == ""
         }
         assert run_captured(["--help"])?.status == 0
+    }
+}
+
+/// Writes one module to `/spec/Root.tla` and evaluates `names` in it.
+priv fn evaluate_root(body: str, names: [str]) -> Ran needs { std.sys.Fs } fails { std.Malformed, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/spec")?
+    std.sys.write_text("/spec/Root.tla", "---- MODULE Root ----\n$body\n====\n")?
+    let args: Vec<str> = ["evaluate", "/spec/Root.tla"]
+    for name in names { args.push(name.clone()) }
+    run_captured(args)?
+}
+
+test "evaluate prints each value, and what PrintT shows" {
+    provide { std.sys.MemFs } {
+        let body = "EXTENDS Integers, Sequences, TLC\nA == Append(<<1>>, \"b\")\nB == LET n == 2 IN PrintT(n) /\\ PrintT(\"two\")"
+        let ran = evaluate_root(body, ["A", "B"])?
+        assert ran.status == 0
+        assert ran.out == "<<1, \"b\">>\n2\n\"two\"\nTRUE\n"
+        assert ran.err == ""
+    }
+}
+
+test "a decimal number is refused with 151 and a big one with 255, before anything is evaluated" {
+    provide { std.sys.MemFs } {
+        let decimal = evaluate_root("EXTENDS Reals, TLC\nA == PrintT(1)\nUnused == 1.5", ["A"])?
+        assert decimal.status == 151
+        assert decimal.out == ""
+        assert decimal.err == "TLC can't handle real numbers.\n1.5\n"
+        assert evaluate_root("A == 99999999999", ["A"])?.status == 255
+    }
+}
+
+test "the division of real numbers fails because Real cannot be enumerated" {
+    provide { std.sys.MemFs } {
+        let ran = evaluate_root("EXTENDS Reals\nA == 1/2", ["A"])?
+        assert ran.status == 75
+        assert ran.out == ""
+        assert ran.err.starts_with("Attempted to compute the value of an expression of\nform CHOOSE x \\in S: P, but S was not enumerable.\n")
+        assert ran.err.contains("of module Reals")
+    }
+}
+
+test "evaluate stops at an error, at TLCSet exit, and at a name that is no definition" {
+    provide { std.sys.MemFs } {
+        let body = "EXTENDS TLC\nA == 1\nBad == Assert(FALSE, \"no\")\nQuit == TLCSet(\"exit\", TRUE)"
+        let failed = evaluate_root(body, ["A", "Bad", "A"])?
+        assert failed.status == 75
+        assert failed.out == "1\n"
+        assert failed.err == "The first argument of Assert evaluated to FALSE; the second argument was:\n\"no\"\n"
+        let stopped = evaluate_root(body, ["A", "Quit", "Bad"])?
+        assert stopped.status == 0
+        assert stopped.out == "1\nTRUE\n"
+        let unknown = evaluate_root("A == 1", ["A", "Gone"])?
+        assert unknown.status == 1
+        assert unknown.err == "`Gone` is not a definition of the root module\n"
+        assert evaluate_root("A == (1", ["A"])?.status == 150
     }
 }

@@ -12,18 +12,35 @@ pub enum SeireiTla {
         @cli.Command(positional: true)
         file: str,
     },
+    /// Print the value of each definition, which must not depend on a variable or a constant. TLCSet("exit", TRUE)
+    /// ends it after the definition that evaluates it. RandomElement always starts from the seed 0.
+    Evaluate {
+        /// Look for modules in this folder after the folder of FILE. Give it once for each folder.
+        @cli.Command(short: "I", long: "include")
+        include: Vec<str>,
+        /// The file of the root module.
+        @cli.Command(positional: true)
+        file: str,
+        /// A definition without parameters.
+        @cli.Command(positional: true)
+        names: Vec<str>,
+    },
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host } { run(std.os.args()) }
 }
 
-pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     try {
         match cli.parse<SeireiTla>(args)? {
             .Parse { include, file } => {
                 std.sys.Stdio.write_out(summary(sema.load(file, include)?))?
                 0
+            },
+            .Evaluate { include, file, names } => {
+                let spec = sema.load(file, include)?
+                provide { eval.World.Live } { evaluate(spec, names)? }
             },
         }
     } catch {
@@ -37,6 +54,41 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             std.num.min(cli.report(cli.Usage { message, usage, code, kind }), 1)
         },
     }
+}
+
+/// Evaluates the definitions in the order of `names` and stops at the first error. Nothing else is evaluated, so the
+/// output shows only what these definitions print.
+priv fn evaluate(
+    spec: sema.Spec
+    names: [str]
+) -> u8 needs { eval.World, std.sys.Stdio } fails { std.sys.IoError } {
+    let strings = value.Strings.new()
+    eval.intern_names(spec, [], mut strings)
+    let arena = value.Arena.new()
+    let program = eval.compile(spec, [], mut arena, strings) catch {
+        error => {
+            std.sys.Stdio.eprintln(eval.compile_message(error))
+            return error.exit_status()
+        }
+    }
+    for name in names {
+        if eval.World.is_stopped() { break }
+        let .Some(.Definition(id)) = spec.find(spec.root, name) else {
+            std.sys.Stdio.eprintln("`$name` is not a definition of the root module")
+            return 1
+        }
+        let text = try {
+            let found = eval.evaluate(program, mut arena, .Definition(id), .None)?
+            eval.print(program, mut arena, found, strings)?
+        } catch {
+            error => {
+                std.sys.Stdio.eprintln(eval.message(program, mut arena, error, strings))
+                return error.exit_status()
+            }
+        }
+        std.sys.Stdio.write_out("$text\n")?
+    }
+    0
 }
 
 priv fn summary(spec: sema.Spec) -> str {
