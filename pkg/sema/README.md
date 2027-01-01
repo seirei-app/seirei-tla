@@ -67,12 +67,17 @@ Every definition that an `INSTANCE` makes has a body of its own, in which the su
 
 A copied binder gets a new id, so a bound variable cannot capture a substituted value.
 
-`ENABLED A` binds the primed variables of `A`, and `A \cdot B` binds the state between `A` and `B`. A value from the `WITH` clause must not get into such a state. With `u <- x` and `v <- x`, `ENABLED (u' # v')` is true, and `ENABLED (x' # x')` is not. So the state that they bind also has a *shadow* for `u` and one for `v`: variables of their own, with names such as `u$0` that no module can contain. The state in which an expression is evaluated decides what it reads, so an evaluator needs two nodes:
+`ENABLED A` binds the primed variables of `A`, and `A \cdot B` binds the state between `A` and `B`. A value from the `WITH` clause must not get into such a state. With `u <- x` and `v <- x`, `ENABLED (u' # v')` is true, and `ENABLED (x' # x')` is not. So the state that they bind also has a *shadow* for `u` and one for `v`: variables of their own, with names such as `u$0` that no module can contain.
+
+A shadow belongs to one *use* of the instance. A use starts where text from outside of the module calls an operator of the instance, each time that it is called. What the text of the module calls or defines in there belongs to the same use. An argument from outside does not, wherever it is evaluated. With `Given(p) == ENABLED (p /\ u' = 1)` and `Can == u' = 2 /\ ENABLED (u' = 3)`, `I!Given(I!Can)` is true: the `u'` of `Can` is `x'` there, and not the `u'` of `Given`. So an evaluator needs three nodes:
 
 | `Expr` | Meaning |
 |---|---|
-| `Binds { instance, body }` | `body` is an `ENABLED`, a `\cdot` or a fairness condition from the text of the instantiated module. The states that it binds also have the shadows of `instance`. For an instance in an instance, `body` is another `Binds`, and the states have the shadows of both. |
-| `Replaced { shadow, value }` | A use of a variable of that module. It is `shadow` in a state that has the shadow, and `value` in every other state. |
+| `Enters { use, body }` | `use` is a name for a new use of an instance in `body`. It differs from every other use, also from the last time that this node was evaluated. |
+| `Binds { instance, use, body }` | `body` is an `ENABLED`, a `\cdot` or a fairness condition from the text of the instantiated module. The states that it binds also have the shadows of `instance`, for `use`. For an instance in an instance, `body` is another `Binds`, and the states have the shadows of both. |
+| `Replaced { shadow, use, value }` | A variable of that module. It is `shadow` in a state that has the shadow for `use`, and `value` in every other state. |
+
+A definition that outside text calls starts with an `Enters`, and has the parameters that SANY gives it. Text of the module calls another copy, which has the use as a parameter after those of `I(x) == INSTANCE M`. No name leads to that copy. Its parameter has the kind `Local.Kind.Use`. An evaluator passes it on like any value.
 
 An ordinary state has no shadows, and neither has a state that another `ENABLED` binds, such as one in the root module. `'` makes the next state the current one. So in the `ENABLED` of `P(u)` with `P(p) == ENABLED (p' = 1)`, the parameter `p` is the value of `u`, and `p'` is its shadow.
 
@@ -83,10 +88,11 @@ A variable has a shadow when its value is not a variable. It also has one when t
 - Another variable has the same value.
 - The module can name the variable itself, because it extends the module that declares it or is an inner module.
 - An operator that binds a state has a parameter, so an argument can bring the variable in, as in `I!Op(x' = 2)`.
+- It binds a state in the scope of a bound variable, a `LAMBDA` or a parameter in a `LET`. Then a path can bring it in, as in `I!Op!(x' = 2)`.
 
 An instance has no shadows when nothing that its module exports can bind a state. A definition that binds no state has no `Replaced` when it is used from outside the module, because its variables are then those of the instantiating module.
 
-`spec.print` shows `Replaced` as `(u$0 | x)`, `Binds` as `(binds $0 : ENABLED ...)`, and a recursive function as `[f @ x \in S |-> ...]`. That text is for people and tests, not for a parser.
+`spec.print` shows a use as `$0`, `Enters` as `(enters $0 : ...)`, `Replaced` as `(u$0 | x)`, `Binds` as `(binds $0 : ENABLED ...)`, and a recursive function as `[f @ x \in S |-> ...]`. That text is for people and tests, not for a parser.
 
 ## Differences from SANY
 
@@ -101,18 +107,17 @@ An instance has no shadows when nothing that its module exports can bind a state
 | `A(u(_)) == LET I == INSTANCE M IN ...` where `M` declares a variable `u` | Accepted, with `u` left without its argument | `ImplicitOperator` |
 | `F!:` inside the definition of a `RECURSIVE` function `F` | A tree that contains itself | `BadSelection` |
 | `INSTANCE Outer WITH x <- e`, where `Outer` has an `INSTANCE Inner` of its inner module, and only `Inner` mentions `x` | `x` stays | `x` becomes `e` |
-| `I!Op(I!Can)`, where `Op` reads its argument in a state that it binds, and `Can` also has an `ENABLED`, a `\cdot` or a fairness condition, and `I` needs shadows | Accepted | `Unsupported` for the whole specification. The variables of `Can` are not those that `Op` binds, and the state cannot tell them apart. `I!Op(I!Next)` is accepted when `Next` binds no state. An `Op` that gives its argument to an operator parameter counts as one that reads it there. |
-| `INSTANCE M WITH u <- ENABLED x` in a `LET` that a path selected, and a second path that selects a whole `LET` in an operator of `M` | It knows that equal values of `x` can give different results, because of the `ENABLED` | It forgets that, so it can accept an operator there as the value of a constant that SANY refuses |
 | Something above the [limits](#limits) | Accepted up to the memory of the JVM | `TooDeep` or `TooLarge` |
 
 The differences of the [parser](../syntax/README.md) apply too.
 
-Nothing evaluates a proof. So `ImplicitOperator` and `Unsupported` in the table never refuse something that only a proof, a `USE` or a `HIDE` contains.
+Nothing evaluates a proof. So `ImplicitOperator` in the table never refuses something that only a proof, a `USE` or a `HIDE` contains.
 
 TLC 1.8.0 evaluates some expressions differently from the semantics of TLA+. We follow the semantics, and `oracle/enabled.sh` shows both answers:
 
 - With `u <- x` and `v <- x`, it keeps one `x` for both variables between the two actions of `ENABLED (A \cdot B)`, so it can answer `FALSE` where the answer is `TRUE`.
 - It does not connect an argument with the variables that the body binds. With `Go(p) == ENABLED (p /\ v' = 2)`, it can answer `TRUE` for `Go(v' = 1)`.
+- It can take the variables of two uses of an instance for one, in a `\cdot` or through an operator parameter. In `RootUses`, it answers `FALSE` for `BackYes`, `FirstYes` and `SecondYes`.
 
 ### Limits
 
@@ -135,7 +140,7 @@ blood lint
 blood test
 ```
 
-`blood test` compares the package with SANY's recorded answers for [SANY's own semantic tests](corpus/README.md) and for the modules in `oracle/quirks`. In each accepted specification it compares every reference and everything that SANY knows of the levels of each definition. It also checks that the tree is well formed: every local is bound, every call has the right number of arguments, and nothing mentions a symbol that an `INSTANCE` replaces.
+`blood test` compares the package with SANY's recorded answers for [SANY's own semantic tests](corpus/README.md) and for the modules in `oracle/quirks`. In each accepted specification it compares every reference and everything that SANY knows of the levels of each definition. It also checks that the tree is well formed: every local is bound, every call has the right number of arguments, a use stands only where one belongs, and nothing mentions a symbol that an `INSTANCE` replaces.
 
 In a refused specification, the error must be one of SANY's. An error of a level, of a proof step or of a name in a proof must also have the exact range that SANY gives. The test prints how many errors do.
 

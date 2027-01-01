@@ -22,7 +22,7 @@ provide { eval.World.Live } {
 3. `prepare` evaluates every constant definition once, in TLC's order. Skip it only if TLC's exact answers do not matter: without it each arena evaluates a definition when it first needs one. Then strings that are new order differently, which `CHOOSE` can show, and a `TLCSet` or a `PrintT` in a definition that nothing uses does not run. For a search for states, call `prepare_search` instead.
 4. `evaluate` gives the value of a definition or an assumption in a state. `Root.Definition` evaluates the body again, and `Root.Use` takes the value that `prepare` found. `evaluate_step` gives the value of an action in a step from one state to another.
 
-A state is a tuple with a value for each variable of the root module, in the order of `spec.modules[spec.root].variables`. That includes the variables of extended modules, and no others. In particular, the shadows that `sema` makes for an `INSTANCE` are never part of it.
+A state is a tuple with a value for each variable of the root module, in the order of `spec.modules[spec.root].variables`. That includes the variables of extended modules, and no others. In particular, the shadows that `sema` makes for an `INSTANCE` are never part of it, and neither is the use that they belong to.
 
 Workers share the `Program`, which never changes, and the table of strings must not change after `compile` either. Each worker needs a clone of the arena that `compile` got.
 
@@ -151,7 +151,7 @@ Without `prepare`, a message can differ too. An argument outside of the domain o
 
 Beyond the first two an evaluation fails with `TooDeep`, in every build and on every thread. Only `actions` goes on, and takes what is too deep as one action. The evaluator and the search keep their own stacks, and do not call themselves for a part of a formula. Only a lazy value that asks for its elements, an `ENABLED` and a `\cdot` start another evaluation inside the first.
 
-`SEARCH_COST`, `SPLIT_COST` and `STANDARD_COST` are what one level of `ENABLED` or `\cdot`, of `actions`, and of an operator of a standard module takes of the stack. To measure them, a dev build for arm64 ran recursions without end through each way that leads from one of these to the next, with a smaller and smaller stack. The worst took 5.4 MiB until it ended with `TooDeep`. Measure again after a change to `nested.blood`, `search.blood`, `goals.blood`, `actions.blood` or a file with standard operators.
+`SEARCH_COST`, `SPLIT_COST` and `STANDARD_COST` are what one level of `ENABLED` or `\cdot`, of `actions`, and of an operator of a standard module takes of the stack. To measure them, dev builds for arm64 and x86-64 ran recursions without end through each way that leads from one of these to the next, with a smaller and smaller stack. The worst took 5.4 MiB and 5.6 MiB until it ended with `TooDeep`. A way through an `INSTANCE` takes as much as the same one without it. Measure again after a change to `nested.blood`, `search.blood`, `goals.blood`, `actions.blood` or a file with standard operators.
 
 ## Tests
 
@@ -171,13 +171,14 @@ Beyond the first two an evaluation fails with `TooDeep`, in every build and on e
 | `search_tests.blood` | What a search takes back, where its errors come, their calls, its depth, and `\cdot` |
 | `instances_tests.blood` | `ENABLED` and `\cdot` in the text of an instantiated module |
 | `enabled_fuzz_tests.blood` | For random actions, a search finds the states that satisfy the action, and `ENABLED` says whether there is one. The same for `\cdot`. In an instance, both have the value that they have in the module itself. |
+| `uses_fuzz_tests.blood` | Random uses of instances inside of each other have the values, the steps and the next states of a module that the test expands, where each use has variables of its own |
 
 To compare more random expressions and actions with TLC, with a Java 21 JDK and the pinned jar:
 
 ```sh
 oracle/compare.sh path/to/tla2tools.jar FIRST_SEED [MODULES] [EXPRESSIONS]
 oracle/compare_actions.sh path/to/tla2tools.jar FIRST_SEED [MODULES]
-blood test fuzz_tests.blood enabled_fuzz_tests.blood agreement_tests.blood --seeds 1000:200
+blood test fuzz_tests.blood enabled_fuzz_tests.blood uses_fuzz_tests.blood agreement_tests.blood --seeds 1000:200
 ```
 
 Parts of this package are ported from [tlaplus](https://github.com/tlaplus/tlaplus) under the MIT license. See [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md) and the notice in each file.
