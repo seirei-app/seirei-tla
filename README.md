@@ -6,7 +6,7 @@ There is no engine yet. This repository holds the principles, goals, and measure
 
 ## Requirements
 
-`seirei-tla` targets the latest BLOOD release, currently [`v0.0.29`](https://github.com/anomalyco/blood/releases/tag/v0.0.29).
+`seirei-tla` targets the latest BLOOD release, currently [`v0.0.30`](https://github.com/anomalyco/blood/releases/tag/v0.0.30).
 
 ## Documentation
 
@@ -36,7 +36,7 @@ To refuse a push that fails the gate, turn on the pre-push hook once per clone:
 git config core.hooksPath .githooks
 ```
 
-`workspace.blood` pins BLOOD 0.0.29 for every package. If you do not have that version, run `blood toolchain install 0.0.29`.
+`workspace.blood` pins BLOOD 0.0.30 for every package. If you do not have that version, run `blood toolchain install 0.0.30`.
 
 The gate also enforces these repository rules:
 

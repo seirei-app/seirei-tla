@@ -39,7 +39,7 @@ Measure where the time goes before you try to reduce it. JVM startup is part of 
 
 ## BLOOD
 
-- Always target the latest BLOOD release. It is currently [`v0.0.29`](https://github.com/anomalyco/blood/releases/tag/v0.0.29).
+- Always target the latest BLOOD release. It is currently [`v0.0.30`](https://github.com/anomalyco/blood/releases/tag/v0.0.30).
 - When a new release comes out, move to it. Do not support older releases.
 - Never open a pull request or an issue on the BLOOD repository.
 

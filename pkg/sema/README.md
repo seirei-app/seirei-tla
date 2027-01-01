@@ -97,7 +97,7 @@ Code that walks an expression can recurse. At the limits, `load` uses up to 5 Mi
 
 ## Checks
 
-Run these in `pkg/sema` with BLOOD v0.0.29:
+Run these in `pkg/sema` with BLOOD v0.0.30:
 
 ```sh
 blood check

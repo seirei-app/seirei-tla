@@ -3,7 +3,7 @@ namespace gate
 @derive(Copy, Eq)
 pub enum Step { Check, Lint, Rules, Test, Folders, Build }
 
-/// The steps in the order they run. `Check` is first because in BLOOD 0.0.29 only `blood check` and
+/// The steps in the order they run. `Check` is first because in BLOOD 0.0.30 only `blood check` and
 /// `blood lint` report a type error in a function that nothing calls.
 pub const STEPS: [Step; 6] = [.Check, .Lint, .Rules, .Test, .Folders, .Build]
 

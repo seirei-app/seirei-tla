@@ -59,7 +59,7 @@ No pass recurses. A formula always has a larger index than its parts, so the pas
 
 ## Checks
 
-Run these from the repository root with BLOOD v0.0.29.
+Run these from the repository root with BLOOD v0.0.30.
 
 ```sh
 blood check
