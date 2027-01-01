@@ -115,7 +115,7 @@ priv fn run_in(
     let run = Run {
         options: options.clone(), checks_deadlock: options.check_deadlock && bound.check_deadlock
         actions: actions.to_vec(), labels, formulas: formulas_of(bound), fingerprints: fingerprints.clone()
-        seen: fpset.Set.new(options.folder, options.fingerprint_memory, 1), states, tally: EMPTY_TALLY
+        seen: fpset.Set.new(options.folder, options.fingerprint_memory, 1), states, mark: bound.arena.mark(), carried: 0, tally: EMPTY_TALLY
         stop: .None, passed: .None, finished: false, replaying: false, traces: [], bytes: std.bytes.Bytes.new()
     }
     let result = try search_and_verify(mut run, mut bound)
@@ -173,6 +173,7 @@ priv fn search(
         report_problem(code, "$error")?
         return code
     }
+    run.mark = bound.arena.mark()
     Listener.report(.ComputingInitial)?
     match compute_initial(mut run, mut bound)? {
         .Done => {}

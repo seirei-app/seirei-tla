@@ -18,6 +18,9 @@ priv linear struct Run {
     priv fingerprints: fpset.Fp64
     priv seen: fpset.Set
     priv states: store.Store
+    /// What the arena held before the first state, and how much came after that and had to stay at the last rewind.
+    priv mark: value.Mark
+    priv carried: u64
     priv tally: Tally
     /// The error that ended the search, or the last one if it goes on after errors.
     priv stop: Option<Stop>
@@ -142,6 +145,17 @@ fn Run.look(mut run: Run, level: u64, next_level: u64) needs { Board } {
     Board.post(run.tally)
 }
 
+/// The least growth of the arena, in bytes, that is worth a rewind.
+priv const LEAST_GROWTH: u64 = 16777216
+
+/// Takes the values of earlier states out of the arena when there are many. No value from after `Run.mark` may be in
+/// use, so this is only for the time between two states.
+fn Run.shrink_arena(mut run: Run, mut bound: model.Model) {
+    if bound.arena.growth(run.mark) <= 2 * run.carried + LEAST_GROWTH { return }
+    bound.arena.rewind(run.mark)
+    run.carried = bound.arena.growth(run.mark)
+}
+
 /// Starts the random numbers over for the next states of `from`, as TLC does. So the same states come up when they are
 /// generated again for a behavior.
 priv fn restart_random(run: Run, mut bound: model.Model, from: Found) {
@@ -221,21 +235,22 @@ fn Run.dequeue(mut run: Run, mut bound: model.Model) -> Option<Found> needs { ev
     .Some(Found { state, level, print, at: .Some(at), complete: true })
 }
 
-/// The bytes of a state in the queue and in `Trace`.
+/// The bytes of a state in the queue and in `Trace`. They keep how its values are written, which a `Print` can show.
 priv fn write_state(
     mut bound: model.Model
     state: value.Value
     mut out: std.bytes.Bytes
 ) needs { eval.World } fails { Failure } {
-    let normal = eval.normalize(bound.program, mut bound.arena, state) catch { error => fail failure_of(mut bound, error) }
+    // This sorts the values, and builds every lazy one in them. So the bytes need no evaluator.
+    let _ = eval.normalize(bound.program, mut bound.arena, state) catch { error => fail failure_of(mut bound, error) }
     provide { value.Predicates.None } {
-        store.encode(mut bound.arena, items_of(bound, normal), bound.strings, mut out) catch {
-            _ => fail plain_failure("A state has no normal form.")
+        store.encode_written(mut bound.arena, items_of(bound, state), bound.strings, mut out) catch {
+            _ => fail plain_failure("A state has no bytes.")
         }
     }
 }
 
 priv fn read_state(mut bound: model.Model, bytes: [u8]) -> value.Value needs { eval.World } fails { std.Malformed } {
-    let items = store.decode(mut bound.arena, bound.strings, bytes) { text => eval.World.number(text) }?
+    let items = store.decode_written(mut bound.arena, bound.strings, bytes) { text => eval.World.number(text) }?
     bound.arena.tuple(items)
 }

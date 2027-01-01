@@ -28,6 +28,7 @@ priv fn explore(
             report_at = eval.World.seconds() + NEXT_PROGRESS
             Listener.report(.Progress(run.counts()))?
         }
+        run.shrink_arena(mut bound)
         let .Some(from) = run.dequeue(mut bound)? else { return }
         let before = run.tally.followers
         expand(mut run, mut bound, from)?

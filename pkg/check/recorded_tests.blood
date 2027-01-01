@@ -12,7 +12,7 @@ struct Recorded {
     answer: str
 }
 
-const RECORDED: [Recorded; 87] = [
+const RECORDED: [Recorded; 91] = [
     Recorded {
         name: "C2", option: "", settings: r#"INIT Init
 NEXT Next
@@ -1009,6 +1009,121 @@ initial 1 1
 "#
     }
     Recorded {
+        name: "ivals", option: "", settings: r#"INIT Init
+NEXT Next
+INVARIANT Inv"#
+        body: r#"VARIABLES x, r
+Size(S) == IF S = {} THEN 0 ELSE 1 + 1
+Init == x = {1,2} /\ r = [b |-> {2,1}, a |-> 1..2]
+Next == PrintT(x) /\ x' = x \cup {Size(x)+1} /\ r' = [r EXCEPT !.b = x]
+Inv == 3 \notin x"#
+        answer: r#"12
+initial 1 1
+{1, 2}
+2110 Invariant Inv is violated.
+1 <Initial predicate> | /\ r = [b |-> {1, 2}, a |-> 1..2] | /\ x = {1, 2}
+{1, 2}
+2 <Next line 6, col 9 to line 6, col 71 of module M> | /\ r = [b |-> {1, 2}, a |-> 1..2] | /\ x = {1, 2, 3}
+{1, 2}
+2 2 0 2
+"#
+    }
+    Recorded {
+        name: "lazyq", option: "", settings: r#"INIT Init
+NEXT Next
+INVARIANT Inv"#
+        body: r#"VARIABLES x, f, s, n
+vars == <<x, f, s, n>>
+Init == x = {i \in 1..4 : i # 3} /\ f = [i \in {2,1} |-> {i+1, i}] /\ s = SUBSET {2,1} /\ n = 0
+Next == /\ n < 3 /\ n' = n + 1 /\ PrintT(vars)
+        /\ x' = {i \in x : i > n} /\ f' = [i \in DOMAIN f |-> f[i] \cup {n}] /\ s' = [{"b", "a"} -> x]
+Inv == n < 3"#
+        answer: r#"12
+initial 1 1
+<<{1, 2, 4}, <<{1, 2}, {2, 3}>>, {{}, {1}, {2}, {1, 2}}, 0>>
+<< {1, 2, 4},
+   <<{0, 1, 2}, {0, 2, 3}>>,
+   { [a |-> 1, b |-> 1],
+     [a |-> 1, b |-> 2],
+     [a |-> 1, b |-> 4],
+     [a |-> 2, b |-> 1],
+     [a |-> 2, b |-> 2],
+     [a |-> 2, b |-> 4],
+     [a |-> 4, b |-> 1],
+     [a |-> 4, b |-> 2],
+     [a |-> 4, b |-> 4] },
+   1 >>
+<< {2, 4},
+   <<{0, 1, 2}, {0, 1, 2, 3}>>,
+   { [a |-> 1, b |-> 1],
+     [a |-> 1, b |-> 2],
+     [a |-> 1, b |-> 4],
+     [a |-> 2, b |-> 1],
+     [a |-> 2, b |-> 2],
+     [a |-> 2, b |-> 4],
+     [a |-> 4, b |-> 1],
+     [a |-> 4, b |-> 2],
+     [a |-> 4, b |-> 4] },
+   2 >>
+2110 Invariant Inv is violated.
+<<{1, 2, 4}, <<{1, 2}, {2, 3}>>, {{}, {1}, {2}, {1, 2}}, 0>>
+1 <Initial predicate> | /\ f = <<{1, 2}, {2, 3}>> | /\ n = 0 | /\ s = {{}, {1}, {2}, {1, 2}} | /\ x = {1, 2, 4}
+2 <Next line 6, col 9 to line 7, col 102 of module M> | /\ f = <<{0, 1, 2}, {0, 2, 3}>> | /\ n = 1 | /\ s = { [a |-> 1, b |-> 1], |   [a |-> 1, b |-> 2], |   [a |-> 1, b |-> 4], |   [a |-> 2, b |-> 1], |   [a |-> 2, b |-> 2], |   [a |-> 2, b |-> 4], |   [a |-> 4, b |-> 1], |   [a |-> 4, b |-> 2], |   [a |-> 4, b |-> 4] } | /\ x = {1, 2, 4}
+<< {1, 2, 4},
+   <<{0, 1, 2}, {0, 2, 3}>>,
+   { [a |-> 1, b |-> 1],
+     [a |-> 1, b |-> 2],
+     [a |-> 1, b |-> 4],
+     [a |-> 2, b |-> 1],
+     [a |-> 2, b |-> 2],
+     [a |-> 2, b |-> 4],
+     [a |-> 4, b |-> 1],
+     [a |-> 4, b |-> 2],
+     [a |-> 4, b |-> 4] },
+   1 >>
+3 <Next line 6, col 9 to line 7, col 102 of module M> | /\ f = <<{0, 1, 2}, {0, 1, 2, 3}>> | /\ n = 2 | /\ s = { [a |-> 1, b |-> 1], |   [a |-> 1, b |-> 2], |   [a |-> 1, b |-> 4], |   [a |-> 2, b |-> 1], |   [a |-> 2, b |-> 2], |   [a |-> 2, b |-> 4], |   [a |-> 4, b |-> 1], |   [a |-> 4, b |-> 2], |   [a |-> 4, b |-> 4] } | /\ x = {2, 4}
+<< {2, 4},
+   <<{0, 1, 2}, {0, 1, 2, 3}>>,
+   { [a |-> 1, b |-> 1],
+     [a |-> 1, b |-> 2],
+     [a |-> 1, b |-> 4],
+     [a |-> 2, b |-> 1],
+     [a |-> 2, b |-> 2],
+     [a |-> 2, b |-> 4],
+     [a |-> 4, b |-> 1],
+     [a |-> 4, b |-> 2],
+     [a |-> 4, b |-> 4] },
+   2 >>
+4 <Next line 6, col 9 to line 7, col 102 of module M> | /\ f = <<{0, 1, 2}, {0, 1, 2, 3}>> | /\ n = 3 | /\ s = {[a |-> 2, b |-> 2], [a |-> 2, b |-> 4], [a |-> 4, b |-> 2], [a |-> 4, b |-> 4]} | /\ x = {4}
+<<{1, 2, 4}, <<{1, 2}, {2, 3}>>, {{}, {1}, {2}, {1, 2}}, 0>>
+<< {1, 2, 4},
+   <<{0, 1, 2}, {0, 2, 3}>>,
+   { [a |-> 1, b |-> 1],
+     [a |-> 1, b |-> 2],
+     [a |-> 1, b |-> 4],
+     [a |-> 2, b |-> 1],
+     [a |-> 2, b |-> 2],
+     [a |-> 2, b |-> 4],
+     [a |-> 4, b |-> 1],
+     [a |-> 4, b |-> 2],
+     [a |-> 4, b |-> 4] },
+   1 >>
+<< {2, 4},
+   <<{0, 1, 2}, {0, 1, 2, 3}>>,
+   { [a |-> 1, b |-> 1],
+     [a |-> 1, b |-> 2],
+     [a |-> 1, b |-> 4],
+     [a |-> 2, b |-> 1],
+     [a |-> 2, b |-> 2],
+     [a |-> 2, b |-> 4],
+     [a |-> 4, b |-> 1],
+     [a |-> 4, b |-> 2],
+     [a |-> 4, b |-> 4] },
+   2 >>
+4 4 0 4
+"#
+    }
+    Recorded {
         name: "lvlenab", option: "", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv
@@ -1031,6 +1146,24 @@ initial 1 1
 3 <Next line 6, col 9 to line 6, col 32 of module M> | x = 2
 4 <Next line 6, col 9 to line 6, col 32 of module M> | x = 3
 4 4 0 4
+"#
+    }
+    Recorded {
+        name: "many", option: "", settings: r#"INIT Init
+NEXT Next
+INVARIANT Inv
+POSTCONDITION Post
+CHECK_DEADLOCK FALSE"#
+        body: r#"VARIABLES x, y
+Init == x = 0 /\ y = {} /\ TLCSet(1, {})
+Next == x < 40000 /\ x' = x + 1 /\ y' = {x % 7, 3, x % 5, x} /\ TLCSet(1, {"s" \o ToString(x % 9), "t"}) /\ TLCEval({5, 4}) = {4, 5}
+Inv == TLCGet(1) # {"u"}
+Post == PrintT(<<TLCGet(1), TLCGet("distinct")>>)"#
+        answer: r#"0
+initial 1 1
+<<{"t", "s3"}, 40001>>
+success
+40001 40001 0 40001
 "#
     }
     Recorded {
@@ -1112,6 +1245,51 @@ initial 1 1
 4 <Next line 5, col 9 to line 5, col 18 of module M> | x = 3
 2404 Postcondition Post at line 7, col 9 to line 7, col 30 of module M is false.
 4 4 0 4
+"#
+    }
+    Recorded {
+        name: "print1", option: "", settings: r#"INIT Init
+NEXT Next
+INVARIANT Inv
+CONSTRAINT C
+POSTCONDITION Post"#
+        body: r#"VARIABLES x, y
+Init == x = 0 /\ y = {1, 2, 3} /\ PrintT("init")
+A(n) == x' = x + n /\ UNCHANGED y /\ PrintT(<<"A", n, x, y, TLCSet(1, x)>>)
+B == x = 2 /\ x' = 7 /\ y' = y \ {2} /\ PrintT("B")
+Next == (\E n \in 1..2 : A(n)) \/ B
+Inv == x < 7 \/ ~PrintT("inv")
+C == x < 9
+Post == PrintT(<<"post", TLCGet(1), TLCGet("distinct")>>)"#
+        answer: r#"12
+"init"
+initial 1 1
+<<"A", 1, 0, {1, 2, 3}, TRUE>>
+<<"A", 2, 0, {1, 2, 3}, TRUE>>
+<<"A", 1, 1, {1, 2, 3}, TRUE>>
+<<"A", 2, 1, {1, 2, 3}, TRUE>>
+<<"A", 1, 2, {1, 2, 3}, TRUE>>
+<<"A", 2, 2, {1, 2, 3}, TRUE>>
+"B"
+"inv"
+2110 Invariant Inv is violated.
+"init"
+1 <Initial predicate> | /\ x = 0 | /\ y = {1, 2, 3}
+<<"A", 1, 0, {1, 2, 3}, TRUE>>
+<<"A", 2, 0, {1, 2, 3}, TRUE>>
+2 <A(2) line 5, col 9 to line 5, col 75 of module M> | /\ x = 2 | /\ y = {1, 2, 3}
+<<"A", 1, 2, {1, 2, 3}, TRUE>>
+<<"A", 2, 2, {1, 2, 3}, TRUE>>
+"B"
+3 <B line 6, col 6 to line 6, col 51 of module M> | /\ x = 7 | /\ y = {1, 3}
+"init"
+<<"A", 1, 0, {1, 2, 3}, TRUE>>
+<<"A", 2, 0, {1, 2, 3}, TRUE>>
+<<"A", 1, 2, {1, 2, 3}, TRUE>>
+<<"A", 2, 2, {1, 2, 3}, TRUE>>
+"B"
+<<"post", 2, 6>>
+8 6 2 3
 "#
     }
     Recorded {
