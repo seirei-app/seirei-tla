@@ -4,6 +4,8 @@ namespace eval
 pub shareable service World {
     /// Shows the output of `Print` or `PrintT`: one line, or more if a value is long.
     fn print(text: str) fails { std.sys.IoError };
+    /// Whether `PrintT` leaves a long value on one line, as TLC does when it prints to a file (`-userFile`).
+    fn keeps_lines_long() -> bool { false }
     /// The seconds since 1970, for `JavaTime`.
     fn seconds() -> i64;
     /// The number of a text that came up during an evaluation and that the specification does not contain. Every
@@ -69,6 +71,7 @@ pub layer World.Live: World needs { std.sys.Clock, std.sys.Stdio } {
 /// `with_registers` is false for a search, where TLC has no registers before its workers start.
 layer World.Startup(with_registers: bool): World needs { World } {
     fn print(text: str) fails { std.sys.IoError } { World.print(text)? }
+    fn keeps_lines_long() -> bool { World.keeps_lines_long() }
     fn seconds() -> i64 { World.seconds() }
     fn number(text: str) -> u32 { World.number(text) }
     fn stop() {}

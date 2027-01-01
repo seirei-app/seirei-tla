@@ -51,6 +51,8 @@ pub struct Arena {
     priv stack_in_use: u32,
     /// Printing itself has met `STACK_BUDGET`. See `end_if_too_deep`.
     priv printed_too_deep: bool,
+    /// See `Arena.print_tersely`.
+    priv terse: bool,
     /// The texts of `Arena.late_string`, by token.
     priv late_texts: Map<u32, str>,
     /// The length of these texts together.
@@ -180,12 +182,17 @@ pub fn Arena.with_max_set_size(limit: u32) -> Arena {
         updates: []
         stack_in_use: 0
         printed_too_deep: false
+        terse: false
         late_texts: Map.new()
         late_bytes: 0
         registers: Map.new()
         random: scrambled(0)
     }
 }
+
+/// From now on a lazy set, and a function that is not built yet, print the way they are written, and not as their
+/// elements. That is `-terse` of TLC.
+pub fn Arena.print_tersely(mut a: Arena) { a.terse = true }
 
 pub fn Arena.bool(a: Arena, value: bool) -> Value {
     Value { id: if value { TRUE_ID } else { FALSE_ID } }

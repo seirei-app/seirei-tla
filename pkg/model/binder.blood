@@ -65,7 +65,7 @@ priv struct Parts {
     priv warnings: Vec<Warning>
 }
 
-priv fn new_binder(move spec: sema.Spec, settings: config.Config) -> Binder {
+priv fn new_binder(move spec: sema.Spec, settings: config.Config, move arena: value.Arena) -> Binder {
     let in_let = Vec.filled(spec.definitions.len(), false)
     for id in spec.definition_lists { in_let[id.index.to_u64()] = true }
     let variable_names: Set<u32> = Set.new()
@@ -93,7 +93,7 @@ priv fn new_binder(move spec: sema.Spec, settings: config.Config) -> Binder {
         spec
         settings: settings.clone()
         program: .None
-        arena: value.Arena.new()
+        arena
         strings: value.Strings.new()
         names: Map.new()
         unprocessed: Map.new()

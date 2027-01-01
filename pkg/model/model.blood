@@ -118,7 +118,16 @@ impl std.Show for Warning {
 /// Binds `settings` to `spec`, as TLC does before it explores a model. It does not evaluate the assumptions, see
 /// `check_assumptions`.
 pub fn bind(move spec: sema.Spec, settings: config.Config) -> Model needs { eval.World } fails { Error } {
-    let b = new_binder(move spec, settings)
+    bind_in(value.Arena.new(), move spec, settings)?
+}
+
+/// `bind` with an empty arena that has other limits, or that prints in another way.
+pub fn bind_in(
+    move arena: value.Arena
+    move spec: sema.Spec
+    settings: config.Config
+) -> Model needs { eval.World } fails { Error } {
+    let b = new_binder(move spec, settings, move arena)
     if (try bind_names(mut b)) is .Err(error) {
         // TLC reads the numbers of all modules first.
         let _ = eval.compile(b.spec, [], mut b.arena, b.strings) catch { e => fail compile_error(b, e) }

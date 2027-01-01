@@ -11,12 +11,32 @@ pub const MAX_LET_DEPTH: u64 = 99
 /// among the modules that come with SANY, and at last in `root` itself. It accepts and refuses what
 /// SANY 1.8.0 does. The package README lists every difference.
 pub fn load(root: str, library: [str]) -> Spec needs { std.sys.Fs } fails { Error } {
-    load_and_check(root, library)?.0.spec
+    resolve(parse(root, library)?)?
+}
+
+/// The files of a specification, read and parsed.
+pub struct Parsed { priv loaded: Loaded }
+
+/// The files, the root first.
+pub fn Parsed.files(parsed: Parsed) -> [File] { parsed.loaded.files }
+
+/// The first half of `load`, for a caller that times it.
+pub fn parse(root: str, library: [str]) -> Parsed needs { std.sys.Fs } fails { Error } {
+    Parsed { loaded: load_files(root, library)? }
+}
+
+/// The second half of `load`.
+pub fn resolve(move parsed: Parsed) -> Spec fails { Error } {
+    let Parsed { loaded } = move parsed
+    check_files(move loaded)?.0.spec
 }
 
 /// The specification, and what the level checker knows of it.
 priv fn load_and_check(root: str, library: [str]) -> (Builder, Checker) needs { std.sys.Fs } fails { Error } {
-    let loaded = load_files(root, library)?
+    check_files(load_files(root, library)?)?
+}
+
+priv fn check_files(move loaded: Loaded) -> (Builder, Checker) fails { Error } {
     let b = new_builder(loaded.files)
     let c = new_checker()
     let finished: Map<str, Module.Id> = Map.new()

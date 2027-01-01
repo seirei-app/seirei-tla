@@ -36,7 +36,7 @@ namespace value
 /// the elements of one do not compare. Records and functions keep their order.
 ///
 /// A lazy set prints as its elements if they are few and can be listed, and
-/// else the way it is written, like `SUBSET (1..9)`.
+/// else the way it is written, like `SUBSET (1..9)`. See also `Arena.print_tersely`.
 pub fn print(mut a: Arena, v: Value, strings: Strings) -> str fails { Error } {
     provide { Predicates.None } {
         print_open(mut a, v, strings)?
@@ -128,6 +128,7 @@ priv fn write_function_or_form(
 ) needs { Predicates } fails { Error } {
     enter_printing(mut a, WRITE_LAZY_COST)?
     defer a.leave(WRITE_LAZY_COST)
+    if a.terse { return write_lambda(mut a, v, strings, mut out)? }
     let built: Option<Value> = try as_built(mut a, v)
     if built is .Some(function) {
         let whole = try write(mut a, function, strings, false, mut out)
@@ -169,6 +170,7 @@ priv fn write_lazy(
 ) needs { Predicates } fails { Error } {
     enter_printing(mut a, WRITE_LAZY_COST)?
     defer a.leave(WRITE_LAZY_COST)
+    if a.terse { return write_form(mut a, v, form, strings, strict, mut out)? }
     match form {
         .Union => return write_listed(mut a, v, strings, strict, mut out)?,
         .Subset | .Functions | .Records | .Product => {
