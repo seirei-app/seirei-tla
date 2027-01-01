@@ -27,11 +27,21 @@ tlc() {
 
 # Usage: record_folder FOLDER TARGET. Records every module of FOLDER that has a configuration.
 record_folder() {
+  for_each_module "$1" record_answers "$1" "$2"
+}
+
+record_answers() {
+  tlc Record "$1" "$3" "$2/$3.answers" "$2/$3.names"
+}
+
+# Usage: for_each_module FOLDER COMMAND... Runs COMMAND with the name of each module that has a configuration.
+for_each_module() {
+  configs=$1
+  shift
   running=""
   count=0
-  for config in "$1"/*.cfg; do
-    module=$(basename "$config" .cfg)
-    tlc Record "$1" "$module" "$2/$module.answers" "$2/$module.names" &
+  for config in "$configs"/*.cfg; do
+    "$@" "$(basename "$config" .cfg)" &
     running="$running $!"
     count=$((count + 1))
     if [ $((count % jobs)) -eq 0 ]; then
