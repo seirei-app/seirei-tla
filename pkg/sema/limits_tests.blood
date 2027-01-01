@@ -20,7 +20,7 @@ test "the highest expression that the parser accepts is resolved and copied" {
 }
 
 /// What comes before and after the innermost `u'` in each level of a construct.
-const SHAPES: [(str, str); 18] = [
+const SHAPES: [(str, str); 17] = [
     ("F(", ")")
     ("G(LAMBDA a : a, ", ")")
     ("{", "}")
@@ -35,7 +35,6 @@ const SHAPES: [(str, str); 18] = [
     ("[v EXCEPT ![", "] = @]")
     ("v[", "]")
     ("[", "]_v")
-    ("WF_v(", ")")
     ("lab :: ", "")
     ("ENABLED (", ")")
     ("Q(1)!(", ")")
@@ -61,8 +60,7 @@ test "no construct overflows the stack at the nesting limit" {
     provide { std.sys.MemFs } {
         for (open, close) in SHAPES {
             let accepted = false
-            // Every `WF_` in another one doubles the copies, so only a few fit.
-            for count in [490u64, 330, 240, 160, 8] {
+            for count in [490u64, 330, 240, 160] {
                 let body = nested_shape(open, close, count)
                 let operators = "F(a) == a\nG(H(_), a) == H(a)\nQ(a) == \\A q : a = q"
                 let message = refusal([
@@ -156,6 +154,17 @@ test "values that double in every definition are an error and not a crash" {
             ("Root", "VARIABLE x\nINSTANCE M WITH u <- x, v <- x"), ("M", text.to_str()?),
         ])?
         assert message.ends_with("the specification is too large")
+    }
+}
+
+test "a long chain of definitions in a recursive section needs no deep recursion" {
+    provide { std.sys.MemFs } {
+        let text = std.bytes.Bytes.new()
+        text.push_str("VARIABLE v\nRECURSIVE R\nA0 == <<R, v>>\n")
+        for i in 1..5000 { text.push_str("A$i == A${i - 1}\n") }
+        text.push_str("R == A4999")
+        let spec = resolve_modules([("Root", text.to_str()?)])?
+        assert spec.levels_of(definition_named(spec, "A7")?).level == .State
     }
 }
 

@@ -12,7 +12,7 @@ import tla2sany.parser.TLAplusParserConstants;
 import tla2sany.st.SyntaxTreeConstants;
 import tla2sany.st.TreeNode;
 
-/** The places of one module where an edit can change how names resolve. Proofs are left alone. */
+/** The places of one module where an edit can change what names mean, which levels there are, or a proof. */
 class ModuleEdits implements SyntaxTreeConstants {
   record Edit(String kind, String text) {}
 
@@ -30,6 +30,20 @@ class ModuleEdits implements SyntaxTreeConstants {
     "LAMBDA p : p", "LAMBDA p, q : p", "=", "\\in", "SUBSET", "ENABLED", "1", "{}", "TRUE'",
   };
 
+  /** `#` stands for the expression. */
+  private static final String[] LEVELS = {
+    "(#)'", "[](#)", "<>(#)", "ENABLED (#)", "UNCHANGED (#)", "[][#]_(#)", "[#]_(#)", "<<#>>_(#)", "WF_(#)(#)",
+    "(#) ~> (#)", "{#}", "(#) /\\ [](#)",
+  };
+
+  private static final String[] INFIX = {"/\\", "\\/", "=>", "<=>", "~>", "-+->", "=", "#", "\\in", "\\cdot"};
+
+  private static final String[] STEPS = {"HAVE ", "CASE ", "SUFFICES ", "WITNESS ", "PICK new : ", "USE ", "HIDE "};
+
+  private static final String[] DECLARATIONS = {
+    "NEW ", "NEW STATE ", "NEW ACTION ", "NEW TEMPORAL ", "NEW VARIABLE ", "CONSTANT ",
+  };
+
   private final String text;
   private final List<Integer> lineStarts = new ArrayList<>(List.of(0));
   private final List<Piece> uses = new ArrayList<>();
@@ -38,10 +52,16 @@ class ModuleEdits implements SyntaxTreeConstants {
   private final List<Piece> expressions = new ArrayList<>();
   private final List<Piece> applicable = new ArrayList<>();
   private final List<Piece> targets = new ArrayList<>();
+  private final List<Piece> infixes = new ArrayList<>();
+  private final List<Piece> operands = new ArrayList<>();
+  private final List<Piece> stepNames = new ArrayList<>();
+  private final List<Piece> claims = new ArrayList<>();
+  private final List<Piece> newNames = new ArrayList<>();
   private final List<Items> lists = new ArrayList<>();
   private final List<List<Piece>> bodies = new ArrayList<>();
   private final Set<String> names = new TreeSet<>();
   private final Map<String, Operation> operations = new TreeMap<>();
+  private final List<String> aboutLevels = new ArrayList<>();
 
   ModuleEdits(String text) throws ReflectiveOperationException {
     this.text = text;
@@ -55,11 +75,16 @@ class ModuleEdits implements SyntaxTreeConstants {
     nameListOperations();
     nameBodyOperations();
     nameExpressionOperations();
+    Set<String> others = Set.copyOf(operations.keySet());
+    nameLevelOperations();
+    nameProofOperations();
+    for (String kind : operations.keySet()) if (!others.contains(kind)) aboutLevels.add(kind);
   }
 
-  /** One edit, or null when the chosen kind has no place in this module. */
+  /** One edit, or null when it changes nothing. Half of them are about levels and proofs. */
   Edit edit(Random random) {
-    List<String> kinds = List.copyOf(operations.keySet());
+    List<String> kinds = random.nextBoolean() && !aboutLevels.isEmpty()
+        ? aboutLevels : List.copyOf(operations.keySet());
     String kind = kinds.get(random.nextInt(kinds.size()));
     String edited = operations.get(kind).apply(random);
     return edited == null || edited.equals(text) ? null : new Edit(kind, edited);
@@ -126,14 +151,42 @@ class ModuleEdits implements SyntaxTreeConstants {
         replace(pick(expressions, random), "(" + read(pick(expressions, random)) + ")"));
   }
 
+  private void nameLevelOperations() {
+    offer("level", expressions, random -> level(pick(expressions, random), random));
+    // The domains of binders, the values of substitutions and the subscripts of actions.
+    offer("operand-level", operands, random -> level(pick(operands, random), random));
+    offer("infix", infixes, random -> replace(pick(infixes, random), INFIX[random.nextInt(INFIX.length)]));
+  }
+
+  private void nameProofOperations() {
+    offer("step-name", stepNames, random -> replace(pick(stepNames, random), read(pick(stepNames, random))));
+    offer("step-kind", claims, random -> insert(pick(claims, random).start(), STEPS[random.nextInt(STEPS.length)]));
+    offer("new-level", newNames, random ->
+        replace(pick(newNames, random), DECLARATIONS[random.nextInt(DECLARATIONS.length)]));
+  }
+
+  private String level(Piece piece, Random random) {
+    return replace(piece, "(" + LEVELS[random.nextInt(LEVELS.length)].replace("#", read(piece)) + ")");
+  }
+
   private void offer(String kind, List<?> places, Operation operation) {
     if (!places.isEmpty()) operations.put(kind, operation);
   }
 
   private void collect(TreeNode node) {
     switch (node.getKind()) {
-      case N_Proof, N_TerminalProof, N_UseOrHide -> {
-        return;
+      case TLAplusParserConstants.ProofStepLexeme, TLAplusParserConstants.ProofStepDotLexeme ->
+          stepNames.add(piece(node));
+      case N_AssertStep -> claims.add(piece(node));
+      case N_NewSymb -> {
+        int last = 0;
+        while (!node.heirs()[last].isKind(N_IdentDecl) && last + 1 < node.heirs().length) last++;
+        if (last > 0) newNames.add(new Piece(piece(node).start(), piece(node.heirs()[last]).start()));
+      }
+      case N_InfixExpr -> infixes.add(piece(node.heirs()[1]));
+      case N_QuantBound, N_MaybeBound, N_ActionExpr -> {
+        TreeNode[] heirs = node.heirs();
+        if (heirs.length > 0) operands.add(piece(heirs[heirs.length - 1]));
       }
       case TLAplusParserConstants.IDENTIFIER -> {
         declarations.add(piece(node));
@@ -154,7 +207,10 @@ class ModuleEdits implements SyntaxTreeConstants {
         if (node.heirs().length > 0) bodies.add(pieces(node.heirs()));
       }
       case N_IdentDecl -> parameters.add(piece(node));
-      case N_Substitution -> targets.add(piece(node.heirs()[0]));
+      case N_Substitution -> {
+        targets.add(piece(node.heirs()[0]));
+        operands.add(piece(node.heirs()[2]));
+      }
       case N_OpApplication -> applicable.add(piece(node));
       default -> { }
     }

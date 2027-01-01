@@ -15,12 +15,29 @@ An error file has the code of its error in its name.
 
 A case is a header line and a body. The header has tab-separated fields: the name, the verdict, the root file, the folders to search with `:` between them, and the length of the body in bytes. Paths start from `pkg/sema`. The verdict is `ok`, or the codes of the errors with commas between them. `syntax` stands for a syntax error and `internal` for a Java exception.
 
-| Verdict | One line of the body | Fields |
-|---|---|---|
-| `ok` | One reference from a file that is not bundled | Place of the use, kind, name, place of the declaration |
-| Other | One error | Code, place, and `proof` when it is in a proof, a `USE` or a `HIDE` |
+The body of an accepted case has three kinds of lines, which are sorted together. Only the files that are not bundled count.
 
-A place is `module:line:column`. For `Op!1`, the kind `selection` gives the place where the selected expression starts.
+| Line | Fields |
+|---|---|
+| A reference, also in a proof | Place of the use, kind, name, place of the declaration |
+| `module` | Name, and `constant` when nothing in the module is above the constant level, or `other` |
+| `level` | Module, name, level, parameters and free symbols of a definition, a named theorem or a named assumption in the scope of the module |
+
+For `Op!1`, the kind `selection` gives the place where the selected expression starts. A level is 0 for constant, 1 for state, 2 for action and 3 for temporal.
+
+`;` separates the parameters in a `level` line, and `-` stands for none. Each has five fields with commas between them:
+
+1. The highest level that its argument can have.
+2. `1` when the level of the argument counts in the level of the result.
+3. `1` when equal arguments give equal results, which SANY calls a Leibniz parameter.
+4. For an operator parameter, one digit for each of its own parameters: the level that the argument must accept there.
+5. `j/k` when the argument `j` is passed to parameter `k` of this operator parameter, with `+` between several.
+
+The free symbols are six lists with `;` between them, which hold SANY's `levelParams`, `levelConstraints`, `argLevelConstraints`, `argLevelParams`, `allParams` and `nonLeibnizParams`. Positions count from 0.
+
+The body of a refused case has one line for each error: the code, the range, and `proof` when it is in a proof, a `USE` or a `HIDE`. An error without a place has `-`.
+
+A place is `module:line:column`. A range is `module:line:column-line:column`, and both ends belong to it.
 
 ## Update
 

@@ -1,0 +1,5 @@
+---- MODULE RootBoxInsideBox ----
+THEOREM T == []ASSUME TRUE []PROVE TRUE
+<1>1. []ASSUME TRUE []PROVE TRUE
+<1> QED
+====

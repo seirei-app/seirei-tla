@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -37,7 +38,14 @@ class SanyMutants {
     int part = Integer.parseInt(args[4]);
     int parts = Integer.parseInt(args[5]);
     SanyMutants mutants = new SanyMutants(out.resolveSibling("mutants"), Long.parseLong(args[3]));
-    for (int i = 6; i < args.length; i++) mutants.sources.add(readBases(Path.of(args[i])));
+    List<Base> withSteps = new ArrayList<>();
+    for (int i = 6; i < args.length; i++) {
+      List<Base> bases = readBases(Path.of(args[i]));
+      mutants.sources.add(bases);
+      for (Base base : bases) if (Files.readString(base.root()).contains("<1>")) withSteps.add(base);
+    }
+    // Few modules have a proof with steps, so those are a source of their own.
+    mutants.sources.add(withSteps);
     List<SanyResolve.Case> cases = new ArrayList<>();
     List<SanyResolve.Verdict> verdicts = new ArrayList<>();
     for (int i = part; i < count; i += parts) mutants.add(i, cases, verdicts);
@@ -95,13 +103,18 @@ class SanyMutants {
       String body = new String(bytes, end + 1, length, StandardCharsets.UTF_8);
       at = end + 1 + length;
       // We refuse the modules in differences/ on purpose, before any edit of them could matter.
-      if (!header[1].equals("ok") || length > MAX_REFERENCES || header[0].startsWith("differences/")) continue;
+      body = body.lines().filter(SanyMutants::isReference).collect(Collectors.joining("\n"));
+      if (!header[1].equals("ok") || body.length() > MAX_REFERENCES || header[0].startsWith("differences/")) continue;
       List<Path> libraries = Stream.of(header[3].split(":")).map(Path::of).toList();
       Path root = Path.of(header[2]);
       List<Path> files = filesOf(root, libraries, body);
       if (!files.isEmpty()) bases.add(new Base(header[0], root, libraries, files));
     }
     return bases;
+  }
+
+  private static boolean isReference(String line) {
+    return !line.startsWith("level\t") && !line.startsWith("module\t");
   }
 
   /** The root and the modules beside it that it uses, or nothing when one of them is large. */

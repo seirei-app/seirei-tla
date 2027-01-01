@@ -24,5 +24,5 @@ priv fn compare_oracle(file: str, part: u64, parts: u64, is_random: bool)
     needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.test.Asserts }
     fails { std.sys.IoError, NotFound, std.Malformed, std.Overflow }
 {
-    compare_cases(std.path.join(std.os.env("SEIREI_SANY_CASES")?, file), "", part, parts, [], is_random)?
+    let _ = compare_cases(std.path.join(std.os.env("SEIREI_SANY_CASES")?, file), "", part, parts, [], is_random)?
 }

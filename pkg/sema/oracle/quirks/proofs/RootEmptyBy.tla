@@ -1,0 +1,5 @@
+---- MODULE RootEmptyBy ----
+THEOREM T == TRUE
+  PROOF BY
+THEOREM TRUE
+====

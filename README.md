@@ -2,7 +2,13 @@
 
 A TLA+ model checker written in [BLOOD](https://github.com/anomalyco/blood). It aims to cover 100% of TLA+ and to replace [TLC](https://github.com/tlaplus/tlaplus), the Java model checker.
 
-There is no engine yet. This repository holds the principles, goals, and measurement plan that the code will follow.
+There is no engine yet, so nothing here can check a model. One command reads a specification:
+
+```sh
+blood run seirei_tla.main -- parse -I path/to/library path/to/Spec.tla
+```
+
+It resolves every name and checks the levels, also in proofs. It does not verify a proof, and it says how many it left unverified. It exits with 0 for a correct specification, with 150 for one that it refuses, and with 1 for wrong usage.
 
 ## Requirements
 

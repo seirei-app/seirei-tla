@@ -42,6 +42,7 @@ priv struct Builder {
     priv exports: u64
     /// An error for the end, when nothing else is wrong.
     priv postponed: Option<Error>
+    priv outline: Outline
 }
 
 @derive(Copy, Eq)
@@ -56,7 +57,8 @@ priv fn new_builder(files: Vec<File>) -> Builder {
     Builder {
         spec: Spec {
             files: [], modules: [], root: Module.Id { index: 0 }, constants: [], variables: [], definitions: []
-            locals: [], instances: [], assumptions: [], theorems: [], sequents: [], exprs: [], places: [], texts: []
+            levels: [], parameter_levels: [], locals: [], instances: [], assumptions: [], theorems: [], sequents: []
+            exprs: [], places: [], texts: []
             expr_lists: [], arguments: [], local_lists: [], definition_lists: [], bounds: [], updates: []
             update_steps: [], arms: [], fields: [], premises: [], substitutions: [], references: []
         }
@@ -73,6 +75,7 @@ priv fn new_builder(files: Vec<File>) -> Builder {
         bound_operators: Set.new()
         exports: 0
         postponed: .None
+        outline: new_outline()
     }
 }
 

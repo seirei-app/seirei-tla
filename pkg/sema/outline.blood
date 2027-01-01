@@ -1,0 +1,137 @@
+namespace sema
+
+/// What the level checker needs to know of the sources beside the `Spec`. It is dropped with the
+/// `Builder`, so nothing of a proof gets any further.
+priv struct Outline {
+    /// The theorems, assumptions, instances and `USE` statements of all modules.
+    priv units: Vec<OutlineUnit>
+    /// By module, its entries in `units` after those of the modules that it extends.
+    priv module_units: Vec<Vec<u32>>
+    priv claims: Vec<Claim>
+    priv proofs: Vec<Proof>
+    priv sections: Vec<Vec<SectionMember>>
+    /// The `INSTANCE`s among the definitions of a `LET`, by its expression.
+    priv let_instances: Map<u32, Vec<Instance.Id>>
+    /// The `LET`s that a path put around the part it selected. The text has no such `LET`.
+    priv added_lets: Set<u32>
+    /// The functions that stand for their own name in a part that a path selected.
+    priv function_names: Map<u32, Local.Id>
+    /// The steps that `resolve_step` turned into an expression.
+    priv steps: Map<u32, StepKind>
+    /// The copies of the definitions in a `LET`.
+    priv moved: Map<Definition.Id, Moved>
+    /// The definitions that an `INSTANCE` without a name took over with their body, and the copies of a
+    /// `LAMBDA` from a `WITH` clause.
+    priv remade: Map<Definition.Id, Remade>
+    /// The expressions of each proof and each `USE` or `HIDE`, as first index and end.
+    priv proof_exprs: Vec<(u64, u64)>
+    /// `name(x) == body`, for the definitions that `RECURSIVE` declares.
+    priv recursive_places: Map<Definition.Id, Place>
+    /// `NEW x \in S`
+    priv new_places: Map<Local.Id, Place>
+    /// `![a] = b`, by the local of its `@`.
+    priv update_places: Map<Local.Id, Place>
+    /// The theorems whose `NEW` symbols are in scope, so a path can select what depends on them.
+    priv open_goals: Set<u32>
+    /// The places of the labeled sequents.
+    priv sequent_places: Map<u32, Place>
+    /// The sequents of a `SUFFICES`.
+    priv suffices: Set<u32>
+}
+
+@derive(Copy)
+priv enum OutlineUnit {
+    Assumption(Assumption.Id)
+    /// An index into `claims`.
+    Theorem(u32)
+    Instance(Instance.Id)
+    /// `USE` or `HIDE`
+    Facts(syntax.List<Premise>)
+}
+
+/// A theorem or a step that claims something.
+@derive(Copy)
+priv struct Claim {
+    priv definition: Option<Definition.Id>
+    priv body: Body
+    /// An index into `proofs`.
+    priv proof: Option<u32>
+}
+
+priv enum Proof {
+    Leaf(syntax.List<Premise>)
+    Steps(Vec<ProofStep>)
+}
+
+priv enum ProofStep {
+    /// An index into `claims`.
+    Claim(u32)
+    Define { definitions: Vec<Definition.Id>, instances: Vec<Instance.Id> }
+    Instance(Instance.Id)
+    Facts(syntax.List<Premise>)
+}
+
+/// The steps whose body is not an expression of the language. Their operands are an `Expr.Tuple`, and a
+/// `PICK` is a quantifier.
+@derive(Copy, Eq)
+priv enum StepKind { Have, Take, Witness, Pick, Case, Suffices, Qed }
+
+/// A definition between a `RECURSIVE` declaration and the last definition that it asks for.
+@derive(Copy)
+priv struct SectionMember {
+    priv definition: Definition.Id
+    priv is_recursive: bool
+    /// SANY reads the other ones, which are in a `LET`, only once.
+    priv is_read_twice: bool
+}
+
+priv struct Moved {
+    priv original: Definition.Id
+    priv renames: Vec<Rename>
+    /// The instance whose values replace something in the copy.
+    priv instance: Option<Instance.Id>
+    /// The parameters around the original that the copy has the arguments of.
+    priv given: Vec<Local.Id>
+}
+
+@derive(Copy)
+priv struct Remade {
+    priv original: Definition.Id
+    /// `.None` when the instance replaces nothing.
+    priv instance: Option<Instance.Id>
+    /// The parameters that come before those of the original.
+    priv extra: syntax.List<Local.Id>
+}
+
+priv fn new_outline() -> Outline {
+    Outline {
+        units: [], module_units: [], claims: [], proofs: [], sections: [], let_instances: Map.new()
+        added_lets: Set.new(), function_names: Map.new(), sequent_places: Map.new()
+        steps: Map.new(), moved: Map.new(), recursive_places: Map.new(), new_places: Map.new()
+        update_places: Map.new(), open_goals: Set.new(), suffices: Set.new(), remade: Map.new()
+        proof_exprs: []
+    }
+}
+
+/// What a node is for SANY's checks of `[]`, `<>` and `HIDE`.
+@derive(Copy, Eq)
+priv enum NodeKind {
+    /// `LET`, a label, `@`, a number or a string.
+    Other
+    BoxAction
+    AngleAction
+    /// The use of an operator. It is `.None` for any other construct.
+    Application(Option<Symbol>)
+}
+
+priv fn node_kind(b: Builder, id: Expr.Id) -> NodeKind {
+    if layers_of(b, id) > 0 { return .Application(.None) }
+    match expr_of(b.spec, id) {
+        .Let { .. } | .Label { .. } | .Integer { .. } | .Decimal(_) | .String(_) => .Other
+        .BoxAction { .. } => .BoxAction
+        .AngleAction { .. } => .AngleAction
+        .Apply { operator: .Local(local), .. } if local_of(b, local).kind == .At => .Other
+        .Apply { operator, .. } => .Application(.Some(operator))
+        _ => .Application(.None)
+    }
+}

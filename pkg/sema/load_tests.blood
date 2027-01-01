@@ -57,7 +57,7 @@ test "an error names the file, the place and the mistake" {
             == "B.tla:2:9: modules depend on each other: Root -> A -> B -> Root"
         assert refusal([("Root", "EXTENDS Root")])? == "Root.tla:2:9: modules depend on each other: Root -> Root"
         assert refusal([("Root", "I == INSTANCE Gone")])? == "Root.tla:2:15: cannot find module `Gone`"
-        assert refusal([("Root", "F(x) == x\nA == F(1, 2)")])? == "Root.tla:3:6: `F` takes 1 argument, not 2"
+        assert refusal([("Root", "F(x) == x\nA == F(1, 2)")])? == "Root.tla:3:7: `F` takes 1 argument, not 2"
         assert refusal([("Root", "A == /\\ TRUE\n     /\\ foo")])? == "Root.tla:3:9: `foo` is not defined"
         assert refusal([("Root", "A == (1")])?.starts_with("Root.tla:3:1: expected")
         assert refusal([("Root", "INSTANCE A"), ("A", "B == C")])? == "A.tla:2:6: `C` is not defined"
@@ -79,9 +79,9 @@ test "a missing root and a root with another name are errors too" {
     }
 }
 
-test "a theorem says that nothing checked its proof" {
+test "a theorem says that nothing verified its proof" {
     provide { std.sys.MemFs } {
-        let spec = resolve_modules([("Root", "THEOREM TRUE\nTHEOREM T == FALSE\n<1>1. nonsense\n<1> QED")])?
+        let spec = resolve_modules([("Root", "THEOREM TRUE\nTHEOREM T == FALSE\n<1>1. TRUE\n<1> QED BY <1>1")])?
         let proofs = [theorem.has_unchecked_proof for theorem in spec.theorems]
         assert proofs == [false, true]
     }

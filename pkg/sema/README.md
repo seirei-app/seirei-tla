@@ -1,19 +1,38 @@
 # sema
 
-The name resolution of `seirei-tla`. It reads a root module and every module that it needs, and returns one tree in which every name is a numeric id and no `INSTANCE` is left to interpret.
+The name resolution and the level checker of `seirei-tla`. It reads a root module and every module that it needs, and returns one tree in which every name is a numeric id and no `INSTANCE` is left to interpret.
 
 ```blood
 provide { std.sys.Host } {
     let spec = sema.load("specs/Root.tla", ["specs/library"])?
-    if spec.find(spec.root, "Next") is .Some(.Definition(id)) { dbg(spec.print(id)) }
+    if spec.find(spec.root, "Next") is .Some(.Definition(id)) { dbg("${spec.print(id)} ${spec.levels_of(id).level}") }
 }
 ```
 
 `load` returns a `Spec`. Its lists hold the modules, constants, variables, definitions and expressions, and an id is an index into one of them. Every node is `Copy`. `spec.find` looks up a name that does not come from a module, such as the `INIT` of a configuration file. `spec.print` gives the text of a definition.
 
-A specification that SANY refuses fails with one `sema.Error`. It holds the kind, the file and the place. Print it to get a message such as ``Root.tla:3:6: `F` takes 1 argument, not 2``. `error.kind.sany_code()` gives the code that SANY has for the same mistake. SANY can report several errors. `load` stops at the first one.
+A specification that SANY refuses fails with one `sema.Error`. It holds the kind, the file and the place. Print it to get a message such as ``Root.tla:3:6: `F` takes 1 argument, not 2``. `error.kind.sany_code()` gives the code that SANY has for the same mistake. `error.exit_status()` is 150, the status of TLC for a specification that it cannot read, parse or resolve. SANY can report several errors. `load` stops at the first one.
 
-`load` does not check levels, and it does not read proofs. `Theorem.has_unchecked_proof` says which theorems have one.
+## Levels
+
+A level says what a value can depend on.
+
+| `Level` | Depends on | Example |
+|---|---|---|
+| `Constant` | Nothing | `N + 1` |
+| `State` | One state | `x`, `ENABLED A` |
+| `Action` | Two states | `x'`, `[A]_v` |
+| `Temporal` | A whole behavior | `[]P`, `WF_v(A)` |
+
+`spec.levels[i]` belongs to `spec.definitions[i]`. It holds the level of a use with constant arguments. For each parameter it also holds the highest level that an argument can have, and whether the level of the argument counts in the result. For `F(a) == a'`, the level is `Action`, the limit of `a` is `State`, and `a` does not count.
+
+`load` refuses what SANY refuses: `x''`, `[](x' = 1)`, an `ASSUME` that is not constant, a temporal formula in a set, and a value in a `WITH` clause that is too high for the module. The checker reads the definitions as the text writes them. A definition that an `INSTANCE` makes gets its levels from the original and the `WITH` clause, as in SANY.
+
+## Proofs
+
+`load` resolves every name in a proof and checks the levels of its steps, because SANY refuses a specification with a mistake there. Nothing verifies that a proof proves its theorem. `Theorem.has_unchecked_proof` says which theorems have one.
+
+A proof changes nothing that an evaluator can reach. Its definitions and instances are in no `Module`, and no name in it can be found afterwards. Only `spec.references` and the lists of nodes also hold what it mentions.
 
 ## Where modules come from
 
@@ -64,13 +83,13 @@ In the copy:
 
 ## Differences from SANY
 
-`load` accepts and refuses what SANY 1.8.0 does at [`tlaplus/tlaplus@7695719`](https://github.com/tlaplus/tlaplus/tree/76957193632dfd942458f266b907ed32d591e4fd), and every name refers to the same declaration. Each of those below that can show in a verdict has a module in `oracle/quirks/differences`, and `blood test` fails when it stops being a difference. The differences are:
+`load` accepts and refuses what SANY 1.8.0 does at [`tlaplus/tlaplus@7695719`](https://github.com/tlaplus/tlaplus/tree/76957193632dfd942458f266b907ed32d591e4fd). Every name refers to the same declaration. Every definition has the same level, and every parameter the same limits. Each of those below that can show in a verdict has a module in `oracle/quirks/differences`, and `blood test` fails when it stops being a difference. The differences are:
 
 | Source | SANY | `sema.load` |
 |---|---|---|
 | `f!lab(x) :: e`, a label with a path for a name | Accepted | The parser refuses it |
-| A mistake in a level, such as a primed action in `[]` | 4205, 4206, 4244 to 4247, 4272, 4273, 4290, 4310 to 4315 or 4356 | Accepted. Level checking is issue #16. |
-| A mistake in a proof, a `USE` or a `HIDE` | An error | Accepted, and the theorem says that its proof is unchecked. Proofs are issue #16. |
+| `INSTANCE M WITH v <- C, C <- 1`, where `C` is the same constant in both modules | It replaces one symbol after the other, in the order of a hash table. That decides whether `C` counts as a parameter of `I!Op`. | It replaces all of them at once, so `C` counts |
+| `RECURSIVE R`, `R == C(R)`, `P == R!1`, a path into a recursive definition | It keeps what it knew of the part before it finished `R`. So the constants that `P` depends on can have looser limits. | `P` has the final limits of `R` |
 | Something that SANY only warns about (48xx), such as two declarations of one constant | A warning | Accepted without a message. As in SANY, the first meaning wins. |
 | `A(u(_)) == LET I == INSTANCE M IN ...` where `M` declares a variable `u` | Accepted, with `u` left without its argument | `ImplicitOperator` |
 | `F!:` inside the definition of a `RECURSIVE` function `F` | A tree that contains itself | `BadSelection` |
@@ -81,6 +100,8 @@ In the copy:
 | Something above the [limits](#limits) | Accepted up to the memory of the JVM | `TooDeep` or `TooLarge` |
 
 The differences of the [parser](../syntax/README.md) apply too.
+
+Nothing evaluates a proof. So `ImplicitOperator` and `Unsupported` in the table never refuse something that only a proof, a `USE` or a `HIDE` contains.
 
 TLC 1.8.0 evaluates one kind of expression differently from the semantics of TLA+. With `u <- x` and `v <- x`, it keeps one `x` for both variables between the two actions of `ENABLED (A \cdot B)`, so it can answer `FALSE` where the answer is `TRUE`. We follow the semantics. `oracle/enabled.sh` shows both answers.
 
@@ -105,9 +126,9 @@ blood lint
 blood test
 ```
 
-`blood test` compares the package with SANY's recorded answers for [SANY's own semantic tests](corpus/README.md) and for the modules in `oracle/quirks`. In each accepted specification it compares every reference, and it checks that the tree is well formed: every local is bound, every call has the right number of arguments, and nothing mentions a symbol that an `INSTANCE` replaces.
+`blood test` compares the package with SANY's recorded answers for [SANY's own semantic tests](corpus/README.md) and for the modules in `oracle/quirks`. In each accepted specification it compares every reference and everything that SANY knows of the levels of each definition. It also checks that the tree is well formed: every local is bound, every call has the right number of arguments, and nothing mentions a symbol that an `INSTANCE` replaces.
 
-A case that SANY refuses only for levels, or only in proofs, must be accepted. The test decides that from the codes and places of SANY's errors, and prints how many there are.
+In a refused specification, the error must be one of SANY's. An error of a level, of a proof step or of a name in a proof must also have the exact range that SANY gives. The test prints how many errors do.
 
 `oracle/compare.sh` asks SANY itself. It needs a JDK 21, the `tla2tools.jar` of the commit above, `tlaplus/Examples`, and the libraries of TLAPS and CommunityModules.
 
@@ -115,6 +136,6 @@ A case that SANY refuses only for levels, or only in proofs, must be accepted. T
 oracle/compare.sh path/to/Examples path/to/tla2tools.jar path/to/tlapm/library path/to/CommunityModules/modules
 ```
 
-`BLOOD` and `JAVA` name the two programs when the right ones are not on your `PATH`. The script compares the verdict and every reference for all modules of the Examples and for 20,000 random edits of real modules. It fails when the recorded answers are not what SANY says. It also runs `oracle/enabled.sh`, which checks the values of `ENABLED` in an instance and in a module expanded by hand.
+`BLOOD` and `JAVA` name the two programs when the right ones are not on your `PATH`. The script compares the verdict, every reference and every level for all modules of the Examples and for 20,000 random edits of real modules. It fails when the recorded answers are not what SANY says. It also runs `oracle/enabled.sh`, which checks the values of `ENABLED` in an instance and in a module expanded by hand.
 
 Run `modules/embed.sh` after a change in `modules/`. A test fails when `bundled.blood` differs from the folder.

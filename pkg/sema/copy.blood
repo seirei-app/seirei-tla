@@ -317,6 +317,12 @@ priv fn enter(b: Builder, mut c: Copier, id: Expr.Id) fails { Error } {
 priv fn copy_notes(mut b: Builder, from: Expr.Id, to: Expr.Id) {
     if b.field_places.lookup(from.index) is .Some(place) { b.field_places.insert(to.index, place) }
     if b.selections.lookup(from.index) is .Some(layers) { b.selections.insert(to.index, layers) }
+    if b.outline.function_names.lookup(from.index) is .Some(name) { b.outline.function_names.insert(to.index, name) }
+    if b.outline.added_lets.contains(from.index) { b.outline.added_lets.insert(to.index) }
+    if b.outline.steps.lookup(from.index) is .Some(step) { b.outline.steps.insert(to.index, step) }
+    if b.outline.let_instances.lookup(from.index) is .Some(instances) {
+        b.outline.let_instances.insert(to.index, instances)
+    }
 }
 
 priv fn copy_construct(mut b: Builder, mut c: Copier, expr: Expr, links: u32, mode: Mode, place: Place) -> Expr.Id
@@ -578,10 +584,28 @@ priv fn copy_let_definition(mut b: Builder, mut c: Copier, index: u64, id: Defin
     let copy = add_definition(mut b, definition)
     if is_extra || b.hidden.contains(id) { b.hidden.insert(copy) }
     if definition.origin.is_some() { b.detached.insert(copy) }
+    b.outline.moved.insert(copy, describe_move(c, id, outer, mode))
     c.lets[index].copies.insert(key, copy)
     c.lets[index].created.push(copy)
     c.lets[index].pending.push(Task { original: id, copy, links, mode })
     copy
+}
+
+/// The new names and the arguments in force where a `LET` is copied, the innermost first.
+priv fn describe_move(c: Copier, original: Definition.Id, links: u32, mode: Mode) -> Moved {
+    let renames: Vec<Rename> = []
+    let given: Vec<Local.Id> = []
+    let at = links
+    while at != 0 {
+        let one = c.links[at.to_u64()]
+        match one.binding {
+            .Renamed { from, to } => renames.push(Rename { from, to })
+            .Given { from, .. } => given.push(from)
+            .Empty | .Let(_) => {}
+        }
+        at = one.parent
+    }
+    Moved { original, renames, instance: if mode.inside { c.instance } else { .None }, given }
 }
 
 priv fn copy_arguments(mut b: Builder, mut c: Copier, arguments: Vec<Argument>, links: u32, mode: Mode)
@@ -677,7 +701,13 @@ priv fn copy_given(
     place: Place,
 ) -> Expr.Id fails { Error } {
     match value {
-        .Expr(id) => copy_expr(mut b, mut c, id, links, mode)?
+        .Expr(id) => {
+            let copy = copy_expr(mut b, mut c, id, links, mode)?
+            if c.instance.is_none() && expr_of(b.spec, id) is .Function { recursive: .Some(name), .. } {
+                b.outline.function_names.insert(copy.index, name)
+            }
+            copy
+        }
         .Operator(symbol) => copy_call(mut b, mut c, symbol, links, arguments, argument_links, mode, place)?
         .Lambda { parameters, body } => {
             let inner = give(b, mut c, parameters, arguments, argument_links, links)
@@ -766,6 +796,8 @@ priv fn define_lambda(
     c.operators.insert(constant, copy)
     c.created.push(copy)
     c.pending.push(Task { original, copy, links, mode: VALUE })
+    let extra = store(mut b.spec.local_lists, c.parameters)
+    b.outline.remade.insert(copy, Remade { original, instance: .None, extra })
     copy
 }
 
