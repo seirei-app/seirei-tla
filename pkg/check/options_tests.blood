@@ -1,7 +1,7 @@
 // What the new options do where TLC has no answer, or another one on purpose.
 namespace check
 
-const COUNTER: str = "VARIABLE x\nInit == x \\in {0, 1}\nNext == x < 3 /\\ x' = x + 1\nSmall == x < 2\nNowhere == FALSE /\\ x = 0"
+const COUNTER: str = "VARIABLE x\nInit == x \\in {0, 1}\nNext == x < 3 /\\ x' = x + 1\nSmall == x < 2\nFar == x > 5\nNowhere == FALSE /\\ x = 0"
 
 /// What a run with these options reports, and the files that it leaves in `/out` and in its folder.
 fn run_with_files(settings: str, options: Options, files: [(str, str)]) -> str fails { Broken } {
@@ -69,6 +69,11 @@ test "a broken behavior never passes, also when there is no state to compare" {
         assert missing.starts_with("75\n") && missing.contains("Cannot read a behavior from $path")
         assert run_with_files(nothing, loading(path, format), [])?.starts_with("255\n")
     }
+}
+
+test "a broken behavior does not pass where a constraint cuts every state before it" {
+    let answer = run_with_files("$PLAIN\nCONSTRAINT Far\n", loading("/out/a.json", .Json), [("/out/a.json", "{")])?
+    assert answer.starts_with("255\n1000 Cannot read a behavior from /out/a.json")
 }
 
 test "a part of a behavior that no state would meet is refused too" {

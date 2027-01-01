@@ -27,6 +27,8 @@ The configuration is in the same file, after the modules. `-config` has to name 
 java -cp tla2tools.jar tlc2.TLC -config Turns_TTrace_1798811880.tla Turns_TTrace_1798811880.tla
 ```
 
+The specification has a second `TETrace` module as a comment, which reads the `.bin` file with `IOUtils`. TLC 1.8.0 refuses its own specification when that module is used: the file holds a record with the behavior, and the module takes it for a tuple. Ours has the same text, so the same goes for it.
+
 ## Differences from TLC
 
 | Case | TLC | Here |

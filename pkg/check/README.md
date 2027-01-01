@@ -155,7 +155,7 @@ The files have these differences. [`files`](files/README.md) has the cases.
 | `${metadir}` after a run without an error | The folder is deleted with the file | The file stays, alone in the folder |
 | `-dumpTrace json` and an initial state without a value for some variable | An empty file | No file |
 | A string outside of ASCII in `-dumpTrace tlc` | It keeps one byte of each character, and reads another string later | An error that names the string |
-| `-loadTrace` with a broken file, where `Init` has no state | It succeeds | An error, with 255 |
+| `-loadTrace` with a broken file, where `Init` has no state or a constraint cuts all of them | It succeeds | An error, with 255 |
 | `-loadTrace` with a file that is broken only after the last state that is compared | It succeeds | An error |
 | `-loadTrace json` with single quotes, comments or other text that is not JSON | Accepted | An error |
 | The messages about a file | The text of a Java exception, and the expressions in its modules | The path, the reason, and the place in the file |

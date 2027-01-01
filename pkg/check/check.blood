@@ -214,7 +214,8 @@ priv fn search(
         }
         .Failed { failure, at } => return fail_initial(mut run, mut bound, failure, at)?
     }
-    if run.tally.initial == 0 && loading_error(run) is .Some(text) {
+    // No state was compared with the file, or that would have failed.
+    if loading_error(run) is .Some(text) {
         report_problem(GENERAL, text)?
         return GENERAL
     }
