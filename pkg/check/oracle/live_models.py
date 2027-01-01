@@ -137,7 +137,9 @@ class LiveModel:
             return f"({part()} ~> {part()})"
         if kind == 8:
             quantifier, bound = self.pick(*QUANTIFIERS), self.pick("0..1", "{0, 2}", "0..2")
-            return f"({quantifier} n \\in {bound} : {self.pick('[]<>(x = n)', '<>[](x # n)', 'x = n ~> ' + part())})"
+            # A quantifier inside of this one has another depth, and TLA+ forbids to declare a name twice.
+            n = f"n{depth}"
+            return f"({quantifier} {n} \\in {bound} : {self.pick(f'[]<>(x = {n})', f'<>[](x # {n})', f'x = {n} ~> ' + part())})"
         return f"(IF {self.predicate()} THEN {below(steps)} ELSE {below(steps)})"
 
     def safety(self):
