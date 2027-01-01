@@ -1,0 +1,195 @@
+// The rule comes from tla2sany and from util/UniqueString.java of tlaplus/tlaplus at revision
+// 76957193632dfd942458f266b907ed32d591e4fd. The texts in the two tables are the ones it interns.
+namespace eval
+
+/// What the static fields of TLC and SANY intern before SANY reads the root file.
+priv const BEFORE_SOURCES: [str; 236] = [
+    "STRING", "FALSE", "TRUE", "BOOLEAN", "=", "/=", ".", "'", "\\lnot", "\\neg", "\\land", "\\lor",
+    "\\equiv", "=>", "SUBSET", "UNION", "DOMAIN", "\\subseteq", "\\in", "\\notin", "\\", "\\intersect",
+    "\\union", "\\times", "~>", "[]", "<>", "ENABLED", "UNCHANGED", "\\cdot", "-+->", "$$AngleAct",
+    "$$BoundedChoose", "$$BoundedExists", "$$BoundedForall", "$$CartesianProd", "$$Case", "$$ConjList",
+    "$$DisjList", "$$Except", "$$FcnApply", "$$FcnConstructor", "$$IfThenElse", "$$NonRecursiveFcnSpec",
+    "$$Pair", "$$RcdConstructor", "$$RcdSelect", "$$RecursiveFcnSpec", "$$Seq", "$$SetEnumerate",
+    "$$SetOfAll", "$$SetOfFcns", "$$SetOfRcds", "$$SF", "$$SquareAct", "$$SubsetOf", "$$TemporalExists",
+    "$$TemporalForall", "$$TemporalWhile", "$$Tuple", "$$UnboundedChoose", "$$UnboundedExists",
+    "$$UnboundedForall", "$$WF", "$$Nop", "$$Qed", "$$Pfcase", "$$Have", "$$Take", "$$Pick", "$$Witness",
+    "$$Suffices", "***I do not exist***", "--TLA+ BUILTINS--", "Formal_0", "Formal_1", "Formal_2", "[", "^",
+    "/", "*", "-", "-.", "+", "^+", "^*", "^#", "<", "\\leq", ">", "\\geq", "...", "..", "|", "||", "&&",
+    "&", "$$$$", "$$", "??", "%%", "%", "##", "++", "--", "**", "//", "^^", "@@", "!!", "|-", "|=", "-|",
+    "=|", "<:", ":>", ":=", "::=", "\\oplus", "\\ominus", "\\odot", "\\oslash", "\\otimes", "\\uplus",
+    "\\sqcap", "\\sqcup", "\\div", "\\wr", "\\star", "\\o", "\\bigcirc", "\\bullet", "\\prec", "\\succ",
+    "\\preceq", "\\succeq", "\\sim", "\\simeq", "\\ll", "\\gg", "\\asymp", "\\subset", "\\supset",
+    "\\supseteq", "\\approx", "\\cong", "\\sqsubset", "\\sqsubseteq", "\\sqsupset", "\\sqsupseteq",
+    "\\doteq", "\\propto", "~", "¬", "□", "◇", "/\\", "∧", "\\/", "∨", "<=>", "≡", "⇔", "#", "≠", "<=",
+    "=<", "≤", ">=", "≥", "\\X", "×", "\\cap", "∩", "\\cup", "∪", "\\circ", "∘", "(+)", "⊕", "(-)", "⊖",
+    "(.)", "⊙", "(/)", "⊘", "(\\X)", "⊗", "≈", "≔", "≍", "◯", "⩴", "●", "⋅", "≅", "÷", "≐", "‥", "…", "‼",
+    "≫", "⇒", "∈", "⫤", "↝", "≪", "⊣", "∉", "⇸", "≺", "⪯", "∝", "⁇", "⊨", "⊢", "∼", "≃", "⊓", "⊔", "⊏", "⊑",
+    "⊐", "⊒", "⋆", "⊂", "⊆", "≻", "⪰", "⊃", "⊇", "⊎", "‖", "≀", "⁺", "@",
+]
+
+/// The names of the kinds of syntax nodes. SANY interns them when it makes the first node that is not a token,
+/// which is the header of the root module.
+priv const NODE_KINDS: [str; 115] = [
+    "Not a node", "N_ActDecl", "N_ActionExpr", "N_AssumeDecl", "N_AssumeProve", "N_Assumption",
+    "N_BeginModule", "N_Body", "N_BoundedQuant", "N_Case", "N_CaseArm", "N_CaseStatement",
+    "N_ChooseStatement", "N_ConjItem", "N_ConjList", "N_ConsDecl", "N_DisjItem", "N_DisjList",
+    "N_EndModule", "N_Except", "N_ExceptComponent", "N_ExceptSpec", "N_Times", "N_Extends",
+    "N_FairnessExpr", "N_FcnAppl", "N_FcnConst", "N_FieldSet", "N_FieldVal", "N_FunctionDefinition",
+    "N_FunctionParam", "N_GeneralId", "N_GenInfixOp", "N_GenNonExpPrefixOp", "N_GenPostfixOp",
+    "N_GenPrefixOp", "N_IdentDecl", "N_Real", "N_IdentifierTuple", "N_IdentLHS", "N_IdPrefix",
+    "N_IdPrefixElement", "N_IfThenElse", "N_InfixDecl", "N_InfixExpr", "N_InfixLHS", "N_InfixOp",
+    "N_InnerProof", "N_Instance", "N_NonLocalInstance", "N_Integer", "N_LeafProof", "N_LetDefinitions",
+    "N_LetIn", "N_MaybeBound", "N_Module", "N_ModuleDefinition", "N_NonExpPrefixOp", "N_Number",
+    "N_NumberedAssumeProve", "N_OpApplication", "N_OpArgs", "N_OperatorDefinition", "N_OtherArm",
+    "N_ParamDecl", "N_ParamDeclaration", "N_ParenExpr", "N_PostfixDecl", "N_PostfixExpr", "N_PostfixLHS",
+    "N_PostfixOp", "N_PrefixDecl", "N_PrefixExpr", "N_PrefixLHS", "N_PrefixOp", "N_Proof", "N_ProofLet",
+    "N_ProofName", "N_ProofStatement", "N_ProofStep", "N_QEDStep", "N_QuantBound", "N_RcdConstructor",
+    "N_RecordComponent", "N_SetEnumerate", "N_SetOfAll", "N_SetOfFcns", "N_SetOfRcds", "N_String",
+    "N_SubsetOf", "N_Substitution", "N_TempDecl", "N_Theorem", "N_Tuple", "N_UnBoundedOrBoundedChoose",
+    "N_UnboundedQuant", "N_VariableDeclaration", "Token =", "Token \\in", "N_NewSymb", "N_Lambda",
+    "N_Recursive", "N_Label", "N_StructOp", "N_NumerableStep", "N_TerminalProof", "N_UseOrHide",
+    "N_NonExprBody", "N_DefStep", "N_HaveStep", "N_TakeStep", "N_WitnessStep", "N_PickStep", "N_CaseStep",
+    "N_AssertStep",
+]
+
+/// What SANY's analysis interns before it meets the first string.
+priv const BEFORE_ANALYSIS: [str; 7] = ["LAMBDA", "$$$$InAssume", "nullODN", "nullOpArg", "nullLabelNode", ">>", "<<"]
+
+/// Interns the names and strings of a specification in the order in which TLC first meets them.
+///
+/// TLC numbers every text when it first interns it, and strings, record fields and untyped model values
+/// order by that number. So `CHOOSE s \in {"b", "a"} : TRUE` depends on what the files mention before.
+/// The order is:
+///
+/// 1. The model values and strings of the configuration file, from top to bottom. The names on the left
+///    side of `=` and `<-` do not count, and neither does an operator on the right side of `<-`.
+/// 2. Names that static fields of TLC and SANY hold, such as `TRUE`, `\in` and `N_Case`.
+/// 3. The tokens of every file, in the order in which SANY reads the files. The token of `"a"` has its
+///    quotes, so it is not the string `a`. An identifier, a field or a keyword is the same text as the
+///    string that spells it, so a file that mentions `a` as a name puts the string `a` here. Comments do
+///    not count, and neither does text outside the module.
+/// 4. The contents of the string literals, when SANY analyzes the modules. A module comes after those
+///    that it needs. Inside a module the order is that of the text, except that `{e : x \in S}` has `S`
+///    before `e`. An instance `I` adds the names `I!Op` at the end of its statement. SANY takes these
+///    from a Java `Hashtable`, and we do not reproduce its order. That shows only between two strings
+///    that both spell such a name of one instance and that nothing mentions before.
+///
+/// Three kinds of text that TLC also interns are left out, because it is hard to see a specification
+/// with such a string: an infix operator with a dot after it, such as `=.`, a literal with its quotes but
+/// with its escapes decoded, and `I!J` for an instance `J` inside the module of `I`.
+///
+/// `configured` holds the model values and the strings of the configuration file, in the order of 1.
+pub fn intern_names(spec: sema.Spec, configured: [str], mut strings: value.Strings) {
+    for text in configured { strings.intern(text) }
+    for text in BEFORE_SOURCES { strings.intern(text) }
+    for index in 0..spec.files.len() { intern_tokens(spec.files[index], index == 0, mut strings) }
+    for text in BEFORE_ANALYSIS { strings.intern(text) }
+    for module in spec.modules {
+        if module.outer.is_none() { intern_literals(spec, module.place.file, mut strings) }
+    }
+}
+
+priv fn intern_tokens(file: sema.File, is_root: bool, mut strings: value.Strings) {
+    let end = file.ast.locations.modules[file.ast.root.index.to_u64()].span.end
+    // `sema.load` has lexed the same bytes before.
+    let tokens = match try syntax.lex(file.source[..end]) {
+        .Ok(lexed) => lexed.tokens
+        .Err(_) => []
+    }
+    for i in 0..tokens.len() {
+        let token = tokens[i]
+        let text = std.text.from_utf8_lossy(file.source[token.span.start..token.span.end])
+        if token.kind == .Decimal {
+            // SANY has the three tokens `1`, `.` and `5`.
+            for part in text.split(".") { strings.intern(part) }
+        } else {
+            strings.intern(text)
+        }
+        // The header is `---- MODULE`, the name and `----`.
+        if is_root && i == 2 {
+            for kind in NODE_KINDS { strings.intern(kind) }
+        }
+    }
+    if is_root { let _ = strings.intern("--unknown--") }
+}
+
+priv struct Mention {
+    /// The byte of the file where SANY meets the text.
+    priv at: u64
+    priv text: str
+}
+
+priv fn intern_literals(spec: sema.Spec, id: sema.File.Id, mut strings: value.Strings) {
+    let ast = spec.files[id.index.to_u64()].ast
+    let mentions: Vec<Mention> = []
+    for i in 0..ast.nodes.exprs.len() {
+        if ast.nodes.exprs[i] is .String(text) {
+            let at = ast.locations.exprs[i].span.start
+            mentions.push(Mention { at, text: ast.nodes.texts[text.index.to_u64()].clone() })
+        }
+    }
+    add_step_names(ast, mut mentions)
+    add_instance_names(spec, id, ast, mut mentions)
+    mentions.sort_by { a, b => a.at.cmp(b.at) }
+    for i in 0..ast.nodes.exprs.len() {
+        if ast.nodes.exprs[i] is .SetMap { body, .. } {
+            let end = ast.locations.exprs[body.index.to_u64()].span.end
+            move_after_bounds(mut mentions, ast.locations.exprs[i].span, end)
+        }
+    }
+    for mention in mentions { strings.intern(mention.text) }
+}
+
+/// Puts what a `{body : x \in S}` mentions in its body after what it mentions in its bounds. The
+/// mentions inside one expression stay together, so the order in which the expressions come is free.
+priv fn move_after_bounds(mut mentions: Vec<Mention>, set: syntax.Span, body_end: u64) {
+    let in_body: Vec<Mention> = []
+    let in_bounds: Vec<Mention> = []
+    let first: Option<u64> = .None
+    for i in 0..mentions.len() {
+        let at = mentions[i].at
+        if at < set.start || at >= set.end { continue }
+        if first.is_none() { first = .Some(i) }
+        let mention = Mention { at, text: mentions[i].text.clone() }
+        if at < body_end { in_body.push(mention) } else { in_bounds.push(mention) }
+    }
+    let .Some(start) = first else { return }
+    for i in 0..in_bounds.len() { mentions[start + i] = Mention { at: in_bounds[i].at, text: in_bounds[i].text.clone() } }
+    let next = start + in_bounds.len()
+    for i in 0..in_body.len() { mentions[next + i] = Mention { at: in_body[i].at, text: in_body[i].text.clone() } }
+}
+
+/// `<1>a` for the step `<1>a.`, whose token has the dot.
+priv fn add_step_names(ast: syntax.Ast, mut mentions: Vec<Mention>) {
+    for i in 0..ast.nodes.steps.len() {
+        let step = ast.nodes.steps[i]
+        if step.name is .Some(name) {
+            let text = "<${step.level}>${ast.nodes.texts[name.index.to_u64()]}"
+            mentions.push(Mention { at: ast.locations.steps[i].span.start, text })
+        }
+    }
+}
+
+/// `I!Op` for every operator that `I == INSTANCE M` defines.
+priv fn add_instance_names(spec: sema.Spec, file: sema.File.Id, ast: syntax.Ast, mut mentions: Vec<Mention>) {
+    for definition in spec.definitions {
+        let .Some(origin) = definition.origin else { continue }
+        if spec.definitions[origin.source.index.to_u64()].local { continue }
+        let instance = spec.instances[origin.instance.index.to_u64()]
+        if instance.name.is_none() || instance.place.file != file { continue }
+        let at = end_of_definition(ast, instance.place.start.to_u64())
+        mentions.push(Mention { at, text: spec.text(definition.name) })
+    }
+}
+
+/// The last byte of the smallest definition that holds `offset`.
+priv fn end_of_definition(ast: syntax.Ast, offset: u64) -> u64 {
+    let found: Option<syntax.Span> = .None
+    for location in ast.locations.definitions {
+        let span = location.span
+        if offset < span.start || offset >= span.end { continue }
+        if found is .Some(smaller) && smaller.end - smaller.start <= span.end - span.start { continue }
+        found = .Some(span)
+    }
+    if found is .Some(span) { span.end - 1 } else { offset }
+}

@@ -1,0 +1,85 @@
+EEachUnion	error	assert	Attempted to compare overridden value Nat with non-overridden value:%0A1..2
+EEachPower	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EEachPowerOfNumber	error	assert	Attempted to compute the number of elements in the integer 5.
+EEachFunctionsFromNat	error	assert	Attempted to enumerate a set of the form [D -> R],but the domain D:%0ANat%0Acannot be enumerated.
+EEachFunctionsToNat	error	assert	Attempted to enumerate a set of the form [D -> R],but the range R:%0ANat%0Acannot be enumerated.
+EEachFunctionsFromNumber	error	assert	Shouldn't call isEmpty() on value 1
+EEachFunctionsToNumber	error	assert	Shouldn't call isEmpty() on value 1
+EEachFunctionsFromEmptyToNat	value	TRUE
+EEachRecords	error	assert	Attempted to enumerate a set of the form [l1 : v1, ..., ln : vn],%0Abut can't enumerate the value of the `b' field:%0ANat
+EEachProduct	error	assert	Attempted to enumerate a set of the form s1 \X s2 ... \X sn,%0Abut can't enumerate s1:%0ANat
+EEachProductFirst	error	assert	Attempted to enumerate a set of the form s1 \X s2 ... \X sn,%0Abut can't enumerate s0:%0ANat
+EEachProductEmpty	value	FALSE
+EEachCap	error	assert	Attempted to enumerate S \cap T when neither S:%0ANat%0Anor T:%0AInt%0Ais enumerable
+EEachCapOne	value	TRUE
+EEachCapOther	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EEachCup	error	assert	Attempted to enumerate S \cup T when S:%0ANat%0Aand T:%0AInt%0Aare not both enumerable
+EEachCupOne	error	assert	Attempted to enumerate S \cup T when S:%0A{1}%0Aand T:%0ANat%0Aare not both enumerable
+EEachCupOther	error	assert	Attempted to enumerate S \cup T when S:%0A{1}%0Aand T:%0ANat%0Aare not both enumerable
+EEachDiff	error	assert	Attempted to enumerate S \ T when S:%0ANat%0Ais not enumerable.
+EEachDiffOne	value	FALSE
+EEachFilter	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+EEachFilterNotBoolean	error	assert	Evaluating predicate 5 yielded non-Boolean value.
+EEachFilterTuple	error	assert	Attempted to enumerate a set of the form s1 \X s2 ... \X sn,%0Abut can't enumerate s0:%0ANat
+EEachFilterTupleLength	error	assert	Attempted to check if the value:%0A<<1, 1, 1>>%0Ais an element of a set of 2-tuples.
+EEachFilterFails	error	eval	The second argument of \div is 0.
+EEachLargePower	value	TRUE
+EEachLargeFunctions	error	assert	Attempted to construct a set with too many elements (>1000000).
+EEachLargeProduct	error	assert	Attempted to construct a set with too many elements (>1000000).
+EEachLargeRange	error	assert	Size of interval value exceeds the maximum representable size (32bits): 0..2147483647.
+ESizePowerOfNat	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+ESizeLargePower	error	assert	Overflow when computing the number of elements in:%0ASUBSET (1..40)
+ESizeLargeFunctions	error	assert	Attempted to construct a set with too many elements (>1000000).
+ESizeLargeProduct	error	assert	Attempted to construct a set with too many elements (>1000000).
+ESizeLargeRecords	error	assert	Attempted to construct a set with too many elements (>1000000).
+ESizeFunctionsToNat	error	assert	Attempted to enumerate a set of the form [D -> R],but the range R:%0ANat%0Acannot be enumerated.
+ESizeCap	error	assert	Attempted to enumerate S \cap T when neither S:%0ANat%0Anor T:%0AInt%0Ais enumerable
+ESizeDiff	error	assert	Attempted to enumerate S \ T when S:%0ANat%0Ais not enumerable.
+ESizeCup	error	assert	Attempted to enumerate S \cup T when S:%0ANat%0Aand T:%0AInt%0Aare not both enumerable
+ESizeFilter	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+ESizeNat	error	assert	Attempted to compare overridden value Nat with non-overridden value:%0A{}
+ESizeString	error	assert	Attempted to compare overridden value STRING with non-overridden value:%0A{}
+ESizeOfFunctionsEqual	value	TRUE
+ESizeLargePowerEqual	value	TRUE
+EFunctionOverCap	value	[x \in Nat \cap Int |-> <expression line 56, col 45 to line 56, col 45 of module Enumerations>]
+EFunctionOverCapApply	value	3
+EFunctionTwoDomains	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EFunctionOneDomain	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EFunctionOverFilterEqual	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+EFunctionLazyAsTuple	error	assert	To convert a function of form [x \in S |-> f(x)] to a tuple, the set S must be enumerable.
+EFunctionLazyAsRecord	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EFunctionLazyTuplePattern	error	assert	To convert a function of form [x \in S |-> f(x)] to a tuple, the set S must be enumerable.
+EFunctionLazyPowerTuplePattern	error	assert	Attempted to check if the value:%0A({} :> {} @@ {1} :> {1})%0Ais an element of a set of 2-tuples.%0Aline 64, col 35 to line 64, col 82 of module Enumerations
+EFunctionLazyInProduct	error	assert	To convert a function of form [x \in S |-> f(x)] to a tuple, the set S must be enumerable.
+EFunctionLazyInRecords	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EFunctionPartlyLazy	value	(<<1, {}>> :> 1 @@ <<1, {1}>> :> 1)
+ESubsetLazy	error	assert	Attempted to enumerate S \cap T when neither S:%0ANat%0Anor T:%0AInt%0Ais enumerable
+ESubsetDiff	error	assert	Attempted to enumerate S \ T when S:%0ANat%0Ais not enumerable.
+ESubsetFunctions	error	assert	Attempted to enumerate a set of the form [D -> R],but the range R:%0ANat%0Acannot be enumerated.
+EChooseLazy	error	assert	Attempted to enumerate S \ T when S:%0ANat%0Ais not enumerable.
+EChooseFunctions	error	assert	Attempted to enumerate a set of the form [D -> R],but the range R:%0ANat%0Acannot be enumerated.
+EChoosePower	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EChooseLargePower	value	{1}
+EMapLazy	error	assert	Attempted to enumerate S \cap T when neither S:%0ANat%0Anor T:%0AInt%0Ais enumerable
+EUnionOfLazy	error	assert	Attempted to enumerate S \cap T when neither S:%0ANat%0Anor T:%0AInt%0Ais enumerable
+EUnionWithNumberLater	error	assert	Attempted to compare integer 2 with non-integer:%0A{1}
+EUnionWithFilter	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+EUnionMemberLater	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+EInCap	value	FALSE
+EInCup	value	TRUE
+EInCupOtherOrder	value	TRUE
+EInModel	error	assert	Attempted to check if the value:%0A1%0Ais an element of the model value model
+EInTypedModel	error	assert	Attempted to check if the value:%0A1%0Ais an element of the model value t_one
+ETypedEqualOtherType	error	assert	Attempted to check equality of the differently-typed model values t_one and u_one
+ETypedOrder	error	assert	Attempted to compare the differently-typed model values u_one and t_one
+ETypedOrderNumber	error	assert	Attempted to compare the typed model value t_one and the non-model value%0A1
+ETypedOrderModel	value	{model, t_one}
+ETypedInPower	error	assert	Attempted to check equality of the differently-typed model values u_one and t_one
+EModelDomain	error	assert	Attempted to apply the operator DOMAIN to a non-function%0A(a model value)%0Aline 93, col 17 to line 93, col 28 of module Enumerations
+EModelField	error	assert	Attempted to select field "a" from a non-record value model%0Aline 94, col 16 to line 94, col 22 of module Enumerations
+EModelExcept	error	assert	Attempted to apply EXCEPT construct to the value model.
+EModelCondition	error	assert	A non-boolean expression (a model value) was used as the condition of an IF.%0Aline 96, col 20 to line 96, col 41 of module Enumerations
+EModelQuantified	error	assert	TLC encountered a non-enumerable quantifier bound%0Amodel.%0Aline 97, col 30 to line 97, col 34 of module Enumerations
+EModelUnion	value	({1}) \cup model
+EModelCap	error	assert	Attempted to check if the value:%0A1%0Ais an element of the model value model
+EModelPower	value	SUBSET model

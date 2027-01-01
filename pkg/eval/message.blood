@@ -1,0 +1,192 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/output/MP.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetPredValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Naturals.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Integers.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Sequences.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/st/Location.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, message texts only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// The text of `error`, which is TLC's wherever TLC reports the same failure. It does not show the calls.
+///
+/// Printing a value can fail, for example because a set in it has no order. Then the text is that of the
+/// new failure, as in TLC, up to `value.MAX_FAILED_MESSAGES` in a row.
+pub fn message(program: Program, mut a: value.Arena, error: Error, strings: value.Strings) -> str {
+    provide { Log.Live, Live(program, 0) } {
+        let current = error.clone()
+        for _ in 0..value.MAX_FAILED_MESSAGES {
+            match try describe(program, mut a, current, strings) {
+                .Ok(text) => return text
+                .Err(e) => current = error_of(e)
+            }
+        }
+        describe(program, mut a, error_of(.TooDeep), strings) ?? ""
+    }
+}
+
+/// How messages name an expression: `line 3, col 7 to line 3, col 11 of module M`, or a number as written.
+pub fn location(program: Program, place: sema.Place) -> str {
+    if program.numerals.lookup((place.file.index, place.start, place.end)) is .Some(number) { return number }
+    let source = program.files[place.file.index.to_u64()]
+    let (line, column) = last_position(source.bytes, place)
+    "line ${place.line}, col ${place.column} to line $line, col $column of module ${source.module}"
+}
+
+/// Line and column of the last character of `place`, counted as in `syntax.Position`.
+priv fn last_position(bytes: [u8], place: sema.Place) -> (u64, u64) {
+    // No token holds a line break or a tab, so `column` is that of the character at `at` but for those.
+    let line = place.line.to_u64()
+    let column = place.column.to_u64()
+    let result = (line, column)
+    let at = place.start.to_u64()
+    while at < place.end.to_u64() {
+        let byte = bytes[at]
+        let width: u64 = 1
+        if byte == '\n' || (byte == '\r' && !(at + 1 < bytes.len() && bytes[at + 1] == '\n')) {
+            line += 1
+            column = 1
+        } else if byte == '\t' {
+            column = (column + 7) / 8 * 8 + 1
+        } else {
+            if byte >= 128 { width = (try std.bytes.utf8_step(bytes, at)).ok() ?? 1 }
+            // A character beyond 16 bits takes two columns.
+            let columns: u64 = if width == 4 { 2 } else { 1 }
+            result = (line, column + columns - 1)
+            column += columns
+        }
+        at += width
+    }
+    result
+}
+
+priv fn wrapped(
+    mut a: value.Arena
+    v: value.Value
+    strings: value.Strings
+) -> str needs { value.Predicates } fails { value.Error } {
+    value.wrap(value.print_open(mut a, v, strings)?, value.DEFAULT_WIDTH)
+}
+
+priv fn describe(
+    p: Program
+    mut a: value.Arena
+    error: Error
+    strings: value.Strings
+) -> str needs { value.Predicates } fails { value.Error } {
+    let place = if error.place is .Some(known) { location(p, known) } else { "an unknown place" }
+    match error.kind {
+        .Value(e) => value.describe_open(mut a, e, strings)?
+        .Arithmetic(e) => e.message()
+        .NotABoolean { condition, found } => describe_condition(condition, a.kind_text(found), place)
+        .NotComparable { operator, operand, found } => {
+            let which = if operand == 1 { "first" } else { "second" }
+            let shown = wrapped(mut a, found, strings)?
+            "The $which argument of $operator should be an integer, but instead it is:\n$shown"
+        }
+        .NotAnInteger { operator, operand, found } => {
+            let which = if operand == 1 { "first" } else { "second" }
+            let shown = wrapped(mut a, found, strings)?
+            "The $which argument of $operator should be an integer, but instead it is:\n$shown\n$place"
+        }
+        .NotEnumerableBound { bound } => describe_bound(mut a, bound, strings, place)?
+        .NotEnumerableChoice { .. } => {
+            "Attempted to compute the value of an expression of\nform CHOOSE x \\in S: P, but S was not enumerable.\n$place"
+        }
+        .NothingToChoose => {
+            "Attempted to compute the value of an expression of form\nCHOOSE x \\in S: P, but no element of S satisfied P.\n$place"
+        }
+        .ChoiceNotATuple => {
+            "Attempted to compute the value of an expression of form\nCHOOSE <<x1, ... , xN>> \\in S: P, but S was not a set\nof N-tuples.\n$place"
+        }
+        .PatternMismatch { .. } => "Argument mismatch in operator application.\n$place"
+        .FilterElementNotATuple { element, width } => {
+            let shown = wrapped(mut a, element, strings)?
+            "Attempted to check if the value:\n$shown\nis an element of a set of $width-tuples.\n$place"
+        }
+        .NoCase => "Attempted to evaluate a CASE with no conditions true.\n$place"
+        .NotAFunction { found } => "A non-function (${a.kind_text(found)}) was applied as a function.\n$place"
+        .NoField { record, name } => {
+            let shown = wrapped(mut a, record, strings)?
+            let field = value.print_open(mut a, a.string(name), strings)?
+            "Attempted to select nonexistent field $field from the record\n$shown\n$place"
+        }
+        .NotARecord { found, name } => {
+            let shown = wrapped(mut a, found, strings)?
+            let field = value.print_open(mut a, a.string(name), strings)?
+            "Attempted to select field $field from a non-record value $shown\n$place"
+        }
+        .NoDomain { found } => {
+            "Attempted to apply the operator DOMAIN to a non-function\n(${a.kind_text(found)})\n$place"
+        }
+        .SubsetOfNotEnumerable { .. } => {
+            "Attempted to evaluate an expression of form S \\subseteq T, but S was not enumerable.\n$place"
+        }
+        .UnboundedChoose => {
+            "TLC attempted to evaluate an unbounded CHOOSE.\nMake sure that the expression is of form CHOOSE x \\in S: P(x).\n$place"
+        }
+        .UnboundedQuantifier(quantifier) => {
+            let symbol = if quantifier == .ForAll { "\\A" } else { "\\E" }
+            "TLC attempted to evaluate an unbounded $symbol.\nMake sure that the expression is of form $symbol x \\in S: P(x).\n$place"
+        }
+        .Temporal { construct } => {
+            "TLC encountered a temporal formula ($construct) when evaluating a predicate or action.\n$place"
+        }
+        .Unsupported { construct } => "seirei-tla does not evaluate $construct yet.\n$place"
+        .Undefined { name } => {
+            "In evaluation, the identifier $name is either undefined or not an operator.\n$place"
+        }
+        .NotAnExpression => "Attempted to evaluate an expression that cannot be evaluated.\n$place"
+        .TooDeep => value.describe_open(mut a, .TooDeep, strings)?
+        .NumberTooBig { digits } => "TLC can't handle a number this big.\n$digits"
+        .Decimal { digits } => "TLC can't handle real numbers.\n$digits"
+        .NameNotInterned { name } => "The name $name was never interned. Call intern_names before compile."
+    }
+}
+
+priv fn describe_condition(condition: Condition, kind: str, place: str) -> str {
+    let (form, operand) = match condition {
+        .Conjunct => return "A non-boolean expression ($kind) was used as a formula in a conjunction.\n$place"
+        .Disjunct => return "A non-boolean expression ($kind) was used as a formula in a disjunction.\n$place"
+        .Equiv => {
+            return "Attempted to evaluate an expression of form P <=> Q when P or Q was not a boolean.\n$place"
+        }
+        .Not => return "Attempted to apply the operator ~ to a non-boolean\n($kind)\n$place"
+        .If => return "A non-boolean expression ($kind) was used as the condition of an IF.\n$place"
+        .Case => return "A non-boolean expression ($kind) was used as a condition of a CASE. $place"
+        .Body => return "TLC expected a boolean value, but did not find one. $place"
+        .Filter => {
+            return "Attempted to evaluate an expression of form {x \\in S : P(x)} when P was $kind.\n$place"
+        }
+        .AndLeft => ("P /\\ Q", "P")
+        .AndRight => ("P /\\ Q", "Q")
+        .OrLeft => ("P \\/ Q", "P")
+        .OrRight => ("P \\/ Q", "Q")
+        .ImpliesLeft => ("P => Q", "P")
+        .ImpliesRight => ("P => Q", "Q")
+    }
+    "Attempted to evaluate an expression of form $form when $operand was\n$kind.\n$place"
+}
+
+/// `getNonEnumerableErrorMsg`, which says more about `Nat`, `Int` and `Seq(S)`.
+priv fn describe_bound(
+    mut a: value.Arena
+    bound: value.Value
+    strings: value.Strings
+    place: str
+) -> str needs { value.Predicates } fails { value.Error } {
+    let shown = wrapped(mut a, bound, strings)?
+    let name = match a.view(bound) {
+        .Endless { which: .Naturals } => "Nat"
+        .Endless { which: .Integers } => "Int"
+        .Endless { which: .Sequences { .. } } => {
+            return "TLC encountered the non-enumerable quantifier bound\n$shown\n$place\nIn TLA+, Seq(S) represents the set of all finite sequences whose elements come from the set S. Even when S\nis a finite set, the number of possible sequences in Seq(S) is unbounded because sequences can have any\nfinite length (e.g., length 0, 1, 2, and so on). As a result, TLC cannot evaluate expressions that\nuniversally (\\A) or existentially (\\E) quantify over $shown, because this would require checking an\ninfinite number of cases. Note that for a finite set of sequences s, TLC handles s \\subseteq Seq(S).\nSee https://explain.tlapl.us/seq-unenumerable for additional details."
+        }
+        _ => return "TLC encountered a non-enumerable quantifier bound\n$shown.\n$place"
+    }
+    "TLC encountered the non-enumerable quantifier bound\n$shown\n$place\nThe set $name contains infinitely many elements. As a result, TLC cannot evaluate expressions that\nuniversally (\\A) or existentially (\\E) quantify over $shown, because this would require checking an\ninfinite number of cases. Note that TLC handles set membership like T \\subseteq $name for any finite set T."
+}

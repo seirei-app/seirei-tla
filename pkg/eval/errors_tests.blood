@@ -1,0 +1,204 @@
+// Every kind of error, by its kind, its text and its calls.
+namespace eval
+
+/// A short name for the kind of error that `expression` gives, or its value.
+fn kind_of(definitions: str, expression: str) -> str fails { Refused } {
+    let lab = lab([("M", "EXTENDS Integers\n$definitions\nE == $expression")])?
+    match try evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .None) {
+        .Ok(_) => "a value"
+        .Err(e) => match e.kind {
+            .Value(_) => "Value"
+            .Arithmetic(_) => "Arithmetic"
+            .NotABoolean { condition, .. } => "$condition".replace("Condition.", "")
+            .NotComparable { operator, operand, .. } => "NotComparable $operator $operand"
+            .NotAnInteger { operator, operand, .. } => "NotAnInteger $operator $operand"
+            .NotEnumerableBound { .. } => "NotEnumerableBound"
+            .NotEnumerableChoice { .. } => "NotEnumerableChoice"
+            .NothingToChoose => "NothingToChoose"
+            .ChoiceNotATuple => "ChoiceNotATuple"
+            .PatternMismatch { .. } => "PatternMismatch"
+            .FilterElementNotATuple { .. } => "FilterElementNotATuple"
+            .NoCase => "NoCase"
+            .NotAFunction { .. } => "NotAFunction"
+            .NoField { .. } => "NoField"
+            .NotARecord { .. } => "NotARecord"
+            .NoDomain { .. } => "NoDomain"
+            .SubsetOfNotEnumerable { .. } => "SubsetOfNotEnumerable"
+            .UnboundedChoose => "UnboundedChoose"
+            .UnboundedQuantifier(_) => "UnboundedQuantifier"
+            .Temporal { construct } => "Temporal $construct"
+            .Unsupported { construct } => "Unsupported $construct"
+            .Undefined { name } => "Undefined $name"
+            .NotAnExpression => "NotAnExpression"
+            .TooDeep => "TooDeep"
+            _ => "other"
+        }
+    }
+}
+
+test "each mistake has its own kind" {
+    let definitions = "VARIABLE v\nCONSTANT C\nRECURSIVE F(_)\nF(n) == F(n + 1)"
+    let cases: Vec<(str, str)> = [
+        ("1 = \"a\"", "Value"), ("1 \\div 0", "Arithmetic"), ("1 /\\ TRUE", "AndLeft"), ("TRUE /\\ 1", "AndRight"),
+        ("1 \\/ TRUE", "OrLeft"), ("FALSE \\/ 1", "OrRight"), ("1 => TRUE", "ImpliesLeft"),
+        ("TRUE => 1", "ImpliesRight"), ("1 <=> TRUE", "Equiv"), ("TRUE <=> 1", "Equiv"), ("~1", "Not"),
+        ("IF 1 THEN 2 ELSE 3", "If"), ("CASE 1 -> 2", "Case"), ("\\A x \\in {1} : x", "Body"),
+        ("CHOOSE x \\in {1} : x", "Body"), ("{x \\in {1} : x}", "Filter"), ("/\\ 1", "Conjunct"),
+        ("/\\ TRUE\n     /\\ 1", "Conjunct"), ("\\/ FALSE\n     \\/ 1", "Disjunct"), ("1 < \"a\"", "NotComparable < 2"),
+        ("\"a\" \\geq 1", "NotComparable >= 1"), ("1 + TRUE", "NotAnInteger + 2"), ("-\"a\"", "NotAnInteger -. 1"),
+        ("{} .. 2", "NotAnInteger .. 1"), ("\\E x \\in Nat : TRUE", "NotEnumerableBound"),
+        ("{x : x \\in 5}", "NotEnumerableBound"), ("CHOOSE x \\in Nat : TRUE", "NotEnumerableChoice"),
+        ("CHOOSE x \\in {1} : FALSE", "NothingToChoose"), ("CHOOSE <<x, y>> \\in {1} : TRUE", "ChoiceNotATuple"),
+        ("\\A <<x, y>> \\in {<<1>>} : TRUE", "PatternMismatch"),
+        ("{<<x, y>> \\in {1} : TRUE}", "FilterElementNotATuple"), ("CASE FALSE -> 1", "NoCase"),
+        ("{1}[1]", "NotAFunction"), ("[a |-> 1].b", "NoField"), ("(1).b", "NotARecord"), ("DOMAIN 1", "NoDomain"),
+        ("Nat \\subseteq Int", "SubsetOfNotEnumerable"), ("CHOOSE x : x", "UnboundedChoose"),
+        ("\\A x : x", "UnboundedQuantifier"), ("\\E x : x", "UnboundedQuantifier"), ("[]TRUE", "Temporal []A"),
+        ("<>TRUE", "Temporal <>A"), ("TRUE ~> TRUE", "Temporal a ~> b"), ("TRUE -+-> TRUE", "Temporal a -+-> formula"),
+        ("WF_v(TRUE)", "Temporal WF"), ("SF_v(TRUE)", "Temporal SF"), ("\\EE x : TRUE", "Temporal \\EE"),
+        ("\\AA x : TRUE", "Temporal \\AA"), ("v'", "Unsupported '"), ("UNCHANGED v", "Unsupported UNCHANGED"),
+        ("ENABLED TRUE", "Unsupported ENABLED"), ("TRUE \\cdot TRUE", "Unsupported \\cdot"),
+        ("[TRUE]_v", "Unsupported [A]_v"), ("<<TRUE>>_v", "Unsupported <<A>>_v"), ("v", "Undefined v"),
+        ("C", "Undefined C"), ("F(0)", "TooDeep"),
+    ]
+    for (expression, wanted) in cases {
+        let found = kind_of(definitions, expression) catch { Refused { message } => message }
+        if found != wanted { dbg("$expression: $found") }
+        assert found == wanted
+    }
+}
+
+test "operators that TLC has in Java are refused by name, and the others of their modules are not" {
+    let cases: Vec<(str, str, str)> = [
+        ("Sequences", "Len(<<1>>)", "Unsupported Sequences!Len"),
+        ("Sequences", "<<1>> \\o <<2>>", "Unsupported Sequences!\\o"),
+        ("FiniteSets", "Cardinality({1})", "Unsupported FiniteSets!Cardinality"),
+        ("TLC", "1 :> 2", "Unsupported TLC!:>"), ("TLC", "TLCGet(1)", "Unsupported TLC!TLCGet"),
+        ("Bags", "EmptyBag", "Unsupported Bags!EmptyBag"), ("TLCExt", "TLCModelValue(\"m\")", "Unsupported TLCExt!TLCModelValue"),
+        ("Json", "ToJson(1)", "Unsupported Json!ToJson"), ("Reals", "Real", "a value"),
+        ("Randomization", "RandomSubset(1, {1})", "Unsupported Randomization!RandomSubset"),
+    ]
+    for (module, expression, wanted) in cases {
+        let lab = lab([("M", "EXTENDS $module\nE == $expression")])?
+        let found = match try evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .None) {
+            .Ok(_) => "a value"
+            .Err(e) => if e.kind is .Unsupported { construct } { "Unsupported $construct" } else { "another error" }
+        }
+        assert found == wanted
+    }
+}
+
+test "numbers that do not fit are refused before anything runs, also where nothing uses them" {
+    for (body, wanted) in [
+        ("Unused == 2147483648", "compile: NumberTooBig 2147483648"),
+        ("Unused(x) == LET y == \\h80000000 IN x", "compile: NumberTooBig \\h80000000"),
+        ("ASSUME 99999999999999999999999 > 1", "compile: NumberTooBig 99999999999999999999999"),
+        ("Unused == 1.5", "compile: Decimal 1.5"),
+    ] {
+        let refused = try lab([("M", "EXTENDS Integers\n$body")])
+        assert refused is .Err(Refused { message }) && message == wanted
+    }
+}
+
+test "a theorem with assumptions and a definition with parameters are no roots" {
+    let lab = lab([("M", "THEOREM T == ASSUME TRUE PROVE TRUE\nF(x) == x")])?
+    for name in ["T", "F"] {
+        let refused = try evaluate(lab.program, mut lab.arena, root_named(lab, name)?, .None)
+        assert refused is .Err(Error { kind: .NotAnExpression, .. })
+    }
+}
+
+test "compile asks for the names first" {
+    provide { std.sys.MemFs } {
+        write_modules([("M", "E == \"a name\"")])?
+        let spec = sema.load("/spec/M.tla", [])?
+        let a = value.Arena.new()
+        let refused = try compile(spec, [], mut a, value.Strings.new())
+        assert refused is .Err(Error { kind: .NameNotInterned { .. }, .. })
+    }
+}
+
+test "an error lists the calls around it, innermost first" {
+    let definitions = "Div(x) == 1 \\div x\nOuter(y) == 1 + Div(y)\nf[n \\in Nat] == Outer(n)"
+    let lab = lab([("M", "EXTENDS Integers\n$definitions\nE == f[0]\nL == LET G(H(_)) == H(0) IN G(LAMBDA z : z \\div z)")])?
+    let failed = try evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .None)
+    assert failed is .Err(_)
+    if failed is .Err(e) {
+        assert location(lab.program, e.place ?? e.calls[0].place) == "line 3, col 11 to line 3, col 18 of module M"
+        let seen = [describe_use(lab, entry) for entry in e.calls]
+        assert seen == ["Div at 4", "Outer at 5", "function at 6"]
+        assert e.omitted == 0
+    }
+    let inner = try evaluate(lab.program, mut lab.arena, root_named(lab, "L")?, .None)
+    assert inner is .Err(_)
+    if inner is .Err(e) { assert [describe_use(lab, entry) for entry in e.calls] == ["lambda at 7", "G at 7"] }
+}
+
+fn describe_use(lab: Lab, entry: Use) -> str {
+    let name = match entry.used {
+        .Definition(id) => lab.spec.name(.Definition(id))
+        .Lambda(_) => "lambda"
+        .Function(_) => "function"
+        .Filter(_) => "filter"
+    }
+    "$name at ${entry.place.line}"
+}
+
+test "the calls of a deep recursion are cut, and the rest is counted" {
+    let lab = lab([("M", "EXTENDS Integers\nRECURSIVE F(_)\nF(n) == IF n = 0 THEN 1 \\div 0 ELSE 1 + F(n - 1)\nE == F(1000)")])?
+    let failed = try evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .None)
+    assert failed is .Err(_)
+    if failed is .Err(e) {
+        assert e.calls.len() == MAX_CALLS
+        assert e.calls.len() + e.omitted == 1001
+    }
+}
+
+test "an error in a filtered set comes with the set" {
+    let lab = lab([("M", "EXTENDS Integers\nE == {x \\in SUBSET {1} : 1 \\div 0 = 1} = {}")])?
+    let failed = try evaluate(lab.program, mut lab.arena, root_named(lab, "E")?, .None)
+    assert failed is .Err(_)
+    if failed is .Err(e) {
+        assert e.kind is .Arithmetic(_)
+        assert [describe_use(lab, entry) for entry in e.calls] == ["filter at 3"]
+        assert e.undecided(lab.arena)
+    }
+}
+
+// SANY accepts these. `pkg/sema` cannot give `ENABLED` its meaning in them, so no specification that holds one may
+// reach the evaluator.
+test "a call that ENABLED would bind in an unsupported way never gets an answer" {
+    let action = "VARIABLES u, v\n"
+    for (root, inner, construct) in [
+        (
+            "VARIABLE x\nI == INSTANCE Inner WITH u <- x, v <- x\nE == I!Can",
+            "${action}RECURSIVE Go(_)\nGo(p) == ENABLED p \\/ Go(p)\nCan == Go(u' = 1)",
+            "the recursive operator `Go` with an argument that `ENABLED` or `\\cdot` binds",
+        ),
+        (
+            "VARIABLE x\nI == INSTANCE Inner WITH u <- x, v <- x\nE == I!Op(LAMBDA a : a' = 1)",
+            "${action}Op(F(_)) == ENABLED (F(u) /\\ v' = 2)",
+            "an operator that primes its parameter, as an argument of `I!Op`",
+        ),
+        (
+            "VARIABLE x\nI == INSTANCE Inner WITH u <- x, v <- x\nE == I!Op(LAMBDA a : a' = 1)",
+            "${action}Op(F(_)) == F(u) \\cdot (v = 2)",
+            "an operator that primes its parameter, as an argument of `I!Op`",
+        ),
+        (
+            "VARIABLE x\nK == INSTANCE Inner WITH u <- x, v <- x\nA == LET J == INSTANCE Inner WITH u <- {x}, v <- x IN J!Op\nB == A!:\nE == B!1!J!Op!1",
+            "${action}Op == <<u, 1>>",
+            "",
+        ),
+    ] {
+        let found = try lab([("M", root.clone()), ("Inner", inner.clone())])
+        let .Err(Refused { message }) = found else {
+            let _ = dbg("accepted: $root")
+            assert false
+            return
+        }
+        let expected = message.starts_with("sema: ") && message.contains("not supported: $construct")
+        if !expected { let _ = dbg(message) }
+        assert expected
+    }
+}

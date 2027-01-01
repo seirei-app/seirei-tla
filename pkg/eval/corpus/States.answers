@@ -1,0 +1,32 @@
+EVariable	value	3
+EVariables	value	<<3, <<10, 20>>, "start">>
+EFunction	value	20
+EFunctionWhole	value	<<10, 20>>
+EString	value	"start"
+ELazy	value	{{}, {1}, {2}, {1, 2}}
+ELazyMember	value	TRUE
+ERecord	value	[zeta |-> 1, alpha |-> {1, 2}]
+ERecordField	value	{1, 2}
+ERecordFields	value	{"zeta", "alpha"}
+EExpression	value	13
+EPredicate	value	TRUE
+EOperator	value	TRUE
+EOperatorString	value	FALSE
+EQuantifier	value	TRUE
+EFilter	value	{1, 2}
+EFilterLazy	value	{i \in Nat : <expression line 44, col 29 to line 44, col 33 of module States> }
+EFilterLazyMember	value	TRUE
+EMap	value	{4, 5}
+EFunctionOfState	value	<<4, 5>>
+EFunctionLazy	value	7
+EExcept	value	<<13, 20>>
+ELet	value	16
+ELambda	value	6
+EChoose	value	4
+ECase	value	3
+EWrongKind	error	assert	Attempted to evaluate an expression of form P /\ Q when P was%0Aan integer.%0Aline 54, col 15 to line 54, col 23 of module States
+EWrongOutside	error	assert	Attempted to apply function:%0A<<10, 20>>%0Ato argument 3, which is not in the domain of the function.
+EWrongCompare	error	assert	Attempted to check equality of string "start" with non-string:%0A3
+EWrongFails	error	eval	The second argument of \div is 0.
+EEqual	value	TRUE
+EIf	value	1

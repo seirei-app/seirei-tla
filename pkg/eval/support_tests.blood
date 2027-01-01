@@ -1,0 +1,72 @@
+namespace eval
+
+/// A module that is loaded and compiled, with the arena for its values.
+struct Lab {
+    spec: sema.Spec
+    program: Program
+    arena: value.Arena
+    strings: value.Strings
+}
+
+struct Refused { message: str }
+
+/// Loads modules, given as names and bodies, from a file system in memory. The first one is the root.
+fn lab(modules: [(str, str)]) -> Lab fails { Refused } {
+    provide { std.sys.MemFs } {
+        let written = try write_modules(modules)
+        assert written is .Ok(_)
+        match try sema.load("/spec/${modules[0].0}.tla", []) {
+            .Ok(spec) => lab_of(move spec)?
+            .Err(e) => fail Refused { message: "sema: $e" }
+        }
+    }
+}
+
+fn write_modules(modules: [(str, str)]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/spec")?
+    for (name, body) in modules {
+        std.sys.write_text("/spec/$name.tla", "---- MODULE $name ----\n$body\n====\n")?
+    }
+}
+
+fn lab_of(move spec: sema.Spec) -> Lab fails { Refused } {
+    let strings = value.Strings.new()
+    intern_names(spec, [], mut strings)
+    let arena = value.Arena.new()
+    let program = compile(spec, [], mut arena, strings) catch {
+        e => fail Refused { message: "compile: ${kind_name(e.kind)}" }
+    }
+    Lab { spec, program, arena, strings }
+}
+
+fn kind_name(kind: Error.Kind) -> str {
+    match kind {
+        .NumberTooBig { digits } => "NumberTooBig $digits"
+        .Decimal { digits } => "Decimal $digits"
+        .NameNotInterned { name } => "NameNotInterned $name"
+        _ => "other"
+    }
+}
+
+fn root_named(lab: Lab, name: str) -> Root fails { Refused } {
+    let .Some(.Definition(id)) = lab.spec.find(lab.spec.root, name) else { fail Refused { message: "no definition $name" } }
+    .Definition(id)
+}
+
+/// The text of the value, or `! ` and the message of the error.
+fn Lab.answer(mut lab: Lab, name: str) -> str fails { Refused } {
+    let root = root_named(lab, name)?
+    let answer = try {
+        let result = evaluate(lab.program, mut lab.arena, root, .None)?
+        print(lab.program, mut lab.arena, result, lab.strings)?
+    } catch {
+        e => "! ${message(lab.program, mut lab.arena, e, lab.strings)}"
+    }
+    answer
+}
+
+/// The answer for `E == expression`, in a module that extends `Integers` and has `definitions`.
+fn answer(definitions: str, expression: str) -> str fails { Refused } {
+    let lab = lab([("M", "EXTENDS Integers\n$definitions\nE == $expression")])?
+    lab.answer("E")?
+}

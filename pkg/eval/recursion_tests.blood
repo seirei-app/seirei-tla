@@ -1,0 +1,134 @@
+// Recursion without end and values that nest deeply, on the main thread and on a worker. A thread of each kind
+// has 8 MiB of stack. A crash fails the whole run, so these tests pass only with a typed error.
+namespace eval
+
+const DEFINITIONS: str = "RECURSIVE F(_), T(_), G(_), L(_), N(_), B(_), D(_), W(_), C(_), X(_), U(_), V(_), R(_), Sum(_)
+F(n) == 1 + F(n + 1)
+T(n) == T(n + 1)
+Ap(Op(_), x) == Op(x)
+f[n \\in Nat] == f[n + 1]
+Sum(n) == IF n = 0 THEN 0 ELSE 1 + Sum(n - 1)
+sum[n \\in Nat] == IF n = 0 THEN 0 ELSE 1 + sum[n - 1]
+G(n) == {x \\in SUBSET {1} : x \\in G(n + 1)}
+L(n) == IF [x \\in SUBSET {1} |-> L(n + 1)] = <<1>> THEN 1 ELSE 2
+N(n) == IF n = 0 THEN {} ELSE {N(n - 1)}
+B(n) == IF n = 0 THEN <<>> ELSE [a |-> B(n - 1)]
+D(n) == {x \\in SUBSET {1} : D(n + 1) = {}}
+W(n) == [x \\in SUBSET {1} |-> W(n + 1)]
+C(n) == CHOOSE x \\in {y \\in SUBSET {1} : C(n + 1) = y} : TRUE
+X(n) == [[x \\in Nat |-> X(n + 1)] EXCEPT ![1][2] = 3]
+U(n) == IF n = 0 THEN SUBSET {1} ELSE U(n - 1) \\cup (SUBSET {1})
+V(n) == {x \\in SUBSET {1} : \\E y \\in {z \\in SUBSET {1} : V(n + 1) = {}} : TRUE}
+R(n) == {x \\in SUBSET {1} : \\A y \\in 1..1 : x \\in R(n + 1)}"
+
+/// Each of these has to end as too deep: while it is evaluated, compared, or printed, or while the message of
+/// another error about a deep value is made.
+const ENDLESS: [str; 25] = [
+    "F(0)", "T(0)", "f[0]", "Ap(F, 1)", "Ap(LAMBDA x : F(x), 1)", "LET RECURSIVE h(_) h(n) == h(n + 1) IN h(0)",
+    "LET RECURSIVE a, h(_) h(x) == a a == h(1) IN a", "{1} \\in G(0)", "G(0) = {}", "L(0)",
+    "{1} \\in D(0)", "W(0) = W(1)", "C(0)", "X(0)", "X(0)[1]", "V(0) = {}", "{1} \\in R(0)",
+    "N(50000)", "N(50000) = N(50000)", "N(50000) + 1", "B(50000)", "B(50000).b",
+    "U(50000)", "{1} \\in U(50000)", "{x \\in SUBSET {1} : f[0] = 1} = {}",
+]
+
+fn is_too_deep(expression: str) -> bool {
+    let found = answer(DEFINITIONS, expression) catch { Refused { message } => message }
+    found.contains("nest too deeply")
+}
+
+fn wrong_ones() -> Vec<str> { [text.clone() for text in ENDLESS if !is_too_deep(text)] }
+
+@timeout(ms: 120000)
+test "recursion without end is a typed error on the main thread" {
+    let wrong = wrong_ones()
+    for text in wrong { dbg(text.clone()) }
+    assert wrong.is_empty()
+}
+
+@timeout(ms: 120000)
+test "recursion without end is a typed error on a worker" {
+    provide { std.tasks.PoolTasks } {
+        let answers = std.tasks.for_n_bounded(ENDLESS.len(), 2) { i => is_too_deep(ENDLESS[i]) }
+        assert [ENDLESS[i].clone() for i in 0..answers.len() if !answers[i]] == []
+    }
+}
+
+/// Making the message of such an error fails with another error of the same kind, without end.
+@timeout(ms: 20000)
+test "the message about a value without end ends" {
+    for (definitions, expression) in [
+        ("RECURSIVE Y\nY == UNION {y \\in SUBSET {{1}} : Y.a}", "Y.a"),
+        ("RECURSIVE Z(_)\nZ(n) == UNION {y \\in SUBSET {{1}} : Z(n) + 1 = 2}", "Z(0) + 1"),
+    ] {
+        let lab = lab([("M", "EXTENDS Integers\n$definitions\nE == $expression")])?
+        prepare(lab.program, mut lab.arena, lab.strings)
+        assert lab.answer("E")?.contains("nest too deeply")
+    }
+}
+
+test "a lazy value whose elements never end prints as it is written" {
+    for (expression, wanted) in [
+        ("G(0)", "{x \\in {{}, {1}} : <expression line 10, col 29 to line 10, col 42 of module M> }"),
+        ("D(0)", "{x \\in {{}, {1}} : <expression line 14, col 29 to line 14, col 41 of module M> }"),
+        // The elements can be listed here, but not sorted.
+        (
+            "(SUBSET {1}) \\cup {G(0)}",
+            "({{x \\in {{}, {1}} : <expression line 10, col 29 to line 10, col 42 of module M> }}) \\cup ({{}, {1}})",
+        ),
+        ("<<1, G(0)>>[1]", "1"),
+    ] {
+        assert answer(DEFINITIONS, expression)? == wanted
+    }
+}
+
+/// TLC reaches 1121 levels with its default stack, and 3347 once Java has compiled its code.
+const DEEP: [(str, str); 4] = [
+    ("Sum(20000)", "20000"), ("sum[20000]", "20000"), ("LET RECURSIVE h(_) h(n) == IF n = 0 THEN 0 ELSE h(n - 1) IN h(20000)", "0"),
+    ("Ap(Sum, 20000)", "20000"),
+]
+
+test "recursion goes far deeper than in TLC, also on a worker" {
+    for (expression, wanted) in DEEP { assert answer(DEFINITIONS, expression)? == wanted }
+    provide { std.tasks.PoolTasks } {
+        let answers = std.tasks.for_n_bounded(DEEP.len(), 2) { i => answer(DEFINITIONS, DEEP[i].0) catch { Refused { message } => message } }
+        for i in 0..answers.len() { assert answers[i] == DEEP[i].1 }
+    }
+}
+
+test "after an error the arena is as good as before" {
+    let lab = lab([("M", "EXTENDS Integers\n$DEFINITIONS\nE == F(0)\nGood == N(3)")])?
+    let before = lab.arena.binding_count()
+    for _ in 0..5 { assert lab.answer("E")?.contains("nest too deeply") }
+    assert lab.answer("Good")? == "{{{{}}}}"
+    // Only what lazy sets captured is still there.
+    assert lab.arena.binding_count() < before + 40000
+}
+
+/// Constructs to nest, with the number of levels that `sema.load` accepts. `compile` calls itself for the parts
+/// of an expression, and only the limits of `sema` stop that. Names with `#` get a number in every level.
+const NESTED: [(str, str, u64); 16] = [
+    ("Id(", ")", 490), ("On(LAMBDA a : a, ", ")", 490), ("{", "}", 490), ("<<", ">>", 490), ("IF TRUE THEN ", " ELSE 1", 490),
+    ("CASE TRUE -> ", "", 490), ("LET b# == 1 IN ", "", 490), ("LET b# == ", " IN b#", 90), ("\\E c# \\in {TRUE} : ", "", 490),
+    ("CHOOSE e# \\in {TRUE} : ", "", 490), ("[g# \\in {1} |-> ", "]", 490), ("[h |-> ", "]", 490),
+    ("[<<1>> EXCEPT ![1] = ", "]", 490), ("{g# \\in {1} : ", "}", 490), ("{", " : g# \\in {1}}", 490), ("(1 + ", ")", 990),
+]
+
+fn nested_answer(open: str, close: str, count: u64) -> str {
+    let text = ""
+    for i in 0..count { text.push(open.replace("#", "$i")) }
+    text.push("TRUE")
+    for i in 0..count { text.push(close.replace("#", "${count - 1 - i}")) }
+    answer("Id(a) == a\nOn(H(_), a) == H(a)", text) catch { Refused { message } => "refused: $message" }
+}
+
+@timeout(ms: 120000)
+test "no construct overflows the stack of compile at the nesting limit" {
+    provide { std.tasks.PoolTasks } {
+        for (open, close, count) in NESTED {
+            let found = nested_answer(open, close, count)
+            if found.starts_with("refused") { dbg("$open: $found") }
+            assert !found.starts_with("refused")
+            assert std.tasks.for_n_bounded(2, 2) { _ => nested_answer(open, close, count) } == [found.clone(), found]
+        }
+    }
+}

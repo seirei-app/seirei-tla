@@ -37,17 +37,20 @@ pub fn normalize_open(mut a: Arena, v: Value) -> Value needs { Predicates } fail
 }
 
 priv fn normalize_below(mut a: Arena, v: Value) -> Value needs { Predicates } fails { Error } {
-    let known = a.normal[v.id.to_u64()]
+    let known = normal_id(a, v)
     if known != UNKNOWN {
         return Value { id: known }
     }
+    a.enter(NORMALIZE_COST)?
+    defer a.leave(NORMALIZE_COST)
     check_size(node_at(a, v))?
     let node = node_at(a, v)
     if node is .Endless { .. } {
         fail .NoNormalForm { set: v }
     }
-    if node is .Lazy { .. } {
-        let result = normalize_below(mut a, build(mut a, v)?)?
+    if node is .Lazy { .. } | .Lambda { .. } {
+        let list = if node is .Lazy { .. } { build(mut a, v)? } else { as_built(mut a, v)? }
+        let result = normalize_below(mut a, list)?
         a.normal[v.id.to_u64()] = result.id
         return result
     }
@@ -139,6 +142,9 @@ priv fn Arena.pending_span(a: Arena, base: u64) -> Span {
 }
 
 priv fn share_scalar(mut a: Arena, node: Node) -> Value {
+    if node is .Int { value } && value >= -IMMEDIATE_INTS && value < IMMEDIATE_INTS {
+        return a.int(value)
+    }
     a.share(node, a.pending.len())
 }
 
@@ -215,6 +221,6 @@ priv fn Node.head(node: Node) -> (u64, u64) {
         .Record { .. } => (9, 0),
         .Function { .. } => (10, 0),
         // `normalize_below` has replaced or refused these.
-        .Lazy { .. } | .Endless { .. } => (0, 0),
+        .Lazy { .. } | .Lambda { .. } | .Endless { .. } => (0, 0),
     }
 }

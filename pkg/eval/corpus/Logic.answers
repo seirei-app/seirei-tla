@@ -1,0 +1,76 @@
+EAndBothTrue	value	TRUE
+EAndStopsAtFalse	value	FALSE
+EAndReachesRight	error	eval	The second argument of \div is 0.
+EAndLeftFails	error	eval	The second argument of \div is 0.
+EAndLeftNumber	error	assert	Attempted to evaluate an expression of form P /\ Q when P was%0Aan integer.%0Aline 13, col 19 to line 13, col 28 of module Logic
+EAndRightNumber	error	assert	Attempted to evaluate an expression of form P /\ Q when Q was%0Aan integer.%0Aline 14, col 20 to line 14, col 28 of module Logic
+EAndRightNumberNotReached	value	FALSE
+EAndLeftString	error	assert	Attempted to evaluate an expression of form P /\ Q when P was%0Aa string.%0Aline 16, col 19 to line 16, col 33 of module Logic
+EAndChain	value	FALSE
+EAndChainNumber	error	assert	Attempted to evaluate an expression of form P /\ Q when Q was%0Aa set of the form {e1, ... ,eN}.%0Aline 18, col 20 to line 18, col 29 of module Logic
+EOrStopsAtTrue	value	TRUE
+EOrReachesRight	error	eval	The second argument of \div is 0.
+EOrLeftFails	error	eval	The second argument of \div is 0.
+EOrLeftSet	error	assert	Attempted to evaluate an expression of form P \/ Q when P was%0Aa set of the form {e1, ... ,eN}.%0Aline 23, col 15 to line 23, col 25 of module Logic
+EOrRightTuple	error	assert	Attempted to evaluate an expression of form P \/ Q when Q was%0Aa tuple.%0Aline 24, col 18 to line 24, col 31 of module Logic
+EOrRightTupleNotReached	value	TRUE
+EOrBothFalse	value	FALSE
+EImpliesFalseStops	value	TRUE
+EImpliesReachesRight	error	eval	The second argument of \div is 0.
+EImpliesLeftRecord	error	assert	Attempted to evaluate an expression of form P => Q when P was%0Aa record.%0Aline 30, col 23 to line 30, col 39 of module Logic
+EImpliesRightFunction	error	assert	Attempted to evaluate an expression of form P => Q when Q was%0Aa function  of the form (d1 :> e1 @@ ... @@ dN :> eN).%0Aline 31, col 26 to line 31, col 53 of module Logic
+EImpliesRightNotReached	value	TRUE
+EImpliesFalse	value	FALSE
+EImpliesNested	value	TRUE
+EEquivEqual	value	TRUE
+EEquivDifferent	value	FALSE
+EEquivLeftNumber	error	assert	Attempted to evaluate an expression of form P <=> Q when P or Q was not a boolean.%0Aline 38, col 21 to line 38, col 30 of module Logic
+EEquivRightNumber	error	assert	Attempted to evaluate an expression of form P <=> Q when P or Q was not a boolean.%0Aline 39, col 22 to line 39, col 31 of module Logic
+EEquivEvaluatesBothFirst	error	eval	The second argument of \div is 0.
+EEquivSpelling	value	TRUE
+ENotTrue	value	FALSE
+ENotNumber	error	assert	Attempted to apply the operator ~ to a non-boolean%0A(an integer)%0Aline 44, col 15 to line 44, col 16 of module Logic
+ENotSpelling	value	TRUE
+ENotSet	error	assert	Attempted to apply the operator ~ to a non-boolean%0A(a set of the form {e1, ... ,eN})%0Aline 46, col 12 to line 46, col 22 of module Logic
+ENotFails	error	eval	The second argument of \div is 0.
+ENotPrecedence	value	FALSE
+EListAnd	value	TRUE
+EListAndStops	value	FALSE
+EListAndReaches	error	eval	The second argument of \div is 0.
+EListAndNumber	error	assert	A non-boolean expression (an integer) was used as a formula in a conjunction.%0Aline 58, col 22 to line 58, col 26 of module Logic
+EListAndNumberFirst	error	assert	A non-boolean expression (a string) was used as a formula in a conjunction.%0Aline 59, col 27 to line 59, col 29 of module Logic
+EListAndOneItem	error	assert	A non-boolean expression (an integer) was used as a formula in a conjunction.%0A5
+EListOr	value	TRUE
+EListOrReaches	error	eval	The second argument of \div is 0.
+EListOrNumber	error	assert	A non-boolean expression (an integer) was used as a formula in a disjunction.%0A3
+EListOrAllFalse	value	FALSE
+EListNested	value	TRUE
+EListNestedNumber	error	assert	A non-boolean expression (a tuple) was used as a formula in a conjunction.%0Aline 78, col 28 to line 78, col 31 of module Logic
+EIfTrue	value	1
+EIfFalse	value	2
+EIfNumber	error	assert	A non-boolean expression (an integer) was used as the condition of an IF.%0Aline 83, col 14 to line 83, col 31 of module Logic
+EIfString	error	assert	A non-boolean expression (a string) was used as the condition of an IF.%0Aline 84, col 14 to line 84, col 36 of module Logic
+EIfConditionFails	error	eval	The second argument of \div is 0.
+EIfBranchFails	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 7, col 9 to line 7, col 30 of module Logic
+EIfNested	value	2
+EIfDifferentKinds	value	{1}
+ECaseFirstTrue	value	1
+ECaseSecond	value	2
+ECaseLaterNotReached	value	1
+ECaseConditionFails	error	eval	The second argument of \div is 0.
+ECaseNone	error	assert	Attempted to evaluate a CASE with no conditions true.%0Aline 94, col 14 to line 94, col 42 of module Logic
+ECaseOther	value	3
+ECaseOtherNotReached	value	1
+ECaseOtherFails	error	eval	The second argument of \div is 0.
+ECaseNumber	error	assert	A non-boolean expression (an integer) was used as a condition of a CASE. 1
+ECaseNumberSecond	error	assert	A non-boolean expression (a tuple) was used as a condition of a CASE. line 99, col 41 to line 99, col 48 of module Logic
+ECaseOneArm	value	"one"
+ECaseNested	value	4
+ETrue	value	TRUE
+EBoolean	value	{FALSE, TRUE}
+EBooleanMember	value	TRUE
+EBooleanNumber	error	assert	Attempted to compare integer 1 with non-integer:%0ATRUE
+EEqualBooleans	value	TRUE
+EEqualEvaluatesBoth	error	eval	The second argument of \div is 0.
+ENotEqual	value	TRUE
+ENotEqualSpelling	value	FALSE

@@ -1,0 +1,226 @@
+// Random expressions, most of them wrong somewhere. Whatever they say, evaluating and printing them ends with
+// text or with an error that has a message, and the arena is ready for the next one.
+namespace eval
+
+/// Builds the text of an expression. `names` are the bound names in scope.
+struct Writer {
+    tape: std.Tape
+    names: Vec<str>
+    next_name: u64
+}
+
+const HELPERS: str = "RECURSIVE Down(_), Nest(_, _), Endless(_), Sum(_)
+Down(n) == IF n = 0 THEN 0 ELSE 1 + Down(n - 1)
+Nest(n, x) == IF n = 0 THEN x ELSE {Nest(n - 1, x)}
+Endless(n) == {x \\in SUBSET {1} : x \\in Endless(n + 1)}
+Sum(S) == IF S = {} THEN 0 ELSE LET x == CHOOSE x \\in S : TRUE IN x + Sum(S \\ {x})
+fact[n \\in Nat] == IF n = 0 THEN 1 ELSE n * fact[n - 1]
+loop[n \\in Nat] == loop[n + 1]
+Twice(F(_), x) == F(F(x))
+Both(F(_, _), x, y) == <<F(x, y), F(y, x)>>"
+
+fn Writer.pick(mut w: Writer, count: u64) -> u64 { w.tape.pick(count) }
+
+fn Writer.fresh(mut w: Writer) -> str {
+    w.next_name += 1
+    "v${w.next_name}"
+}
+
+fn Writer.leaf(mut w: Writer) -> str {
+    if !w.names.is_empty() && w.pick(3) > 0 { return w.names[w.pick(w.names.len())].clone() }
+    let leaves = [
+        "0", "1", "2", "3", "(-1)", "2147483647", "TRUE", "FALSE", "\"a\"", "\"b\"", "{}", "<<>>", "Nat", "Int", "STRING",
+        "BOOLEAN", "(1..3)", "{1, 2}", "{\"a\", 1}", "<<1, 2>>", "[a |-> 1, b |-> 2]", "Endless(0)", "fact", "loop", "Down(40)",
+    ]
+    leaves[w.pick(leaves.len())].clone()
+}
+
+/// A body in which `names` are bound.
+fn Writer.under(mut w: Writer, names: [str], wanted: Wanted, depth: u64) -> str {
+    let before = w.names.len()
+    for name in names { w.names.push(name.clone()) }
+    let text = w.operand(wanted, depth)
+    w.names.truncate(before)
+    text
+}
+
+const INFIX: [str; 25] = [
+    "+", "-", "*", "\\div", "%", "^", "<", "\\leq", ">", "\\geq", "=", "#", "\\in", "\\notin", "\\subseteq", "\\cup",
+    "\\cap", "\\", "\\X", "/\\", "\\/", "=>", "<=>", "..", "=",
+]
+
+/// What an operator wants for an operand.
+@derive(Copy)
+enum Wanted { Number, Truth, Set, Function, Anything }
+
+/// An expression that is usually of the wanted type.
+fn Writer.operand(mut w: Writer, wanted: Wanted, depth: u64) -> str {
+    if depth == 0 || w.pick(6) == 0 { return w.expression(depth) }
+    let d = depth - 1
+    match wanted {
+        .Number => match w.pick(6) {
+            0 | 1 => "${w.pick(4)}"
+            2 => "Sum(${w.operand(.Set, d)})"
+            3 => "Down(${w.pick(50)})"
+            _ => "(${w.operand(.Number, d)} ${INFIX[w.pick(5)]} ${w.operand(.Number, d)})"
+        }
+        .Truth => match w.pick(6) {
+            0 => "(~${w.operand(.Truth, d)})"
+            1 | 2 => "(${w.operand(.Number, d)} ${INFIX[6 + w.pick(6)]} ${w.operand(.Number, d)})"
+            3 => "(${w.operand(.Anything, d)} \\in ${w.operand(.Set, d)})"
+            4 => w.quantifier(d, ["\\A", "\\E"][w.pick(2)])
+            _ => "(${w.operand(.Truth, d)} ${INFIX[19 + w.pick(4)]} ${w.operand(.Truth, d)})"
+        }
+        .Set => match w.pick(7) {
+            0 => "(0..${w.pick(4)})"
+            1 => "{${w.operand(.Number, d)}, ${w.operand(.Number, d)}}"
+            2 => "(${w.operand(.Set, d)} ${INFIX[15 + w.pick(4)]} ${w.operand(.Set, d)})"
+            // Only of a small set: a search through the subsets of a large one takes forever, as in TLC.
+            3 => "(SUBSET {${w.operand(.Number, d)}, ${w.leaf()}})"
+            4 => w.filter(d)
+            5 => "[${w.operand(.Set, d)} -> ${w.operand(.Set, d)}]"
+            _ => "{${w.leaf()}}"
+        }
+        .Function => match w.pick(4) {
+            0 => "<<${w.operand(.Number, d)}, ${w.operand(.Number, d)}>>"
+            1 => "fact"
+            _ => w.function(d)
+        }
+        .Anything => w.expression(depth)
+    }
+}
+
+fn Writer.quantifier(mut w: Writer, d: u64, word: str) -> str {
+    let set = w.operand(.Set, d)
+    let (binder, names) = w.binder()
+    "($word $binder \\in $set : ${w.under(names, .Truth, d)})"
+}
+
+fn Writer.filter(mut w: Writer, d: u64) -> str {
+    let set = w.operand(.Set, d)
+    let (binder, names) = w.binder()
+    "{$binder \\in $set : ${w.under(names, .Truth, d)}}"
+}
+
+fn Writer.function(mut w: Writer, d: u64) -> str {
+    let set = w.operand(.Set, d)
+    let (binder, names) = w.binder()
+    "[$binder \\in $set |-> ${w.under(names, .Anything, d)}]"
+}
+
+fn Writer.expression(mut w: Writer, depth: u64) -> str {
+    if depth == 0 { return w.leaf() }
+    let d = depth - 1
+    match w.pick(25) {
+        0 | 1 => w.operand(.Number, depth)
+        2 | 3 => w.operand(.Truth, depth)
+        4 | 5 => w.operand(.Set, depth)
+        6 => "(${w.expression(d)} ${INFIX[w.pick(INFIX.len())]} ${w.expression(d)})"
+        7 => "(UNION {${w.operand(.Set, d)}, ${w.operand(.Set, d)}})"
+        8 => "(DOMAIN ${w.operand(.Function, d)})"
+        9 => "<<${w.expression(d)}, ${w.expression(d)}>>"
+        10 => "[a |-> ${w.expression(d)}, b |-> ${w.expression(d)}]"
+        11 => "[a : ${w.operand(.Set, d)}, c : ${w.operand(.Set, d)}]"
+        12 | 13 => "${w.operand(.Function, d)}[${w.operand(.Number, d)}]"
+        14 => "[a |-> ${w.expression(d)}, b |-> 1].${if w.pick(4) > 0 { "a" } else { "c" }}"
+        15 => "(IF ${w.operand(.Truth, d)} THEN ${w.expression(d)} ELSE ${w.expression(d)})"
+        16 => "(CASE ${w.operand(.Truth, d)} -> ${w.expression(d)} [] OTHER -> ${w.expression(d)})"
+        17 | 18 => {
+            let step = w.operand(.Number, d)
+            let value = w.under(["@"], .Anything, d)
+            "[${w.operand(.Function, d)} EXCEPT ![$step] = $value]"
+        }
+        19 => {
+            let set = w.operand(.Set, d)
+            let (binder, names) = w.binder()
+            let body = w.under(names, .Anything, d)
+            "{$body : $binder \\in $set}"
+        }
+        20 => w.function(d)
+        21 => w.quantifier(d, "CHOOSE")
+        22 => {
+            let name = w.fresh()
+            let value = w.expression(d)
+            "(LET $name == $value IN ${w.under([name.clone()], .Anything, d)})"
+        }
+        23 => {
+            let name = w.fresh()
+            let body = w.under([name.clone()], .Number, d)
+            "Twice(LAMBDA $name : $body, ${w.operand(.Number, d)})"
+        }
+        // A space, because `(*` starts a comment.
+        _ => "Both( ${INFIX[w.pick(INFIX.len())]}, ${w.operand(.Number, d)}, ${w.expression(d)})".replace("\\X", "+")
+    }
+}
+
+fn Writer.binder(mut w: Writer) -> (str, Vec<str>) {
+    let first = w.fresh()
+    if w.pick(4) > 0 { return (first.clone(), [first]) }
+    let second = w.fresh()
+    ("<<$first, $second>>", [first, second])
+}
+
+/// How many cases a run had, and how many of them gave a value.
+@derive(Copy)
+struct Count {
+    loaded: u64
+    values: u64
+}
+
+/// The sets stay small, so that a power set of a power set is an error and not a long wait.
+fn run_module(mut w: Writer, cases: u64) -> Count fails { Refused } {
+    let bodies: Vec<str> = []
+    for i in 0..cases {
+        let depth = 1 + w.pick(4)
+        let text = w.expression(depth)
+        // A name that one expression binds twice is fine, since each gets its own definition.
+        bodies.push("E$i == $text")
+    }
+    provide { std.sys.MemFs } {
+        let count = Count { loaded: 0, values: 0 }
+        let written = try write_modules([("M", "EXTENDS Integers\n$HELPERS\n${std.text.join(bodies, "\n")}")])
+        assert written is .Ok(_)
+        match try sema.load("/spec/M.tla", []) {
+            .Ok(spec) => count_answers(move spec, cases, mut count)?
+            .Err(e) => {
+                dbg("$e")
+                fail Refused { message: "$e" }
+            }
+        }
+        count
+    }
+}
+
+fn count_answers(move spec: sema.Spec, cases: u64, mut count: Count) fails { Refused } {
+    let strings = value.Strings.new()
+    intern_names(spec, [], mut strings)
+    let arena = value.Arena.with_max_set_size(300)
+    let program = compile(spec, [], mut arena, strings) catch { e => fail Refused { message: kind_name(e.kind) } }
+    let lab = Lab { spec, program, arena, strings }
+    for i in 0..cases {
+        let found = lab.answer("E$i")?
+        assert !found.is_empty()
+        // An error of the evaluator itself would show the number of a callback.
+        assert !found.contains("failed with error")
+        count.loaded += 1
+        if !found.starts_with("! ") { count.values += 1 }
+    }
+}
+
+const MODULES: u64 = 2
+
+const CASES: u64 = 40
+
+/// `blood test fuzz_tests.blood --seeds START:COUNT` runs others.
+@timeout(ms: 120000)
+test "random expressions end with a value or with a message" (seed: u64) {
+    let values: u64 = 0
+    for i in 0..MODULES {
+        let w = Writer { tape: std.tape.fresh(seed * MODULES + i), names: [], next_name: 0 }
+        let count = run_module(mut w, CASES)?
+        assert count.loaded == CASES
+        values += count.values
+    }
+    // About half of them have a value. With none at all, this would test little.
+    assert values > 0
+}

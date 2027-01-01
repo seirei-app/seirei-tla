@@ -17,6 +17,9 @@ namespace value
 /// A value, as an index into the `Arena` that built it or into a clone of that
 /// arena. Two ids can stand for equal values: ask `equal`, or compare what
 /// `normalize` returns, since `==` looks at nothing but the id.
+///
+/// A boolean or an integer of up to 30 bits is in the id itself, so it takes no
+/// room in the arena. See `immediate`.
 @derive(Copy, Eq, Hash)
 pub struct Value {
     priv id: u32,
@@ -34,6 +37,16 @@ pub struct Arena {
     /// A stack of the children `normalize` has seen but not stored yet.
     priv pending: Vec<u32>,
     priv max_set_size: u32,
+    /// What evaluation captured or may still need. See `Env`.
+    priv bound: Vec<Bound>,
+    /// The number of bindings that a value in the arena may refer to.
+    priv captured: u32,
+    /// The updates that functions wait to apply. See `Pending`.
+    priv updates: Vec<Update>,
+    /// See `Arena.enter`.
+    priv stack_in_use: u32,
+    /// Printing itself has met `STACK_BUDGET`. See `end_if_too_deep`.
+    priv printed_too_deep: bool,
 }
 
 /// The most elements that listing a lazy set may give, unless
@@ -65,6 +78,11 @@ priv enum Node {
     /// `built` is the sorted set of the elements once something needed all of
     /// them, else `UNKNOWN`. A record set has pairs of a name token and a set.
     Lazy { form: LazyForm, parts: Span, built: u32 },
+    /// A function that is not built yet. `parts` holds its scope, then two
+    /// words for each bound: the domain, and the shape of a `Parameter`.
+    /// `built` is the sorted function once something needed all of it, else
+    /// `UNKNOWN`.
+    Lambda { function: u32, parts: Span, pending: Pending, built: u32 },
     Endless { which: Endless },
 }
 
@@ -105,6 +123,9 @@ pub enum Endless {
 
 /// What a value is at the top. A length counts what was given to the
 /// constructor until something sorts the value and drops duplicates.
+///
+/// A function for which `Arena.is_open_function` holds has no items yet, so it
+/// looks like a function without any.
 @derive(Copy, Eq)
 pub enum View {
     Bool { value: bool },
@@ -133,15 +154,31 @@ pub fn Arena.new() -> Arena {
 /// limit below 10 acts like 10, and sets whose size is known beforehand are
 /// exempt: explicit sets, intervals and the subsets of a set.
 pub fn Arena.with_max_set_size(limit: u32) -> Arena {
-    Arena { nodes: [], pool: [], normal: [], shared: Map.new(), pending: [], max_set_size: limit }
+    Arena {
+        nodes: []
+        pool: []
+        normal: []
+        shared: Map.new()
+        pending: []
+        max_set_size: limit
+        bound: []
+        captured: 0
+        updates: []
+        stack_in_use: 0
+        printed_too_deep: false
+    }
 }
 
-pub fn Arena.bool(mut a: Arena, value: bool) -> Value {
-    add_node(mut a, .Bool { value })
+pub fn Arena.bool(a: Arena, value: bool) -> Value {
+    Value { id: if value { TRUE_ID } else { FALSE_ID } }
 }
 
+/// Only an integer beyond 30 bits takes room, and only the first time.
 pub fn Arena.int(mut a: Arena, value: i32) -> Value {
-    add_node(mut a, .Int { value })
+    if value >= -IMMEDIATE_INTS && value < IMMEDIATE_INTS {
+        return Value { id: INT_IDS + (value + IMMEDIATE_INTS).to_u32() }
+    }
+    share_scalar(mut a, .Int { value })
 }
 
 pub fn Arena.string(mut a: Arena, name: Name) -> Value {
@@ -224,6 +261,8 @@ pub fn Arena.view(a: Arena, v: Value) -> View {
         .Lazy { form, parts, .. } => {
             .Lazy { form, len: if form == .Records { parts.words / 2 } else { parts.words } }
         }
+        .Lambda { built, .. } if built != UNKNOWN => a.view(Value { id: built }),
+        .Lambda { .. } => .Function { len: 0 },
         .Endless { which } => .Endless { which },
     }
 }
@@ -231,30 +270,62 @@ pub fn Arena.view(a: Arena, v: Value) -> View {
 /// Item `i` of a set, tuple, record or function, or part `i` of a lazy set,
 /// counted from 0. With keys or field names it is what the one at `i` maps to.
 pub fn Arena.item(a: Arena, v: Value, i: u32) -> Value {
-    let node = node_at(a, v)
+    let node = built_node(a, v)
     let place = if node is .Record { .. } | .Function { .. } | .Lazy { form: .Records, .. } { 2 * i + 1 } else { i }
     Value { id: word_at(a, span_of(node), place) }
 }
 
 /// Key `i` of a function whose view is `Function`.
-pub fn Arena.key(a: Arena, v: Value, i: u32) -> Value
-requires node_at(a, v) is .Function { .. }
-{
-    Value { id: word_at(a, span_of(node_at(a, v)), 2 * i) }
+pub fn Arena.key(a: Arena, v: Value, i: u32) -> Value {
+    assert built_node(a, v) is .Function { .. }
+    Value { id: word_at(a, span_of(built_node(a, v)), 2 * i) }
 }
 
 /// Field name `i` of a record or of a lazy set of records.
-pub fn Arena.field(a: Arena, v: Value, i: u32) -> Name
-requires node_at(a, v) is .Record { .. } | .Lazy { form: .Records, .. }
-{
-    Name { token: word_at(a, span_of(node_at(a, v)), 2 * i) }
+pub fn Arena.field(a: Arena, v: Value, i: u32) -> Name {
+    assert built_node(a, v) is .Record { .. } | .Lazy { form: .Records, .. }
+    Name { token: word_at(a, span_of(built_node(a, v)), 2 * i) }
+}
+
+/// The ids from here on are integers, from `-IMMEDIATE_INTS` up. Ids below
+/// belong to nodes.
+priv const INT_IDS: u32 = 1 << 31
+
+priv const IMMEDIATE_INTS: i32 = 1 << 29
+
+priv const FALSE_ID: u32 = 3 << 30
+
+priv const TRUE_ID: u32 = FALSE_ID + 1
+
+/// The node that an id stands for without a place in the arena.
+priv fn immediate(id: u32) -> Option<Node> {
+    if id < INT_IDS {
+        return .None
+    }
+    if id < FALSE_ID {
+        return .Some(.Int { value: (id - INT_IDS).to_i32() - IMMEDIATE_INTS })
+    }
+    .Some(.Bool { value: id == TRUE_ID })
 }
 
 priv fn node_at(a: Arena, v: Value) -> Node {
-    a.nodes[v.id.to_u64()]
+    immediate(v.id) ?? a.nodes[v.id.to_u64()]
 }
 
-priv fn add_node(mut a: Arena, node: Node) -> Value {
+/// The node of `v`, or of the function that `v` turned out to be.
+priv fn built_node(a: Arena, v: Value) -> Node {
+    let node = node_at(a, v)
+    if node is .Lambda { built, .. } && built != UNKNOWN { node_at(a, Value { id: built }) } else { node }
+}
+
+/// The normal form of `v` as an id, or `UNKNOWN`.
+priv fn normal_id(a: Arena, v: Value) -> u32 {
+    if v.id >= INT_IDS { v.id } else { a.normal[v.id.to_u64()] }
+}
+
+priv fn add_node(mut a: Arena, node: Node) -> Value
+requires a.nodes.len() < INT_IDS.to_u64()
+{
     let id = narrow(a.nodes.len())
     a.nodes.push(node)
     a.normal.push(UNKNOWN)
@@ -302,7 +373,7 @@ priv fn span_of(node: Node) -> Span {
     match node {
         .Set { items, .. } | .Tuple { items } | .Range { items, .. } => items,
         .Record { pairs, .. } | .Function { pairs, .. } => pairs,
-        .Lazy { parts, .. } => parts,
+        .Lazy { parts, .. } | .Lambda { parts, .. } => parts,
         _ => Span { start: 0, words: 0 },
     }
 }

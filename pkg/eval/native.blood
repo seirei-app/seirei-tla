@@ -1,0 +1,84 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Naturals.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Integers.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the names of the operators only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// What TLC does with a definition of a module, whatever its text says.
+@derive(Copy)
+priv enum Native {
+    Naturals
+    Integers
+    Primitive(Primitive)
+    /// It runs Java code that this package does not have yet.
+    Missing
+}
+
+/// The definitions that TLC replaces with Java code, outside of `Naturals` and `Integers`: a module, and
+/// names between spaces.
+priv const MISSING: [(str, str); 12] = [
+    ("Sequences", " Seq Len \\o Append Head Tail SubSeq SelectSeq Cons SelectInSeq Remove Insert ")
+    ("FiniteSets", " IsFiniteSet Cardinality ")
+    ("Bags", r" EmptyBag IsABag BagCardinality BagIn CopiesIn \oplus \ominus BagUnion \sqsubseteq BagOfAll SubBag BagToSet SetToBag ")
+    ("TLC", " Print PrintT ToString Assert JavaTime :> @@ SortSeq Permutations RandomElement Any FApply FSum TLCEval TLCGet TLCSet ")
+    ("TLCExt", " AssertError PickSuccessor ToTrace CounterExample Trace TLCDefer TLCNoOp TLCModelValue TLCCache TLCFP TLCEvalDefinition TLCGetOrDefault ")
+    ("Json", " ToJson ToJsonArray ToJsonObject ndJsonDeserialize JsonDeserialize ndJsonSerialize JsonSerialize ")
+    ("Randomization", " RandomSubset RandomSetOfSubsets RandomSubsetSet ")
+    ("_TLCTrace", " _TLCTraceSerialize _TLCTraceDeserialize _TLCState ")
+    ("_JsonTrace", " _TLCState ")
+    ("_Possible", " _Counts ")
+    ("IOUtils", " Serialize ")
+    ("TransitiveClosure", " Warshall ")
+]
+
+/// What TLC has for the definition `name` of `module`. TLC goes by these names, also when the module is a
+/// file of the user.
+priv fn native(module: str, name: str, has_integers: bool) -> Option<Native> {
+    if module == "Naturals" || module == "Integers" { return number_operator(name, has_integers) }
+    for (owner, names) in MISSING {
+        if owner == module && names.contains(" $name ") { return .Some(.Missing) }
+    }
+    .None
+}
+
+priv fn number_operator(name: str, has_integers: bool) -> Option<Native> {
+    let primitive: Primitive = match name {
+        "Nat" => return .Some(.Naturals)
+        "Int" => return .Some(.Integers)
+        "+" => .Plus
+        "-" => .Minus
+        "*" => .Multiply
+        "\\div" => .Divide
+        "%" => .Modulo
+        "^" => .Power
+        "-." => .Negate
+        "<" => .Less
+        "\\leq" => .LessEq
+        ">" => .Greater
+        "\\geq" => .GreaterEq { symbol_is_greater: !has_integers }
+        ".." => .Range
+        _ => return .None
+    }
+    .Some(.Primitive(primitive))
+}
+
+/// The name that messages give an operator on integers.
+fn Primitive.symbol(primitive: Primitive) -> str {
+    match primitive {
+        .Plus => "+"
+        .Minus => "-"
+        .Multiply => "*"
+        .Divide => "\\div"
+        .Modulo => "%"
+        .Power => "^"
+        .Negate => "-."
+        .Less => "<"
+        .LessEq => "<="
+        .Greater => ">"
+        .GreaterEq { symbol_is_greater } => if symbol_is_greater { ">" } else { ">=" }
+        .Range => ".."
+        _ => ""
+    }
+}

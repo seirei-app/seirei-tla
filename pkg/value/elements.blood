@@ -49,6 +49,8 @@ pub struct Elements {
     /// one. Functions have a single entry for all their wheels.
     priv rewound: Vec<Elements>,
     priv firsts: Vec<u32>,
+    /// How deep `sources` and `rewound` nest, this one included.
+    priv height: u32,
 }
 
 @derive(Copy)
@@ -104,13 +106,15 @@ pub fn Elements.next(
     mut e: Elements,
     mut a: Arena,
 ) -> Option<Value> needs { Predicates } fails { Error } {
+    a.enter(NEXT_COST)?
+    defer a.leave(NEXT_COST)
     match e.walk {
         .Integers => {
             if e.at >= e.end {
                 return .None
             }
             e.at += 1
-            .Some(shared_int(mut a, (e.at - 1).to_i32()))
+            .Some(a.int((e.at - 1).to_i32()))
         }
         .Items => {
             if e.at >= e.end {
@@ -162,7 +166,7 @@ pub fn Elements.next(
                     if !is_enumerable(a, inner) {
                         fail .UnionElement { union: e.set, element: inner, first: false }
                     }
-                    e.sources.push(written(mut a, inner)?)
+                    e.add_source(written(mut a, inner)?)
                 }
             }
             .None
@@ -198,6 +202,20 @@ priv fn Elements.next_places(mut e: Elements) {
     }
 }
 
+/// A clone, which fails if it would take too much stack.
+priv fn clone_nested(e: Elements, mut a: Arena) -> Elements fails { Error } {
+    let cost = CLONE_COST * e.height
+    a.enter(cost)?
+    a.leave(cost)
+    e.clone()
+}
+
+/// `e`, which now has `source` below it.
+priv fn Elements.add_source(mut e: Elements, move source: Elements) {
+    e.height = std.num.max(e.height, source.height + 1)
+    e.sources.push(move source)
+}
+
 /// Turns the last wheel, and the one before it whenever one is through.
 priv fn Elements.turn(mut e: Elements, mut a: Arena) needs { Predicates } fails { Error } {
     let count = e.picks.len()
@@ -205,13 +223,13 @@ priv fn Elements.turn(mut e: Elements, mut a: Arena) needs { Predicates } fails 
         let i = count - 1 - back
         let origin = if e.firsts.len() == 1 { 0 } else { i }
         if back == e.sources.len() {
-            e.sources.push(e.rewound[origin].clone())
+            e.sources.push(clone_nested(e.rewound[origin], mut a)?)
         }
         if e.sources[back].next(mut a)? is .Some(element) {
             e.picks[i] = element.id
             return
         }
-        e.sources[back] = e.rewound[origin].clone()
+        e.sources[back] = clone_nested(e.rewound[origin], mut a)?
         e.picks[i] = e.firsts[origin]
     }
     e.at = e.end
@@ -242,6 +260,8 @@ priv fn Elements.assemble(e: Elements, mut a: Arena, words: [u32]) -> Value {
 
 /// Enumerable's `elements()` for a set that `is_enumerable`.
 priv fn written(mut a: Arena, v: Value) -> Elements needs { Predicates } fails { Error } {
+    a.enter(ENUMERATE_COST)?
+    defer a.leave(ENUMERATE_COST)
     match node_at(a, v) {
         .Interval { low, high } => {
             let e = new_elements(.Integers, v)
@@ -275,12 +295,12 @@ priv fn written_lazy(
         }
         .Union => {
             let e = new_elements(.Nested, v)
-            e.sources.push(written_part(mut a, v, 0)?)
+            e.add_source(written_part(mut a, v, 0)?)
             if e.sources[0].next(mut a)? is .Some(inner) {
                 if !is_enumerable(a, inner) {
                     fail .UnionElement { union: v, element: inner, first: true }
                 }
-                e.sources.push(written(mut a, inner)?)
+                e.add_source(written(mut a, inner)?)
             }
             e
         }
@@ -292,31 +312,31 @@ priv fn written_lazy(
             }
             let e = new_elements(.Chain, v)
             e.end = 2
-            e.sources.push(written_part(mut a, v, 0)?)
-            e.sources.push(written_part(mut a, v, 1)?)
+            e.add_source(written_part(mut a, v, 0)?)
+            e.add_source(written_part(mut a, v, 1)?)
             e
         }
         .Cap => {
             let walked: u32 = if is_enumerable(a, a.item(v, 0)) { 0 } else { 1 }
             let e = new_elements(.Kept { other: a.item(v, 1 - walked), wanted: true }, v)
-            e.sources.push(written_part(mut a, v, walked)?)
+            e.add_source(written_part(mut a, v, walked)?)
             e
         }
         .Diff => {
             let e = new_elements(.Kept { other: a.item(v, 1), wanted: false }, v)
-            e.sources.push(written_part(mut a, v, 0)?)
+            e.add_source(written_part(mut a, v, 0)?)
             e
         }
         .Filter { predicate } => {
             let e = new_elements(.Filtered { predicate, scope: a.item(v, 1) }, v)
-            e.sources.push(written_part(mut a, v, 0)?)
+            e.add_source(written_part(mut a, v, 0)?)
             e
         }
     }
 }
 
 priv fn new_elements(walk: Walk, set: Value) -> Elements {
-    Elements { walk, set, at: 0, end: 0, picks: [], sources: [], rewound: [], firsts: [] }
+    Elements { walk, set, at: 0, end: 0, picks: [], sources: [], rewound: [], firsts: [], height: 1 }
 }
 
 /// The elements of part `part` of a lazy set.
@@ -356,6 +376,7 @@ priv fn wheels(
         let source = written_part(mut a, v, i)?
         let .Some(first) = source.next(mut a)? else { return e }
         e.firsts.push(first.id)
+        e.height = std.num.max(e.height, source.height + 1)
         e.rewound.push(source)
     }
     e.picks = e.firsts.clone()
@@ -378,6 +399,7 @@ priv fn functions(mut a: Arena, v: Value) -> Elements needs { Predicates } fails
         }
         e.picks = Vec.filled(count.to_u64(), first.id)
         e.firsts.push(first.id)
+        e.height = std.num.max(e.height, source.height + 1)
         e.rewound.push(source)
     }
     e.end = 1

@@ -1,0 +1,90 @@
+EBuild	value	<<1, 4, 9>>
+EBuildStrings	value	[a |-> "a", b |-> "b"]
+EBuildFromZero	value	(0 :> 0 @@ 1 :> 1 @@ 2 :> 2)
+EBuildNegative	value	(-1 :> -1 @@ 0 :> 0 @@ 1 :> 1)
+EBuildSet	value	(1 :> 1 @@ 3 :> 3)
+EBuildSequenceSet	value	<<1, 2>>
+EBuildEmpty	value	<<>>
+EBuildEmptyRange	value	<<>>
+EBuildFails	error	eval	The second argument of \div is 0.
+EBuildDomainFails	error	eval	The second argument of \div is 0.
+EBuildTwo	value	(<<1, 1>> :> 2 @@ <<1, 2>> :> 3 @@ <<2, 1>> :> 3 @@ <<2, 2>> :> 4)
+EBuildTwoBounds	value	(<<1, "a">> :> 1 @@ <<2, "a">> :> 2)
+EBuildThree	value	(<<1, 2, 3>> :> 6)
+EBuildTuple	value	(<<1, 2>> :> 3 @@ <<3, 4>> :> 7)
+EBuildTupleAndName	value	(<<<<1, 2>>, 3>> :> 6)
+EBuildTupleLength	error	assert	In applying the function%0A[<<a, b>> \in {<<1, 2, 3>>} |-> <expression line 26, col 54 to line 26, col 54 of module Functions>],%0Athe first argument is:%0A<<1, 2, 3>>%0Awhich does not match its formal parameter.%0A
+EBuildTupleNumber	error	assert	In applying the function%0A[<<a, b>> \in {1} |-> <expression line 27, col 44 to line 27, col 44 of module Functions>],%0Athe first argument is:%0A1%0Awhich does not match its formal parameter.%0A
+EBuildTupleFunction	value	(<<1, 2>> :> 3)
+EBuildTupleAndNameLength	error	assert	In applying the function%0A[<<a, b>> \in {<<1>>}, c \in {3} |-> <expression line 29, col 66 to line 29, col 66 of module Functions>],%0Athe argument number 1 is:%0A<<1>>%0Awhich does not match its formal parameter.%0A
+EBuildOverNumber	value	[x \in 5 |-> <expression line 30, col 34 to line 30, col 34 of module Functions>]
+EBuildOverString	value	[x \in "abc" |-> <expression line 31, col 38 to line 31, col 38 of module Functions>]
+EBuildNested	value	<<<<1>>, <<2, 4>>>>
+EBuildMixedDomain	error	assert	Attempted to compare string "a" with non-string:%0A1
+EBuildBooleans	value	(FALSE :> TRUE @@ TRUE :> FALSE)
+EBuildSets	value	({} :> {} @@ {1} :> {1})
+EBuildMixedValues	value	<<"a", 1>>
+EApply	value	4
+EApplyOutside	error	assert	Attempted to apply function:%0A<<1, 4, 9>>%0Ato argument 4, which is not in the domain of the function.
+EApplyOutsideString	error	assert	Attempted to apply function with integer domain to the non-integer argument "a"
+EApplyArgumentFails	error	eval	The second argument of \div is 0.
+EApplyTwo	value	21
+EApplyTwoTuple	value	21
+EApplyTwoOutside	error	assert	Attempted to apply function:%0A(<<1, 1>> :> 11 @@ <<1, 2>> :> 12 @@ <<2, 1>> :> 21 @@ <<2, 2>> :> 22)%0Ato argument <<3, 1>>, which is not in the domain of the function.
+EApplyTwoOne	error	assert	Attempted to check equality of the function <<1, 1>> with the value:%0A1
+EApplyPattern	value	<<4, 1>>
+EApplyPatternOutside	error	assert	Attempted to apply function:%0A( <<1, 3>> :> <<3, 1>> @@%0A  <<1, 4>> :> <<4, 1>> @@%0A  <<2, 3>> :> <<3, 2>> @@%0A  <<2, 4>> :> <<4, 2>> )%0Ato argument <<4, 1>>, which is not in the domain of the function.
+EApplyPatternTwoArguments	value	<<3, 2>>
+EApplySetFunction	value	8
+EApplySetFunctionOutside	error	assert	Attempted to apply function:%0A(1 :> 1 @@ 3 :> 3)%0Ato argument 2, which is not in the domain of the function.
+EApplyNested	value	2
+EApplyNumber	error	assert	A non-function (an integer) was applied as a function.%0Aline 52, col 17 to line 52, col 20 of module Functions
+EApplyNumberFailsFirst	error	assert	A non-function (an integer) was applied as a function.%0Aline 53, col 27 to line 53, col 33 of module Functions
+EApplySet	error	assert	A non-function (a set of the form {e1, ... ,eN}) was applied as a function.%0Aline 54, col 14 to line 54, col 19 of module Functions
+EApplyString	error	assert	A non-function (a string) was applied as a function.%0Aline 55, col 17 to line 55, col 24 of module Functions
+EApplyBoolean	error	assert	A non-function (a Boolean value) was applied as a function.%0Aline 56, col 18 to line 56, col 24 of module Functions
+EApplyNat	error	assert	A non-function (a special set constant) was applied as a function.%0Aline 57, col 14 to line 57, col 19 of module Functions
+EApplyFunctionFails	error	eval	The second argument of \div is 0.
+EApplyTupleValue	value	5
+EApplyTupleZero	error	assert	Attempted to access index 0 of tuple%0A<<4, 5, 6>>%0Awhich is out of bounds.
+EApplyTupleBeyond	error	assert	Attempted to access index 4 of tuple%0A<<4, 5, 6>>%0Awhich is out of bounds.
+EApplyTupleString	error	assert	Attempted to access tuple at a non integral index: "a"
+EApplyTupleEmpty	error	assert	Attempted to access index 1 of tuple%0A<<>>%0Awhich is out of bounds.
+EApplyTupleTwo	error	assert	Attempted to access tuple at a non integral index: <<1, 2>>
+EApplyTupleEvaluatesAll	error	eval	The second argument of \div is 0.
+EApplyRecord	value	2
+EApplyRecordMissing	error	assert	Attempted to access nonexistent field 'c' of record%0A[a |-> 1, b |-> 2]
+EApplyRecordNumber	error	assert	Attempted to access record by a non-string argument: 1
+EApplyRecordTwo	error	assert	Attempted to access record by a non-string argument: <<"a", "b">>
+EApplyModelString	value	"b"
+EApplyModelStringMissing	error	assert	In applying the function%0A[a |-> "a", b |-> "b"],%0Athe first argument is:%0A"zz"%0Awhich is not in its domain.%0A
+EDomain	value	1..3
+EDomainEmpty	value	{}
+EDomainSet	value	{1, 3}
+EDomainTwo	value	{<<1, 1>>, <<1, 2>>, <<2, 1>>, <<2, 2>>}
+EDomainPattern	value	{<<1, 3>>, <<1, 4>>, <<2, 3>>, <<2, 4>>}
+EDomainTuple	value	1..2
+EDomainTupleEmpty	value	{}
+EDomainRecord	value	{"a", "b"}
+EDomainNumber	error	assert	Attempted to apply the operator DOMAIN to a non-function%0A(an integer)%0Aline 82, col 18 to line 82, col 25 of module Functions
+EDomainSetValue	error	assert	Attempted to apply the operator DOMAIN to a non-function%0A(a set of the form {e1, ... ,eN})%0Aline 83, col 20 to line 83, col 29 of module Functions
+EDomainString	error	assert	Attempted to apply the operator DOMAIN to a non-function%0A(a string)%0Aline 84, col 18 to line 84, col 29 of module Functions
+EDomainFails	error	eval	The second argument of \div is 0.
+EDomainOfDomain	value	1..2
+EEqualTuple	value	TRUE
+EEqualTupleSet	value	TRUE
+EEqualRecord	value	TRUE
+EEqualRecordDifferent	value	FALSE
+EEqualEmpty	value	TRUE
+EEqualEmptyRange	value	TRUE
+EEqualOtherDomain	value	FALSE
+EEqualFunctionSet	error	assert	Attempted to check equality of the function <<1>> with the value:%0A{1}
+EEqualTwo	value	TRUE
+EEqualDomainKinds	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+EEqualTupleNumber	error	assert	Attempted to check equality of the function <<1>> with the value:%0A1
+EEqualTupleRecord	error	assert	Attempted to compare an integer with non-integer:%0A"a".
+EEqualEmptyTupleRecord	value	FALSE
+ECompose	value	<<4, 4, 1>>
+EFunctionInSet	value	{<<1, 1>>, <<2, 2>>}
+EFunctionOfFunctions	value	(<<1>> :> 1 @@ <<2>> :> 2)
+EFunctionOfFunctionsApplied	value	2

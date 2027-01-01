@@ -1,0 +1,51 @@
+// The guard against values, and predicates, that nest too deeply.
+namespace value
+
+/// How many bytes of stack the nested calls of this package may take, with the predicates and functions
+/// that it calls back for. A thread has 8 MiB, and the rest is for the caller and for what does not nest.
+///
+/// A function that can reach itself again says what it costs until the next such function, in bytes of a
+/// dev build, where frames are largest. So a limit is the same in every build, and no value is too deep in
+/// one and fine in the other. The README tells how the costs were measured.
+pub const STACK_BUDGET: u32 = 6 * 1024 * 1024
+
+priv const WALK_COST: u32 = 2400
+priv const SETTLE_COST: u32 = 2200
+priv const SETTLE_DEEPLY_COST: u32 = 1200
+priv const NORMALIZE_COST: u32 = 1400
+priv const MEMBER_COST: u32 = 3600
+priv const WRITE_COST: u32 = 4400
+/// On top of the other, for a set or a function that is not built yet.
+priv const WRITE_LAZY_COST: u32 = 4000
+priv const SIZE_COST: u32 = 1600
+priv const EMPTINESS_COST: u32 = 1200
+priv const LIST_COST: u32 = 2000
+priv const ENUMERATE_COST: u32 = 7200
+priv const NEXT_COST: u32 = 4000
+priv const CLONE_COST: u32 = 1200
+priv const ORDER_COST: u32 = 600
+priv const BUILD_COST: u32 = 3200
+
+priv const REPLACE_COST: u32 = 1600
+
+/// Counts a call that takes `cost` bytes of stack. It has to `leave` with the same cost.
+pub fn Arena.enter(mut a: Arena, cost: u32) fails { Error } {
+    if a.stack_in_use + cost > STACK_BUDGET {
+        fail .TooDeep
+    }
+    a.stack_in_use += cost
+}
+
+pub fn Arena.leave(mut a: Arena, cost: u32)
+requires cost <= a.stack_in_use
+{
+    a.stack_in_use -= cost
+}
+
+/// For a place that goes on when printing a part fails, as TLC does. This passes `e` on if printing itself has
+/// nested too deeply: trying something else on every level would take exponential time.
+priv fn end_if_too_deep(a: Arena, e: Error) fails { Error } {
+    if a.printed_too_deep {
+        fail e
+    }
+}

@@ -1,0 +1,106 @@
+ECupExplicit	value	{1, 2, 3}
+ECupRanges	value	{1, 2, 3, 4}
+ECupPowers	value	{{}, {1}, {2}}
+ECupPowerExplicit	value	{{}, {1}, {5}}
+ECupExplicitPower	value	{{}, {1}, {5}}
+ECupNatEmpty	value	Nat
+ECupEmptyNat	value	Nat
+ECupExplicitNat	value	({1}) \cup Nat
+ECupNatInt	value	Nat \cup Int
+ECupProduct	value	{<<1, 2>>, <<3, 4>>}
+ECupNumber	value	({1}) \cup 2
+ECupNumberLeft	value	({1}) \cup 2
+ECupMixedKinds	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+ECupSpelling	value	{1, 2}
+ECupThree	value	{1, 2, 3}
+ECapExplicit	value	{2, 3}
+ECapRanges	value	{3, 4, 5}
+ECapDisjoint	value	{}
+ECapNat	value	{0, 1}
+ECapNatLeft	value	{0, 1}
+ECapNatInt	value	Nat \cap Int
+ECapPowers	value	{{}, {2}}
+ECapString	value	{"a"}
+ECapStringNumber	error	eval	Attempted to check if the value:%0A1%0Ais an element of STRING.
+ECapNumber	error	assert	Attempted to check if the value:%0A1%0Ais an element of the integer 1
+ECapNumberLeft	error	assert	Attempted to check if the value:%0A1%0Ais an element of the integer 1
+ECapEmptyNumber	value	{}
+ECapSpelling	value	{2}
+EDiffExplicit	value	{1, 3}
+EDiffRange	value	{1, 4, 5}
+EDiffNat	value	{-1}
+EDiffFromNat	value	Nat \ ({0})
+EDiffFromNatMember	value	FALSE
+EDiffPower	value	{{1}, {2}, {1, 2}}
+EDiffNumber	error	assert	Attempted to check if the value:%0A1%0Ais an element of the integer 1
+EDiffNumberLeft	value	1 \ ({1})
+EDiffEmptyNumber	value	{}
+EDiffSelf	value	{}
+EDiffMixed	error	assert	Attempted to check equality of string "a" with non-string:%0A1
+EUnionExplicit	value	{1, 2, 3}
+EUnionEmpty	value	{}
+EUnionRanges	value	{1, 2, 4, 5}
+EUnionPower	value	{1, 2, 3}
+EUnionNested	value	{1, 2, 3}
+EUnionNumber	error	assert	Attempted to enumerate UNION(s), but some element of s is nonenumerable.
+EUnionWithNat	error	assert	Attempted to enumerate UNION(s), but some element of s is nonenumerable.
+EUnionMap	value	{1, 2, 3, 10, 20, 30}
+EUnionOfFunctionSets	value	{<<2>>, <<3>>}
+EUnionEmptyMember	value	FALSE
+EUnionLazyParts	value	{{}, {1}, {2}}
+EPowerOfNumber	value	SUBSET 1
+EPowerOfNumberMember	value	TRUE
+EPowerOfPower	value	{{}, {{}}, {{1}}, {{}, {1}}}
+EPowerEqual	value	TRUE
+EPowerOfRange	value	{{}, {1}, {2}, {1, 2}}
+EFilterExplicit	value	{4, 5}
+EFilterRange	value	{3, 6, 9}
+EFilterNone	value	{}
+EFilterEmpty	value	{}
+EFilterNumber	error	assert	Attempted to evaluate an expression of form {x \in S : P(x)} when P was an integer.%0Aline 72, col 32 to line 72, col 32 of module SetOperators
+EFilterFails	error	eval	The second argument of \div is 0.
+EFilterPower	value	{{2}, {1, 2}, {2, 3}, {1, 2, 3}}
+EFilterFunctions	value	{<<1, 1>>, <<2, 2>>}
+EFilterRecords	value	{[a |-> 1, b |-> 2]}
+EFilterOfNumber	value	{x \in 1 : <expression line 77, col 31 to line 77, col 34 of module SetOperators> }
+EFilterOfTuple	value	{x \in <<1>> : <expression line 78, col 34 to line 78, col 37 of module SetOperators> }
+EFilterLazyNumber	value	{s \in {{}, {1}} : <expression 1> }
+EFilterOfFilter	value	{3, 4}
+EFilterTuple	value	{<<1, 2>>}
+EFilterTupleOtherLength	value	{<<1, 2>>}
+EFilterTupleNotTuple	error	assert	Attempted to check if the value:%0A1%0Ais an element of a set of 2-tuples.%0Aline 83, col 25 to line 83, col 52 of module SetOperators
+EFilterTupleFunction	value	{<<2, 1>>}
+EFilterTupleLazy	value	{<<1, 1>>, <<2, 2>>}
+EFilterTupleLazyLength	value	{a, b \in {<<1, 1, 1>>} : <expression line 86, col 61 to line 86, col 64 of module SetOperators> }
+EFilterTupleNumber	error	assert	Attempted to evaluate an expression of form {x \in S : P(x)} when P was an integer.%0Aline 87, col 50 to line 87, col 50 of module SetOperators
+EFilterTupleNat	value	TRUE
+EFilterTupleNatLength	value	FALSE
+EFilterTuplePowerLength	error	assert	Attempted to check if the value:%0A<<1>>%0Ais an element of a set of 2-tuples.
+EFilterKeepsDuplicates	value	{1, 2}
+EMap	value	{0, 1, 4}
+EMapTwo	value	{<<1, 3>>, <<1, 4>>, <<2, 3>>, <<2, 4>>}
+EMapShared	value	{2, 3, 4}
+EMapTuple	value	{3, 7}
+EMapTupleFunction	error	assert	Argument mismatch in operator application.%0Aline 97, col 33 to line 97, col 33 of module SetOperators
+EMapTupleProduct	value	{10, 15}
+EMapTupleLength	error	assert	Argument mismatch in operator application.%0Aline 99, col 27 to line 99, col 27 of module SetOperators
+EMapEmpty	value	{}
+EMapFails	error	eval	The second argument of \div is 0.
+EMapNat	error	assert	TLC encountered the non-enumerable quantifier bound%0ANat%0Aline 102, col 23 to line 102, col 25 of module SetOperators%0AThe set Nat contains infinitely many elements. As a result, TLC cannot evaluate expressions that%0Auniversally (\A) or existentially (\E) quantify over Nat, because this would require checking an%0Ainfinite number of cases. Note that TLC handles set membership like T \subseteq Nat for any finite set T.
+EMapNumber	error	assert	TLC encountered a non-enumerable quantifier bound%0A1.%0A1
+EMapMixed	error	assert	Attempted to compare string "a" with non-string:%0A1
+EMapNested	value	{{1}, {1, 2}, {1, 2, 3}}
+EMapConstant	value	{7}
+EMapSecondEmpty	value	{}
+EMapRecords	value	{[k |-> 1], [k |-> 2]}
+EEnumerateFails	error	eval	The second argument of \div is 0.
+EEnumerateSets	value	{{}, {1}, {1, 2}}
+EEnumerateMixed	error	assert	Attempted to compare boolean TRUE with non-boolean:%0A1
+EEnumerateMixedLater	error	assert	Attempted to compare string "a" with non-string:%0A2
+EEnumerateMixedOne	error	assert	Attempted to compare the set {1} with the value:%0A"a"
+EEnumerateSetTuple	error	assert	Attempted to compare the function <<1>> with the value:%0A{1}
+EEnumerateFunctions	value	{<<1, 2>>}
+EEnumerateRecordFunction	value	{[a |-> 1]}
+EEnumerateNat	value	{Nat}
+EEnumerateNatExplicit	error	assert	Attempted to compare the set {1} with the value:%0ANat
+EEnumerateOneLazy	value	{{{}, {1}}}

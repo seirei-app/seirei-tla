@@ -1,0 +1,117 @@
+// Lazy values ask the evaluator for their elements through the service `value.Predicates`.
+namespace eval
+
+/// What one callback costs, in the terms of `value.STACK_BUDGET`: a machine, and the calls that lead to it.
+priv const CALLBACK_COST: u32 = 8000
+
+/// Keeps the errors of callbacks, because an error of `value` only has room for a number.
+service Log {
+    fn record(move error: Error) -> u32;
+    fn recall(number: u32) -> Error;
+}
+
+layer Log.Live: Log {
+    let errors: std.sync.Mutex<Vec<Error>> = std.sync.Mutex.new(no_errors())
+    fn record(move error: Error) -> u32 {
+        errors.with { mut list =>
+            list.push(move error)
+            (list.len() - 1).to_u32()
+        }
+    }
+    fn recall(number: u32) -> Error { errors.with { mut list => list[number.to_u64()].clone() } }
+}
+
+priv fn no_errors() -> Vec<Error> { [] }
+
+/// `frames` is the number of frames in the machines that wait.
+layer Live(p: view Program, frames: u32): value.Predicates needs { Log } {
+    fn holds(
+        mut a: value.Arena
+        predicate: u32
+        scope: value.Value
+        element: value.Value
+    ) -> bool fails { value.Error } {
+        a.enter(CALLBACK_COST)?
+        defer a.leave(CALLBACK_COST)
+        holds(p, mut a, frames, predicate, scope, element)?
+    }
+    fn text(predicate: u32) -> value.PredicateText fails { value.Error } {
+        let filter = p.filters[(predicate / 2).to_u64()]
+        value.PredicateText {
+            names: p.texts[filter.bound.listed.index.to_u64()].clone()
+            body: location(p, place_at(p, filter.condition))
+        }
+    }
+    fn apply(
+        mut a: value.Arena
+        function: u32
+        scope: value.Value
+        arguments: [value.Value]
+    ) -> value.Value fails { value.Error } {
+        a.enter(CALLBACK_COST)?
+        defer a.leave(CALLBACK_COST)
+        let called = p.functions[(function / 2).to_u64()]
+        evaluate_open(p, mut a, frames, called.body, scope, arguments, function % 2 == 1, .Function(place_at(p, called.code)))?
+    }
+    fn function_text(function: u32) -> value.FunctionText fails { value.Error } {
+        let called = p.functions[(function / 2).to_u64()]
+        value.FunctionText {
+            bounds: [p.texts[bound.shown.index.to_u64()].clone() for bound in p.bounds.items(called.bounds)]
+            body: location(p, place_at(p, called.body))
+        }
+    }
+}
+
+priv fn holds(
+    p: Program
+    mut a: value.Arena
+    frames: u32
+    predicate: u32
+    scope: value.Value
+    element: value.Value
+) -> bool needs { Log } fails { value.Error } {
+    let filter = p.filters[(predicate / 2).to_u64()]
+    let parts: Vec<value.Value> = [element]
+    if filter.bound.pattern {
+        let items = provide { Live(p, frames) } { value.tuple_items(mut a, element)? }
+        let mismatch = value.Error.NotATuple { element, width: filter.bound.names }
+        let .Some(list) = items else { fail mismatch }
+        if list.len() != filter.bound.names.to_u64() { fail mismatch }
+        parts = list
+    }
+    let target = Use.Target.Filter(place_at(p, filter.code))
+    let result = evaluate_open(p, mut a, frames, filter.condition, scope, parts, predicate % 2 == 1, target)?
+    let .Bool { value: answer } = a.view(result) else { fail .PredicateNotBoolean { predicate, member: false } }
+    answer
+}
+
+/// Evaluates a part of a lazy value in the scope that the value captured, and logs the error if it fails.
+priv fn evaluate_open(
+    p: Program
+    mut a: value.Arena
+    frames: u32
+    code: CodeId
+    scope: value.Value
+    names: [value.Value]
+    lazy: bool
+    used: Use.Target
+) -> value.Value needs { Log } fails { value.Error } {
+    let (env, state) = a.open_scope(scope)
+    let bindings = a.binding_count()
+    let inner = bind_all(mut a, env, names)
+    let place = place_at(p, code)
+    let m = new_machine(state, frames, place)
+    match try run(p, mut a, mut m, Task { code, env: inner, lazy }) {
+        .Ok(result) => {
+            a.release(bindings)
+            result
+        }
+        .Err(error) => {
+            a.release(bindings)
+            if error.kind is .TooDeep { fail .TooDeep }
+            let undecided = error.undecided(a)
+            add_use(mut error, Use { used, place })
+            fail .Evaluator { number: Log.record(move error), undecided }
+        }
+    }
+}

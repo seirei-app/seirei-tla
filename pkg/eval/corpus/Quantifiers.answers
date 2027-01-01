@@ -1,0 +1,55 @@
+EAll	value	TRUE
+EAllFalse	value	FALSE
+EAllEmpty	value	TRUE
+EAllStops	value	FALSE
+EAllReaches	error	eval	The second argument of \div is 0.
+EAllNumber	error	assert	TLC expected a boolean value, but did not find one. line 14, col 15 to line 14, col 33 of module Quantifiers
+EAllNumberLater	error	assert	TLC expected a boolean value, but did not find one. line 15, col 20 to line 15, col 60 of module Quantifiers
+EAllNumberNotReached	value	FALSE
+EExists	value	TRUE
+EExistsFalse	value	FALSE
+EExistsEmpty	value	FALSE
+EExistsStops	value	TRUE
+EExistsReaches	error	eval	The second argument of \div should be a positive number, but instead it is:%0A-1
+EExistsString	error	assert	TLC expected a boolean value, but did not find one. line 22, col 18 to line 22, col 35 of module Quantifiers
+ETwoVariables	value	FALSE
+ETwoBounds	value	TRUE
+EFirstTurnsFastest	value	TRUE
+EFirstTurnsFastestShared	value	TRUE
+ESecondEmpty	value	TRUE
+EFirstEmptySecondInfinite	error	assert	TLC encountered the non-enumerable quantifier bound%0ANat%0Aline 29, col 49 to line 29, col 51 of module Quantifiers%0AThe set Nat contains infinitely many elements. As a result, TLC cannot evaluate expressions that%0Auniversally (\A) or existentially (\E) quantify over Nat, because this would require checking an%0Ainfinite number of cases. Note that TLC handles set membership like T \subseteq Nat for any finite set T.
+EFirstEmptySecondFails	error	eval	The second argument of \div is 0.
+EFirstInfiniteSecondFails	error	assert	TLC encountered the non-enumerable quantifier bound%0ANat%0Aline 31, col 39 to line 31, col 41 of module Quantifiers%0AThe set Nat contains infinitely many elements. As a result, TLC cannot evaluate expressions that%0Auniversally (\A) or existentially (\E) quantify over Nat, because this would require checking an%0Ainfinite number of cases. Note that TLC handles set membership like T \subseteq Nat for any finite set T.
+ENested	value	TRUE
+ENestedDependent	value	TRUE
+ENestedShadowFree	value	TRUE
+EThreeBounds	value	TRUE
+ETuplePattern	value	TRUE
+ETuplePatternMixed	value	TRUE
+ETuplePatternWrongLength	error	assert	Argument mismatch in operator application.%0Aline 39, col 34 to line 39, col 34 of module Quantifiers
+ETuplePatternNotTuple	error	assert	Argument mismatch in operator application.%0Aline 40, col 31 to line 40, col 31 of module Quantifiers
+ETuplePatternFunction	error	assert	Argument mismatch in operator application.%0Aline 41, col 31 to line 41, col 31 of module Quantifiers
+ETuplePatternProduct	value	TRUE
+ETuplePatternLaterWrong	error	assert	Argument mismatch in operator application.%0Aline 43, col 33 to line 43, col 33 of module Quantifiers
+ETuplePatternOne	value	TRUE
+EOverNat	error	assert	TLC encountered the non-enumerable quantifier bound%0ANat%0Aline 46, col 22 to line 46, col 24 of module Quantifiers%0AThe set Nat contains infinitely many elements. As a result, TLC cannot evaluate expressions that%0Auniversally (\A) or existentially (\E) quantify over Nat, because this would require checking an%0Ainfinite number of cases. Note that TLC handles set membership like T \subseteq Nat for any finite set T.
+EOverInt	error	assert	TLC encountered the non-enumerable quantifier bound%0AInt%0Aline 47, col 22 to line 47, col 24 of module Quantifiers%0AThe set Int contains infinitely many elements. As a result, TLC cannot evaluate expressions that%0Auniversally (\A) or existentially (\E) quantify over Int, because this would require checking an%0Ainfinite number of cases. Note that TLC handles set membership like T \subseteq Int for any finite set T.
+EOverString	error	assert	TLC encountered a non-enumerable quantifier bound%0ASTRING.%0Aline 48, col 25 to line 48, col 30 of module Quantifiers
+EOverNumber	error	assert	TLC encountered a non-enumerable quantifier bound%0A5.%0A5
+EOverTuple	error	assert	TLC encountered a non-enumerable quantifier bound%0A<<1, 2>>.%0Aline 50, col 24 to line 50, col 31 of module Quantifiers
+EOverFunction	error	assert	TLC encountered a non-enumerable quantifier bound%0A<<1>>.%0Aline 51, col 27 to line 51, col 43 of module Quantifiers
+EOverBoolean	value	TRUE
+EOverPowerset	value	TRUE
+EOverFunctionSet	value	TRUE
+EOverRecordSet	value	TRUE
+EOverProduct	value	TRUE
+EOverUnion	value	TRUE
+EOverFilterOfNat	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+EOverNatRecords	error	assert	Attempted to enumerate a set of the form [l1 : v1, ..., ln : vn],%0Abut can't enumerate the value of the `a' field:%0ANat
+EDomainFails	error	eval	The second argument of \div is 0.
+EDomainWithVariable	value	TRUE
+EUnboundedAll	error	assert	TLC attempted to evaluate an unbounded \A.%0AMake sure that the expression is of form \A x \in S: P(x).%0Aline 63, col 18 to line 63, col 29 of module Quantifiers
+EUnboundedExists	error	assert	TLC attempted to evaluate an unbounded \E.%0AMake sure that the expression is of form \E x \in S: P(x).%0Aline 64, col 21 to line 64, col 32 of module Quantifiers
+EUnboundedNotReached	value	FALSE
+EUnboundedTwo	error	assert	TLC attempted to evaluate an unbounded \A.%0AMake sure that the expression is of form \A x \in S: P(x).%0Aline 66, col 18 to line 66, col 32 of module Quantifiers
+EBoundNameInMessage	error	assert	TLC expected a boolean value, but did not find one. line 67, col 24 to line 67, col 60 of module Quantifiers

@@ -1,0 +1,77 @@
+EOne	value	<<1, 0, 9>>
+ETwo	value	<<7, 0, 9>>
+ESameTwice	value	<<1, 5, 9>>
+EOld	value	<<1, 4, 10>>
+EOldTwice	value	<<1, 4, 81>>
+EUsesFunction	value	<<1, 4, 13>>
+EOutside	value	<<1, 4, 9>>
+EOutsideString	error	assert	Attempted to apply function with integer domain to the non-integer argument "a"
+EOutsideValueNotReached	value	<<1, 4, 9>>
+EOutsideThenInside	value	<<5, 4, 9>>
+EKeyFails	error	eval	The second argument of \div is 0.
+EValueFails	error	eval	The second argument of \div is 0.
+EOtherKind	value	<<"a", 4, 9>>
+ESetKey	value	({1} :> 0 @@ {2} :> 1)
+EStringKey	value	[q |-> 1, p |-> 0]
+EStringKeyField	value	[q |-> 1, p |-> 0]
+EStringKeyMissing	value	[q |-> 0, p |-> 0]
+ETuple	value	<<1, 9, 3>>
+ETupleOutside	value	<<1, 2, 3>>
+ETupleZero	value	<<1, 2, 3>>
+ETupleString	error	assert	Attempted to access tuple at a non integral index: "a"
+ETupleField	error	assert	Attempted to access tuple at a non integral index: "a"
+ERecord	value	[a |-> 1, b |-> 3]
+ERecordKey	value	[a |-> 0, b |-> 2]
+ERecordMissing	value	[a |-> 1, b |-> 2]
+ERecordNumber	error	assert	Attempted to access record by a non-string argument: 1
+ERecordOrder	value	[b |-> 1, a |-> 3]
+EEmpty	value	<<>>
+EPath	value	[a |-> [b |-> <<1, 2>>, c |-> 4], d |-> {1}]
+EPathDeep	value	[a |-> [b |-> <<11, 2>>, c |-> 3], d |-> {1}]
+EPathTwo	value	[a |-> [b |-> <<5, 6>>, c |-> 3], d |-> {1}]
+EPathThenWhole	value	[a |-> 6, d |-> {1}]
+EWholeThenPath	value	[a |-> [c |-> 2], d |-> {1}]
+EWholeThenPathWrong	error	assert	Attempted to apply EXCEPT construct to the value 6.
+EPathOutsideFirst	value	[a |-> [b |-> <<1, 2>>, c |-> 3], d |-> {1}]
+EPathOutsideLast	value	[a |-> [b |-> <<1, 2>>, c |-> 3], d |-> {1}]
+EPathOutsideDeep	value	[a |-> [b |-> <<1, 2>>, c |-> 3], d |-> {1}]
+EPathIntoSet	error	assert	Attempted to apply EXCEPT construct to the value {1}.
+EPathIntoNumber	error	assert	Attempted to apply EXCEPT construct to the value 3.
+EGrid	value	<<<<2, 0>>, <<3, 4>>>>
+EGridTwo	value	<<<<2, 0>>, <<30, 4>>>>
+EGridOutside	value	<<<<2, 3>>, <<3, 4>>>>
+EGridRow	value	<<<<2, 3>>, <<103, 4>>>>
+EPair	value	(<<1, 1>> :> 11 @@ <<1, 2>> :> 0 @@ <<2, 1>> :> 21 @@ <<2, 2>> :> 22)
+EPairTuple	value	(<<1, 1>> :> 11 @@ <<1, 2>> :> 13 @@ <<2, 1>> :> 21 @@ <<2, 2>> :> 22)
+EPairOutside	value	(<<1, 1>> :> 11 @@ <<1, 2>> :> 12 @@ <<2, 1>> :> 21 @@ <<2, 2>> :> 22)
+EPairNumber	error	assert	Attempted to check equality of the function <<1, 1>> with the value:%0A1
+ENumber	error	assert	Attempted to apply EXCEPT construct to the value 5.
+ESet	error	assert	Attempted to apply EXCEPT construct to the value {1}.
+EString	error	assert	Attempted to apply EXCEPT construct to the value "abc".
+EFunctionFails	error	eval	The second argument of \div is 0.
+ENat	error	assert	Attempted to apply EXCEPT construct to the value Nat.
+ELazyPrint	value	[x \in Nat |-> <expression line 12, col 24 to line 12, col 24 of module Updates>]
+ELazyChanged	value	0
+ELazyOther	value	3
+ELazyOld	value	42
+ELazyTwice	value	84
+ELazyOutside	value	1
+ELazyOutsideString	error	eval	Attempted to check if the value:%0A"a"%0Ais an element of Nat.
+ELazyNested	value	0
+ELazyNestedOther	value	6
+ELazyNestedOtherRow	value	6
+ELazyNestedTwo	value	7
+ELazyRowThenCell	value	<<8, 8>>
+ELazyCellThenRow	value	<<7, 8>>
+ELazyPair	value	0
+ELazyPairOther	value	3
+ELazyPower	value	({} :> 0 @@ {1} :> 1 @@ {2} :> 0 @@ {1, 2} :> 0)
+ELazyPowerEqual	value	TRUE
+ELazyKeyOtherKind	error	assert	Attempted to check equality of integer 2 with non-integer:%0A"a"
+ELazyDomain	value	Nat
+ELazyWritten	error	eval	The second argument of \div should be a positive number, but instead it is:%0A-1
+EAtInside	value	<<2, 4, 9>>
+EAtInsideFunction	value	<<1, <<5, 6>>, 9>>
+EAtInsideNested	value	<<1, <<1, 4, 10>>, 9>>
+EAtInsideLambda	value	<<1, 9, 9>>
+EAtInsideQuantifier	value	<<1, TRUE, 9>>

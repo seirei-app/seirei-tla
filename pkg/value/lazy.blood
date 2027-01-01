@@ -19,14 +19,28 @@
 // MIT license, see THIRD-PARTY-NOTICES.md
 namespace value
 
-/// The predicates of filtered sets. The evaluator owns them: a set keeps a
-/// number and a value with everything that the predicate captured, so that it
+/// The predicates of filtered sets and the bodies of functions. The evaluator
+/// owns them: a set keeps a number and a value with everything that the predicate captured, so that it
 /// stays valid in a clone of the arena.
 pub service Predicates {
     /// Whether `element` satisfies the predicate. A layer whose predicates
     /// can meet filtered sets themselves provides itself again in here.
     fn holds(mut a: Arena, predicate: u32, scope: Value, element: Value) -> bool fails { Error };
     fn text(predicate: u32) -> PredicateText fails { Error };
+    /// The value of the body of a function that is not built yet, with
+    /// `arguments` for the names of all its bounds, in order.
+    fn apply(mut a: Arena, function: u32, scope: Value, arguments: [Value]) -> Value fails { Error } {
+        fail .NoEvaluator { predicate: function }
+    }
+    fn function_text(function: u32) -> FunctionText fails { Error } {
+        fail .NoEvaluator { predicate: function }
+    }
+}
+
+/// How `[bounds[0] \in S, .. |-> body]` is shown in messages.
+pub struct FunctionText {
+    pub bounds: Vec<str>,
+    pub body: str,
 }
 
 /// How `{names \in S : body}` is shown in messages.
@@ -35,7 +49,7 @@ pub struct PredicateText {
     pub body: str,
 }
 
-/// For callers without an evaluator. Every predicate fails.
+/// For callers without an evaluator. Every predicate and every body fails.
 pub layer Predicates.None: Predicates {
     fn holds(mut a: Arena, predicate: u32, scope: Value, element: Value) -> bool fails { Error } {
         fail .NoEvaluator { predicate }
@@ -211,7 +225,7 @@ priv fn cup_reducible(mut a: Arena, l: Value, r: Value) -> Value needs { Predica
     let list: Vec<u32> = []
     if node_at(a, l) is .Interval { low, high } {
         for i in low.to_i64()..high.to_i64() + 1 {
-            push_limited(a, mut list, shared_int(mut a, i.to_i32()))?
+            push_limited(a, mut list, a.int(i.to_i32()))?
         }
     } else {
         for id in words_of(a, span_of(node_at(a, l))) {
@@ -235,12 +249,12 @@ priv fn keep(mut a: Arena, l: Value, r: Value, wanted: bool) -> Value needs { Pr
         let _ = size_of(low, high)?
         for i in low.to_i64()..high.to_i64() + 1 {
             if has_integer(mut a, r, i.to_i32())? == wanted {
-                push_limited(a, mut list, shared_int(mut a, i.to_i32()))?
+                push_limited(a, mut list, a.int(i.to_i32()))?
             }
         }
         return set_of(mut a, list, true)
     }
-    let sorted = is_sorted(a, l)
+    let sorted = is_sorted(mut a, l)?
     for id in words_of(a, span_of(node_at(a, l))) {
         if member(mut a, r, Value { id })? == wanted {
             push_limited(a, mut list, Value { id })?
@@ -259,17 +273,18 @@ priv fn set_of(mut a: Arena, words: [u32], sorted: bool) -> Value {
     add_node(mut a, .Set { items, sorted })
 }
 
-/// An integer that takes no room if the arena has given it before.
-priv fn shared_int(mut a: Arena, value: i32) -> Value {
-    share_scalar(mut a, .Int { value })
-}
-
 /// Collects one more element, unless there are too many.
 priv fn push_limited(a: Arena, mut list: Vec<u32>, v: Value) fails { Error } {
-    if list.len() >= std.num.max(a.max_set_size, FIRST_CAPACITY).to_u64() {
+    a.check_growth(list.len())?
+    list.push(v.id)
+}
+
+/// Fails if a list of `count` elements may not get another one. See
+/// `Arena.with_max_set_size`.
+pub fn Arena.check_growth(a: Arena, count: u64) fails { Error } {
+    if count >= std.num.max(a.max_set_size, FIRST_CAPACITY).to_u64() {
         fail .SetTooLarge { limit: a.max_set_size }
     }
-    list.push(v.id)
 }
 
 /// The number of parts of a lazy set.
@@ -302,11 +317,13 @@ priv fn listed(mut a: Arena, v: Value) -> Option<Value> needs { Predicates } fai
 }
 
 priv fn list_lazy(mut a: Arena, v: Value, form: LazyForm) -> Value needs { Predicates } fails { Error } {
+    a.enter(LIST_COST)?
+    defer a.leave(LIST_COST)
     if form == .Subset {
         check_room(mut a, v)?
     }
     // Asked before the elements are, since listing them can sort the parts.
-    let sorted = form == .Subset || is_sorted(a, v)
+    let sorted = form == .Subset || is_sorted(mut a, v)?
     let list: Vec<u32> = []
     let all = written(mut a, v)?
     while all.next(mut a)? is .Some(element) {
@@ -326,7 +343,7 @@ priv fn check_room(mut a: Arena, v: Value) needs { Predicates } fails { Error } 
     let width = size(mut a, a.item(v, 0))?.to_u64()
     let words = count + width * (count / 2)
     let limit = std.u32.MAX.to_u64()
-    if a.nodes.len() + count + width >= limit || a.pool.len() + words >= limit {
+    if a.nodes.len() + count + width >= INT_IDS.to_u64() || a.pool.len() + words >= limit {
         fail .SetTooLarge { limit: (count - 1).to_u32() }
     }
 }
@@ -350,15 +367,18 @@ priv fn build(mut a: Arena, v: Value) -> Value needs { Predicates } fails { Erro
 
 /// Whether `v` enumerates its elements in sorted order, as far as TLC can tell
 /// without looking at them.
-priv fn is_sorted(a: Arena, v: Value) -> bool {
+priv fn is_sorted(mut a: Arena, v: Value) -> bool fails { Error } {
+    a.enter(ORDER_COST)?
+    defer a.leave(ORDER_COST)
     match node_at(a, v) {
         .Set { sorted, .. } | .Record { sorted, .. } | .Function { sorted, .. } => sorted,
         .Lazy { built, .. } if built != UNKNOWN => true,
+        .Lambda { built, .. } => built != UNKNOWN,
         .Lazy { form: .Subset | .Cup | .Union, .. } => false,
-        .Lazy { form: .Diff | .Filter { .. }, .. } => is_sorted(a, a.item(v, 0)),
+        .Lazy { form: .Diff | .Filter { .. }, .. } => is_sorted(mut a, a.item(v, 0))?,
         .Lazy { .. } => {
             for i in 0..part_count(a, v) {
-                if !is_sorted(a, a.item(v, i)) {
+                if !is_sorted(mut a, a.item(v, i))? {
                     return false
                 }
             }
@@ -370,6 +390,8 @@ priv fn is_sorted(a: Arena, v: Value) -> bool {
 
 /// Whether a set has no elements. This takes the first element at most.
 priv fn is_empty(mut a: Arena, v: Value) -> bool needs { Predicates } fails { Error } {
+    a.enter(EMPTINESS_COST)?
+    defer a.leave(EMPTINESS_COST)
     match node_at(a, v) {
         .Set { items, .. } => items.words == 0,
         .Interval { low, high } => size_of(low, high)? == 0,
@@ -398,7 +420,11 @@ priv fn is_empty(mut a: Arena, v: Value) -> bool needs { Predicates } fails { Er
 ///
 /// As in TLC, a tuple, a record or a function has a size too.
 pub fn size(mut a: Arena, v: Value) -> u32 needs { Predicates } fails { Error } {
+    a.enter(SIZE_COST)?
+    defer a.leave(SIZE_COST)
     match node_at(a, v) {
+        .Lambda { built, .. } if built != UNKNOWN => size(mut a, Value { id: built })?,
+        .Lambda { .. } => open_size(mut a, v)?,
         .Interval { low, high } => size_of(low, high)?,
         .Tuple { items } | .Range { items, .. } => items.words,
         .Record { pairs, .. } => pairs.words / 2,

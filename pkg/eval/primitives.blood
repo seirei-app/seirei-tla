@@ -1,0 +1,170 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/OpValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Naturals.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Integers.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, evalApplImpl for built-in operators and the operators on
+// integers only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+priv fn start_primitive(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    operator: Primitive
+    items: syntax.List<CodeId>
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    if operator == .And || operator == .Or || operator == .Implies {
+        return m.descend(.Left { task, operator, right: item_at(p, items, 1) }, task, item_at(p, items, 0))?
+    }
+    operands(p, mut a, mut m, task, .Some(operator), items, 0)?
+}
+
+/// Applies an operator without a body that came in as an argument. Messages name the place of the call.
+priv fn start_primitive_call(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    operator: Primitive
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    let .CallBound { operands: items, .. } = code_at(p, task.code) else { fail m.refuse(.NotAnExpression) }
+    start_primitive(p, mut a, mut m, task, operator, items)?
+}
+
+/// Evaluates operand `next`, or finishes `task` when all are there.
+priv fn operands(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    primitive: Option<Primitive>
+    items: syntax.List<CodeId>
+    next: u32
+) -> Focus needs { value.Predicates } fails { value.Error } {
+    if next < items.count {
+        return m.descend(.Operands { task, primitive, items, next: next + 1 }, task, item_at(p, items, next))?
+    }
+    m.place = place_at(p, task.code)
+    if primitive is .Some(operator) {
+        let values = m.take_operands(items.count)
+        return .Return(primitive_value(mut a, mut m, operator, values)?)
+    }
+    let code = code_at(p, task.code)
+    if code is .Function(index) { return make_function(p, mut a, mut m, task, index)? }
+    let values = m.take_operands(items.count)
+    .Return(match code {
+        .Set(_) => a.set(values)
+        .Product(_) => a.product(values)
+        .FunctionSet(_) => a.functions(values[0], values[1])
+        .Record { names, .. } => a.record(named(p, names, values))
+        .RecordSet { names, .. } => a.records(named(p, names, values))?
+        _ => a.tuple(values)
+    })
+}
+
+priv fn named(p: Program, names: u32, values: [value.Value]) -> Vec<(value.Name, value.Value)> {
+    [(p.names[names.to_u64() + i], values[i]) for i in 0..values.len()]
+}
+
+/// The value of an operator that evaluates all of its operands first.
+priv fn primitive_value(
+    mut a: value.Arena
+    mut m: Machine
+    operator: Primitive
+    values: [value.Value]
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let x = values[0]
+    match operator {
+        .Not => a.bool(!truth(a, mut m, x, .Not)?)
+        .Equiv => {
+            let left = truth(a, mut m, x, .Equiv)?
+            a.bool(left == truth(a, mut m, values[1], .Equiv)?)
+        }
+        .Equal => a.bool(value.equal_open(mut a, x, values[1])?)
+        .NotEqual => a.bool(!value.equal_open(mut a, x, values[1])?)
+        .In => a.bool(value.member(mut a, values[1], x)?)
+        .NotIn => a.bool(!value.member(mut a, values[1], x)?)
+        .SubsetEq => {
+            if !a.is_enumerable(x) { fail m.refuse(.SubsetOfNotEnumerable { set: x }) }
+            a.bool(value.subset_eq(mut a, x, values[1])?)
+        }
+        .Cup => value.cup(mut a, x, values[1])?
+        .Cap => value.cap(mut a, x, values[1])?
+        .Diff => value.diff(mut a, x, values[1])?
+        .Times => a.product(values)
+        .PowerSet => a.subset(x)
+        .BigUnion => value.union(mut a, x)?
+        .Domain => {
+            if !a.is_applicable(x) { fail m.refuse(.NoDomain { found: x }) }
+            value.domain(mut a, x)?
+        }
+        .Less | .LessEq | .Greater | .GreaterEq { .. } => compare_integers(a, mut m, operator, values)?
+        _ => compute(mut a, mut m, operator, values)?
+    }
+}
+
+priv fn integer(a: value.Arena, v: value.Value) -> Option<i32> {
+    if a.view(v) is .Int { value: number } { .Some(number) } else { .None }
+}
+
+priv fn compare_integers(
+    a: value.Arena
+    mut m: Machine
+    operator: Primitive
+    values: [value.Value]
+) -> value.Value fails { value.Error } {
+    let numbers: Vec<i32> = []
+    for i in 0..2 {
+        let .Some(number) = integer(a, values[i]) else {
+            fail m.refuse(.NotComparable { operator: operator.symbol(), operand: i.to_u32() + 1, found: values[i] })
+        }
+        numbers.push(number)
+    }
+    let x = numbers[0]
+    let y = numbers[1]
+    a.bool(match operator {
+        .Less => x < y
+        .LessEq => x <= y
+        .Greater => x > y
+        _ => x >= y
+    })
+}
+
+priv fn compute(
+    mut a: value.Arena
+    mut m: Machine
+    operator: Primitive
+    values: [value.Value]
+) -> value.Value fails { value.Error } {
+    let numbers: Vec<i32> = []
+    for i in 0..values.len() {
+        let .Some(number) = integer(a, values[i]) else {
+            fail m.refuse(.NotAnInteger { operator: operator.symbol(), operand: i.to_u32() + 1, found: values[i] })
+        }
+        numbers.push(number)
+    }
+    let x = numbers[0]
+    if operator == .Range { return a.interval(x, numbers[1]) }
+    let result = match try arithmetic(operator, x, if numbers.len() > 1 { numbers[1] } else { 0 }) {
+        .Ok(number) => number
+        .Err(e) => fail m.refuse(.Arithmetic(e))
+    }
+    a.int(result)
+}
+
+priv fn arithmetic(operator: Primitive, x: i32, y: i32) -> i32 fails { value.ArithmeticError } {
+    match operator {
+        .Plus => value.add(x, y)?
+        .Minus => value.subtract(x, y)?
+        .Multiply => value.multiply(x, y)?
+        .Divide => value.divide(x, y)?
+        .Modulo => value.modulo(x, y)?
+        .Power => value.power(x, y)?
+        _ => value.negate(x)?
+    }
+}
