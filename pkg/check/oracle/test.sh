@@ -26,6 +26,8 @@ expect 1 'differences in counts: ' count ErrorsInvariantComparison
 expect 1 'differences in depth: ' depth ErrorsInvariantComparison
 expect 1 'differences in trace: ' trace ErrorsInvariantComparison
 expect 1 'differences in messages: ' message VerdictsInvariantSecond
+expect 1 'differences in messages: ' reason ErrorsNextComparison
+expect 1 'differences in messages: ' place ErrorsPostComparison
 expect 1 'differences in output: ' output ExitNext
 expect 1 'differences in order: ' order VerdictsSuccess
 expect 0 '1 agree, 1 intended, 0 unsupported, 0 different' intended VerdictsInvariantSecond

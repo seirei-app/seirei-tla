@@ -54,6 +54,7 @@ priv fn compute_initial(
                 match kind {
                     .Module(_) => return .Failed { failure, at: .None }
                     .Other => return .Failed { failure, at: .Some(found) }
+                    .NoFingerprint if !run.replaying => return .Failed { failure, at: .Some(found) }
                     .NoFingerprint | .TooDeep => failed = .Some(.Failed { failure, at: .Some(found) })
                 }
                 .None

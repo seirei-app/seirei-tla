@@ -1,40 +1,5 @@
 namespace check
 
-test "every recorded model ends as in TLC, with the same counts, behaviors and output" {
-    let mistakes: Vec<str> = []
-    for one in RECORDED {
-        let found = answer(one.body, one.settings, options_of(one.option))?
-        let difference = first_difference(brief(one.answer)?, brief(found)?)
-        if difference != "" { mistakes.push("${one.name} ${one.option}, $difference") }
-    }
-    if !mistakes.is_empty() { dbg(std.text.join(mistakes, "\n")) }
-    assert mistakes.is_empty()
-}
-
-test "the specification allows every recorded behavior" {
-    for one in RECORDED {
-        let ran = run_model(one.body, one.settings, Options { verify_traces: true, ..options_of(one.option) })?
-        assert "${ran.summary.status}" == one.answer.split("\n")[0]
-    }
-}
-
-fn options_of(option: str) -> Options {
-    Options {
-        check_deadlock: option != "-deadlock", goes_on: option == "-continue", only_changes: option == "-difftrace", ..DEFAULT
-    }
-}
-
-fn first_difference(wanted: str, found: str) -> str {
-    let left = wanted.split("\n")
-    let right = found.split("\n")
-    for i in 0..std.num.max(left.len(), right.len()) {
-        let a = if i < left.len() { left[i].clone() } else { "nothing" }
-        let b = if i < right.len() { right[i].clone() } else { "nothing" }
-        if a != b { return "line ${i + 1}\n  TLC:  $a\n  here: $b" }
-    }
-    ""
-}
-
 /// A model that goes from 0 to 3 and back, with more definitions.
 fn counter(definitions: str) -> str { "VARIABLE x\nInit == x = 0\nNext == x' = (x + 1) % 4\n$definitions" }
 
@@ -49,7 +14,7 @@ test "what the search does not check is refused by its name, before anything run
 
 test "fairness does not matter without a temporal property" {
     let body = "VARIABLE x\nSpec == x = 0 /\\ [][x' = 1 - x]_x /\\ WF_x(x' = 1)"
-    assert plain(body, "SPECIFICATION Spec")? == "0\ninitial 1 1\nsuccess\n3 2 0 2\n"
+    assert plain(body, "SPECIFICATION Spec")? == "0\ninitial 1 1\nsuccess\n3 2 0 2\ndegrees 0 1 1 1\n"
 }
 
 test "a fact that only describes TLC is refused" {

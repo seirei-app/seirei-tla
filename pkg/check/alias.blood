@@ -52,15 +52,32 @@ priv fn alias(
             return plain
         }
     }
-    if !bound.arena.is_record(found) { return plain }
-    eval.sort(bound.program, mut bound.arena, found) catch { error => fail failure_of(mut bound, error) }
-    let .Record { len } = bound.arena.view(found) else { return plain }
-    let items: Vec<(str, Option<value.Value>)> = []
-    for i in 0..len {
-        let name = bound.arena.text(bound.arena.field(found, i), bound.strings).to_owned()
-        items.push((name, .Some(bound.arena.item(found, i))))
-    }
+    let .Some(items) = fields_of(mut bound, found)? else { return plain }
     Fields { items, is_alias: true }
+}
+
+/// The fields of a record in the order in which the text has them, or the values of a function whose arguments are all
+/// strings. `.None` for anything else.
+priv fn fields_of(
+    mut bound: model.Model
+    found: value.Value
+) -> Option<Vec<(str, Option<value.Value>)>> needs { eval.World } fails { Failure } {
+    let items: Vec<(str, Option<value.Value>)> = []
+    if bound.arena.view(found) is .Record { len } {
+        for i in 0..len {
+            let name = bound.arena.text(bound.arena.field(found, i), bound.strings).to_owned()
+            items.push((name, .Some(bound.arena.item(found, i))))
+        }
+        return .Some(items)
+    }
+    // This builds the function, if it is none of those that stay without values.
+    eval.sort(bound.program, mut bound.arena, found) catch { error => fail failure_of(mut bound, error) }
+    let .Function { len } = bound.arena.view(found) else { return .None }
+    for i in 0..len {
+        let .Str { name } = bound.arena.view(bound.arena.key(found, i)) else { return .None }
+        items.push((bound.arena.text(name, bound.strings).to_owned(), .Some(bound.arena.item(found, i))))
+    }
+    .Some(items)
 }
 
 /// One line or more for each field. With `previous` a field that has the same value there is left out.

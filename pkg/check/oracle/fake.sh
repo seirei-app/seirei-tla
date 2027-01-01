@@ -24,6 +24,8 @@ case $mode in
   depth) edit='s/^\(The depth of the complete state graph search is \)/\11/' ;;
   trace) edit='/STARTMSG 2217/,/ENDMSG 2217/s/^x = 1$/x = 9/' ;;
   message) edit='s/^Invariant \(.*\) is violated/Invariant Other\1 is violated/' ;;
+  reason) edit='s/^: Attempted to check/: Tried to check/' ;;
+  place) edit='s/^Evaluating postcondition Post at line/Evaluating postcondition Post at line 9/' ;;
   output) edit='s/^"exit"$/"other"/' ;;
   order) edit='/STARTMSG 2194/,/ENDMSG 2194/d' ;;
   variables) edit='/^\/\\ x = /{N;s/\(.*\)\n\(.*\)/\2\n\1/;}' ;;

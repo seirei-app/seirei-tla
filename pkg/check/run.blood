@@ -22,6 +22,7 @@ priv linear struct Run {
     priv mark: value.Mark
     priv carried: u64
     priv tally: Tally
+    priv degrees: Buckets
     /// The error that ended the search, or the last one if it goes on after errors.
     priv stop: Option<Stop>
     /// The code of the first violation after which the search went on.
@@ -97,6 +98,7 @@ priv enum Failure.Kind {
     /// Its `EvalException`, which has a code of its own.
     Module(u32)
     Other
+    /// A state without a fingerprint, or a set that cannot be sorted.
     NoFingerprint
     /// Its stack is exhausted.
     TooDeep
@@ -116,6 +118,8 @@ priv fn failure_of(mut bound: model.Model, error: eval.Error) -> Failure needs {
         Failure.Kind.TooDeep
     } else if error.undecided(bound.arena) {
         Failure.Kind.Module(module_code(error))
+    } else if !error.wrapped && is_unsorted(error) {
+        Failure.Kind.NoFingerprint
     } else {
         Failure.Kind.Other
     }
@@ -188,6 +192,25 @@ priv fn truth_of(bound: model.Model, formula: Formula, found: value.Value) -> bo
     fail plain_failure("TLC expected a boolean value, but did not find one. $place")
 }
 
+/// Whether a set could not be sorted. TLC has the same exception for that as for a state without a fingerprint, wherever
+/// it comes up.
+priv fn is_unsorted(error: eval.Error) -> bool {
+    match error.kind {
+        .Value(.KindMismatch { check, .. } | .TypedModelLeft { check, .. } | .TypedModelRight { check, .. }) => check == .Order
+        .Value(.EndlessLeft { .. } | .EndlessMismatch { .. }) => true
+        _ => false
+    }
+}
+
+/// Whether a value has parts that do not compare, or too many. TLC reports only these as a state without a fingerprint.
+priv fn is_without_order(error: eval.Error) -> bool {
+    match error.kind {
+        .Value(.KindMismatch { .. } | .TypedModelLeft { .. } | .TypedModelRight { .. } | .ModelTypeMismatch { .. }) => true
+        .Value(.EndlessLeft { .. } | .EndlessMismatch { .. } | .SizeOverflow { .. } | .SetTooLarge { .. }) => true
+        _ => false
+    }
+}
+
 /// The fingerprint of a state. Like TLC this sorts the values of the state for good.
 priv fn fingerprint(
     mut run: Run
@@ -195,7 +218,10 @@ priv fn fingerprint(
     state: value.Value
 ) -> u64 needs { eval.World } fails { Failure } {
     let normal = eval.normalize(bound.program, mut bound.arena, state) catch {
-        error => fail Failure { kind: .NoFingerprint, ..failure_of(mut bound, error) }
+        error => {
+            let failure = failure_of(mut bound, error)
+            fail if is_without_order(error) { Failure { kind: .NoFingerprint, ..failure } } else { failure }
+        }
     }
     run.bytes.clear()
     provide { value.Predicates.None } {

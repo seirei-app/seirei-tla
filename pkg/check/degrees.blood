@@ -1,0 +1,39 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/util/statistics/FixedSizedBucketStatistics.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/util/statistics/AbstractBucketStatistics.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, addSample, getMean and getPercentile only.
+// Copyright (c) 2015 Microsoft Research. All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// How many explored states led to so many new ones. The last bucket also has those that led to more.
+priv struct Buckets { priv counts: Vec<u64> }
+
+priv const BUCKETS: u64 = 32
+
+priv fn new_buckets() -> Buckets { Buckets { counts: Vec.filled(BUCKETS, 0) } }
+
+fn Buckets.add(mut b: Buckets, degree: u64) { b.counts[std.num.min(degree, BUCKETS - 1)] += 1 }
+
+/// `.None` if no state was explored.
+fn Buckets.degrees(b: Buckets) -> Option<Degrees> {
+    let used = [degree for degree in 0..BUCKETS if b.counts[degree] > 0]
+    if used.is_empty() { return .None }
+    let states: u64 = 0
+    let edges: u64 = 0
+    for degree in used {
+        states += b.counts[degree]
+        edges += degree * b.counts[degree]
+    }
+    let position = (states.to_f64() * 0.95).to_u64()
+    let below: u64 = 0
+    let percentile: u64 = 0
+    for degree in used {
+        percentile = degree
+        below += b.counts[degree]
+        if below > position { break }
+    }
+    .Some(Degrees {
+        minimum: used[0], average: (edges.to_f64() / states.to_f64() + 0.5).to_u64(), percentile_95: percentile
+        maximum: used[used.len() - 1]
+    })
+}

@@ -21,6 +21,8 @@ layer Noted: Listener needs { Notes } {
             .Problem { code, text } => Notes.add("$code ${one_line(text)}")
             .BehaviorState { number, action, state } => Notes.add("$number $action | ${one_line(state)}")
             .Success(_) => Notes.add("success")
+            .LostState { state } => Notes.add("lost ${one_line(state)}")
+            .OutDegree(d) => Notes.add("degrees ${d.minimum} ${d.average} ${d.percentile_95} ${d.maximum}")
             .Finished(counts) => Notes.add("${counts.generated} ${counts.distinct} ${counts.queued} ${counts.depth}")
         }
     }
@@ -81,23 +83,3 @@ fn answer(body: str, settings: str, options: Options) -> str fails { Broken } {
 
 /// `answer` with the usual options.
 fn plain(body: str, settings: str) -> str fails { Broken } { answer(body, settings, DEFAULT)? }
-
-/// `text` with only the code of those messages that have a text of their own here. The lines of a state are sorted,
-/// because TLC has the variables in the order of a Java hash table.
-fn brief(text: str) -> str fails { NotFound } {
-    let lines: Vec<str> = []
-    for line in text.trim().split("\n") {
-        let own = std.slice.any(["2103 ", "2104 ", "2105 ", "2115 ", "2147 "], { code => line.starts_with(code) })
-        if line.starts_with("1000 A state of the behavior did not") {
-            lines.push("1000 lost")
-        } else if line.contains(" | /\\ ") {
-            let parts = line.split(" | /\\ ")
-            let first = parts.remove(0)?
-            parts.sort()
-            lines.push("$first | /\\ ${std.text.join(parts, " | /\\ ")}")
-        } else {
-            lines.push(if own { line[0..4].clone() } else { line.clone() })
-        }
-    }
-    std.text.join(lines, "\n")
-}

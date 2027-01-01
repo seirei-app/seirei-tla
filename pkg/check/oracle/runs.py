@@ -31,10 +31,31 @@ RATE = re.compile(r" \([\d,]+ d?s/min\)")
 
 COUNTS, DEPTH = {2190, 2191, 2199, 2200}, {2194}
 TRACE = {2121, 2122, 2217, 2218}
-SUCCESS, OUT_DEGREE, UNSUPPORTED, TLC_BUG = 2193, 2268, 2156, 2128
+SUCCESS, UNSUPPORTED, TLC_BUG = 2193, 2156, 2128
+# The mistakes in a configuration that some case has. A checker may say where the configuration has them.
+HAS_VALUE, NO_NEXT, NO_CONSTANT = 2230, 2232, 2233
+CONFIGURATION = {HAS_VALUE, NO_NEXT, NO_CONSTANT}
 # The messages that show a state, as lines such as `/\\ x = 1`. A value can go on in lines with spaces at the start.
 STATES = {2102, 2107, 2108, 2216, 2217}
 VARIABLE = re.compile(r"^/\\ (\w+) = ")
+# Inside of another message, `MP.getMessage` leaves the marks of `-tool` in the text.
+INNER_START = re.compile(r"@!@!@STARTMSG \d+:0 @!@!@$")
+INNER_TEXT = re.compile(r"@!@!@STARTMSG \d+:0 @!@!@\\n|\\n@!@!@ENDMSG \d+ @!@!@")
+EXCEPTION = re.compile(
+    r"TLC threw an unexpected exception\.\nThis was probably caused by an error in the spec or model\.\n"
+    r"See the User Output or TLC Console for clues to what happened\.\nThe exception was a [\w.$]+\n: ")
+METHOD = re.compile(
+    r"Attempted to apply the operator overridden by the Java method(\n|\\n)[^\n]*?,\1but it produced the following error:\1")
+CAST = re.compile(r"Cannot cast tlc2\.value\.impl\.\w+ to tlc2\.value\.impl\.IntValue")
+NOT_A_NUMBER = re.compile(
+    r"The \w+ argument of \S+ should be an integer, but instead it is:(\n|\\n)(.*?)\1line \d+, col \d+ to line \d+, col \d+ of module \w+")
+CALL_STACK = re.compile(r"(\nexpressions at the following positions:)\n(?:(?!@!@!@)[^\n]*\n)*(@!@!@ENDMSG)")
+FINGERPRINT_STACK = re.compile(r"(\nFingerprint Stack Trace:)\n(?:(?!Reason:)[^\n]*\n)*(Reason:)")
+# What TLC says when it looks for a state without a value in its trace file, and what is true about that.
+OUT_OF_BOUNDS = "Index 32767 out of bounds for length 1", "A state without a value for some variable is not in the trace."
+WARNING = r"@!@!@STARTMSG 2140:3 @!@!@\n[^@]*@!@!@ENDMSG 2140 @!@!@\n"
+WARNINGS = re.compile(f"(?:{WARNING})+")
+BUG_MESSAGE = re.compile(r"@!@!@STARTMSG 2128:1 @!@!@\n[^@]*@!@!@ENDMSG 2128 @!@!@\n")
 # The violations after which `-continue` goes on, and the exit status of each.
 CONTINUED = {2107: 12, 2110: 12, 2112: 13}
 
@@ -149,9 +170,125 @@ def sorted_states(answer, variables):
     return "\n".join([*sorted_lines, last, ""])
 
 
+def unmarked(answer):
+    """The answer without the marks of a message that stands inside of another message or of a string."""
+    lines, depth, before = [], 0, ""
+    for line in answer.splitlines():
+        line = before + INNER_TEXT.sub("", line)
+        before = ""
+        if depth and INNER_START.search(line):
+            depth += 1
+            before = INNER_START.sub("", line)
+        elif depth > 1 and END.match(line):
+            depth -= 1
+        else:
+            depth += 1 if START.match(line) else -1 if END.match(line) else 0
+            lines.append(line)
+    return "\n".join([*lines, ""])
+
+
+def in_one_order(answer):
+    """The answer with warnings about several variables in alphabetical order, if they follow each other."""
+    return WARNINGS.sub(lambda found: "".join(sorted(re.findall(WARNING, found[0]))), answer)
+
+
+# What a checker may say in its own way: a name for the summary, and what makes both answers the same.
+WORDINGS = [
+    ("name of the tool", lambda answer: answer.replace("seirei-tla", "TLC")),
+    ("marks of a message inside a text", unmarked),
+    ("Java exception around a message", lambda answer: EXCEPTION.sub("", answer)),
+    ("Java method around a message", lambda answer: METHOD.sub("", answer)),
+    ("expressions around an error", lambda answer: FINGERPRINT_STACK.sub(r"\1\n\2", CALL_STACK.sub(r"\1\n\2", answer))),
+    ("TLC takes a lost state for its own bug", lambda answer: BUG_MESSAGE.sub("", answer)),
+    ("order of variables", in_one_order),
+    ("Java class cast", lambda answer: NOT_A_NUMBER.sub("not a number", CAST.sub("not a number", answer))),
+    ("index out of bounds in TLC", lambda answer: answer.replace(*OUT_OF_BOUNDS)),
+]
+
+
+def worded_alike(oracle, second):
+    """Both answers without the differences in `WORDINGS`, and the names of those that there were."""
+    names = []
+    for name, change in WORDINGS:
+        changed = change(oracle), change(second)
+        if changed != (oracle, second):
+            names.append(name)
+        oracle, second = changed
+    return oracle, second, names
+
+
 def shown(part):
     code, kind, text = part
     return text if code is None else f"{code}:{kind} {text.rstrip()}"
+
+
+def rendered(status, messages):
+    """The answer that `parts` takes apart."""
+    lines = []
+    for code, kind, text in messages:
+        lines += [text] if code is None else [f"@!@!@STARTMSG {code}:{kind} @!@!@", text, f"@!@!@ENDMSG {code} @!@!@"]
+    return "\n".join([*lines, f"status {status}", ""])
+
+
+def reason_for_text(ours, theirs):
+    """Why two messages of the same code and class may have other texts, or None."""
+    if ours[:2] != theirs[:2] or ours[2] == theirs[2]:
+        return None
+    if ours[0] in CONFIGURATION:
+        return "mistake in a configuration"
+    if "tlc2.tool.FingerprintException" in ours[2]:
+        return "Java exception without a text"
+    return None
+
+
+def with_same_texts(oracle, second):
+    """The second answer with the oracle's text where `reason_for_text` has a reason, and the reasons."""
+    (_, ours), (status, theirs) = parts(oracle), parts(second)
+    names = [reason_for_text(left, right) for left, right in zip(ours, theirs)]
+    for i, name in enumerate(names):
+        if name:
+            theirs[i] = ours[i]
+    return rendered(status, theirs), [name for name in names if name]
+
+
+def other_end(oracle, second):
+    """Why the second answer may go on in another way, and how many parts come before that. Or None."""
+    (status, ours), (_, theirs) = parts(oracle), parts(second)
+    if any('does not evaluate TLCGet("revision")' in text for _, _, text in theirs):
+        return 'TLCGet("revision")', 0
+    if any(code == NO_CONSTANT and "the postcondition" in text for code, _, text in theirs):
+        return "constant POSTCONDITION", 0
+    for i, (code, _, _) in enumerate(ours):
+        if code == TLC_BUG and status == "1":
+            return "TLC ends at a lost state", i
+    return None
+
+
+def explained_away(oracle, second, variables, options, ignored):
+    """The differences that no named reason explains, and the names of the reasons for the others."""
+    names = []
+    end = other_end(oracle, second)
+    if end:
+        names.append(end[0])
+        oracle, second = (rendered("", parts(answer)[1][:end[1]]) for answer in (oracle, second))
+    oracle, second, wordings = worded_alike(oracle, second)
+    names += wordings
+    if differences(oracle, second, ignored):
+        second, same = with_same_texts(oracle, second)
+        names += same
+    if not differences(oracle, second, ignored):
+        return [], list(dict.fromkeys(names))
+    ordered = sorted_states(oracle, variables), sorted_states(second, variables)
+    if ordered != (oracle, second):
+        oracle, second = ordered
+        names.append("order of variables")
+    found = differences(oracle, second, ignored)
+    status, messages = parts(second)
+    if status in continued_past(oracle, options) and not any(part[0] == SUCCESS for part in messages):
+        # TLC reports a success although it found a violation, and a checker should not.
+        names.append("no success after a violation")
+        found = [d for d in differences(oracle, second, ignored | {SUCCESS}) if d[0] != "status"]
+    return found, list(dict.fromkeys(names))
 
 
 def explained(difference):
@@ -336,7 +473,7 @@ def compare(arguments):
         command = [str(pathlib.Path(word).resolve()) if os.sep in word and os.path.exists(word) else word for word in command]
         second = each(arguments.jobs, lambda run: runner.answer(command, run[0], run[2]), runs)
     totals = dict.fromkeys(("agree", "intended", "unsupported", "different"), 0)
-    reasons = dict.fromkeys(("no success after a violation", "order of variables"), 0)
+    reasons = {}
     areas = dict.fromkeys(("status", "counts", "depth", "messages", "trace", "output", "order"), 0)
     for (case, suffix, options), expected, answer in zip(runs, oracle, second):
         name = f"{case.name} {' '.join(options + case.options)}".strip()
@@ -349,16 +486,11 @@ def compare(arguments):
             print(f"unsupported {name}: {' '.join(refusal(answer).split())}")
             continue
         variables = case.sorted_variables(folder)
-        expected, answer = sorted_states(expected, variables), sorted_states(answer, variables)
-        found = differences(expected, answer, ignored)
-        reason = "order of variables"
-        if status in continued_past(expected, options) and not any(part[0] == SUCCESS for part in messages):
-            # TLC reports a success although it found a violation, and a checker should not.
-            found = [d for d in differences(expected, answer, ignored | {SUCCESS, OUT_DEGREE}) if d[0] != "status"]
-            reason = "no success after a violation"
+        found, names = explained_away(expected, answer, variables, options, ignored)
         if not found:
             totals["intended"] += 1
-            reasons[reason] += 1
+            for reason in names:
+                reasons[reason] = reasons.get(reason, 0) + 1
             continue
         totals["different"] += 1
         print(f"DIFFERENCE {name}")

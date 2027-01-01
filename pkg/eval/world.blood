@@ -25,6 +25,9 @@ pub enum Viewpoint {
     /// None, as in an assumption. An initial predicate makes its state only now, so it has none either.
     Nowhere
     Current
+    /// The operand of a `TLCEval` of the constant level. TLC evaluates it once, in a state without values that it takes
+    /// for an initial one.
+    Blank
     /// The next one, inside of `'`.
     Next
 }

@@ -31,6 +31,7 @@ priv fn explore(
         run.shrink_arena(mut bound)
         let .Some(from) = run.dequeue(mut bound)? else { return }
         let before = run.tally.followers
+        let known = run.tally.distinct
         expand(mut run, mut bound, from)?
         if run.checks_deadlock && run.tally.followers == before {
             if run.set_error(DEADLOCK, from, false) {
@@ -39,6 +40,7 @@ priv fn explore(
             }
             recheck_postconditions(mut run, mut bound, from, .None)?
         }
+        run.degrees.add(run.tally.distinct - known)
     }
 }
 
@@ -63,7 +65,10 @@ priv fn expand(
                         return
                     }
                     run.tally.followers += 1
-                    refuse_incomplete(mut run, mut bound, from, error)?
+                    let .Incomplete { state, .. } = error.kind else { return }
+                    let found = Found { state, level: from.level + 1, print: 0, at: .None, complete: false }
+                    let text = failure_of(mut bound, error).text
+                    refuse_incomplete(mut run, mut bound, from, found, text)?
                     return
                 }
             }
@@ -136,18 +141,14 @@ priv fn check_step(
         if answer is .Ok(true) { continue }
         let name = if kind == .Invariant { bound.invariants[i].name.clone() } else { bound.implied_actions[i].name.clone() }
         if answer is .Err(failure) {
-            let title = if kind == .Invariant { "invariant" } else { "action property" }
-            if failure.kind != .TooDeep && run.set_error(kind.failed(), from, true) {
-                report_problem(kind.failed(), "Evaluating $title $name failed.\n${failure.text}")?
-                print_trace_and_stop(mut run, mut bound, from, .Some(found))?
-            }
+            fail_check(mut run, mut bound, from, found, kind, name, failure)?
             fail failure
         }
         let text = if kind == .Invariant { "Invariant $name is violated." } else { "Action property $name is violated." }
         if run.options.goes_on {
             if run.passed.is_none() { run.passed = .Some(kind.violated()) }
             report_problem(kind.violated(), text)?
-            print_trace(mut run, mut bound, from, .Some(found))?
+            print_checked(mut run, mut bound, from, found, kind, name)?
             return true
         }
         if run.set_error(kind.violated(), from, false) {
@@ -160,17 +161,56 @@ priv fn check_step(
     true
 }
 
+/// Shows the behavior to a violation after which the search goes on. For TLC an error in it is one of the formula.
+priv fn print_checked(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    found: Found
+    checked: Kind
+    name: str
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    try { print_steps(mut run, mut bound, from, .Some(found))? } catch {
+        Failure { kind, text, calls } => {
+            let failure = Failure { kind, text, calls }
+            fail_check(mut run, mut bound, from, found, checked, name, failure)?
+            fail failure
+        }
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+}
+
+/// Reports that a formula could not be evaluated in `found`.
+priv fn fail_check(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    found: Found
+    kind: Kind
+    name: str
+    failure: Failure
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    if failure.kind == .TooDeep || !run.set_error(kind.failed(), from, true) { return }
+    let title = if kind == .Invariant { "invariant" } else { "action property" }
+    report_problem(kind.failed(), "Evaluating $title $name failed.\n${failure.text}")?
+    print_trace_and_stop(mut run, mut bound, from, .Some(found))?
+}
+
+/// A next state has no value for some variable, which ends the search. If the search goes on after errors, TLC then
+/// also looks for this state in the trace, where it cannot be, and reports that as another error.
 priv fn refuse_incomplete(
     mut run: Run
     mut bound: model.Model
     from: Found
-    error: eval.Error
+    found: Found
+    text: str
 ) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
-    let .Incomplete { state, .. } = error.kind else { return }
     if !run.set_error(INCOMPLETE_NEXT, from, false) { return }
-    report_problem(INCOMPLETE_NEXT, failure_of(mut bound, error).text)?
-    let found = Found { state, level: from.level + 1, print: 0, at: .None, complete: false }
+    report_problem(INCOMPLETE_NEXT, text)?
     print_trace_and_stop(mut run, mut bound, from, .Some(found))?
+    if run.options.goes_on && !run.replaying {
+        fail_next(mut run, mut bound, from, .Some(found), plain_failure("A state without a value for some variable is not in the trace."))?
+    }
 }
 
 /// An error ended the generation or the checks of the next states of `from`. `next` is the one at hand.
@@ -182,7 +222,8 @@ priv fn fail_next(
     failure: Failure
 ) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
     if !run.set_error(failure.code(), from, failure.kind != .TooDeep) { return }
-    report_problem(failure.code(), failure.text)?
+    // `report_replay` has the reason, when the states are generated for the second time.
+    if !run.replaying || failure.kind != .NoFingerprint { report_problem(failure.code(), failure.text)? }
     print_trace_and_stop(mut run, mut bound, from, next)?
 }
 
@@ -209,12 +250,14 @@ priv fn replay(
 
 /// Reports the expressions around an error that came up another time. Gives the code of the run.
 priv fn report_replay(failure: Failure) -> u32 needs { Listener } fails { std.sys.IoError } {
-    let places = std.text.join(["${i}. ${failure.calls[i]}" for i in 0..failure.calls.len()], "\n")
     if failure.kind == .NoFingerprint {
-        report_problem(NO_FINGERPRINT, "A state has no fingerprint.\n$places\n${failure.text}")?
+        let places = std.text.join(["$i) ${failure.calls[i]}" for i in 0..failure.calls.len()], "\n")
+        report_problem(NO_FINGERPRINT, "seirei-tla was unable to fingerprint.\n\nFingerprint Stack Trace:\n$places\n\nReason:\n${failure.text}")?
         return NO_FINGERPRINT
     }
-    report_problem(NESTED_EXPRESSION, "The error came up in these expressions, from the outside in:\n$places")?
+    let places = std.text.join(["$i. ${failure.calls[i]}" for i in 0..failure.calls.len()], "\n")
+    let title = "The error occurred when seirei-tla was evaluating the nested\nexpressions at the following positions:"
+    report_problem(NESTED_EXPRESSION, "$title\n$places\n")?
     if failure.kind is .Module(code) { code } else { NESTED_EXPRESSION }
 }
 
@@ -228,10 +271,14 @@ priv fn replay_actions(
     restart_random(run, mut bound, from)
     for i in 0..run.actions.len() {
         // Here TLC has all states of an action before it looks at the first one.
-        for found in states_of(mut run, mut bound, run.actions[i], from)? {
+        for reached in states_of(mut run, mut bound, run.actions[i], from)? {
+            let found = reached.found
             is_dead = false
             at_hand = .Some(found)
-            if !found.complete { return }
+            if !found.complete {
+                refuse_incomplete(mut run, mut bound, from, found, reached.refusal)?
+                return
+            }
             let state = found
             errdefer at_hand = .Some(state)
             if !visit(mut run, mut bound, from, mut state)? { return }
@@ -244,23 +291,34 @@ priv fn replay_actions(
     }
 }
 
+/// A next state, and what is wrong with it if it lacks a value.
+priv struct Reached {
+    priv found: Found
+    priv refusal: str
+}
+
 /// Every state that `action` leads to from `from`.
 priv fn states_of(
     mut run: Run
     mut bound: model.Model
     action: eval.Action
     from: Found
-) -> Vec<Found> needs { Board, eval.World } fails { Failure } {
-    let list: Vec<Found> = []
+) -> Vec<Reached> needs { Board, eval.World } fails { Failure } {
+    let list: Vec<Reached> = []
     let search = eval.next_states(bound.program, mut bound.arena, action, from.state)
     while true {
         run.look(from.level, from.level + 1)
-        let (state, complete) = match try search.next(bound.program, mut bound.arena) {
+        let (state, refusal) = match try search.next(bound.program, mut bound.arena) {
             .Ok(.None) => break
-            .Ok(.Some(state)) => (state, true)
-            .Err(error) => if error.kind is .Incomplete { state, .. } { (state, false) } else { fail failure_of(mut bound, error) }
+            .Ok(.Some(state)) => (state, "")
+            .Err(error) => {
+                let failure = failure_of(mut bound, error)
+                let .Incomplete { state, .. } = error.kind else { fail failure }
+                (state, failure.text)
+            }
         }
-        list.push(Found { state, level: from.level + 1, print: 0, at: .None, complete })
+        let found = Found { state, level: from.level + 1, print: 0, at: .None, complete: refusal == "" }
+        list.push(Reached { found, refusal })
     }
     list
 }

@@ -115,7 +115,7 @@ priv fn run_in(
     let run = Run {
         options: options.clone(), checks_deadlock: options.check_deadlock && bound.check_deadlock
         actions: actions.to_vec(), labels, formulas: formulas_of(bound), fingerprints: fingerprints.clone()
-        seen: fpset.Set.new(options.folder, options.fingerprint_memory, 1), states, mark: bound.arena.mark(), carried: 0, tally: EMPTY_TALLY
+        seen: fpset.Set.new(options.folder, options.fingerprint_memory, 1), states, mark: bound.arena.mark(), carried: 0, tally: EMPTY_TALLY, degrees: new_buckets()
         stop: .None, passed: .None, finished: false, replaying: false, traces: [], bytes: std.bytes.Bytes.new()
     }
     let result = try search_and_verify(mut run, mut bound)
@@ -170,7 +170,7 @@ priv fn search(
     run.look(0, 0)
     if (try model.check_assumptions(mut bound)) is .Err(error) {
         let code = error.kind.tlc_code() ?? GENERAL
-        report_problem(code, "$error")?
+        report_problem(code, assumption_text(error))?
         return code
     }
     run.mark = bound.arena.mark()
@@ -185,13 +185,23 @@ priv fn search(
     }
     Listener.report(.InitialDone { generated: run.tally.initial, distinct: run.tally.distinct })?
     if run.actions.is_empty() && run.tally.queued > 0 {
-        report_problem(NO_NEXT_ACTION, "The model has states, but no next-state action that leads on from them.")?
+        report_problem(NO_NEXT_ACTION, "No next state actions defined to generate successor states from.")?
         return NO_NEXT_ACTION
     }
     let code = search_from_initial(mut run, mut bound)?
     Listener.report(.Finished(run.counts()))?
     if code != NO_ERROR { return code }
+    if run.degrees.degrees() is .Some(degrees) { Listener.report(.OutDegree(degrees))? }
     if run.stop is .Some(stop) { stop.code } else { run.passed ?? NO_ERROR }
+}
+
+priv fn assumption_text(error: model.Error) -> str {
+    let place = if error.place is .Some(known) { known.text.clone() } else { "" }
+    match error.kind {
+        .AssumptionFalse => "Assumption $place is false."
+        .AssumptionFailed { reason } => "Evaluating assumption $place failed.\n$reason"
+        _ => "$error"
+    }
 }
 
 /// An error ended the initial states. TLC generates them another time, and the error decides the status only if it

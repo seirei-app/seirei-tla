@@ -20,10 +20,24 @@ pub enum Event {
     /// `number` counts from 1. `action` names the action that led to the state, with its place. `state` has one line
     /// or more for each variable, or for each field of the ALIAS.
     BehaviorState { number: u64, action: str, state: str }
+    /// The last state of a behavior, where generating the states again did not give it. Nobody knows its action then.
+    LostState { state: str }
     /// The search visited every state and found nothing.
     Success(fpset.Collisions)
     /// The last counts. They do not come after a violation in an initial state.
     Finished(Counts)
+    /// How many new states the explored states led to. It comes after the last counts, if nothing stopped the search.
+    OutDegree(Degrees)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Degrees {
+    pub minimum: u64
+    /// Rounded.
+    pub average: u64
+    pub percentile_95: u64
+    /// A state that led to more than 31 counts as 31.
+    pub maximum: u64
 }
 
 @derive(Copy, Eq, Show)

@@ -50,7 +50,7 @@ After an evaluation error TLC generates the next states of the same state again,
 
 Only the fingerprint of a state is kept, with the place of the state before it. To show a behavior, `trace.blood` generates the initial states and the next states again, and follows the fingerprints. What a `Print` or a `TLCSet` does in the specification happens again then, as in TLC.
 
-An `ALIAS` is evaluated for each step that is shown. If it fails, the state gets the field `_ALIASEvalError` with the message.
+An `ALIAS` is evaluated for each step that is shown. Its value can be a record, whose fields keep their order, or a function on strings. With any other value the variables are shown. If it fails, the state gets the field `_ALIASEvalError` with the message.
 
 `Options.verify_traces` evaluates the initial predicate and the next-state relation on each behavior that was reported. That uses neither the search nor its fingerprints. If the specification does not allow a behavior, the run ends with 255.
 
@@ -62,7 +62,7 @@ The random numbers of the initial states start from the seed. Those for the next
 
 | `TLCGet` | Value |
 |---|---|
-| `"level"` | The level of the state that the expression looks at. An initial state has 1. It is 0 in the initial predicate, an assumption and a postcondition. In the next-state relation it is that of the state before, and `TLCGet("level")'` that of the next one. |
+| `"level"` | The level of the state that the expression looks at. An initial state has 1. It is 0 in the initial predicate, an assumption and a postcondition. In the next-state relation it is that of the state before, and `TLCGet("level")'` that of the next one. `TLCEval(TLCGet("level"))` is 1 everywhere, because TLC evaluates a constant expression once and in an empty state. |
 | `"generated"`, `"distinct"`, `"queue"`, `"diameter"`, `"duration"` | The counts at this moment, and the seconds since the start |
 | `"stats"`, `"config"`, `"spec"` | Records with the same fields as in TLC. `install` is an empty string. |
 | `"action"` | The record of an unnamed action without a place. TLC has another one only when it simulates or debugs. |
@@ -73,18 +73,30 @@ Before the search the counts are undefined, which a constant definition can noti
 
 ## Differences from TLC
 
+`oracle/compare.sh` compares the command with TLC on the models of the [corpus](corpus/README.md). Each run there gives the same answer, apart from these. `oracle/runs.py` names each of them, and any other difference fails the comparison.
+
 | Case | TLC | Here |
 |---|---|---|
-| A violation with `-continue` | It ends with 0 and says that no error has been found | The status of the first violation, unless a later error has another one. There is no `Success`. |
-| A next state without a value for some variable, with `-continue` | It reports an index out of bounds of its own and the same behavior three times | The behavior comes once. The status and the counts are the same. |
-| An error while the last state of a behavior is generated again | A message about a Java exception | `A state of the behavior did not come up when the states were generated again.` |
-| The texts of the codes 1000, 2103, 2104, 2105, 2115 and 2147 | Name a Java exception, or a call stack | Say the same in other words, and list fewer expressions |
-| A comparison with `Nat` in the fingerprint of an initial state | Code 2147 | Code 2103. The status is 75 for both. |
+| A violation with `-continue` | It ends with 0 and says that no error has been found | The status of the first violation, unless a later error has another one. The message of success is missing. |
+| `TLCGet("revision")` | A record about the build of TLC | An error that names it, because there is no such build here |
+| A `POSTCONDITION` that is the constant `TRUE` or `FALSE` | It runs, and then fails or takes no notice | `model` refuses it with 151 |
+| The last state of a behavior does not come up when the states are generated again, because its values do not compare | It reports 2123 and a bug of its own, 2128. If it can print the state, it ends with 1 and without counts. | It reports 2123 and shows the state. The run ends as after any other error. |
+| A next state without a value for some variable, with `-continue` | An index out of bounds | The same message code, and a text that says what is wrong |
+| The operand of an arithmetic operator is no number | The message of a Java class cast | A message about the operand |
+| A message about an error | It can have a Java exception, the signature of a Java method, and the marks of `-tool` around it | Only the message |
+| The list in the messages 2103 and 2147 | Every expression around the error | The calls around the error, and the expression itself |
+| A mistake in the configuration, codes 2230, 2232 and 2233 | A text without a place | A text with its place |
+| The variables of a state, and the warnings about several variables | In the order of a Java hash table | In the order of the module |
+
+These are not in the corpus:
+
+| Case | TLC | Here |
+|---|---|---|
+| An error inside a set, a tuple or an operator in Java, such as `2 \in {1, "a"}` or `Cardinality({1, "a"})` | The second report has the code 2147 if the values that do not compare are parts of a value, and 2103 if an operator in Java compares them | 2147 if a set cannot be sorted, else 2103. The status is 75 for both. |
 | `RandomElement` in a constant definition | Starts from the seed | Starts from 0, because `model` evaluates those before it knows a seed |
-| The average outdegree after a run, code 2268 | Printed | Nothing |
 | A count above 2147483647 in `TLCGet` | An overflow error, except in `"stats"` | 2147483647 |
 
-The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval`](../eval/README.md#differences-from-tlc) apply too. In particular, the variables of a state come in the order of the module.
+The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval`](../eval/README.md#differences-from-tlc) apply too.
 
 ## Files
 
@@ -96,10 +108,19 @@ The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval
 | `run.blood` | The state of a search, and how an error is noted |
 | `facts.blood` | What `TLCGet` answers |
 | `verify.blood` | `Options.verify_traces` |
+| `degrees.blood` | How many new states the explored ones led to |
 | `event.blood`, `code.blood` | Events, codes and statuses |
 
 ## Tests
 
-`recorded_tests.blood` has models with the whole answer of TLC: status, counts, behaviors, messages and output. `check_tests.blood` compares each of them, and evaluates the specification on each behavior. Its other tests are written by hand.
+`corpus_tests.blood` runs every model of the [corpus](corpus/README.md) twice, without and with `-continue`, and compares the status, the counts, the codes of the messages, the behaviors and the output with the recorded answer of TLC. It needs no Java. `check_tests.blood` has the cases that TLC cannot answer, such as what is refused.
+
+To compare the texts of the messages too, or random models, use the command and a Java 21 runtime:
+
+```sh
+blood build seirei_tla.main -o seirei-tla
+oracle/compare.sh path/to/tla2tools.jar corpus -- ./seirei-tla check
+oracle/random.sh path/to/tla2tools.jar FIRST_SEED COUNT -- ./seirei-tla check
+```
 
 Parts of this package are ported from [tlaplus](https://github.com/tlaplus/tlaplus) under the MIT license. See [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md) and the notice in each file.

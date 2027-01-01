@@ -98,7 +98,7 @@ priv fn run_check(
     }
     for warning in bound.warnings {
         if options.tool && warning.tlc_code() is .Some(code) {
-            write_message(code, 3, "$warning")?
+            write_message(code, 3, warning_text(warning))?
         } else {
             std.sys.Stdio.eprintln("$path: warning: $warning")
         }

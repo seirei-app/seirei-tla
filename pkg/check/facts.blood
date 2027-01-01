@@ -89,6 +89,7 @@ priv fn fact_of(
     let number: u64 = match name {
         "level" => match at {
             .Nowhere => 0
+            .Blank => 1
             .Current => tally.level
             .Next => tally.next_level
         }

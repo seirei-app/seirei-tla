@@ -15,13 +15,13 @@ A case is a `.cfg`. A line `\* MODULE Other` names its module. Without it, the m
 
 | Cases | Number | Show |
 |---|---|---|
-| `Counts*` | 37 | Duplicates, loops, empty initial predicates, constraints, and what is checked in a state that they cut. In `CountsOrder*` every check prints, which shows their order. |
+| `Counts*` | 38 | Duplicates, loops, empty initial predicates, constraints, and what is checked in a state that they cut. In `CountsOrder*` every check prints, which shows their order. |
 | `Verdicts*` | 53 | Each kind of violation, `CHECK_DEADLOCK`, `-deadlock`, and `POSTCONDITION` with and without a violation before it |
 | `Errors*` | 192 | 17 classes of evaluation errors in 8 places, and 4 of the classes in 14 more situations, such as in a state that is cut |
-| `States*` | 39 | States that lack a value or have no fingerprint |
-| `Several*` | 23 | More than one violation or error in a run |
-| `Traces*` | 55 | Names and places of actions, `ALIAS`, and `-difftrace` |
-| `Facts*` | 45 | `TLCGet` of each name in each place, under a prime, in `TLCEval`, and in a definition that looks constant |
+| `States*` | 40 | States that lack a value or have no fingerprint |
+| `Several*` | 24 | More than one violation or error in a run |
+| `Traces*` | 56 | Names and places of actions, `ALIAS`, and `-difftrace` |
+| `Facts*` | 47 | `TLCGet` of each name in each place, under a prime, in `TLCEval`, and in a definition that looks constant |
 | `Registers*` | 8 | Registers that `ASSUME`, `Init` and `Next` write. Printing a trace writes them again. |
 | `Exit*` | 17 | `TLCSet("exit", TRUE)` in each place |
 | `Values*` | 71 | How a value is written after it went through the queue of states |
@@ -60,7 +60,7 @@ This runs the checker with and without `-continue` on every case, with the argum
 | `agree` | The reduced answers are the same. |
 | `different` | They are not. The report shows the changed lines under `status`, `counts`, `depth`, `messages`, `trace`, `output` or `order`. `order` means that only the order of messages and output differs. |
 | `unsupported` | The checker refused the model with an error message (class 1) of code 2156, and TLC did not. The report shows the reason. |
-| `intended` | One of two differences that are right, and the report counts each. TLC prints the variables of a state in the order of a hash table, and a checker can use another order. The fields of an `ALIAS` must keep theirs, unless they include every variable. Also, with `-continue`, TLC ends with status 0 and the message 2193 although it found a violation. A checker that leaves out 2193 and ends with 12 for an invariant or 13 for an action property is right. It can leave out 2268 as well. Everything else must be the same. |
+| `intended` | Every difference has a reason that `runs.py` names, and the summary counts each reason. The [README of the package](../README.md#differences-from-tlc) describes them. The fields of an `ALIAS` must keep their order, unless they include every variable. |
 
 The exit status is 1 if there is a difference, and 2 for a wrong call. Only `different` counts as one. `--ignore 2255,2268` leaves messages out on both sides, and the summary names them.
 

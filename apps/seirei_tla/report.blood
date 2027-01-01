@@ -19,7 +19,9 @@ layer Messages(started: i64): check.Listener needs { std.sys.Clock, std.sys.Stdi
             .Problem { code, text } => write_message(code, 1, text)?
             .BehaviorStarts => write_message(2121, 1, BEHAVIOR)?
             .BehaviorState { number, action, state } => write_message(2217, 4, "$number: $action\n$state")?
+            .LostState { state } => write_message(2216, 4, ":\n$state")?
             .Success(collisions) => write_message(2193, 0, success_text(collisions))?
+            .OutDegree(degrees) => write_message(2268, 0, degrees_text(degrees))?
             .Finished(counts) => {
                 write_message(2200, 0, progress_text(counts, started))?
                 write_message(2199, 0, counts_text(counts))?
@@ -40,7 +42,9 @@ layer Lines: check.Listener needs { std.sys.Stdio } {
             .Problem { text, .. } => "Error: $text"
             .BehaviorStarts => BEHAVIOR.clone()
             .BehaviorState { number, action, state } => "State $number: $action\n$state"
+            .LostState { state } => "The last state is this one, by an unknown action:\n$state"
             .Success(collisions) => success_text(collisions)
+            .OutDegree(degrees) => degrees_text(degrees)
             .Finished(counts) => "${counts_text(counts)}\n${depth_text(counts)}"
         }
         std.sys.Stdio.write_out("$text\n")?
@@ -65,7 +69,30 @@ priv fn progress_text(counts: check.Counts, started: i64) -> str needs { std.sys
     let elapsed = std.num.max(elapsed_ms(started), 1).to_u64()
     let generated = "${with_commas(counts.generated)} states generated (${with_commas(counts.generated * 60000 / elapsed)} s/min)"
     let distinct = "${with_commas(counts.distinct)} distinct states found (${with_commas(counts.distinct * 60000 / elapsed)} ds/min)"
-    "Progress(${counts.depth}) at ${now()}: $generated, $distinct, ${with_commas(counts.queued)} states left on queue."
+    "Progress(${std.num.max(counts.depth, 1)}) at ${now()}: $generated, $distinct, ${with_commas(counts.queued)} states left on queue."
+}
+
+priv fn degrees_text(d: check.Degrees) -> str {
+    "The average outdegree of the complete state graph is ${d.average} (minimum is ${d.minimum}, the maximum ${d.maximum} and the 95th percentile is ${d.percentile_95})."
+}
+
+/// What TLC says for the same warning. `warning` itself has it in fewer words, for people.
+priv fn warning_text(warning: model.Warning) -> str {
+    match warning {
+        .StateProperty { name } => {
+            "The formula $name is a state-level formula, but it was used as a PROPERTY (or PROPERTIES), where a temporal formula is typically expected. State-level formulas used as PROPERTY or PROPERTIES are only checked in the initial state. To verify that the formula $name holds in all states of every behavior, use INVARIANT $name instead. Alternatively, applying the \"always\" temporal operator ([]) to the state-level formula $name changes it into a temporal formula, asserting that $name holds in all states of every behavior. See https://explain.tlapl.us/invariants-and-properties for additional details."
+        }
+        .ConstantInvariant { name } => {
+            "The invariant $name is a constant-level formula (i.e., it contains no variables, primes, or temporal operators) and evaluates to TRUE. To assert constant-level formulas in your spec, use ASSUME ConstInv. If you optionally want to give the assumption a name, write ASSUME YourAssumption == ConstInv instead. See https://explain.tlapl.us/assumptions-and-invariants for additional details."
+        }
+        .UnknownSubscript => {
+            "seirei-tla could not determine if the subscript of the next-state relation contains\nall state variables. Proceed with fingers crossed."
+        }
+        .MissingInSubscript { variable } => {
+            "The subscript of the next-state relation specified by the specification\ndoes not seem to contain the state variable $variable"
+        }
+        _ => "$warning"
+    }
 }
 
 priv fn success_text(collisions: fpset.Collisions) -> str {
