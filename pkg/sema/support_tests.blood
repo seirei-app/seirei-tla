@@ -27,12 +27,3 @@ fn definition_named(spec: Spec, name: str) -> Definition.Id fails { NotFound } {
 }
 
 fn printed(spec: Spec, name: str) -> str fails { NotFound } { spec.print(definition_named(spec, name)?) }
-
-/// The folder of this package, from the root of the repository or from the package itself.
-fn package_folder() -> str needs { std.sys.Fs } fails { NotFound } {
-    for folder in [".", "pkg/sema"] {
-        let corpus = std.path.join(folder, "corpus/error_corpus")
-        if std.sys.Fs.exists(corpus) catch { std.sys.IoError { .. } => false } { return folder.clone() }
-    }
-    fail NotFound {}
-}

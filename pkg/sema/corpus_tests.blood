@@ -13,7 +13,7 @@ const PINNED: [str; 6] = [
 @timeout(ms: 60000)
 test "the recorded corpus has SANY's verdicts and references" {
     provide { std.sys.Host } {
-        let folder = package_folder()?
+        let folder = checkout.file("pkg/sema")?
         compare_cases(std.path.join(folder, "corpus/corpus.cases"), folder, 0, 1, [], false)?
     }
 }
@@ -21,14 +21,14 @@ test "the recorded corpus has SANY's verdicts and references" {
 @timeout(ms: 60000)
 test "the recorded quirks have SANY's verdicts and references" {
     provide { std.sys.Host } {
-        let folder = package_folder()?
+        let folder = checkout.file("pkg/sema")?
         compare_cases(std.path.join(folder, "corpus/quirks.cases"), folder, 0, 1, PINNED, false)?
     }
 }
 
 test "the bundled modules are the ones in the folder" {
     provide { std.sys.Host } {
-        let folder = std.path.join(package_folder()?, "modules")
+        let folder = checkout.file("pkg/sema/modules")?
         let files = [entry.name.clone() for entry in std.sys.Fs.list(folder)? if entry.name.ends_with(".tla")]
         assert files.len() == BUNDLED.len()
         for (name, text) in BUNDLED {

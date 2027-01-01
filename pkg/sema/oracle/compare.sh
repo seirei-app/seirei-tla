@@ -77,6 +77,7 @@ work=$out/work/pkg/sema
 mkdir -p "$out/work/pkg/syntax" "$work/oracle"
 cp "$repository"/workspace.blood "$repository"/package.lock "$out/work"
 cp "$repository"/pkg/syntax/*.blood "$out/work/pkg/syntax"
+cp -r "$repository/pkg/checkout" "$out/work/pkg"
 cp -r "$package"/*.blood "$package"/modules "$package"/corpus "$work"
 cp -r "$oracle"/quirks "$work/oracle"
 cp "$oracle"/*.blood "$work"

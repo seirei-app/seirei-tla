@@ -6,8 +6,8 @@ const INSTANCES: [str; 3] = ["Apart", "Same", "Next1"]
 
 const PARTS: [str; 11] = ["E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "Argument"]
 
-fn load_fixture(name: str) -> Spec needs { std.sys.Fs } fails { Error, NotFound } {
-    load(std.path.join(package_folder()?, "oracle/quirks/enabled/$name.tla"), [])?
+fn load_fixture(name: str) -> Spec needs { std.sys.Fs } fails { Error, checkout.Outside, std.sys.IoError } {
+    load(checkout.file("pkg/sema/oracle/quirks/enabled/$name.tla")?, [])?
 }
 
 /// The values of `u` and `v` in the three instances, when `x` has the value `x` and `y` is 0.
