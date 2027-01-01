@@ -32,6 +32,9 @@ layer Messages(started: i64): Output needs { std.sys.Clock, std.sys.Stdio } {
             .Printed(text) => std.sys.Stdio.write_out("$text\n")?
             .Finished(ending) => {
                 if !ending.is_quiet { write_message(code, 0, "Finished in ${elapsed_ms(started)}ms at (${now()})")? }
+                if trace_spec_text_of(ending.trace_spec) is .Some(text) {
+                    write_message(if ending.trace_spec is .Written(_) { TRACE_SPEC_WRITTEN } else { TRACE_SPEC_FAILED }, 0, text)?
+                }
             }
         }
     }
@@ -71,9 +74,23 @@ layer Lines: Output needs { std.sys.Stdio } {
             .Totals(counts) => counts_text(counts)
             .Depth(counts) => depth_text(counts)
             .Printed(text) => text.clone()
-            .Finished(ending) => if ending.is_quiet { return } else { times_text(ending.times) }
+            .Finished(ending) => {
+                let lines: Vec<str> = []
+                if !ending.is_quiet { lines.push(times_text(ending.times)) }
+                if trace_spec_text_of(ending.trace_spec) is .Some(line) { lines.push(line) }
+                if lines.is_empty() { return }
+                std.text.join(lines, "\n")
+            }
         }
         std.sys.Stdio.write_out("$text\n")?
+    }
+}
+
+priv fn trace_spec_text_of(notice: TraceSpecNotice) -> Option<str> {
+    match notice {
+        .Nothing => .None
+        .Written(path) => .Some("Trace exploration spec path: $path")
+        .Failed(reason) => .Some("Failed to generate trace exploration spec; error message: $reason")
     }
 }
 

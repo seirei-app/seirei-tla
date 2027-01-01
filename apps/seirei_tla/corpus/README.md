@@ -22,6 +22,8 @@ Each entry of `cases.json` has a name and the arguments after `-tool -noGenerate
 | `Continue*` | The status after a violation with `-continue` |
 | `Usage*` | The mistakes in a command line, and which one counts if there are two |
 | `Print*`, `UserFile*`, `MaxSetSize*`, `Seed*` | `-terse`, `-userFile`, `-maxSetSize` and `-seed` |
+| `Inv*`, `PostCondition*`, `Dump*`, `LoadTrace*` | The flags about formulas and files. `pkg/check/files` has many more. |
+| `ConfigInModule`, `ConfigNotInModule` | `-config` with a module that holds its configuration |
 | `*Warning*`, `Suppress*`, `Stale*` | `-nowarning`, `-suppressMessages` and `-messagesAsErrors` |
 | `Bad*` | The code for each kind of mistake in a configuration |
 | The others | Mistakes in the files, and flags that change nothing or little |

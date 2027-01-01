@@ -5,7 +5,7 @@
   "description": "One document on the standard output at the end of a run, whatever its status is.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "tool", "module", "verdict", "status", "code", "complete", "counts", "problems", "warnings", "behaviors", "output", "collision_probability", "out_degree", "time_us"],
+  "required": ["version", "tool", "module", "verdict", "status", "code", "complete", "counts", "problems", "warnings", "behaviors", "output", "collision_probability", "out_degree", "time_us", "trace_spec"],
   "properties": {
     "version": { "const": 1 },
     "tool": {
@@ -14,6 +14,7 @@
       "required": ["name", "version"],
       "properties": { "name": { "const": "seirei-tla" }, "version": { "type": "string", "minLength": 1 } }
     },
+    "trace_spec": { "description": "The file of the trace exploration specification, or null if the run wrote none. `-generateSpecTE` asks for one.", "type": ["string", "null"] },
     "module": { "description": "The file of the root module, or null if the command line has a mistake.", "type": ["string", "null"] },
     "verdict": {
       "description": "pass: nothing is wrong. fail: the model is wrong. error: there is no answer. refused: a part of the model or a flag is not supported.",

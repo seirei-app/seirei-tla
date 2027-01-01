@@ -22,6 +22,8 @@ priv struct Document {
     priv collision_probability: Option<Document.Collisions> = .None
     priv out_degree: Option<Document.Degrees> = .None
     priv time_us: Option<Document.Times> = .None
+    /// The file of the trace exploration specification, if the run wrote one.
+    priv trace_spec: Option<str> = .None
 }
 
 @derive(std.Json)
@@ -137,6 +139,14 @@ priv fn note(mut document: Document, notice: Notice) {
             document.verdict = verdict_of(ending.status, ending.code)
             if ending.counts is .Some(counts) { document.counts = .Some(counts_document(counts)) }
             document.time_us = .Some(times_document(ending.times))
+            match ending.trace_spec {
+                .Nothing => {}
+                .Written(path) => document.trace_spec = .Some(path.clone())
+                .Failed(_) => {
+                    let text = trace_spec_text_of(ending.trace_spec) ?? ""
+                    document.warnings.push(Document.Warning { code: .Some(TRACE_SPEC_FAILED), text })
+                }
+            }
         }
     }
 }

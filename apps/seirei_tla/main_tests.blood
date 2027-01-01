@@ -266,7 +266,7 @@ priv const CYCLE: str = "Init == x = 0\nNext == x' = (x + 1) % 3\nSmall == x < 2
 
 test "check shows the behavior that violates an invariant" {
     provide { std.sys.MemFs } {
-        let ran = check_root(CYCLE, "INIT Init\nNEXT Next\nINVARIANT Small", [])?
+        let ran = check_root(CYCLE, "INIT Init\nNEXT Next\nINVARIANT Small", ["-noTE"])?
         assert ran.status == 12
         assert ran.err == ""
         assert ran.out == "Computing initial states...

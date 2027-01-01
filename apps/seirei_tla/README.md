@@ -10,7 +10,15 @@ The command `seirei-tla`. The [README of the repository](../../README.md) shows 
 - A flag that `check` cannot honor ends the run with 1 and the message 2156, before anything is read.
 - `-h` and `-help` exit with 1, as in TLC. `--help` exits with 0.
 
-These flags of TLC go to work that is not merged yet, so they are refused for now: `-inv`, `-invlevel`, `-postCondition`, `-dump`, `-dumpTrace`, `-loadTrace` and `-generateSpecTE`. `unmerged_flags` in `check.blood` is that list. No run writes a specification for a behavior yet.
+### Trace exploration specifications
+
+After a violation `check` writes a module that has only the behavior, and an `ALIAS` to add expressions to. It stands beside the root module, as `NAME_TTrace_SECONDS.tla`, with the behavior in the format of TLC in a `.bin` file. The last line of the output has its path. To run it:
+
+```sh
+seirei-tla check -config NAME_TTrace_SECONDS.tla NAME_TTrace_SECONDS.tla
+```
+
+As in TLC, no run writes one with `-noTE`, `-tool` or `-continue`, for a root module that is such a specification itself, or for a behavior of one state. `--format json` is for programs, so it goes with `-tool` here. `-generateSpecTE` asks for one in all of these cases but the last. [Its README](trace_spec/README.md) has the differences from TLC.
 
 ## Output
 
@@ -29,7 +37,7 @@ All three have the same verdict and the same exit status. In the JSON document `
 | `error` | There is no answer: a mistake in the specification, the configuration or the command line, an error of an evaluation, or an internal error |
 | `refused` | The model or a flag needs something that is not supported yet |
 
-What the specification prints is in `output`. [`schema/check-1.json`](schema/check-1.json) describes the whole document. A test validates the documents of every kind of run against it. A change that a reader could trip over gets a new `version` and a new schema.
+What the specification prints is in `output`, and the path of a trace exploration specification in `trace_spec`. [`schema/check-1.json`](schema/check-1.json) describes the whole document. A test validates the documents of every kind of run against it. A change that a reader could trip over gets a new `version` and a new schema.
 
 `-suppressMessages` leaves messages out of every format, and changes neither the verdict nor the status.
 

@@ -85,7 +85,7 @@ fn run_sources(files: [(str, str)], module: str, settings: str, spec: TraceSpec)
     }
 }
 
-fn run_case(files: [(str, str)], name: str) -> TraceRun fails { Broken } {
+fn run_model(files: [(str, str)], name: str) -> TraceRun fails { Broken } {
     let settings = ""
     for (file, text) in files { if file == "$name.cfg" { settings = text.clone() } }
     let module = ""
@@ -131,7 +131,7 @@ test "our trace exploration specifications have the text of those of TLC" {
     provide { std.sys.Host } {
         let files = sources()?
         for name in CASES {
-            let made = run_case(files, name)?
+            let made = run_model(files, name)?
             assert made.end is .Written { .. }
             if std.sys.Env.var("SEIREI_TLA_RECORD").is_some() {
                 std.sys.write_text(std.path.join(checkout.file("apps/seirei_tla/trace_spec")?, "${name}_TTrace.tla"), made.text)?
@@ -185,7 +185,7 @@ test "TLC and seirei-tla find the same behavior in our trace exploration specifi
             assert ran.told == told_by_tlc(wanted)
             assert wanted.trim().ends_with("status ${ran.status}")
             // The behavior is the one that the specification was made of.
-            let first = run_case(files, name)?
+            let first = run_model(files, name)?
             assert ran.end is .Written { .. } && ran.status == 12
             assert states_in(ran.text) == states_in(first.text)
         }
@@ -213,15 +213,15 @@ test "the expressions that a trace exploration specification suggests can be use
 
 test "a module can hold a configuration" {
     let source = "---- MODULE A ----\n====\n---- CONFIG B ----\nINIT No\n====\n---- CONFIG  A -----\nINIT Init\n=====\nmore"
-    assert embedded_config(source, "A") == .Some("INIT Init\n")
+    assert embedded_config(source, "A") == .Some("\n\n\n\n\n\nINIT Init\n")
     assert embedded_config(source, "C").is_none()
 }
 
 test "nothing is written for a violation in an initial state or for an incomplete one" {
     provide { std.sys.Host } {
         let files = sources()?
-        assert run_case(files, "PlainInitial")?.end is .NoBehavior
-        assert run_case(files, "TurnsPartial")?.end is .Incomplete
+        assert run_model(files, "PlainInitial")?.end is .NoBehavior
+        assert run_model(files, "TurnsPartial")?.end is .Incomplete
     }
 }
 

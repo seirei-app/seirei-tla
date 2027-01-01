@@ -122,7 +122,7 @@ priv const TLC_FLAGS: [Flag; 46] = [
     Flag { name: "-fpmem", argument: "FRACTION", effect: .FingerprintMemory, handling: .Refused("`seirei-tla` uses a fixed amount of memory for the fingerprints") }
     Flag { name: "-generate", argument: "[num=N][,file=FILE][,stats=basic|full][,sched=rl|rlaction]", effect: .Simulate, handling: .Refused(NO_SIMULATION) }
     Flag { name: "-generateSpecTE", argument: "[nomonolith]", effect: .TraceSpec, handling: .Supported(
-        "Writes a specification for the behavior of a violation, also with `-tool` and `-continue`."
+        "Writes a specification for the behavior of a violation, also with `-tool`, `--format json` and `-continue`, and for a module that is such a specification itself."
     ) }
     Flag { name: "-gzip", effect: .Gzip, handling: .Refused("`seirei-tla` does not compress the states on disk") }
     Flag { name: "-h", effect: .Help, handling: .Supported("Shows the help, and exits with 1 as TLC does.") }

@@ -157,5 +157,22 @@
   {"name": "Usage77", "arguments": ["-suppressMessages", "4804,4803", "-messagesAsErrors", "4803"]},
   {"name": "Usage78", "arguments": ["-workers", "0", "-zzz"]},
   {"name": "Usage79", "arguments": ["-zzz", "-workers", "0"]},
-  {"name": "Usage80", "arguments": ["-NOTE", "-notebin", "-zzz"]}
+  {"name": "Usage80", "arguments": ["-NOTE", "-notebin", "-zzz"]},
+  {"name": "PostCondition", "arguments": ["-postCondition", "Later!Never", "-config", "Pass", "Counter"]},
+  {"name": "PostConditionHolds", "arguments": ["-postCondition", "Later!Always", "-config", "Pass", "Counter"]},
+  {"name": "PostConditionNoModule", "arguments": ["-postCondition", "Nowhere!Op", "-config", "Pass", "Counter"]},
+  {"name": "PostConditionBeforeFile", "arguments": ["-postCondition", "Later!Never", "-dumpTrace", "json", "trace.json", "-config", "Invariant", "Counter"]},
+  {"name": "InvHolds", "arguments": ["-inv", "x < 3 /\\ Positive", "-config", "Pass", "Counter"]},
+  {"name": "InvMalformed", "arguments": ["-inv", "x <", "-config", "Pass", "Counter"]},
+  {"name": "InvUnknown", "arguments": ["-inv", "nowhere = 1", "-config", "Pass", "Counter"]},
+  {"name": "InvLevelHolds", "arguments": ["-invlevel", "4", "-config", "Pass", "Counter"]},
+  {"name": "InvName", "arguments": ["-inv", "Small", "-config", "Pass", "Counter"]},
+  {"name": "DumpStates", "arguments": ["-dump", "states", "-config", "Pass", "Counter"], "file": "states.dump"},
+  {"name": "DumpStatesViolation", "arguments": ["-dump", "states.dump", "-config", "Invariant", "Counter"], "file": "states.dump"},
+  {"name": "DumpTraceJson", "arguments": ["-dumpTrace", "json", "trace.json", "-config", "Invariant", "Counter"], "file": "trace.json"},
+  {"name": "DumpTracePass", "arguments": ["-dumpTrace", "json", "trace.json", "-config", "Pass", "Counter"]},
+  {"name": "LoadTrace", "arguments": ["-loadTrace", "json", "Behavior.trace", "-config", "Pass", "Counter"]},
+  {"name": "LoadTraceMissing", "arguments": ["-loadTrace", "json", "missing.json", "-config", "Pass", "Counter"]},
+  {"name": "ConfigInModule", "arguments": ["-config", "Inside.tla", "Inside"]},
+  {"name": "ConfigNotInModule", "arguments": ["-config", "Counter.tla", "Counter"]}
 ]

@@ -1,6 +1,6 @@
 # Trace exploration specifications
 
-Models with a violation, and the specifications for their behaviors. `../trace_spec.blood` writes such a specification, and `../trace_spec_tests.blood` compares it with that of TLC 1.8.0.
+Models with a violation, and the specifications for their behaviors. `../exploration.blood` writes such a specification, and `../exploration_tests.blood` compares it with that of TLC 1.8.0.
 
 | File | Content |
 |---|---|

@@ -24,14 +24,11 @@ fn check_corpus(words: [str], models: [(str, str)]) -> Ran fails { std.Malformed
 }
 
 /// Arguments for each flag that is refused. `read_flag` has to take them, or the run ends with another message.
-const REFUSED: [(str, str); 24] = [
+const REFUSED: [(str, str); 17] = [
     ("-aril", "-aril 1"), ("-checkpoint", "-checkpoint 30"), ("-coverage", "-coverage 0"), ("-debug", "-debug")
     ("-debugger", "-debugger nosuspend,port=1"), ("-depth", "-depth 10"), ("-dfid", "-dfid 3"), ("-dump", "-dump class,a.B")
     ("-fpbits", "-fpbits 1"), ("-fpmem", "-fpmem 0.5"), ("-generate", "-generate num=3"), ("-gzip", "-gzip"), ("-lncheck", "-lncheck final")
     ("-recover", "-recover states"), ("-simulate", "-simulate file=x,num=2"), ("-view", "-view"), ("-workers", "-workers 2")
-    // The work on traces connects these, and then their rows move to `EFFECTS`.
-    ("-dump", "-dump dot,colorize x"), ("-dumpTrace", "-dumpTrace json x"), ("-loadTrace", "-loadTrace tlc x"), ("-generateSpecTE", "-generateSpecTE nomonolith")
-    ("-inv", "-inv x>0"), ("-invlevel", "-invlevel 3"), ("-postCondition", "-postCondition M!Op")
 ]
 
 test "every flag that is refused says why, in every format, and nothing is read or written" {
@@ -47,7 +44,7 @@ test "every flag that is refused says why, in every format, and nothing is read 
             let .Some(flag) = find_flag(name) else { assert false }
             match flag.handling {
                 .Refused(reason) => assert plain.err.contains(reason)
-                .Limited { reason, .. } if text != "-dump dot,colorize x" && name != "-dumpTrace" => assert plain.err.contains(reason)
+                .Limited { reason, .. } => assert plain.err.contains(reason)
                 _ => {}
             }
             let after_tool = ["-tool"].to_vec()
@@ -71,11 +68,13 @@ struct Effect {
     status: u8 = 0
 }
 
-const EFFECTS: [Effect; 29] = [
+const EFFECTS: [Effect; 28] = [
     Effect { flag: "-checkpoint", words: "-checkpoint 0" }, Effect { flag: "-cleanup", words: "-cleanup" }
     Effect { flag: "-modelcheck", words: "-modelcheck" }, Effect { flag: "-workers", words: "-workers 1" }
-    Effect { flag: "-noGenerateSpecTE", words: "-noGenerateSpecTE" }, Effect { flag: "-noGenerateSpecTEBin", words: "-noGenerateSpecTEBin" }
-    Effect { flag: "-noTE", words: "-note" }, Effect { flag: "-noTEBin", words: "-noTeBin" }, Effect { flag: "-teSpecOutDir", words: "-teSpecOutDir x" }
+    Effect { flag: "-inv", words: "-inv x<1", shown: "Error: Invariant x<1 is violated.", hidden: "No error", status: 12 }
+    Effect { flag: "-invlevel", words: "-invlevel 2", shown: "Error: Invariant TLCGet(\"level\") < 2 is violated.", hidden: "No error", status: 12 }
+    Effect { flag: "-postCondition", words: "-postCondition Later!Never", shown: "Error: Postcondition Never", hidden: "No error", status: 10 }
+    Effect { flag: "-loadTrace", words: "-loadTrace json Behavior.trace", shown: "5 distinct states found", status: 0 }
     Effect { flag: "-metadir", words: "-metadir states" }, Effect { flag: "-messagesAsErrors", words: "-messagesAsErrors 2149" }
     Effect { flag: "-config", words: "-config Deadlock", model: "Counter", shown: "Deadlock reached.", status: 11 }
     Effect { flag: "-continue", words: "-continue", model: "-config Invariant Counter", shown: "4 states generated", status: 12 }
@@ -125,6 +124,88 @@ test "every flag that is supported has its effect" {
     }
 }
 
+/// A flag that decides which files a run writes. `words` go before `-config Invariant Counter`, which ends with 12.
+struct FileEffect {
+    flag: str
+    words: str
+    /// The files with a part of their text. `#` stands for the time in a name.
+    written: Vec<(str, str)>
+}
+
+fn file_effects() -> Vec<FileEffect> {
+    let text: Vec<(str, str)> = [("Counter_TTrace_#.tla", "---- MODULE Counter_TTrace_#")]
+    let both: Vec<(str, str)> = [("Counter_TTrace_#.bin", ""), text[0].clone()]
+    [
+        FileEffect { flag: "", words: "", written: both.clone() }
+        FileEffect { flag: "-noGenerateSpecTE", words: "-noGenerateSpecTE", written: [] }, FileEffect { flag: "-noTE", words: "-note", written: [] }
+        FileEffect { flag: "-noGenerateSpecTEBin", words: "-noGenerateSpecTEBin", written: text.clone() }, FileEffect { flag: "-noTEBin", words: "-noTeBin", written: text.clone() }
+        FileEffect { flag: "", words: "-tool", written: [] }, FileEffect { flag: "", words: "--format json", written: [] }
+        FileEffect { flag: "", words: "-continue", written: [] }
+        FileEffect { flag: "-generateSpecTE", words: "-tool -generateSpecTE nomonolith", written: both.clone() }
+        FileEffect { flag: "", words: "--format json -noTE -generateSpecTE", written: both.clone() }
+        FileEffect { flag: "-teSpecOutDir", words: "-teSpecOutDir Mine.tla", written: [("Mine.bin", ""), ("Mine.tla", "---- MODULE Mine ----")] }
+        FileEffect { flag: "-dump", words: "-noTE -dump all", written: [("all.dump", "State 1:\nx = 0\n\nState 2:\nx = 1\n")] }
+        FileEffect { flag: "", words: "-noTE -dump dot,actionlabels all", written: [("all.dot", "[label=\"Next\",color=\"black\"")] }
+        FileEffect { flag: "-dumpTrace", words: "-noTE -dumpTrace json t.json -dumpTrace tlc t.bin", written: [("t.bin", ""), ("t.json", "{\"counterexample\":{\"action\":[[[1,{\"x\":0}],")] }
+    ]
+}
+
+test "every flag about files writes what it should, and nothing else" {
+    provide { std.sys.Host } {
+        let models = corpus_models()?
+        for effect in file_effects() {
+            let words = [word.clone() for word in effect.words.split(" ") if word != ""]
+            words.append_cloned(["-config", "Invariant", "Counter"])
+            provide { std.sys.MemFs } {
+                let (ran, _) = run_here(Case { name: "", arguments: words, file: .None, continued: .None }, models, [])?
+                assert ran.status == 12
+                let found: Vec<str> = []
+                for entry in std.sys.Fs.list(".")? {
+                    let name = without_stamp(entry.name)
+                    if entry.kind is .Dir || std.slice.any(models, { one => one.0 == entry.name }) { continue }
+                    found.push(name.clone())
+                    for (wanted, part) in effect.written {
+                        if wanted == name && part != "" { assert without_stamp(std.sys.Fs.read_text(entry.name)?).contains(part) }
+                    }
+                }
+                found.sort()
+                let wanted = [one.0.clone() for one in effect.written]
+                if found != wanted { std.sys.Stdio.eprintln("${effect.words}: ${std.text.join(found, " ")}") }
+                assert found == wanted
+            }
+        }
+    }
+}
+
+/// The time after `_TTrace_` becomes `#`.
+fn without_stamp(text: str) -> str {
+    let at = text.find("_TTrace_") catch { NotFound => return text.clone() }
+    let start = at + "_TTrace_".len()
+    let end = start
+    while end < text.len() && std.text.is_ascii_digit(text.byte(end)) { end += 1 }
+    text.replace(text[start..end], "#")
+}
+
+test "a trace exploration specification runs with its own configuration, and gives the behavior again" {
+    provide { std.sys.Host } {
+        let models = corpus_models()?
+        provide { std.sys.MemFs } {
+            let first = Case { name: "", arguments: ["-teSpecOutDir", "Mine.tla", "-config", "Invariant", "Counter"], file: .None, continued: .None }
+            let (ran, _) = run_here(first, models, [])?
+            assert ran.out.ends_with("Trace exploration spec path: ./Mine.tla\n")
+            let again = run_captured(["check", "-noTE", "-config", "Mine.tla", "Mine.tla"])?
+            assert again.err == ""
+            assert again.status == 12
+            assert again.out.contains("Invariant _inv is violated.") && again.out.contains("State 3: ")
+            let json = run_captured(["check", "--format", "json", "-generateSpecTE", "-teSpecOutDir", "Mine.tla", "-config", "Invariant", "Counter"])?
+            assert std.json.decode<Document>(json.out)?.trace_spec == .Some("./Mine.tla")
+            // Without the part with the configuration, there is no initial predicate.
+            let without = run_captured(["check", "-noTE", "-config", "Counter.tla", "Counter"])?
+            assert without.status == 151
+        }
+    }
+}
+
 /// These only show in `CheckOptions` and in the cases `Seed*` of the corpus.
 const READ: [(str, str); 2] = [("-fp", "-fp 130"), ("-seed", "-seed -7")]
 
@@ -132,7 +213,7 @@ test "every flag of the tables has a test" {
     provide { std.sys.Host } {
         for flag in all_flags() {
             let is_covered = std.slice.any(EFFECTS, { one => one.flag == flag.name })
-                || std.slice.any(REFUSED, { one => one.0 == flag.name }) || std.slice.any(READ, { one => one.0 == flag.name })
+                || std.slice.any(REFUSED, { one => one.0 == flag.name }) || std.slice.any(file_effects(), { one => one.flag == flag.name }) || std.slice.any(READ, { one => one.0 == flag.name })
             if !is_covered { std.sys.Stdio.eprintln("${flag.name} has no test") }
             assert is_covered
             let is_refused = flag.handling is .Refused(_)
@@ -164,17 +245,18 @@ test "the command line becomes typed options" {
     let traces = options_of("-dump dotty,ColorIze,actionLabels y -dumptrace JSON a -dumpTrace tlc b -LOADTRACE Tlc c -teSpecOutDir d -noTE -noTEBin M")?
     let .Some(dump) = traces.dump else { assert false }
     assert dump.path == "y.dot"
-    let .Some(dot) = dump.dot else { assert false }
+    let .Dot(dot) = dump.format else { assert false }
     assert dot.colorize && dot.action_labels && !dot.snapshot && !dot.constrained && !dot.stuttering && !dot.strict
-    assert traces.dumped_traces == [TraceFile { path: "a", format: .Json }, TraceFile { path: "b", format: .Tlc }]
-    assert traces.loaded_traces == [TraceFile { path: "c", format: .Tlc }]
+    assert traces.dumped_traces == [check.TraceFile { path: "a", format: .Json }, check.TraceFile { path: "b", format: .Tlc }]
+    assert traces.loaded_traces == [check.TraceFile { path: "c", format: .Tlc }]
     assert traces.trace_spec.off && traces.trace_spec.without_binary && !traces.trace_spec.forced && traces.trace_spec.path == .Some("d")
-    let extra = options_of("-inv x>0 -invlevel 5 -inv y -postCondition M!Op -generateSpecTE nomonolith -dump states M")?
-    assert extra.invariants == [.Formula("x>0"), .LevelBelow(5), .Formula("y")]
-    assert extra.postconditions == [ExtraPostcondition { module: "M", operator: "Op" }]
+    let extra = options_of("-inv x>0 -invlevel 5 -inv y -dumpTrace json a -postCondition M!Op -dumpTrace json b -generateSpecTE nomonolith -dump states M")?
+    assert extra.extra.invariants == [.Formula("x>0"), .BelowLevel(5), .Formula("y")]
+    assert extra.extra.postconditions == [("M", "Op")]
+    assert extra.dumped_traces[0].after == 0 && extra.dumped_traces[1].after == 1
     assert extra.trace_spec.forced && extra.module == "M.tla"
     let .Some(plain) = extra.dump else { assert false }
-    assert plain.path == "states.dump" && plain.dot.is_none()
+    assert plain.path == "states.dump" && plain.format == .Plain
 }
 
 /// The mistakes where TLC ends with an exception of Java, so that the corpus has no answer.

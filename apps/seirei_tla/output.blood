@@ -33,6 +33,16 @@ priv enum Notice {
     Finished(Ending)
 }
 
+/// What became of the trace exploration specification.
+@derive(Eq)
+priv enum TraceSpecNotice {
+    Nothing
+    /// It is in this file.
+    Written(str)
+    /// Why there is none.
+    Failed(str)
+}
+
 /// How a run ends, in every format.
 priv struct Ending {
     priv status: u8
@@ -41,6 +51,7 @@ priv struct Ending {
     /// `.None` if the search did not begin.
     priv counts: Option<check.Counts>
     priv times: Times
+    priv trace_spec: TraceSpecNotice = .Nothing
     /// The user does not want to see the message about it.
     priv is_quiet: bool = false
 }
@@ -50,7 +61,13 @@ priv struct Ending {
 layer Controlled(move control: MessageControl): Output needs { Output } {
     fn say(notice: Notice) fails { std.sys.IoError } {
         if notice is .Finished(ending) {
-            return Output.say(.Finished(Ending { is_quiet: control.suppressed.contains(FINISHED), ..ending }))?
+            let is_quiet = control.suppressed.contains(FINISHED)
+            let shown = match ending.trace_spec {
+                .Written(_) if control.suppressed.contains(TRACE_SPEC_WRITTEN) => TraceSpecNotice.Nothing
+                .Failed(_) if control.suppressed.contains(TRACE_SPEC_FAILED) => TraceSpecNotice.Nothing
+                _ => ending.trace_spec.clone()
+            }
+            return Output.say(.Finished(Ending { is_quiet, trace_spec: shown, ..ending }))?
         }
         let hidden = match notice {
             .Warning { code, .. } => !control.warns || code is .Some(known) && control.suppressed.contains(known)
@@ -111,6 +128,10 @@ priv const PARSER_ENDS: u32 = 2219
 priv const PARSER_STARTS: u32 = 2220
 
 priv const MALFORMED: u32 = 3002
+
+priv const TRACE_SPEC_WRITTEN: u32 = 2501
+
+priv const TRACE_SPEC_FAILED: u32 = 2502
 
 /// The events of the search go to the output, and say which phase it is in. `fault` is for `break_down_for_test`.
 layer Listening(fault: str): check.Listener needs { Output, Phases } {

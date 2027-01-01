@@ -30,7 +30,7 @@ These are all the flags of the argument parser of TLC 1.8.0, with those that its
 | `-fpbits` | `N` | refused | Refused: `seirei-tla` keeps the fingerprints in one set, which has no parts. |
 | `-fpmem` | `FRACTION` | refused | Refused: `seirei-tla` uses a fixed amount of memory for the fingerprints. |
 | `-generate` | `[num=N][,file=FILE][,stats=basic\|full][,sched=rl\|rlaction]` | refused | Refused: `seirei-tla` does not simulate behaviors yet. |
-| `-generateSpecTE` | `[nomonolith]` | supported | Writes a specification for the behavior of a violation, also with `-tool` and `-continue`. |
+| `-generateSpecTE` | `[nomonolith]` | supported | Writes a specification for the behavior of a violation, also with `-tool`, `--format json` and `-continue`, and for a module that is such a specification itself. |
 | `-gzip` |  | refused | Refused: `seirei-tla` does not compress the states on disk. |
 | `-h` |  | supported | Shows the help, and exits with 1 as TLC does. |
 | `-help` |  | supported | The same as `-h`. |

@@ -81,7 +81,13 @@ priv fn read_config(path: str) -> config.Config needs { std.sys.Fs } fails { Unf
     let source = std.sys.Fs.read(path) catch {
         e => fail Unfit { message: "$path: ${std.sys.IoKind.message(e.kind)}", code: .Some(NO_CONFIG), status: CONFIG_MISTAKE }
     }
-    config.parse(source) catch {
+    let text = if path.ends_with(".tla") {
+        // TLC takes a module without one for an empty configuration.
+        std.bytes.of_str(embedded_config(std.text.from_utf8_lossy(source), module_name_of(path)) ?? "")
+    } else {
+        source
+    }
+    config.parse(text) catch {
         e => {
             let code = config_code(e.kind)
             fail Unfit { message: "$path:$e", code: .Some(code), status: if code == check.GENERAL { 255 } else { CONFIG_MISTAKE } }

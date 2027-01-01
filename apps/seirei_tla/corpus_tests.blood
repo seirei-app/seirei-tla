@@ -24,31 +24,34 @@ fn all_cases() -> Vec<Case> needs { std.sys.Fs } fails { checkout.Outside, std.s
 fn corpus_models() -> Vec<(str, str)> needs { std.sys.Fs } fails { checkout.Outside, std.sys.IoError, std.Malformed } {
     let files: Vec<(str, str)> = []
     for entry in std.sys.Fs.list(checkout.file("apps/seirei_tla/corpus")?)? {
-        if entry.name.ends_with(".tla") || entry.name.ends_with(".cfg") { files.push((entry.name.clone(), corpus_text(entry.name)?)) }
+        if entry.name.ends_with(".tla") || entry.name.ends_with(".cfg") || entry.name.ends_with(".trace") { files.push((entry.name.clone(), corpus_text(entry.name)?)) }
     }
     files
 }
 
 /// Runs `check` on a copy of the models, with `format` before the arguments of the case.
 fn run_case(one: Case, models: [(str, str)], format: [str]) -> (Ran, str) fails { std.Malformed, std.sys.IoError } {
-    provide { std.sys.MemFs } {
-        for (name, text) in models {
-            if name.contains("/") { std.sys.Fs.make_dir_all(name.split("/")[0])? }
-            std.sys.write_text(name, text)?
-        }
-        let words = ["check"].to_vec()
-        for word in format { words.push(word.clone()) }
-        for word in one.arguments { words.push(word.clone()) }
-        let ran = run_captured(words)?
-        (ran, if one.file is .Some(path) { std.sys.Fs.read_text(path)? } else { "" })
+    provide { std.sys.MemFs } { run_here(one, models, format)? }
+}
+
+/// The same in the files that the caller provides, and sees afterwards.
+fn run_here(one: Case, models: [(str, str)], format: [str]) -> (Ran, str) needs { std.sys.Fs } fails { std.Malformed, std.sys.IoError } {
+    for (name, text) in models {
+        if name.contains("/") { std.sys.Fs.make_dir_all(name.split("/")[0])? }
+        std.sys.write_text(name, text)?
     }
+    let words = ["check"].to_vec()
+    for word in format { words.push(word.clone()) }
+    for word in one.arguments { words.push(word.clone()) }
+    let ran = run_captured(words)?
+    (ran, if one.file is .Some(path) { std.sys.Fs.read_text(path)? } else { "" })
 }
 
 /// Messages about the run, and a progress that depends on the time.
 const UNSTABLE: [str; 6] = ["2185", "2186", "2187", "2200", "2262", "2401"]
 
 /// These say the same in other words, or with a place. Only their code and class count.
-const REWORDED: [str; 15] = ["1000", "2102", "2103", "2147", "2222", "2229", "2253", "2265", "2227", "5001", "5003", "5004", "5005", "5006", "5007"]
+const REWORDED: [str; 16] = ["1000", "2102", "2103", "2147", "2171", "2222", "2229", "2253", "2265", "2227", "5001", "5003", "5004", "5005", "5006", "5007"]
 
 /// The lines of a `-tool` output that have to be the same.
 fn lines_of(output: str) -> Vec<str> {
@@ -56,7 +59,8 @@ fn lines_of(output: str) -> Vec<str> {
     // The codes of the messages around a line, from the outside in.
     let open: Vec<str> = []
     let in_parser = false
-    for line in output.lines() {
+    // TLC can begin a message inside of a line of another one.
+    for line in output.replace("failed.@!@!@STARTMSG", "failed.\n@!@!@STARTMSG").lines() {
         if line.starts_with("@!@!@STARTMSG ") {
             let header = line.split(" ")[1].clone()
             open.push(header.split(":")[0].clone())

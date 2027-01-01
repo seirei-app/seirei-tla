@@ -12,14 +12,14 @@ namespace seirei_tla
 
 /// Where a trace exploration specification goes. It is a module that extends the root and has only the behavior of an
 /// error, and an ALIAS to add expressions to.
-struct TraceSpec {
+priv struct TraceSpec {
     folder: str
     /// The name of the module.
     name: str
 }
 
 /// What became of it.
-enum TraceSpecEnd {
+priv enum TraceSpecEnd {
     Written { path: str }
     /// No behavior with more than one state was reported.
     NoBehavior
@@ -29,7 +29,7 @@ enum TraceSpecEnd {
 
 /// The files for the root module in `file`. `out` is the folder or the `.tla` file that the user asks for. Without it the
 /// files go beside the root. `seconds` counts from 1970.
-fn trace_spec_for(file: str, out: Option<str>, seconds: i64) -> TraceSpec {
+priv fn trace_spec_for(file: str, out: Option<str>, seconds: i64) -> TraceSpec {
     let name = "${module_name_of(file)}_TTrace_$seconds"
     let .Some(given) = out else { return TraceSpec { folder: folder_of(file), name } }
     if !std.text.ascii_lower_str(given).ends_with(".tla") { return TraceSpec { folder: given.clone(), name } }
@@ -47,7 +47,7 @@ priv fn module_name_of(path: str) -> str {
 }
 
 /// Whether the file has the name of a trace exploration specification. Those get none of their own unless asked.
-fn is_trace_spec(file: str) -> bool { module_name_of(file).contains("_TTrace") }
+priv fn is_trace_spec(file: str) -> bool { module_name_of(file).contains("_TTrace") }
 
 /// The file with the behavior in the format of TLC, for a module that has too long a text. `after` is the number of
 /// postconditions on the command line.
@@ -57,7 +57,7 @@ fn TraceSpec.binary(spec: TraceSpec, after: u64) -> check.TraceFile {
 
 /// Writes the module for the first behavior of `traces`. `settings` is the configuration of `bound`, and `date` comes into
 /// the last line.
-fn write_trace_spec(
+priv fn write_trace_spec(
     spec: TraceSpec
     mut bound: model.Model
     settings: config.Config
@@ -77,18 +77,21 @@ fn write_trace_spec(
 }
 
 /// The configuration that the file of a module holds after `---- CONFIG name ----`, up to the next line of `====`. The
-/// option `-config` can name such a file. `.None` if there is none.
-fn embedded_config(source: str, name: str) -> Option<str> {
+/// option `-config` can name such a file. The lines before it are empty, so places are those in `source`. `.None` if
+/// there is none.
+priv fn embedded_config(source: str, name: str) -> Option<str> {
     let found: Option<str> = .None
+    let skipped = ""
     for line in source.split("\n") {
         if found is .Some(text) {
             if line.starts_with("====") { return found }
             found = .Some("$text$line\n")
             continue
         }
+        skipped.push("\n")
         let words = [word.clone() for word in line.trim().split(" ") if word != ""]
         if words.len() == 4 && is_rule(words[0], 4) && words[1] == "CONFIG" && words[2] == name && is_rule(words[3], 4) {
-            found = .Some("")
+            found = .Some(skipped.clone())
         }
     }
     found

@@ -24,11 +24,10 @@ priv struct CheckOptions {
     priv metadir: Option<str> = .None
     priv user_file: Option<str> = .None
     priv messages: MessageControl = MessageControl {}
-    priv invariants: Vec<ExtraInvariant> = []
-    priv postconditions: Vec<ExtraPostcondition> = []
-    priv dump: Option<Dump> = .None
-    priv loaded_traces: Vec<TraceFile> = []
-    priv dumped_traces: Vec<TraceFile> = []
+    priv extra: model.Extra = model.NO_EXTRA
+    priv dump: Option<check.Dump> = .None
+    priv loaded_traces: Vec<check.TraceFile> = []
+    priv dumped_traces: Vec<check.TraceFile> = []
     priv trace_spec: TraceSpecOptions = TraceSpecOptions {}
     /// The flags that `check` has to refuse, each with its reason.
     priv refused: Vec<str> = []
@@ -45,48 +44,6 @@ priv struct MessageControl {
     priv suppressed: Vec<u32> = []
     priv as_errors: Vec<u32> = []
 }
-
-@derive(Eq)
-priv enum ExtraInvariant {
-    /// `-inv FORMULA`
-    Formula(str)
-    /// `-invlevel N`, which is `TLCGet("level") < N`.
-    LevelBelow(i32)
-}
-
-/// `-postCondition MODULE!OPERATOR`
-@derive(Eq)
-priv struct ExtraPostcondition {
-    priv module: str
-    priv operator: str
-}
-
-@derive(Eq)
-priv struct Dump {
-    /// With the extension that TLC adds. A `$${metadir}` at the start stands for the folder with states.
-    priv path: str
-    /// `.None` for the plain list of states.
-    priv dot: Option<DotOptions>
-}
-
-@derive(Copy, Eq)
-priv struct DotOptions {
-    priv colorize: bool
-    priv action_labels: bool
-    priv snapshot: bool
-    priv constrained: bool
-    priv stuttering: bool
-    priv strict: bool
-}
-
-@derive(Eq)
-priv struct TraceFile {
-    priv path: str
-    priv format: TraceFormat
-}
-
-@derive(Copy, Eq)
-priv enum TraceFormat { Json, Tlc }
 
 priv struct TraceSpecOptions {
     /// `-generateSpecTE`
@@ -206,7 +163,10 @@ priv fn read_flag(flag: Flag, mut words: Words, mut options: CheckOptions) fails
             .None => fail Mistake { text: "Error: expect text, tool or json for --format option." }
         }
         .Include => options.include.push(words.argument("Error: expect a folder for -I option.")?)
-        .Config => options.config = .Some(with_extension(words.argument("Error: expect a file name for -config option.")?, ".cfg"))
+        .Config => {
+            let path = words.argument("Error: expect a file name for -config option.")?
+            options.config = .Some(if path.ends_with(".tla") { path } else { with_extension(path, ".cfg") })
+        }
         .Metadir => options.metadir = .Some(words.argument("Error: need to specify the metadata directory.")?)
         .UserFile => options.user_file = .Some(words.argument("Error: need to specify the full qualified file.")?)
         .Recover => { let _ = words.argument("Error: need to specify the metadata directory for recovery.")? }
@@ -262,18 +222,18 @@ priv fn read_flag(flag: Flag, mut words: Words, mut options: CheckOptions) fails
             let codes = words.argument("Error: -messagesAsErrors requires a comma-separated list of message codes.")?
             options.messages.as_errors.append_copy(read_codes(codes, false)?)
         }
-        .Expression => options.invariants.push(.Formula(words.argument("Error: a formula for -inv required.")?))
+        .Expression => options.extra.invariants.push(.Formula(words.argument("Error: a formula for -inv required.")?))
         .Level => {
             let text = "Error: An integer for -invlevel required."
-            options.invariants.push(.LevelBelow(words.int(text, text)?))
+            options.extra.invariants.push(.BelowLevel(words.int(text, text)?))
         }
-        .Postcondition => options.postconditions.push(read_postcondition(words.argument("Error: Module!Operator for postCondition required.")?)?)
+        .Postcondition => options.extra.postconditions.push(read_postcondition(words.argument("Error: Module!Operator for postCondition required.")?)?)
         .Dump => read_dump(flag, mut words, mut options)?
         .DumpTrace => read_dumped_trace(flag, mut words, mut options)?
         .LoadTrace => {
             let (format, path) = words.format_and_file("Error: A format and a file name for loading traces required.")?
             let .Some(known) = trace_format(format) else { fail Mistake { text: "Error: Unknown format $format given to -loadTrace." } }
-            options.loaded_traces.push(TraceFile { path, format: known })
+            options.loaded_traces.push(check.TraceFile { path, format: known })
         }
         .Simulate => read_simulation(mut words)?
         .Debugger => {
@@ -374,7 +334,7 @@ priv fn java_split(text: str, separator: str) -> Vec<str> {
     parts
 }
 
-priv fn read_postcondition(word: str) -> ExtraPostcondition fails { Mistake } {
+priv fn read_postcondition(word: str) -> (str, str) fails { Mistake } {
     if !word.contains("!") { fail Mistake { text: "Module!Operator for postCondition required. Encountered: $word" } }
     let parts = java_split(word, "!")
     if parts.len() != 2 {
@@ -384,7 +344,7 @@ priv fn read_postcondition(word: str) -> ExtraPostcondition fails { Mistake } {
     if module == "" { fail Mistake { text: "Module name for postCondition required. Encountered: $word" } }
     if module.contains(".") { fail Mistake { text: "Module name for postCondition must not contain a dot. Encountered: $module" } }
     if operator.contains(".") { fail Mistake { text: "Operator name for postCondition must not contain a dot. Encountered: $operator" } }
-    ExtraPostcondition { module, operator }
+    (module, operator)
 }
 
 priv fn read_dump(flag: Flag, mut words: Words, mut options: CheckOptions) fails { Mistake } {
@@ -392,16 +352,16 @@ priv fn read_dump(flag: Flag, mut words: Words, mut options: CheckOptions) fails
     if first.starts_with("class,") { return options.refuse_argument(flag, first) }
     let is_dot = first.starts_with("dot") && words.peek().is_some()
     if !is_dot {
-        options.dump = .Some(Dump { path: with_extension(first, ".dump"), dot: .None })
+        options.dump = .Some(check.Dump { path: check.dump_path(first, .Plain), format: .Plain })
         return
     }
     let asked = std.text.ascii_lower_str(first)
-    let dot = DotOptions {
+    let format = check.Dump.Format.Dot(check.DotOptions {
         colorize: asked.contains("colorize"), action_labels: asked.contains("actionlabels"), snapshot: asked.contains("snapshot")
         constrained: asked.contains("constrained"), stuttering: asked.contains("stuttering"), strict: asked.contains("strict")
-    }
+    })
     let path = words.argument("Error: A file name for dumping states required.")?
-    options.dump = .Some(Dump { path: with_extension(path, ".dot"), dot: .Some(dot) })
+    options.dump = .Some(check.Dump { path: check.dump_path(path, format), format })
 }
 
 /// The formats of `-dumpTrace` whose operators are in the CommunityModules, with the module that TLC looks for.
@@ -412,7 +372,7 @@ priv const COMMUNITY_FORMATS: [(str, str); 6] = [
 priv fn read_dumped_trace(flag: Flag, mut words: Words, mut options: CheckOptions) fails { Mistake } {
     let (format, path) = words.format_and_file("Error: A format and a file name for dumping traces required.")?
     if trace_format(format) is .Some(known) {
-        options.dumped_traces.push(TraceFile { path, format: known })
+        options.dumped_traces.push(check.TraceFile { path, format: known, after: options.extra.postconditions.len() })
         return
     }
     for (name, module) in COMMUNITY_FORMATS {
@@ -425,7 +385,7 @@ priv fn read_dumped_trace(flag: Flag, mut words: Words, mut options: CheckOption
     fail Mistake { text: "Error: Unknown format $format given to -dumpTrace." }
 }
 
-priv fn trace_format(name: str) -> Option<TraceFormat> {
+priv fn trace_format(name: str) -> Option<check.TraceFile.Format> {
     if std.text.eq_ignore_ascii_case(name, "json") { return .Some(.Json) }
     if std.text.eq_ignore_ascii_case(name, "tlc") { .Some(.Tlc) } else { .None }
 }

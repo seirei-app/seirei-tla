@@ -19,6 +19,10 @@ It gives the counts, the behavior and the exit status of TLC: 0 if nothing is wr
 | `-deadlock` | Turns the check for deadlocks off |
 | `-continue` | Goes on after a violation. The status still tells of the first one. |
 | `-difftrace` | Shows only what changed in each state of a behavior |
+| `-inv FORMULA`, `-invlevel N`, `-postCondition MODULE!OPERATOR` | Checks one more invariant, looks for a behavior of N states, and checks one more postcondition |
+| `-dump FILE`, `-dump dot,actionlabels FILE` | Writes the states, or their graph for GraphViz |
+| `-dumpTrace json FILE`, `-loadTrace json FILE` | Writes the behavior of a violation, and checks only what agrees with such a file. `tlc` is the other format. |
+| `-noTE` | Writes no [trace exploration specification](apps/seirei_tla/README.md#trace-exploration-specifications) after a violation |
 | `--verify-trace` | Evaluates the specification on each behavior that was found, and fails with 255 if it does not allow one |
 | `--format json` | Writes one JSON document that [a schema](apps/seirei_tla/schema/check-1.json) describes |
 | `-tool` | Writes the messages of TLC's `-tool` mode, for programs that read those |
