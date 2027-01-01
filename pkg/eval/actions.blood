@@ -1,0 +1,345 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/Action.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, getActions and the names of actions only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// One of the actions that a next-state relation splits into.
+pub struct Action {
+    /// What names it in traces and in the coverage, or none. It is a definition, or `TRUE` or `FALSE`.
+    pub name: Option<sema.Symbol>
+    /// The expression of the action.
+    pub place: sema.Place
+    /// The values of the parameters of `name`, as far as they are constant.
+    pub parameters: Vec<Action.Parameter>
+    priv code: CodeId
+    priv env: value.Env
+    /// `name` in messages, or none if this is the only action.
+    priv shown: Option<str>
+}
+
+pub enum Action.Parameter {
+    Value(value.Value)
+    /// The name of an operator.
+    Operator(str)
+}
+
+/// What TLC calls an action without a name.
+pub const UNNAMED_ACTION: str = "UnnamedAction"
+
+/// What one level of a next-state relation costs, in the terms of `value.STACK_BUDGET`.
+priv const SPLIT_COST: u32 = 4000
+
+/// Why an expression does not split. Then the nearest definition or `\E` around it is one action.
+@derive(Copy)
+priv enum Unsplit {
+    /// TLC fails with an error of Java.
+    Failed
+    NotAFormula(sema.Place)
+}
+
+priv struct Splitter {
+    priv actions: Vec<Action>
+    /// The definitions around the current expression, with their arguments.
+    priv scopes: Vec<Scope>
+}
+
+priv struct Scope {
+    priv operator: u32
+    priv parameters: Vec<Action.Parameter>
+}
+
+/// Splits the next-state relation `next` into actions, in TLC's order. It goes through disjunctions, through
+/// `\E` whose bounds have a value without a state, and through definitions whose arguments are constant.
+///
+/// The actions refer to `a`. So workers have to clone the arena after this, and not before.
+pub fn actions(
+    program: Program
+    mut a: value.Arena
+    next: Root
+) -> Vec<Action> needs { World } fails { Error } {
+    let (code, env) = start_of(program, a, next)?
+    let s = Splitter { actions: [], scopes: [] }
+    if next is .Definition(id) | .Use(id) {
+        if program.operators[id.index.to_u64()].instance is .Some(place) {
+            return [Action { name: .Some(.Definition(id)), place, parameters: [], code, env, shown: .None }]
+        }
+        s.scopes.push(Scope { operator: id.index, parameters: [] })
+    }
+    let result = provide { Log.Live, World.Startup } { try split(program, mut a, mut s, code, env) }
+    if result is .Err(why) {
+        if why is .NotAFormula(place) {
+            fail Error { phase: .Some(.Next), ..refuse(.NoFormula { phase: .Next, mistake: .NotAFormula }, place) }
+        }
+        s.actions.clear()
+        s.add(program, code, env)
+    }
+    if s.actions.len() > 1 {
+        for i in 0..s.actions.len() { s.actions[i].shown = .Some(shown_action(program, s.actions[i])) }
+    }
+    a.keep_bindings()
+    s.actions
+}
+
+/// An action as TLC names it, such as `Move(1)`.
+pub fn print_action(
+    program: Program
+    mut a: value.Arena
+    action: Action
+    strings: value.Strings
+) -> str needs { World } fails { Error } {
+    let shown: Vec<str> = []
+    for parameter in action.parameters {
+        shown.push(match parameter {
+            .Value(known) => print(program, mut a, known, strings)?
+            .Operator(name) => "<Operator $name>"
+        })
+    }
+    let name = shown_action(program, action)
+    if shown.is_empty() { name } else { "$name(${std.text.join(shown, ",")})" }
+}
+
+/// The states that `action` leads to from `state`.
+pub fn next_states(program: Program, mut a: value.Arena, action: Action, state: value.Value) -> Search {
+    let s = search_for(program, mut a, .Next, .Fixed(state), [], 0, action.code, action.env)
+    s.action = action.shown.clone()
+    s
+}
+
+priv fn shown_action(p: Program, action: Action) -> str {
+    match action.name {
+        .Some(.Definition(id)) => operator_name(p, id.index)
+        .Some(.Builtin(builtin)) => builtin.name()
+        _ => UNNAMED_ACTION
+    }
+}
+
+priv fn operator_name(p: Program, operator: u32) -> str {
+    p.texts[p.operators[operator.to_u64()].name.index.to_u64()].clone()
+}
+
+/// Adds the current expression as an action with the name of the innermost definition around it.
+fn Splitter.add(mut s: Splitter, p: Program, code: CodeId, env: value.Env) {
+    if s.scopes.is_empty() {
+        s.add_named(p, code, env, .None, [])
+        return
+    }
+    s.add_call(p, code, env, s.scopes[s.scopes.len() - 1].operator)
+}
+
+/// Adds the use of `operator` as an action. Its parameters have a value only if it is inside of itself.
+fn Splitter.add_call(mut s: Splitter, p: Program, code: CodeId, env: value.Env, operator: u32) {
+    let parameters: Vec<Action.Parameter> = []
+    for i in 0..s.scopes.len() {
+        if s.scopes[i].operator == operator { parameters = s.scopes[i].parameters.clone() }
+    }
+    s.add_named(p, code, env, .Some(.Definition(sema.Definition.Id { index: operator })), parameters)
+}
+
+fn Splitter.add_named(
+    mut s: Splitter
+    p: Program
+    code: CodeId
+    env: value.Env
+    name: Option<sema.Symbol>
+    move parameters: Vec<Action.Parameter>
+) {
+    s.actions.push(Action { name, place: place_at(p, code), parameters: move parameters, code, env, shown: .None })
+}
+
+priv fn split(
+    p: Program
+    mut a: value.Arena
+    mut s: Splitter
+    code: CodeId
+    env: value.Env
+) needs { Log, World } fails { Unsplit } {
+    a.enter(SPLIT_COST) catch { _ => fail Unsplit.Failed }
+    defer a.leave(SPLIT_COST)
+    if p.selected.lookup(code.index) is .Some(path) {
+        s.add(p, code, env)
+        s.actions[s.actions.len() - 1].place = path
+        return
+    }
+    if p.natives.lookup(code.index) is .Some(operator) {
+        s.add_call(p, code, env, operator)
+        return
+    }
+    match code_at(p, code) {
+        .Disjunction(items) | .Primitive { operator: .Or, operands: items, .. } => {
+            for i in 0..items.count { split(p, mut a, mut s, item_at(p, items, i), env)? }
+        }
+        .Let { definitions, body } => {
+            let codes = [item_at(p, definitions, i).index for i in 0..definitions.count]
+            let inner = a.bind_together(env, codes, false)
+            split(p, mut a, mut s, body, inner)?
+        }
+        .Quantified { quantifier: .Exists, .. } => split_rounds(p, mut a, mut s, code, env)
+        .Definition { operator, memo, .. } => split_definition(p, mut a, mut s, code, env, operator, memo)
+        .Call { callee, arguments } => {
+            split_call(p, mut a, mut s, code, env, callee.operator, callee_scope(p, a, env, callee), arguments)
+        }
+        .Bound { hops } => {
+            // An argument has a value here, so an expression can only be a definition of a `LET`.
+            let .Delayed { code: body, env: inner, .. } = a.binding(a.outer(env, hops)) else { fail .Failed }
+            let .Some(operator) = p.owners.lookup(body) else { fail .Failed }
+            split_body(p, mut a, mut s, code, env, operator, CodeId { index: body }, inner, [])
+        }
+        .Given(_) => {
+            let word = source_at(p, place_at(p, code))
+            let name: sema.Symbol = match word {
+                "TRUE" => .Builtin(.True)
+                "FALSE" => .Builtin(.False)
+                _ => fail .Failed
+            }
+            s.add_named(p, code, env, .Some(name), [])
+        }
+        .Literal(_) => fail .NotAFormula(place_at(p, code))
+        .Variable { .. } | .Replaced { .. } | .CallBound { .. } | .Refused(.Undefined(_)) => fail .Failed
+        _ => s.add(p, code, env)
+    }
+}
+
+priv fn split_definition(
+    p: Program
+    mut a: value.Arena
+    mut s: Splitter
+    code: CodeId
+    env: value.Env
+    operator: u32
+    memo: Option<value.Env>
+) needs { Log, World } {
+    if constant_formula(p, mut a, operator, memo, 0) is .Some(_) {
+        s.add_call(p, code, env, operator)
+        return
+    }
+    split_call(p, mut a, mut s, code, env, operator, global_scope(p, operator, env), syntax.List<Argument> { start: 0, count: 0 })
+}
+
+priv fn split_call(
+    p: Program
+    mut a: value.Arena
+    mut s: Splitter
+    code: CodeId
+    env: value.Env
+    operator: u32
+    outer: value.Env
+    arguments: syntax.List<Argument>
+) needs { Log, World } {
+    let .Body(body) = p.operators[operator.to_u64()].kind else {
+        s.add_call(p, code, env, operator)
+        return
+    }
+    // One that varies keeps TLC from evaluating the others.
+    for argument in p.arguments.items(arguments) {
+        if argument_level(p, mut a, argument, env) != .Constant {
+            s.add_call(p, code, env, operator)
+            return
+        }
+    }
+    let inner = outer
+    let parameters: Vec<Action.Parameter> = []
+    for argument in p.arguments.items(arguments) {
+        let .Some(binding) = constant_argument(p, mut a, argument, env) else {
+            s.add_call(p, code, env, operator)
+            return
+        }
+        inner = a.bind(inner, binding)
+        parameters.push(match binding {
+            .Operator { code: index, .. } => .Operator(operator_name(p, index))
+            .Value { value: known } => .Value(known)
+            .Delayed { .. } => .Operator("")
+        })
+    }
+    split_body(p, mut a, mut s, code, env, operator, body, inner, move parameters)
+}
+
+/// Splits the body of `operator`, which the expression `code` uses.
+priv fn split_body(
+    p: Program
+    mut a: value.Arena
+    mut s: Splitter
+    code: CodeId
+    env: value.Env
+    operator: u32
+    body: CodeId
+    inner: value.Env
+    move parameters: Vec<Action.Parameter>
+) needs { Log, World } {
+    if p.operators[operator.to_u64()].instance is .Some(place) {
+        let name = sema.Symbol.Definition(sema.Definition.Id { index: operator })
+        s.actions.push(Action { name: .Some(name), place, parameters: move parameters, code, env, shown: .None })
+        return
+    }
+    s.scopes.push(Scope { operator, parameters: move parameters })
+    let result = try split(p, mut a, mut s, body, inner)
+    s.scopes.truncate(s.scopes.len() - 1)
+    // TLC keeps the actions that it has found in the body so far.
+    if result is .Err(_) { s.add_call(p, code, env, operator) }
+}
+
+/// The level of an argument, where the names of `env` stand for constants.
+priv fn argument_level(p: Program, mut a: value.Arena, argument: Argument, env: value.Env) -> sema.Level {
+    match argument {
+        .Value { .. } | .Same { .. } => .Constant
+        .Operator(callee) => operator_level(p, mut a, callee.operator, callee_scope(p, a, env, callee))
+        .Delayed(code) => level_of(p, mut a, code, env)
+    }
+}
+
+/// What an argument of the constant level stands for, or nothing if evaluating it fails.
+priv fn constant_argument(
+    p: Program
+    mut a: value.Arena
+    argument: Argument
+    env: value.Env
+) -> Option<value.Binding> needs { Log, World } {
+    match argument {
+        .Value { value: known, .. } => .Some(.Value { value: known })
+        .Same { hops } => .Some(a.binding(a.outer(env, hops)))
+        .Operator(callee) => .Some(.Operator { code: callee.operator, env: callee_scope(p, a, env, callee) })
+        .Delayed(code) => {
+            let m = new_machine(.Nowhere, .Nowhere, 0, place_at(p, code))
+            match try run(p, mut a, mut m, Task { code, env, lazy: false }) {
+                .Ok(found) => .Some(.Value { value: found })
+                .Err(_) => .None
+            }
+        }
+    }
+}
+
+/// Splits the body of the `\E` at `code` for each of its elements. If that fails for one, or if there is none,
+/// the whole expression is one action.
+priv fn split_rounds(p: Program, mut a: value.Arena, mut s: Splitter, code: CodeId, env: value.Env) needs { Log, World } {
+    let count = s.actions.len()
+    if (try split_all_rounds(p, mut a, mut s, code, env)) is .Err(_) { s.actions.truncate(count) }
+    if s.actions.len() == count { s.add(p, code, env) }
+}
+
+priv fn split_all_rounds(
+    p: Program
+    mut a: value.Arena
+    mut s: Splitter
+    code: CodeId
+    env: value.Env
+) needs { Log, World } fails { Unsplit } {
+    let .Quantified { bounds, body, .. } = code_at(p, code) else { fail .Failed }
+    let m = new_machine(.Nowhere, .Nowhere, 0, place_at(p, code))
+    let wheels = value.Wheels.new()
+    for bound in p.bounds.items(bounds) {
+        let set = run(p, mut a, mut m, Task { code: bound.domain, env, lazy: false }) catch { _ => fail Unsplit.Failed }
+        provide { Live(p, 0) } {
+            let sources = sources_of(p, mut a, mut m, bound, set) catch { _ => fail Unsplit.Failed }
+            for elements in move sources { wheels.add(mut a, move elements) catch { _ => fail Unsplit.Failed } }
+        }
+    }
+    while true {
+        let round = provide { Live(p, 0) } { wheels.next(mut a) catch { _ => fail Unsplit.Failed } }
+        let .Some(elements) = round else { break }
+        let inner = bind_elements(p, mut a, mut m, env, bounds, elements) catch { _ => fail Unsplit.Failed }
+        split(p, mut a, mut s, body, inner)?
+    }
+}

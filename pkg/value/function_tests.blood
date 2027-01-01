@@ -212,24 +212,55 @@ test "bindings are found by distance, shared, and released unless a scope keeps 
     let a = Arena.new()
     let one = a.int(1)
     let two = a.int(2)
-    let outer = a.bind(Env.empty(), .Delayed { code: 5, env: Env.empty() })
+    let outer = a.bind(Env.empty(), .Delayed { code: 5, env: Env.empty(), shared: true })
     let start = a.binding_count()
     let inner = a.bind(a.bind_same(outer, outer), .Value { value: two })
     assert a.binding(inner) == .Value { value: two }
-    assert a.binding(a.outer(inner, 1)) == .Delayed { code: 5, env: Env.empty() }
+    assert a.binding(a.outer(inner, 1)) == .Delayed { code: 5, env: Env.empty(), shared: true }
     a.remember(a.outer(inner, 1), one)
     assert a.binding(outer) == .Value { value: one }
     a.release(start)
     assert a.binding_count() == start
 
-    let both = a.bind_together(outer, [8, 9])
-    assert a.binding(both) == .Delayed { code: 9, env: both }
-    assert a.binding(a.outer(both, 1)) == .Delayed { code: 8, env: both }
-    let scope = a.scope(both, .Some(two))
+    let both = a.bind_together(outer, [8, 9], false)
+    assert a.binding(both) == .Delayed { code: 9, env: both, shared: false }
+    assert a.binding(a.outer(both, 1)) == .Delayed { code: 8, env: both, shared: false }
+    let scope = a.scope(both, .Some(two), .None)
     a.release(start)
     let b = a.clone()
-    assert b.open_scope(scope) == (both, .Some(two))
-    assert b.binding(both) == .Delayed { code: 9, env: both }
+    assert b.open_scope(scope) == (both, .Some(two), .None)
+    assert b.binding(both) == .Delayed { code: 9, env: both, shared: false }
+    let states: Vec<(Option<Value>, Option<Value>)> = [(.None, .None), (.Some(one), .Some(two)), (.None, .Some(two))]
+    for (now, next) in states {
+        let other = a.scope(both, now, next)
+        assert a.open_scope(other) == (both, now, next)
+    }
+}
+
+test "a note belongs to one binding and goes with it" {
+    let a = Arena.new()
+    let delayed = Binding.Delayed { code: 5, env: Env.empty(), shared: true }
+    let now = Moment.Draft { number: a.next_number(), copy: .None }
+    let first = Memory { value: a.int(1), now, next: .Nowhere, reads: Reads { now: true, next: false }, mode: .Plain }
+    let second = Memory { value: a.int(2), ..first }
+    let primed = Memory { value: a.int(3), mode: .Primed, ..first }
+    let outer = a.bind(Env.empty(), delayed)
+    let start = a.binding_count()
+    let inner = a.bind(outer, delayed)
+    a.note(inner, first)
+    a.note(a.bind_same(inner, outer), second)
+    a.note(outer, primed)
+    assert a.recall(inner, false) == .Some(first)
+    assert a.recall(inner, true) == .None
+    assert a.recall(outer, false) == .Some(second)
+    assert a.recall(outer, true) == .Some(primed)
+    assert a.binding(outer) == delayed
+    a.release(start)
+    // The place of `inner` is free for another binding, which has no note.
+    assert a.recall(a.bind(outer, delayed), false) == .None
+    a.note(outer, first)
+    assert a.recall(outer, false) == .Some(first)
+    assert a.next_number() == 2
 }
 
 /// `depth` values or sets inside each other.

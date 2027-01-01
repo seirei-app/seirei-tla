@@ -55,6 +55,15 @@ test "a selection goes on after a constant definition failed inside another one"
     assert still_answers("$definitions\nE == SelectSeq(<<7, 8>>, LAMBDA i : Partial[1] = <<5>>)", ["E"])? == ["<<7, 8>>"]
 }
 
+test "an operator without operands is no formula" {
+    let lab = lab([("M", "EXTENDS TLC\nVARIABLE x\nInit == JavaTime")])?
+    provide { World.Live, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+        let search = initial_states(lab.program, mut lab.arena, [root_named(lab, "Init")?])?
+        let failed = try search.next(lab.program, mut lab.arena)
+        assert failed is .Err(Error { kind: .NoFormula { phase: .Initial, mistake: .NotABoolean { .. } }, .. })
+    }
+}
+
 test "TLCSet exit is passed on, and only TRUE counts" {
     let lab = lab([("M", "$STANDARD_MODULES\nNo == TLCSet(\"exit\", FALSE)\nYes == TLCSet(\"exit\", TRUE)")])?
     provide { World.Live, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {

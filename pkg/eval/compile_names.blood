@@ -25,12 +25,13 @@ priv fn compile_apply(
         }
         .Constant(id) => {
             let _ = compile_list(spec, mut c, mut a, strings, .None, arguments)?
-            if c.constants.lookup(id.index) is .Some(given) && arguments.count == 0 { return .Literal(given) }
+            if c.constants.lookup(id.index) is .Some(given) && arguments.count == 0 { return .Given(given) }
             .Refused(.Undefined(spec.constants[id.index.to_u64()].name))
         }
         .Variable(id) => {
             vary(mut c)
-            .Variable { index: id.index, name: spec.variables[id.index.to_u64()].name }
+            let name = spec.variables[id.index.to_u64()].name
+            if slot_of(c.program, id) is .Some(slot) { .Variable { slot, name } } else { .Refused(.Undefined(name)) }
         }
         .Local(id) => {
             let (list, operands) = compile_bound_list(spec, mut c, mut a, strings, arguments)?
@@ -61,7 +62,7 @@ priv fn compile_call(
         if kind is .Primitive(.Standard(.TlcEval)) { return compile_evaluated(spec, mut c, mut a, strings, arguments)? }
         let operands = compile_operands(spec, mut c, mut a, strings, .Some(id), arguments)?
         return match kind {
-            .Primitive(primitive) => .Primitive { operator: primitive, operands }
+            .Primitive(primitive) => .Primitive { operator: primitive, operands, shadows: 0 }
             .Refused(refusal) => .Refused(refusal)
             .Body(body) => code_at(c.program, body)
         }
@@ -99,12 +100,12 @@ priv fn compile_evaluated(
     let operands = compile_operands(spec, mut c, mut a, strings, .None, arguments)?
     let is_constant = !c.is_above_constant
     c.is_above_constant = was_above || !is_constant
-    if !is_constant { return .Primitive { operator: .Standard(.TlcEval), operands } }
+    if !is_constant { return .Primitive { operator: .Standard(.TlcEval), operands, shadows: 0 } }
     let .Expr(operand) = spec.arguments[arguments.start.to_u64()] else { return .Refused(.NotAnExpression) }
     if c.once.lookup(operand.index) is .Some(memo) { return .EvaluatedOnce { operands, memo } }
     let code = c.program.code_lists[operands.start.to_u64()].index
     let empty = value.Env.empty()
-    let memo = a.bind(empty, .Delayed { code, env: empty })
+    let memo = a.bind(empty, .Delayed { code, env: empty, shared: true })
     c.once.insert(operand.index, memo)
     .EvaluatedOnce { operands, memo }
 }
@@ -181,8 +182,9 @@ priv fn compile_bound_list(
 
 priv fn argument_of(c: Compiler, code: CodeId) -> Argument {
     match code_at(c.program, code) {
-        .Literal(v) => .Value(v)
-        .Bound { hops } => .Same { hops }
+        .Literal(v) | .Given(v) => .Value { value: v, code }
+        // TLC remembers the value of an argument, also if it is a name whose own value it does not remember.
+        .Bound { hops } if !(c.scope[c.scope.len() - 1 - hops.to_u64()] is .Definition(_)) => .Same { hops }
         _ => .Delayed(code)
     }
 }
@@ -241,7 +243,7 @@ priv fn missing_operator(mut c: Compiler, name: sema.Text) -> Argument {
 }
 
 priv fn add_operator(mut c: Compiler, name: sema.Text, parameters: u32, kind: Implementation) -> u32 {
-    c.program.operators.push(Operator { name, parameters, is_substituted: false, kind })
+    c.program.operators.push(Operator { name, parameters, instance: .None, kind })
     (c.program.operators.len() - 1).to_u32()
 }
 
@@ -252,10 +254,10 @@ priv fn builtin_code(
     operands: syntax.List<CodeId>
 ) -> Code {
     let operator: Primitive = match builtin {
-        .Strings => return .Literal(a.strings())
-        .Booleans => return .Literal(a.booleans())
-        .True => return .Literal(a.bool(true))
-        .False => return .Literal(a.bool(false))
+        .Strings => return .Given(a.strings())
+        .Booleans => return .Given(a.booleans())
+        .True => return .Given(a.bool(true))
+        .False => return .Given(a.bool(false))
         .Equal => .Equal
         .NotEqual => .NotEqual
         .Not => .Not
@@ -273,13 +275,17 @@ priv fn builtin_code(
         .Intersect => .Cap
         .Union => .Cup
         .Times => .Times
-        .Prime | .Enabled | .Unchanged | .Cdot => return refuse_action(mut c, builtin.name())
+        .Prime => .Prime
+        .Enabled => .Enabled
+        .Unchanged => .Unchanged
+        .Cdot => .Compose
         .LeadsTo => return refuse_temporal(mut c, "a ~> b")
         .Always => return refuse_temporal(mut c, "[]A")
         .Eventually => return refuse_temporal(mut c, "<>A")
         .PlusArrow => return refuse_temporal(mut c, "a -+-> formula")
     }
-    .Primitive { operator, operands }
+    if operator is .Prime | .Enabled | .Unchanged | .Compose { vary(mut c) }
+    .Primitive { operator, operands, shadows: 0 }
 }
 
 priv fn push_names(spec: sema.Spec, mut c: Compiler, binder: sema.Binder) {

@@ -41,6 +41,10 @@ pub struct Arena {
     priv bound: Vec<Bound>,
     /// The number of bindings that a value in the arena may refer to.
     priv captured: u32,
+    /// What the bindings were in some states, in the order in which they got their first note.
+    priv notes: Vec<Note>,
+    /// The last number that `next_number` gave.
+    priv numbers: u64,
     /// The updates that functions wait to apply. See `Pending`.
     priv updates: Vec<Update>,
     /// See `Arena.enter`.
@@ -169,6 +173,8 @@ pub fn Arena.with_max_set_size(limit: u32) -> Arena {
         max_set_size: limit
         bound: []
         captured: 0
+        notes: []
+        numbers: 0
         updates: []
         stack_in_use: 0
         printed_too_deep: false

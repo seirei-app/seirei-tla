@@ -11,6 +11,15 @@ pub struct Program {
     /// The operator at index `i` is the definition with that id, as far as there are definitions.
     priv operators: Vec<Operator>
     priv definition_count: u32
+    /// The definition behind each use of an operator that TLC has in Java, by its code.
+    priv natives: Map<u32, u32>
+    /// The place of the path that selected the expression with this code. See `sema.Spec.selected_parts`.
+    priv selected: Map<u32, sema.Place>
+    /// The definitions that only seem to be constant, because what varies is in an operator argument. An action
+    /// with such a name has the value that it gets without a state, if that is there. See `constant_formula`.
+    priv seeming: Map<u32, value.Env>
+    /// The definition of each body.
+    priv owners: Map<u32, u32>
     priv assumptions: Vec<CodeId>
     priv code_lists: Vec<CodeId>
     priv arguments: Vec<Argument>
@@ -29,15 +38,32 @@ pub struct Program {
     /// A scope with a name that nothing refers to. See `global_scope`.
     priv occupied: value.Env
     priv files: Vec<Source>
+    /// What a state has: the variables of the root module, and then the shadows, see `sema.Variable.Owner`.
+    priv slots: Vec<sema.Variable.Id>
+    priv slot_names: Vec<sema.Text>
+    /// How many of `slots` are variables of the root module.
+    priv variable_count: u32
+    /// Two values that no expression has. They mark the slots of a state that have no value yet, and those
+    /// that are not part of it.
+    priv unassigned: value.Value
+    priv absent: value.Value
+    /// Sets of shadows, as slots. The first one is empty.
+    priv shadow_sets: Vec<Vec<u32>>
+    /// Those of `sema.Spec`.
+    priv levels: Vec<sema.Definition.Levels>
+    priv parameter_levels: Vec<sema.Definition.ParameterLevel>
+    /// See `allow_composition`.
+    priv composes: bool
 }
 
 /// A definition that TLC evaluates before it starts.
 @derive(Copy)
 priv struct Startup {
     priv body: CodeId
-    priv env: value.Env
-    /// Where its value is remembered. There is none for a definition that only seems to be constant.
-    priv memo: Option<value.Env>
+    /// Where its value is remembered, as an expression in the scope in which it starts.
+    priv memo: value.Env
+    /// It is in `Program.seeming`.
+    priv only_seems: bool
 }
 
 /// What a message needs to name a place.
@@ -52,11 +78,16 @@ priv struct CodeId { priv index: u32 }
 /// An expression in which every name is resolved. It has no children of its own, only indexes.
 @derive(Copy)
 priv enum Code {
+    /// A number or a string as written.
     Literal(value.Value)
+    /// A declared constant, or an operator of the language or of `Naturals` that is a value.
+    Given(value.Value)
     /// What the name that is `hops` bindings away stands for.
     Bound { hops: u32 }
-    /// The value of the variable with this index in the state.
-    Variable { index: u32, name: sema.Text }
+    /// The value of a slot of `Program.slots` in the current state.
+    Variable { slot: u32, name: sema.Text }
+    /// The value of the shadow in `slot`, or `value` if the current state does not have it.
+    Replaced { slot: u32, name: sema.Text, value: CodeId }
     /// A definition without parameters. `memo` is where its value is remembered, if it is constant.
     Definition { operator: u32, memo: Option<value.Env> }
     Call { callee: Callee, arguments: syntax.List<Argument> }
@@ -64,7 +95,8 @@ priv enum Code {
     /// are the same expressions.
     CallBound { hops: u32, arguments: syntax.List<Argument>, operands: syntax.List<CodeId> }
     /// An operator of the language, or one that TLC implements in Java.
-    Primitive { operator: Primitive, operands: syntax.List<CodeId> }
+    /// The states that it binds have the shadows of this entry in `Program.shadow_sets`.
+    Primitive { operator: Primitive, operands: syntax.List<CodeId>, shadows: u32 }
     /// An operator that applies `argument` to the elements of `operand`.
     Repeated { operator: Repeated, operand: CodeId, argument: Argument }
     /// `TLCEval(e)` for an `e` of the constant level. Where no name is bound, `memo` remembers its value for good.
@@ -117,8 +149,8 @@ priv struct Operator {
     /// As messages show it.
     priv name: sema.Text
     priv parameters: u32
-    /// It comes from an `INSTANCE` that replaces constants or variables.
-    priv is_substituted: bool
+    /// The `INSTANCE` that it comes from, if that replaces constants or variables.
+    priv instance: Option<sema.Place>
     priv kind: Implementation
 }
 
@@ -132,7 +164,8 @@ priv enum Implementation {
 
 @derive(Copy)
 priv enum Argument {
-    Value(value.Value)
+    /// It is written as the expression `code`.
+    Value { value: value.Value, code: CodeId }
     /// It gets its value when something needs it.
     Delayed(CodeId)
     /// It is a bound name itself, so it passes on what that stands for.
@@ -189,6 +222,16 @@ priv enum Primitive {
     And
     Or
     Implies
+    /// `'`
+    Prime
+    Unchanged
+    Enabled
+    /// `\cdot`
+    Compose
+    /// `[A]_v`, with the operands `A` and `v`.
+    Square
+    /// `<<A>>_v`, with the same ones.
+    Angle
     Equiv
     Equal
     NotEqual

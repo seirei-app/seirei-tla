@@ -38,7 +38,7 @@ priv fn make_function(
         m.builds.push(value.build_function(mut a, result)?)
         return next_item(p, mut a, mut m, task)?
     }
-    a.tie(result, a.scope(env, m.state))
+    a.tie(result, capture(p, mut a, mut m, env))
     .Return(result)
 }
 
@@ -81,10 +81,11 @@ priv fn apply_function(
     match value.application(mut a, function, argument)? {
         .Done { value: result } => .Return(result)
         .Body { function: number, scope, arguments, rest } => {
-            let (env, state) = a.open_scope(scope)
+            let (env, now, next) = a.open_scope(scope)
             let index = number / 2
-            m.push(.Body { function: index, place: task.code, bindings: a.binding_count(), rest, state: m.state })?
-            m.state = state
+            m.push(.Body { function: index, place: task.code, bindings: a.binding_count(), rest })?
+            let mode = m.look.mode
+            m.look_at(state_of(now), state_of(next), mode)
             let inner = bind_all(mut a, env, arguments)
             .Evaluate(Task { code: p.functions[index.to_u64()].body, env: inner, lazy: task.lazy })
         }

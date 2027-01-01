@@ -1,0 +1,185 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Spec.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/SymbolNodeValueLookupProvider.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, getVar, getPrimedVar,
+// processUnchangedImpl, enabledUnchangedImpl and the assignments to variables only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+// How a search gives variables their values.
+namespace eval
+
+/// The variable that the left side of a relation stands for.
+@derive(Copy)
+priv struct Target {
+    priv slot: u32
+    /// The expression names a variable of an instantiated module, which can be something else in another state.
+    priv is_replaced: bool
+}
+
+/// The variable that `code` stands for, or with `primed` the one in the `x'` that it stands for. It looks through
+/// names without arguments and through `LET`. Everything else is an expression to evaluate.
+priv fn variable_of(
+    p: Program
+    mut a: value.Arena
+    s: Search
+    start: CodeId
+    scope: value.Env
+    primed: bool
+) -> Option<Target> fails { Error } {
+    let code = start
+    let env = scope
+    let needs_prime = primed
+    let is_replaced = false
+    for _ in 0..MAX_FRAMES {
+        match code_at(p, code) {
+            .Variable { slot, .. } => {
+                let is_there = s.machine.draft.slots[slot.to_u64()] != p.absent
+                return if needs_prime || !is_there { .None } else { .Some(Target { slot, is_replaced }) }
+            }
+            .Replaced { slot, value: replacement, .. } => {
+                is_replaced = true
+                if s.machine.draft.slots[slot.to_u64()] != p.absent {
+                    return if needs_prime { .None } else { .Some(Target { slot, is_replaced }) }
+                }
+                code = replacement
+            }
+            .Primitive { operator: .Prime, operands, .. } if needs_prime => {
+                needs_prime = false
+                code = item_at(p, operands, 0)
+            }
+            .Bound { hops } => {
+                let .Delayed { code: index, env: inner, .. } = a.binding(a.outer(env, hops)) else { return .None }
+                code = CodeId { index }
+                env = inner
+            }
+            .Definition { operator, .. } => {
+                let .Body(body) = p.operators[operator.to_u64()].kind else { return .None }
+                code = body
+                env = value.Env.empty()
+            }
+            .Let { definitions, body } => {
+                let codes = [item_at(p, definitions, i).index for i in 0..definitions.count]
+                env = a.bind_together(env, codes, false)
+                code = body
+            }
+            _ => return .None
+        }
+    }
+    fail refuse(.TooDeep, s.machine.place)
+}
+
+/// `left = right`, `left \in right` or `left \subseteq right`.
+priv fn expand_relation(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+    goal: Goal
+    operator: Primitive
+    left: CodeId
+    right: CodeId
+) -> Step needs { Log, value.Predicates, World } fails { Error } {
+    let bindings = a.binding_count()
+    let found = variable_of(p, mut a, s, left, goal.env, s.phase != .Initial)?
+    a.release(bindings)
+    let .Some(target) = found else { return settle_by_value(p, mut a, mut s, goal)? }
+    let slot = target.slot
+    let given = part_value(p, mut a, mut s, goal, right, false)?
+    s.machine.place = place_at(p, goal.code)
+    let old = s.machine.draft.slots[slot.to_u64()]
+    let set = if operator == .SubsetEq { a.subset(given) } else { given }
+    if old != p.unassigned {
+        let answer = if operator == .Equal { try value.equal_open(mut a, old, given) } else { try value.member(mut a, set, old) }
+        return after(goal, s.checked(p, mut a, answer)?)
+    }
+    if operator == .Equal {
+        s.machine.draft.assign(mut a, slot, given)
+        return .Continue(goal.next)
+    }
+    if !a.is_enumerable(set) { fail mistaken(p, s, goal.code, .NotEnumerable) }
+    let elements = try value.elements(mut a, set, .Written)
+    s.elements.push(s.checked(p, mut a, move elements)?)
+    s.choose(a, .Values { slot, next: goal.next })
+    .Retry
+}
+
+/// `UNCHANGED` of the expression of `goal`.
+priv fn expand_unchanged(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+    goal: Goal
+) -> Step needs { Log, value.Predicates, World } fails { Error } {
+    s.machine.place = place_at(p, goal.code)
+    let bindings = a.binding_count()
+    let found = variable_of(p, mut a, s, goal.code, goal.env, false)?
+    a.release(bindings)
+    if found is .Some(target) { return keep_variable(p, mut a, mut s, goal, target)? }
+    match code_at(p, goal.code) {
+        .Tuple(items) => {
+            if items.count == 0 { return .Continue(goal.next) }
+            let next = goal.next
+            for i in 1..items.count {
+                // Under `ENABLED`, TLC comes to the last one after the first.
+                let index = if s.phase == .Enabled { i } else { items.count - i }
+                next = s.add_goal(Goal { code: item_at(p, items, index), next, ..goal })
+            }
+            .Expand(Goal { code: item_at(p, items, 0), next, ..goal })
+        }
+        .Bound { hops } => {
+            let .Delayed { code, env, .. } = a.binding(a.outer(goal.env, hops)) else { return .Continue(goal.next) }
+            let entry = s.enter(goal, .None)?
+            .Expand(Goal { code: CodeId { index: code }, env, entry, ..goal })
+        }
+        .Definition { operator, .. } => {
+            let .Body(body) = p.operators[operator.to_u64()].kind else { return compare_goal(p, mut a, mut s, goal)? }
+            let entry = s.enter(goal, .Some(target(p, operator)))?
+            .Expand(Goal { code: body, env: global_scope(p, operator, goal.env), entry, ..goal })
+        }
+        .Replaced { slot, value: replacement, .. } if content(p, a, s.machine, goal.now, slot) == p.absent => {
+            .Expand(Goal { code: replacement, ..goal })
+        }
+        _ => compare_goal(p, mut a, mut s, goal)?
+    }
+}
+
+/// Gives the variable its old value, or checks that it has it.
+priv fn keep_variable(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+    goal: Goal
+    target: Target
+) -> Step needs { Log, value.Predicates, World } fails { Error } {
+    let old = content(p, a, s.machine, goal.now, target.slot)
+    if target.is_replaced || !is_value(p, old) { old = part_value(p, mut a, mut s, goal, goal.code, false)? }
+    let new = s.machine.draft.slots[target.slot.to_u64()]
+    if new == p.unassigned {
+        s.machine.draft.assign(mut a, target.slot, old)
+        return .Continue(goal.next)
+    }
+    let answer = try value.equal_open(mut a, old, new)
+    after(goal, s.checked(p, mut a, answer)?)
+}
+
+/// Compares the values of the expression in both states, for `UNCHANGED v` or for `v' # v` of `<<A>>_v`.
+priv fn compare_goal(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+    goal: Goal
+) -> Step needs { Log, value.Predicates, World } fails { Error } {
+    let task = Task { code: goal.code, env: goal.env, lazy: false }
+    let is_enabled = s.phase == .Enabled
+    s.look(goal.now, .Nowhere, if is_enabled { .Enabled } else { .Plain })
+    let before = run(p, mut a, mut s.machine, task)?
+    // TLC remembers values for `v'` of `<<A>>_v`, but not for that of `UNCHANGED v`.
+    s.look(.Draft, .Nowhere, if is_enabled || goal.kind == .Unchanged { .Primed } else { .Plain })
+    s.machine.in_subscript = is_enabled
+    let next = run(p, mut a, mut s.machine, task)?
+    s.machine.in_subscript = false
+    s.machine.place = place_at(p, goal.code)
+    let same = try value.equal_open(mut a, before, next)
+    after(goal, s.checked(p, mut a, same)? == (goal.kind == .Unchanged))
+}

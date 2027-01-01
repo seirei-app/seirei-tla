@@ -100,7 +100,7 @@ priv fn resume_job(
     match operator {
         .SelectSeq => {
             let .Bool { value: selected } = a.view(result) else {
-                let used = p.texts[p.operators[m.jobs[last].applied.to_u64()].name.index.to_u64()].clone()
+                let used = operator_name(p, m.jobs[last].applied)
                 fail m.refuse(.NotAPredicate { operator: "SelectSeq", used })
             }
             if selected { m.jobs[last].results.push(item) }

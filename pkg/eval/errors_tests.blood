@@ -41,6 +41,8 @@ fn kind_of(definitions: str, expression: str) -> str fails { Refused } {
             .Undefined { name } => "Undefined $name"
             .NotAnExpression => "NotAnExpression"
             .TooDeep => "TooDeep"
+            .NoComposition => "NoComposition"
+            .NoFormula { .. } => "NoFormula"
             _ => "other"
         }
     }
@@ -66,9 +68,10 @@ test "each mistake has its own kind" {
         ("\\A x : x", "UnboundedQuantifier"), ("\\E x : x", "UnboundedQuantifier"), ("[]TRUE", "Temporal []A"),
         ("<>TRUE", "Temporal <>A"), ("TRUE ~> TRUE", "Temporal a ~> b"), ("TRUE -+-> TRUE", "Temporal a -+-> formula"),
         ("WF_v(TRUE)", "Temporal WF"), ("SF_v(TRUE)", "Temporal SF"), ("\\EE x : TRUE", "Temporal \\EE"),
-        ("\\AA x : TRUE", "Temporal \\AA"), ("v'", "Unsupported '"), ("UNCHANGED v", "Unsupported UNCHANGED"),
-        ("ENABLED TRUE", "Unsupported ENABLED"), ("TRUE \\cdot TRUE", "Unsupported \\cdot"),
-        ("[TRUE]_v", "Unsupported [A]_v"), ("<<TRUE>>_v", "Unsupported <<A>>_v"), ("v", "Undefined v"),
+        ("\\AA x : TRUE", "Temporal \\AA"), ("v'", "Undefined v"), ("UNCHANGED v", "Undefined v"),
+        ("ENABLED TRUE", "a value"), ("TRUE \\cdot TRUE", "NoComposition"),
+        ("[TRUE]_v", "a value"), ("[FALSE]_v", "Undefined v"), ("<<TRUE>>_v", "Undefined v"), ("[1]_v", "Square"),
+        ("<<1>>_v", "Angle"), ("v", "Undefined v"),
         ("C", "Undefined C"), ("F(0)", "TooDeep"),
     ]
     for (expression, wanted) in cases {
@@ -125,11 +128,11 @@ test "an error has the exit status of TLC" {
             intern_names(spec, [], mut strings)
             try compile(spec, [], mut arena, strings)
         }
-        assert refused is .Err(e) && e.exit_status() == wanted
+        assert refused is .Err(e) && e.exit_status() == .Some(wanted)
     }
     let lab = lab([("M", "EXTENDS Reals\nE == 1 / 2")])?
     let failed = try lab.evaluate(root_named(lab, "E")?, .None)
-    assert failed is .Err(e) && e.exit_status() == 75 && e.kind is .NotEnumerableChoice { .. }
+    assert failed is .Err(e) && e.exit_status() == .Some(75) && e.kind is .NotEnumerableChoice { .. }
 }
 
 test "numbers that do not fit are refused before anything runs, also where nothing uses them" {
@@ -184,6 +187,8 @@ fn describe_use(lab: Lab, entry: Use) -> str {
         .Lambda(_) => "lambda"
         .Function(_) => "function"
         .Filter(_) => "filter"
+        .Enabled(_) => "ENABLED"
+        .Composition(_) => "composition"
     }
     "$name at ${entry.place.line}"
 }

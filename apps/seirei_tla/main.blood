@@ -68,7 +68,7 @@ priv fn evaluate(
     let program = eval.compile(spec, [], mut arena, strings) catch {
         error => {
             std.sys.Stdio.eprintln(eval.compile_message(error))
-            return error.exit_status()
+            return error.exit_status() ?? 1
         }
     }
     eval.prepare(program, mut arena, strings)
@@ -84,7 +84,7 @@ priv fn evaluate(
         } catch {
             error => {
                 std.sys.Stdio.eprintln(eval.message(program, mut arena, error, strings))
-                return error.exit_status()
+                return error.exit_status() ?? 1
             }
         }
         std.sys.Stdio.write_out("$text\n")?

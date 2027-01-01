@@ -1,0 +1,193 @@
+// `ENABLED` and `\cdot` in the text of an instantiated module. They bind the variables of that module, and not
+// what an `INSTANCE` puts in their place. The modules in `pkg/sema/oracle/quirks/enabled` come with a version that is
+// expanded by hand.
+namespace eval
+
+fn fixture(name: str) -> Lab needs { std.sys.Fs } fails { Refused, checkout.Outside, std.sys.IoError } {
+    let path = checkout.file("pkg/sema/oracle/quirks/enabled/$name.tla")?
+    match try sema.load(path, []) {
+        .Ok(spec) => {
+            let lab = lab_of(move spec)?
+            allow_composition(mut lab.program)
+            lab
+        }
+        .Err(e) => fail Refused { message: "$e" }
+    }
+}
+
+/// The value of a definition in a state, as text.
+fn Lab.value_in(mut lab: Lab, name: str, state: [i32]) -> str fails { Refused } {
+    let now = lab.numbers(state)
+    let root = root_named(lab, name)?
+    let text = try {
+        let found = lab.evaluate(root, .Some(now))?
+        lab.print(found)?
+    } catch {
+        e => "! ${lab.message(e)}"
+    }
+    text
+}
+
+const INNER_PARTS: [str; 11] = ["E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "Argument"]
+
+test "ENABLED in an instance has the value that it has in the module itself" {
+    provide { std.sys.Host } {
+        let inner = fixture("Inner")?
+        let root = fixture("RootInstance")?
+        let expanded = fixture("RootExpanded")?
+        for x: i32 in 0..3 {
+            let instances: Vec<(str, i32, i32)> = [("Apart", x, 0), ("Same", x, x), ("Next1", x + 1, x)]
+            for (instance, u, v) in instances {
+                for part in INNER_PARTS {
+                    let wanted = inner.value_in(part, [u, v])?
+                    assert wanted == "TRUE" || wanted == "FALSE"
+                    assert root.value_in("$instance!$part", [x, 0])? == wanted
+                }
+                assert root.value_in("$instance!All", [x, 0])? == expanded.value_in(instance, [x, 0])?
+            }
+        }
+    }
+}
+
+test "a variable that the module reaches in two ways, and the state between two actions" {
+    provide { std.sys.Host } {
+        let reach = fixture("RootReach")?
+        let expanded = fixture("RootReachExpanded")?
+        let composed = fixture("RootComposed")?
+        let wanted = "<<<<FALSE, TRUE, FALSE, FALSE, FALSE>>, <<TRUE, TRUE, FALSE>>, <<TRUE, TRUE, FALSE>>>>"
+        for x: i32 in 0..3 {
+            assert reach.value_in("Reach", [x])? == wanted
+            assert expanded.value_in("Reach", [x])? == wanted
+            assert composed.value_in("Same!Composed", [x])? == "TRUE"
+        }
+    }
+}
+
+test "recursion, operators of the root and paths have the value of the expanded module" {
+    provide { std.sys.Host } {
+        let root = fixture("RootMoved")?
+        let expanded = fixture("RootMovedExpanded")?
+        for x: i32 in 0..3 {
+            // `Next1Path` ends with an ENABLED of the root over `x' + 1 = 1`, which gives `x'` no value.
+            for (found, wanted) in [
+                ("Same!Recursive", "Recursive"), ("SameOutside", "Outside"), ("SamePath", "Path"),
+                ("Next1!Recursive", "Recursive"), ("Next1Outside", "Outside"),
+            ] {
+                let value = expanded.value_in(wanted, [x, 0, 0])?
+                assert value.starts_with("<<TRUE, ")
+                assert root.value_in(found, [x])? == value
+            }
+        }
+    }
+}
+
+/// The value of `E` when `x` is 1, in a module that instantiates `Inner` as `I`.
+fn instance_value(substitution: str, inner: str, expression: str) -> str fails { Refused } {
+    let root = "EXTENDS Integers\nVARIABLE x\nI == INSTANCE Inner WITH $substitution\nE == $expression"
+    let lab = lab([("M", root), ("Inner", "EXTENDS Integers\nVARIABLES u, v\n$inner")])?
+    allow_composition(mut lab.program)
+    lab.value_in("E", [1])?
+}
+
+// With `x` for both variables, a plain substitution gives `x' = 1 /\ x' = 2`.
+test "arguments that ENABLED binds belong to the module that has the ENABLED" {
+    for substitution in ["u <- x, v <- x", "u <- x + 1, v <- x", "u <- 7, v <- {x}"] {
+        for (inner, expression, wanted) in [
+            ("RECURSIVE Go(_, _)\nGo(p, n) == IF n = 0 THEN ENABLED p ELSE Go(p, n - 1)\nCan == Go(u' = 1 /\\ v' = 2, 2)", "I!Can", "TRUE"),
+            ("Op(F(_)) == ENABLED (F(u) /\\ v' = 2)", "I!Op(LAMBDA a : a' = 1)", "TRUE"),
+            ("Op(F(_)) == ENABLED (F(u) /\\ u' = 2)", "I!Op(LAMBDA a : a' = 1)", "FALSE"),
+            ("Op(F(_)) == (F(u) /\\ v' = 2) \\cdot (u = 1 /\\ v = 2)", "I!Op(LAMBDA a : a' = 1)", "TRUE"),
+            ("Op(F(_)) == (F(u) /\\ v' = 2) \\cdot (u = v)", "I!Op(LAMBDA a : a' = 1)", "FALSE"),
+            ("Ap(F(_), p) == F(p)\nCan == Ap(ENABLED, u' = 1 /\\ v' = 2)", "I!Can", "TRUE"),
+            ("Can == ENABLED (u' = 1 /\\ ENABLED (u' = 2 /\\ v' = 3) /\\ v' = 4)", "I!Can", "TRUE"),
+            ("Can == ENABLED (UNCHANGED u /\\ v' = 9)", "I!Can", "TRUE"),
+            ("Can == ENABLED <<v' = 9>>_<<u, v>>", "I!Can", "! The action formula A appearing in a WF_v(A) or SF_v(A) operator does not specify the primed value of the variable u occurring in the state formula v.\n"),
+        ] {
+            let found = instance_value(substitution, inner, expression) catch { Refused { message } => message }
+            if found != wanted { dbg("$expression: $found") }
+            assert found == wanted
+        }
+    }
+}
+
+test "an ENABLED of the root binds the variables of the root, also in an action of an instance" {
+    let inner = "A == u' = 1 /\\ v' = 2\nB == u' = 1 /\\ v' = 1"
+    assert instance_value("u <- x, v <- x", inner, "<<ENABLED I!A, ENABLED I!B>>")? == "<<FALSE, TRUE>>"
+}
+
+test "a constant definition is not taken for constant in a state with shadows" {
+    let inner = "Sum == u + v\nCan == ENABLED (u' = 5 /\\ v' = 6 /\\ Sum' = 11)\nIs == Sum"
+    assert instance_value("u <- 1, v <- 2", inner, "<<I!Is, I!Can, I!Is, I!Sum>>")? == "<<3, TRUE, 3, 3>>"
+    // The argument has the value 3 first.
+    let passed = "Sum == u + v\nTest(p) == <<p, ENABLED (u' = 5 /\\ v' = 6 /\\ p' = 11), p>>\nIs == Test(Sum)"
+    assert instance_value("u <- 1, v <- 2", passed, "I!Is")? == "<<3, TRUE, 3>>"
+    // An argument from outside of the instance has nothing to do with the variables that the instance binds.
+    let outside = "Sum == u + v\nTest(p, n) == ENABLED (u' = 5 /\\ v' = 6 /\\ p' = n)"
+    assert instance_value("u <- 1, v <- 2", outside, "<<I!Test(I!Sum, 11), I!Test(I!Sum, 3)>>")? == "<<FALSE, TRUE>>"
+}
+
+/// The values of `x` after one step of `I!Step` from 1.
+fn steps_of(substitution: str, inner: str) -> str fails { Refused } {
+    let root = "EXTENDS Integers\nVARIABLE x\nI == INSTANCE Inner WITH $substitution\nNext == I!Step"
+    let lab = lab([("M", root), ("Inner", "EXTENDS Integers\nVARIABLES u, v\n$inner")])?
+    allow_composition(mut lab.program)
+    let now = lab.numbers([1])
+    lab.successors(now)?
+}
+
+/// The states after `state` by all actions of `Next`, in their order, or the message that ends them.
+fn Lab.successors(mut lab: Lab, state: value.Value) -> str fails { Refused } {
+    let next = root_named(lab, "Next")?
+    let texts: Vec<str> = []
+    let result = try {
+        for action in lab.actions(next)? {
+            let search = next_states(lab.program, mut lab.arena, action, state)
+            while lab.next(mut search)? is .Some(found) {
+                texts.push(lab.print(found)?)
+            }
+        }
+    }
+    if result is .Err(e) { texts.push("! ${lab.message(e)}") }
+    std.text.join(texts, " ")
+}
+
+test "a composition in an instance generates next states of the root" {
+    for (inner, wanted) in [
+        ("Step == (u' = 1 /\\ v' = 2) \\cdot (u' = v /\\ UNCHANGED v)", "<<2>>"),
+        ("Step == (u' = 1 /\\ v' = 2) \\cdot (UNCHANGED u /\\ v' = v - 1)", "<<1>>"),
+        ("Step == (u' = 1 /\\ v' = 2) \\cdot (UNCHANGED <<u, v>>)", ""),
+        ("Step == (u' \\in 3..5 /\\ UNCHANGED v) \\cdot (u' = u /\\ v' = u /\\ v = 1)", "<<3>> <<4>> <<5>>"),
+    ] {
+        assert steps_of("u <- x, v <- x", inner)? == wanted
+    }
+    assert steps_of("u <- x + 1, v <- x", "Step == (u' = 9 /\\ v' = 2) \\cdot (v' = u /\\ u' = u + 1)")? == "<<9>>"
+}
+
+/// Two states between the actions can differ only in the shadows. An argument that is remembered from one of them
+/// is not known in the other, and neither is one from a state without shadows.
+test "what an argument was in one state between two actions does not hold in the next one" {
+    let middle = r"EXTENDS Integers
+VARIABLES u, v
+Op(p) == (u' \in {1, 2} /\ v' = 0) \cdot (p /\ (IF p THEN TRUE ELSE TRUE) /\ u' = u + 10 /\ v' = 0)
+Act == Op(u = 1)
+Later == Op(u = 2)
+Can == ENABLED (Op(u = 1) \cdot (u = 12 /\ u' = 0 /\ v' = 0))
+Turn(p) == (IF p THEN TRUE ELSE TRUE) /\ ((u' = 1 /\ v' = 0) \cdot (p /\ u' = u + 10 /\ v' = 0))
+Before == Turn(u = 0)"
+    for (definition, wanted) in [("Act", "<<11>>"), ("Later", "<<12>>"), ("Before", "")] {
+        let lab = lab([
+            ("Root", "EXTENDS Integers\nVARIABLES x\nI == INSTANCE M WITH u <- x, v <- 0\nNext == I!$definition"),
+            ("M", middle.clone()),
+        ])?
+        allow_composition(mut lab.program)
+        let now = lab.numbers([0])
+        let found = lab.successors(now)?
+        if found != wanted { dbg("$definition: $found") }
+        assert found == wanted
+    }
+    let lab = lab([
+        ("Root", "EXTENDS Integers\nVARIABLES x\nI == INSTANCE M WITH u <- x, v <- 0"), ("M", middle),
+    ])?
+    allow_composition(mut lab.program)
+    assert lab.value_in("I!Can", [0])? == "FALSE"
+}

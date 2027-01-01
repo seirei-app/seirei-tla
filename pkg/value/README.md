@@ -70,6 +70,10 @@ Building stops at `MAX_FUNCTION_SIZE` elements, where TLC has no limit but its m
 operator. It lives in the arena, so a lazy value that captured it stays valid in a clone. `Arena.release`
 forgets the bindings of an iteration, unless a scope may still need them.
 
+An expression in an action can have another value in each state. `Arena.note` keeps what it was in some states, and
+`Arena.recall` gives that back for the evaluator to compare with the states it is in. `Arena.remember` is for a value
+that holds in every state. A scope captures the current and the next state with the bindings.
+
 ## The evaluator
 
 A filtered set `{x \in S : P}` holds a predicate number and a `scope`, a value with everything that `P`

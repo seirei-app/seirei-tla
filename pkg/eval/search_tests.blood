@@ -1,0 +1,307 @@
+// What the recorded modules cannot show: what the search remembers and takes back, where errors come, and how deep it
+// goes. The modules have the variables `x` and `y`, and steps start at `x = 1, y = 5`.
+namespace eval
+
+const SEARCHED: str = "EXTENDS Integers
+VARIABLES x, y
+Id(p) == p
+Ap(F(_), p) == F(p)
+Ap2(F(_, _), p, q) == F(p, q)"
+
+fn search_lab(definitions: str, next: str) -> Lab fails { Refused } {
+    lab([("M", "$SEARCHED\n$definitions\nNext == $next")])?
+}
+
+fn steps(definitions: str, next: str) -> str fails { Refused } {
+    let lab = search_lab(definitions, next)?
+    let now = lab.numbers([1, 5])
+    lab.successors(now)?
+}
+
+/// Each case is the next-state relation and the states after one step.
+fn check_steps(definitions: str, cases: [(str, str)]) fails { Refused } {
+    for (next, wanted) in cases {
+        let found = steps(definitions, next)?
+        if found != wanted { dbg("$next: $found") }
+        assert found == wanted
+    }
+}
+
+test "an argument has the value of the state that the search has reached" {
+    check_steps("F(p) == p' \\in 1..3 /\\ p' > p /\\ y' = p' + p\nG(p, q) == p' \\in {2, 4} /\\ q = p' + 1 /\\ y' = q", [
+        ("F(x)", "<<2, 3>> <<3, 4>>"),
+        // `q` is `x' + 1`, and the search comes back to `x'` after each state.
+        ("G(x, x' + 1)", "<<2, 3>> <<4, 5>>"),
+        ("LET q == x' + 1 IN x' \\in 1..2 /\\ q # 7 /\\ y' = q", "<<1, 2>> <<2, 3>>"),
+        ("LET q == x' IN (x' = 1 \\/ x' = 2) /\\ y' = q + 0", "<<1, 1>> <<2, 2>>"),
+        ("\\E p \\in 1..2 : LET q == p + x' IN x' \\in 1..p /\\ y' = q", "<<1, 2>> <<1, 3>> <<2, 4>>"),
+    ])?
+}
+
+// The formula is true for one reason after TLC has its value, and for two reasons before.
+test "a formula that is an argument is looked into unless its value is known in these states" {
+    let twice = "Two(n) == x' = n \\/ x' = n\nUse(p) == p /\\ y' = 0\nKnown(p) == x' = 1 /\\ (p = TRUE) /\\ p /\\ y' = 0\nLate(p) == (x' = 1 \\/ x' = 2 \\/ x' = 1) /\\ (x' = 2 \\/ p = TRUE) /\\ p /\\ y' = 0"
+    check_steps(twice, [
+        ("Use(Two(1))", "<<1, 0>> <<1, 0>>"), ("Known(Two(1))", "<<1, 0>>"),
+        ("LET p == Two(1) IN x' = 1 /\\ (p = TRUE) /\\ p /\\ y' = 0", "<<1, 0>> <<1, 0>>"),
+        // TLC compares the values of the states, so the third way to `x' = 1` finds the value of the first one.
+        ("Late(Two(1))", "<<1, 0>> <<1, 0>>"),
+    ])?
+}
+
+// What varies in `Seems` is in an operator argument, so TLC takes it for a constant and evaluates it once.
+test "a definition that only seems to be constant is not looked into if it has a value" {
+    let definitions = "Seems == Ap(LAMBDA v : v = 0 \\/ x' = 1, 0)\nDepends == Ap(LAMBDA v : v = 1 \\/ x' = 1, 0)"
+    check_steps(definitions, [
+        ("Seems /\\ x' \\in 0..1 /\\ y' = 1", "<<0, 1>> <<1, 1>>"), ("Depends /\\ x' \\in 0..1 /\\ y' = 1", "<<1, 1>>"),
+    ])?
+}
+
+test "a lazy value keeps the partial state in which it was made" {
+    check_steps("f == [n \\in Nat |-> n + x']\nS(p) == x' = 1 /\\ p[1] = 2 /\\ y' = p[3]\nT(p) == (DOMAIN p = Nat) /\\ x' = 3 /\\ y' = p[1]", [
+        ("S([n \\in Nat |-> n + x'])", "<<1, 4>>"), ("x' \\in 1..2 /\\ y' = f[5]", "<<1, 6>> <<2, 7>>"),
+        ("LET g == [n \\in Nat |-> x'] IN (DOMAIN g = Nat) /\\ x' = 3 /\\ y' = g[1]", "<<3, 3>>"),
+        ("x' = 2 /\\ y' = CHOOSE i \\in {z \\in SUBSET {x', 9} : x' \\in z} : TRUE", "<<2, {2}>>"),
+    ])?
+    // TLC keeps the function from before `x'` had a value, too.
+    assert steps("T(p) == (DOMAIN p = Nat) /\\ x' = 3 /\\ y' = p[1]", "T([n \\in Nat |-> n + x'])")?.starts_with("! In evaluation, the identifier x is")
+}
+
+test "a value of the next state can be a function that reads both states" {
+    check_steps("", [
+        ("x' = [n \\in {1} |-> n + x] /\\ y' = [n \\in 1..2 |-> x'[1] * n + y]", "<<<<2>>, <<7, 9>>>>"),
+        ("x' = [n \\in Nat |-> n + x] /\\ y' = x'[3]", "<<[n \\in Nat |-> <expression line 8, col 29 to line 8, col 33 of module M>], 4>>"),
+    ])?
+}
+
+test "an error comes after the states before it, and ends the search" {
+    let lab = search_lab("Bad(n) == 1 \\div (2 - n)", "\\E i \\in {x, x + 1, x + 2} : x' = i /\\ y' = Bad(i)")?
+    let now = lab.numbers([1, 5])
+    let split = lab.actions(root_named(lab, "Next")?)?
+    assert split.len() == 1
+    let search = next_states(lab.program, mut lab.arena, split[0], now)
+    let .Some(state) = lab.next(mut search)? else { fail Refused { message: "no state" } }
+    assert lab.print(state)? == "<<1, 1>>"
+    let failed = try lab.next(mut search)
+    assert failed is .Err(Error { kind: .Arithmetic(_), phase: .Some(.Next), .. })
+    if failed is .Err(e) { assert e.exit_status() == .None }
+    assert lab.next(mut search)?.is_none()
+}
+
+test "an incomplete state is an error, and the search can go on" {
+    let lab = search_lab("Init == x = 1 \\/ (y = 2 /\\ x = 3)\nA == x' = 2", "A \\/ y' = 1")?
+    let search = initial_states(lab.program, mut lab.arena, [root_named(lab, "Init")?])?
+    let first = try lab.next(mut search)
+    assert first is .Err(Error { kind: .Incomplete { phase: .Initial, missing, .. }, .. }) && missing == ["y"]
+    if first is .Err(e) { assert e.exit_status() == .Some(255) }
+    assert lab.next(mut search)?.is_some()
+    assert lab.next(mut search)?.is_none()
+    let now = lab.numbers([1, 5])
+    for action in lab.actions(root_named(lab, "Next")?)? {
+        let steps = next_states(lab.program, mut lab.arena, action, now)
+        let failed = try lab.next(mut steps)
+        assert failed is .Err(Error { kind: .Incomplete { phase: .Next, action: .Some(_), .. }, .. })
+        if failed is .Err(e) { assert e.exit_status() == .Some(75) }
+    }
+}
+
+test "the initial predicate can come in parts" {
+    let lab = search_lab("One == x \\in 1..2\nTwo == y = x + 1 /\\ x # 1", "FALSE")?
+    let search = initial_states(lab.program, mut lab.arena, [root_named(lab, "One")?, root_named(lab, "Two")?])?
+    let .Some(state) = lab.next(mut search)? else { fail Refused { message: "no state" } }
+    assert provide { World.Still } { print_state(lab.program, mut lab.arena, state, lab.strings)? } == "/\\ x = 2\n/\\ y = 3\n"
+    assert lab.next(mut search)?.is_none()
+}
+
+/// The calls of the error that ends the steps of `next`, or that of the initial states for `Init`.
+fn calls_of(definitions: str, next: str) -> Vec<str> fails { Refused, Error } {
+    let lab = search_lab(definitions, next)?
+    let now = lab.numbers([1, 5])
+    for action in lab.actions(root_named(lab, "Next")?)? {
+        let search = next_states(lab.program, mut lab.arena, action, now)
+        while true {
+            match try lab.next(mut search) {
+                .Ok(.None) => break
+                .Ok(.Some(_)) => {}
+                .Err(e) => return [describe_use(lab, entry) for entry in e.calls]
+            }
+        }
+    }
+    []
+}
+
+test "an error in an action lists its calls, innermost first" {
+    let definitions = "Div(n) == 1 \\div n\nSet(n) == x' = Div(n)\nOuter(n) == y' = 1 /\\ Set(n)\nf[n \\in Nat] == Set(n) /\\ y' = 1\nCan(n) == ENABLED Set(n)"
+    assert calls_of(definitions, "Outer(y - 5)")? == ["Div at 8", "Set at 9", "Outer at 12"]
+    assert calls_of(definitions, "TRUE /\\ f[0]")? == ["Div at 8", "Set at 10", "function at 12"]
+    assert calls_of(definitions, "UNCHANGED <<x, y>> /\\ Can(x - 1)")? == ["Div at 8", "Set at 11", "ENABLED at 11", "Can at 12"]
+}
+
+test "a parameter of an operator can be an operator on actions" {
+    check_steps("", [
+        ("Ap(UNCHANGED, x) /\\ y' = 1", "<<1, 1>>"), ("Ap(UNCHANGED, <<y, x>>)", "<<1, 5>>"),
+        ("Ap(', x) = 2 /\\ y' = 1", "! In evaluation, the identifier x is either undefined or not an operator.\nline 8, col 15 to line 8, col 15 of module M"),
+        ("x' = 2 /\\ Ap(', x) = 2 /\\ y' = Ap(', x)", "<<2, 2>>"), ("Ap2(=, x', 3) /\\ Ap2(\\in, y', {4})", "<<3, 4>>"),
+        ("Ap(ENABLED, x' = 1 /\\ x' = 2) /\\ UNCHANGED <<x, y>>", ""),
+        ("Ap(ENABLED, x' = 1) /\\ UNCHANGED <<x, y>>", "<<1, 5>>"), ("Ap2(\\/, x' = 1, x' = 2) /\\ y' = 1", "<<1, 1>> <<2, 1>>"),
+    ])?
+}
+
+test "a composition needs permission, and then has the meaning of TLA+" {
+    let cases: Vec<(str, str)> = [
+        ("(x' = 2 /\\ y' = 3) \\cdot (x' = y /\\ y' = x)", "<<3, 2>>"),
+        // The conjuncts around it speak about the first and the last state only. TLC finds no state for these two.
+        ("UNCHANGED y /\\ ((x' = 1 /\\ y' = 9) \\cdot (x' = 2))", "<<2, 5>>"),
+        ("((x' = 7 /\\ y' = 9) \\cdot (x' = x + 1 /\\ y' = y)) /\\ x = 1 /\\ y' > y", "<<8, 9>>"),
+        // What the first action leaves open can be anything, so nobody can read it.
+        ("(x' = 2) \\cdot (x' = x /\\ y' = 1)", "<<2, 1>>"),
+        ("(x' = 2) \\cdot (x' = y /\\ y' = 1)", "! In evaluation, the identifier y is either undefined or not an operator.\nline 8, col 30 to line 8, col 30 of module M"),
+        ("(x' \\in 1..2 /\\ y' = 0) \\cdot ((x' = 5 \\/ x' = x) /\\ y' = y)", "<<5, 0>> <<1, 0>> <<5, 0>> <<2, 0>>"),
+        ("(ENABLED ((x' = 1) \\cdot (x = 1 /\\ x' = 2))) /\\ UNCHANGED <<x, y>>", "<<1, 5>>"),
+        ("(ENABLED ((x' = 1) \\cdot (x = 2 /\\ x' = 2))) /\\ UNCHANGED <<x, y>>", ""),
+        ("x' = 2 /\\ y' = 5 /\\ ((x' = 1 /\\ y' = y) \\cdot (x' = x + 1 /\\ y' = y))", "<<2, 5>>"),
+        ("x' = 2 /\\ y' = 5 /\\ (((x' = 1) \\cdot 7) = TRUE)", "! Attempted to evaluate an expression of form A \\cdot B when B was\nan integer.\nline 8, col 31 to line 8, col 46 of module M"),
+    ]
+    for (next, wanted) in cases {
+        let lab = search_lab("", next)?
+        let now = lab.numbers([1, 5])
+        assert lab.successors(now)?.contains("only if that is allowed")
+        allow_composition(mut lab.program)
+        let found = lab.successors(now)?
+        if found != wanted { dbg("$next: $found") }
+        assert found == wanted
+    }
+}
+
+const ENDLESS_ACTIONS: str = "RECURSIVE A(_), C(_), D(_), N(_), S(_), K(_), Q(_), a
+A(n) == A(n + 1)
+C(n) == UNCHANGED x /\\ C(n + 1)
+D(n) == (x' = n /\\ FALSE) \\/ D(n + 1)
+N(n) == ENABLED (x' = 1 /\\ N(n + 1))
+S(n) == {z \\in SUBSET {1} : ENABLED (x' = 1 /\\ S(n + 1) = {})}
+K(n) == (x' = 1 /\\ K(n + 1)) \\cdot (x' = 1)
+Q(n) == ENABLED (x' = (IF Q(n + 1) THEN 1 ELSE 2))
+a == a
+f[n \\in Nat] == UNCHANGED x /\\ f[n + 1]"
+
+const ENDLESS_NEXT: [str; 9] = [
+    "A(x)", "C(x)", "D(x)", "x' = 1 /\\ N(0)", "x' = 1 /\\ N(0) = TRUE", "x' = 1 /\\ S(0) = {}", "K(0)", "f[x]", "a",
+]
+
+fn is_endless(next: str) -> bool {
+    let found = try {
+        let lab = search_lab(ENDLESS_ACTIONS, next)?
+        allow_composition(mut lab.program)
+        let now = lab.numbers([1, 5])
+        lab.successors(now)?
+    } catch {
+        Refused { message } => message
+    }
+    if !found.contains("nest too deeply") { dbg("$next: ${found[0..std.num.min(found.len(), 200)]}") }
+    found.contains("nest too deeply")
+}
+
+@timeout(ms: 120000)
+test "an action without end is a typed error on the main thread and on a worker" {
+    for next in ENDLESS_NEXT { assert is_endless(next) }
+    provide { std.tasks.PoolTasks } {
+        let answers = std.tasks.for_n_bounded(ENDLESS_NEXT.len(), 2) { i => is_endless(ENDLESS_NEXT[i]) }
+        assert !answers.contains(false)
+    }
+}
+
+test "deep recursion in an action has an answer" {
+    let definitions = "RECURSIVE Down(_), Can(_), Rec(_)\nDown(n) == IF n = 0 THEN x' = 0 ELSE Down(n - 1)\nCan(n) == IF n = 0 THEN TRUE ELSE ENABLED (x' = 1 /\\ Can(n - 1))\nRec(n) == IF n = 0 THEN TRUE ELSE x > 5 \\/ Rec(n - 1)"
+    check_steps(definitions, [
+        ("y' = 1 /\\ Down(20000)", "<<0, 1>>"), ("UNCHANGED <<x, y>> /\\ Can(300)", "<<1, 5>>"),
+        ("Rec(5000) /\\ UNCHANGED <<x, y>>", "<<1, 5>>"),
+    ])?
+}
+
+test "a long search leaves no bindings behind" {
+    let lab = search_lab("Inc(n) == n + 1", "\\E i \\in 1..x : \\E j \\in 1..20000 : LET k == Inc(j) IN k = 0 /\\ x' = k /\\ y' = k")?
+    let now = lab.numbers([1, 5])
+    let split = lab.actions(root_named(lab, "Next")?)?
+    let before = lab.arena.binding_count()
+    let search = next_states(lab.program, mut lab.arena, split[0], now)
+    assert lab.next(mut search)?.is_none()
+    assert lab.arena.binding_count() == before
+}
+
+test "a clone of the arena can run the actions" {
+    let lab = search_lab("Set(n) == x' = n /\\ y' = n", "(\\E i \\in 1..2 : Set(i)) \\/ LET k == 7 IN Set(k)")?
+    let split = lab.actions(root_named(lab, "Next")?)?
+    let now = lab.numbers([1, 5])
+    lab.arena = lab.arena.clone()
+    let found: Vec<str> = []
+    for action in split {
+        let search = next_states(lab.program, mut lab.arena, action, now)
+        while lab.next(mut search)? is .Some(state) {
+            let name = provide { World.Still } { print_action(lab.program, mut lab.arena, action, lab.strings)? }
+            found.push("$name ${lab.print(state)?}")
+        }
+    }
+    assert found == ["Set(1) <<1, 1>>", "Set(2) <<2, 2>>", "Set(7) <<7, 7>>"]
+}
+
+fn Lab.refuse_constant(mut lab: Lab, next: Root) fails { Error } {
+    provide { World.Still } { refuse_constant(lab.program, mut lab.arena, next, .Next)? }
+}
+
+test "a constant definition is no initial predicate and no next-state relation of a configuration" {
+    let lab = search_lab("Never == FALSE\nFails == 1 \\div 0 = 1", "x' = 1")?
+    let refused = try lab.refuse_constant(root_named(lab, "Never")?)
+    assert refused is .Err(Error { kind: .ConstantRelation { phase: .Next, name }, .. }) && name == "Never"
+    if refused is .Err(e) { assert e.exit_status() == .Some(151) }
+    for name in ["Next", "Fails"] { lab.refuse_constant(root_named(lab, name)?)? }
+}
+
+/// The states of a search from `now`, as text.
+fn Lab.states_after(mut lab: Lab, action: Action, now: value.Value) -> Vec<str> fails { Error } {
+    let found: Vec<str> = []
+    let search = next_states(lab.program, mut lab.arena, action, now)
+    while lab.next(mut search)? is .Some(state) {
+        found.push(lab.print(state)?)
+    }
+    found
+}
+
+test "searches that take turns on one arena do not take each other's bindings" {
+    for (definitions, next, count) in [
+        ("", "y = 5 /\\ \\E i, j \\in x..x : x' = i /\\ (y' = j \\/ \\E m, n \\in {7} : y' = j * 10 + i)", 2u64),
+        ("A(p, q) == x' \\in 1..3 /\\ (\\E i \\in {p, q} : y' = i + x')", "A(x + 1, x + 2) /\\ x = x", 6),
+    ] {
+        let lab = search_lab(definitions, next)?
+        let action = lab.actions(root_named(lab, "Next")?)?[0]
+        let from = [lab.numbers([1, 5]), lab.numbers([2, 5])]
+        let wanted = [lab.states_after(action, from[0])?, lab.states_after(action, from[1])?]
+        // The second one ends before the first, and a third one is never finished.
+        let first = next_states(lab.program, mut lab.arena, action, from[0])
+        let second = next_states(lab.program, mut lab.arena, action, from[1])
+        for i in 0..count {
+            let .Some(one) = lab.next(mut first)? else { fail Refused { message: "no state" } }
+            assert lab.print(one)? == wanted[0][i]
+            let third = next_states(lab.program, mut lab.arena, action, from[0])
+            assert lab.next(mut third)? is .Some(_)
+            let .Some(two) = lab.next(mut second)? else { fail Refused { message: "no state" } }
+            assert lab.print(two)? == wanted[1][i]
+        }
+        assert lab.next(mut second)?.is_none()
+        assert lab.next(mut first)?.is_none()
+    }
+}
+
+test "a search that has ended or failed leaves no bindings behind, also without a choice" {
+    let definitions = "Set(v, e) == v' = e\nStep(a, b) == Set(x, a) /\\ Set(y, b)"
+    for (next, fails_at_end) in [("x = x /\\ Step(x + 0, y + 0)", false), ("x = x /\\ Step(x + 0, 1 \\div 0)", true)] {
+        let lab = search_lab(definitions, next)?
+        let action = lab.actions(root_named(lab, "Next")?)?[0]
+        let now = lab.numbers([1, 5])
+        let before = lab.arena.binding_count()
+        for _ in 0..3 {
+            let found = try lab.states_after(action, now)
+            assert found.is_err() == fails_at_end
+        }
+        assert lab.arena.binding_count() == before
+    }
+}

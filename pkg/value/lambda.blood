@@ -49,6 +49,9 @@ pub struct Rest {
     priv pending: Pending,
 }
 
+/// Whether no update applies to the value of the body.
+pub fn Rest.is_empty(rest: Rest) -> bool { rest.pending == NOTHING }
+
 /// `[x \in S |-> e]` without any value yet, where `function` and `scope` stand for `e`.
 pub fn Arena.lambda(mut a: Arena, function: u32, scope: Value, parameters: [Parameter]) -> Value
 requires parameters.len() > 0
@@ -70,6 +73,12 @@ pub fn Arena.tie(mut a: Arena, v: Value, scope: Value) {
 
 /// Whether `v` is a function that is not built yet.
 pub fn Arena.is_open_function(a: Arena, v: Value) -> bool { built_node(a, v) is .Lambda { .. } }
+
+/// What `Arena.lambda` and `Arena.tie` got as `function` and `scope`, for a function that is not built yet.
+pub fn Arena.open_function(a: Arena, v: Value) -> Option<(u32, Value)> {
+    let .Lambda { function, parts, .. } = built_node(a, v) else { return .None }
+    .Some((function, Value { id: word_at(a, parts, 0) }))
+}
 
 /// The first step of `f[argument]`, for a function `f` that is not built yet. An evaluator takes the steps
 /// itself, so that a recursive function does not nest calls.
