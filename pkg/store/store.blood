@@ -82,6 +82,13 @@ requires is_known(s, at)
     trace_back(s.trace, at)?
 }
 
+/// The fingerprint of the state at `at`.
+pub fn Store.fingerprint(s: Store, at: Position) -> u64 needs { std.sys.Fs } fails { std.sys.IoError }
+requires is_known(s, at)
+{
+    read_record(s.trace, at.index)?.1
+}
+
 /// Makes everything so far survive a crash. After a failure the store goes on as before and this can be
 /// tried again. A crash then leads back to the last commit or to the one that failed.
 pub fn Store.commit(mut s: Store) needs { std.sys.Fs } fails { std.sys.IoError } {

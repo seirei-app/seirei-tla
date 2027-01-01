@@ -1,0 +1,109 @@
+namespace store
+
+priv const FILE: str = "/graph"
+
+priv fn draw_labels(mut t: std.Tape, count: u64) -> Vec<u64> { [label for label in 0..count if t.pick(3) == 0] }
+
+priv fn draw_node(mut t: std.Tape, state_labels: u64, step_labels: u64, longest: u64) -> Node {
+    let edges: Vec<Edge> = []
+    for _ in 0..t.pick(longest + 1) {
+        edges.push(Edge { target: Position { index: t.pick(1000) }, labels: draw_labels(mut t, step_labels) })
+    }
+    Node { at: Position { index: t.pick(1000) }, labels: draw_labels(mut t, state_labels), edges }
+}
+
+priv fn read_all(mut g: Graph) -> Vec<Node> needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    let found: Vec<Node> = []
+    let reader = g.reader()?
+    while g.next(mut reader)? is .Some(node) { found.push(node) }
+    found
+}
+
+/// A graph with these nodes, all of them in the file.
+priv fn filled(nodes: [Node], labels: u64, memory: u64) -> Graph needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    let g = Graph.new(FILE, labels, labels, memory)
+    for node in nodes { g.add(node)? }
+    let _ = g.reader()?
+    g
+}
+
+test "a graph gives back what was added, with any number of labels and any memory" {
+    let t = std.tape.fresh(1)
+    for state_labels in [0u64, 1, 8, 9, 64, 65, 200] {
+        for memory in [0u64, 100, 1000, 1000000] {
+            provide { std.sys.MemFs } {
+                let step_labels = t.pick(70)
+                let nodes = [draw_node(mut t, state_labels, step_labels, 9) for _ in 0..40]
+                let g = Graph.new(FILE, state_labels, step_labels, memory)
+                for i in 0..nodes.len() {
+                    // Reading in between changes nothing, and sees what is there so far.
+                    if i % 13 == 0 { assert read_all(mut g)? == nodes[..i].to_vec() }
+                    g.add(nodes[i])?
+                }
+                assert g.len() == 40
+                assert read_all(mut g)? == nodes
+                assert read_all(mut g)? == nodes
+            }
+        }
+    }
+}
+
+test "an empty graph has no nodes" {
+    provide { std.sys.MemFs } {
+        let g = Graph.new(FILE, 3, 3, 100)
+        assert read_all(mut g)?.is_empty()
+    }
+}
+
+test "only a record that is larger than the memory takes more than it" {
+    provide { std.sys.MemFs } {
+        let t = std.tape.fresh(2)
+        let g = Graph.new(FILE, 3, 3, 64)
+        for _ in 0..50 {
+            let node = draw_node(mut t, 3, 3, 20)
+            g.add(node)?
+            assert g.waiting.len() <= std.num.max(64, NODE_HEAD + 1 + 9 * node.edges.len())
+        }
+    }
+}
+
+test "a graph does not take the place of a file" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text(FILE, "mine")?
+        let g = Graph.new(FILE, 1, 1, 10)
+        g.add(Node { at: Position { index: 0 }, labels: [], edges: [] })?
+        let reader: Option<Reader> = try g.reader()
+        assert reader is .None
+        assert std.sys.Fs.read_text(FILE)? == "mine"
+    }
+}
+
+test "every changed, missing or added byte is found" {
+    let t = std.tape.fresh(3)
+    let nodes = [draw_node(mut t, 9, 9, 3) for _ in 0..8]
+    provide { std.sys.MemFs } {
+        let g = filled(nodes, 9, 100)?
+        let whole = std.sys.Fs.read(FILE)?
+        for at in 0..whole.len() {
+            let changed = whole.clone()
+            changed[at] ^= 16
+            std.sys.Fs.write(FILE, changed)?
+            assert is_damaged(mut g)?
+        }
+        std.sys.Fs.write(FILE, whole.slice(0, whole.len() - 1))?
+        assert is_damaged(mut g)?
+        let longer = whole.clone()
+        longer.push(0)
+        std.sys.Fs.write(FILE, longer)?
+        assert is_damaged(mut g)?
+        std.sys.Fs.write(FILE, whole)?
+        assert read_all(mut g)? == nodes
+    }
+}
+
+priv fn is_damaged(mut g: Graph) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { let _ = read_all(mut g)?; false } catch {
+        Damaged { path } => path == FILE
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+}

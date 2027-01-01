@@ -1,0 +1,172 @@
+namespace store
+
+/// The behavior graph of a search: each explored state with the steps that leave it, and the numbers of the labels that
+/// each of them has. It is one file, because a search only adds to it, and reads it as a whole now and then.
+///
+/// Nothing here survives a crash, and no write waits for the disk. The file is open only while a block goes in or out, so
+/// there is nothing to close.
+pub struct Graph {
+    priv path: str
+    priv is_created: bool
+    priv state_labels: u64
+    priv step_labels: u64
+    priv block_bytes: u64
+    /// The blocks in the file, and the bytes that they take.
+    priv blocks: u64
+    priv written: u64
+    /// The records that are not in the file yet.
+    priv waiting: std.bytes.Bytes
+    priv nodes: u64
+}
+
+/// An explored state.
+@derive(Eq, Show)
+pub struct Node {
+    pub at: Position
+    /// The labels that it has, in ascending order.
+    pub labels: Vec<u64>
+    pub edges: Vec<Edge>
+}
+
+/// A step to the state at `target`.
+@derive(Eq, Show)
+pub struct Edge {
+    pub target: Position
+    pub labels: Vec<u64>
+}
+
+/// Where a reader is in the file of a `Graph`.
+pub struct Reader {
+    priv block: u64
+    priv offset: u64
+    priv records: Vec<u8>
+    priv at: u64
+    priv nodes: u64
+}
+
+priv const NODE_HEAD: u64 = 16
+priv const LENGTH_BYTES: u64 = 8
+
+/// An empty graph, which makes the file at `path` when it first has to write. The labels of a state are below
+/// `state_labels`, and those of a step below `step_labels`.
+///
+/// Up to `memory` bytes wait in memory, and more only for a state whose record is larger.
+pub fn Graph.new(path: str, state_labels: u64, step_labels: u64, memory: u64) -> Graph {
+    Graph {
+        path: path.clone(), is_created: false, state_labels, step_labels, block_bytes: memory, blocks: 0, written: 0
+        waiting: std.bytes.Bytes.new(), nodes: 0
+    }
+}
+
+/// How many states it has.
+pub fn Graph.len(g: Graph) -> u64 { g.nodes }
+
+/// A failure adds nothing. It is one if a file that the graph did not make is in the way.
+pub fn Graph.add(mut g: Graph, node: Node) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let size = NODE_HEAD + label_bytes(g.state_labels) + node.edges.len() * edge_bytes(g.step_labels)
+    if g.waiting.len() + size > g.block_bytes { write_block(mut g)? }
+    g.waiting.push_u64_le(node.at.index)
+    g.waiting.push_u64_le(node.edges.len())
+    push_labels(mut g.waiting, node.labels, g.state_labels)
+    for edge in node.edges {
+        g.waiting.push_u64_le(edge.target.index)
+        push_labels(mut g.waiting, edge.labels, g.step_labels)
+    }
+    g.nodes += 1
+}
+
+/// Starts at the first state. It covers what is there now, so make another one after `add`.
+pub fn Graph.reader(mut g: Graph) -> Reader needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    write_block(mut g)?
+    if g.is_created && std.sys.Fs.stat(g.path)?.len != g.written { fail Damaged { path: g.path.clone() } }
+    Reader { block: 0, offset: 0, records: [], at: 0, nodes: 0 }
+}
+
+/// The states in the order in which they were added, and then `.None`.
+pub fn Graph.next(g: Graph, mut r: Reader) -> Option<Node> needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    if r.at == r.records.len() {
+        if r.block == g.blocks {
+            if r.nodes != g.nodes { fail Damaged { path: g.path.clone() } }
+            return .None
+        }
+        r.records = read_block(g, r)?
+        r.offset += LENGTH_BYTES + r.records.len() + CHECKSUM_BYTES
+        r.block += 1
+        r.at = 0
+    }
+    let node = read_node(g, r.records, mut r.at) ?? fail Damaged { path: g.path.clone() }
+    r.nodes += 1
+    .Some(node)
+}
+
+priv fn label_bytes(labels: u64) -> u64 { (labels + 7) / 8 }
+
+priv fn edge_bytes(labels: u64) -> u64 { 8 + label_bytes(labels) }
+
+priv fn push_labels(mut out: std.bytes.Bytes, labels: [u64], count: u64) {
+    let next: u64 = 0
+    for byte in 0..label_bytes(count) {
+        let bits: u8 = 0
+        while next < labels.len() && labels[next] / 8 == byte {
+            bits |= 1u8 << (labels[next] % 8).to_u8()
+            next += 1
+        }
+        out.push_byte(bits)
+    }
+    // A label that is too high or out of order would be lost.
+    assert next == labels.len()
+}
+
+/// Puts what waits into the file, as one block.
+priv fn write_block(mut g: Graph) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if g.waiting.is_empty() { return }
+    let block = std.bytes.Bytes.with_capacity(LENGTH_BYTES + g.waiting.len() + CHECKSUM_BYTES)
+    block.push_u64_le(g.waiting.len())
+    block.push_bytes(g.waiting.view_of())
+    block.push_u64_le(std.hash.xxh64(block.view_of(), g.blocks))
+    let file = std.sys.Fs.open(g.path, if g.is_created { .ReadWrite } else { .ReadWriteCreateNew })?
+    g.is_created = true
+    let result = try std.sys.Fs.write_at(file, g.written, block.view_of())
+    std.sys.Fs.close(move file)?
+    let _ = result?
+    g.written += block.len()
+    g.blocks += 1
+    g.waiting.clear()
+}
+
+priv fn read_block(g: Graph, r: Reader) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    let file = std.sys.Fs.open(g.path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    let left = g.written - r.offset
+    if left < LENGTH_BYTES + CHECKSUM_BYTES { fail Damaged { path: g.path.clone() } }
+    let len = std.bytes.load_u64_le(std.sys.Fs.read_exact_at(file, r.offset, LENGTH_BYTES)?, 0)
+    if len == 0 || len > left - LENGTH_BYTES - CHECKSUM_BYTES { fail Damaged { path: g.path.clone() } }
+    let bytes = std.sys.Fs.read_exact_at(file, r.offset, LENGTH_BYTES + len + CHECKSUM_BYTES)?
+    let end = LENGTH_BYTES + len
+    if std.hash.xxh64(bytes.view_of()[..end], r.block) != std.bytes.load_u64_le(bytes, end) { fail Damaged { path: g.path.clone() } }
+    bytes.slice(LENGTH_BYTES, end)
+}
+
+/// The record at `at`, which moves past it. `.None` if the bytes hold no record there.
+priv fn read_node(g: Graph, bytes: [u8], mut at: u64) -> Option<Node> {
+    if bytes.len() - at < NODE_HEAD + label_bytes(g.state_labels) { return .None }
+    let index = std.bytes.load_u64_le(bytes, at)
+    let count = std.bytes.load_u64_le(bytes, at + 8)
+    at += NODE_HEAD
+    let labels = read_labels(bytes, mut at, g.state_labels)
+    if count > (bytes.len() - at) / edge_bytes(g.step_labels) { return .None }
+    let edges: Vec<Edge> = Vec.with_capacity(count)
+    for _ in 0..count {
+        let target = Position { index: std.bytes.load_u64_le(bytes, at) }
+        at += 8
+        edges.push(Edge { target, labels: read_labels(bytes, mut at, g.step_labels) })
+    }
+    .Some(Node { at: Position { index }, labels, edges })
+}
+
+priv fn read_labels(bytes: [u8], mut at: u64, count: u64) -> Vec<u64> {
+    let labels: Vec<u64> = []
+    for label in 0..count { if bytes[at + label / 8] >> (label % 8).to_u8() & 1 == 1 { labels.push(label) } }
+    at += label_bytes(count)
+    labels
+}

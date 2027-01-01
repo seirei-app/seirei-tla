@@ -1,10 +1,13 @@
 namespace store
 
 /// A record of the trace of one store.
-@derive(Copy, Eq)
+@derive(Copy, Eq, Show)
 pub struct Position {
     priv index: u64
 }
+
+/// How many records came before it.
+pub fn Position.number(at: Position) -> u64 { at.index }
 
 /// For each state found, the fingerprint and the state it was found from. Records are only added.
 priv linear struct Trace {
