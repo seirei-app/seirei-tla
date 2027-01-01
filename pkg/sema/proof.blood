@@ -1,0 +1,451 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/Generator.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/UseOrHideNode.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace sema
+
+priv fn location_of_token(r: Resolver, index: u64) -> syntax.Location {
+    let token = r.tokens[index]
+    syntax.Location { span: token.span, position: token.position }
+}
+
+/// The place from the start of `first` to `end`.
+priv fn place_until(r: Resolver, first: syntax.Location, end: u64) -> Place {
+    Place { end: end.to_u32(), ..place_at(r, first) }
+}
+
+/// The tree drops parentheses, so the location of an expression ends before its `)`.
+priv fn end_after_parentheses(r: Resolver, end: u64) -> u64 {
+    let last = end
+    let at = token_index(r, end)
+    while at < r.tokens.len() && r.tokens[at].kind == .Punctuation(.RightParen) {
+        last = r.tokens[at].span.end
+        at += 1
+    }
+    last
+}
+
+/// A fact with the parentheses around it.
+priv fn with_parentheses(r: Resolver, location: syntax.Location) -> syntax.Location {
+    let first = token_index(r, location.span.start)
+    while first > 0 && r.tokens[first - 1].kind == .Punctuation(.LeftParen) { first -= 1 }
+    let start = location_of_token(r, first)
+    let end = end_after_parentheses(r, location.span.end)
+    syntax.Location { span: syntax.Span { start: start.span.start, end }, position: start.position }
+}
+
+/// The `ASSUME` of a sequent, which stands right before its first assumption.
+priv fn assume_token(ast: syntax.Ast, r: Resolver, id: syntax.Sequent.Id) -> u64 {
+    let list = ast.nodes.sequents[id.index.to_u64()].assumptions
+    let start = match ast.nodes.assumptions.items(list)[0] {
+        .Expr(part) => token_index(r, ast.locations.exprs[part.index.to_u64()].span.start)
+        .New { declaration, .. } => token_index(r, name_location(ast, declaration.name).span.start)
+        .Sequent(part) => assume_token(ast, r, part)
+    }
+    while start > 0 {
+        start -= 1
+        if r.tokens[start].kind is .Keyword(.Assume) | .Keyword(.BoxAssume) { break }
+    }
+    start
+}
+
+/// `label :: ASSUME A PROVE goal`
+priv fn location_of_label(ast: syntax.Ast, r: Resolver, label: syntax.Name.Id, goal: syntax.Expr.Id)
+    -> syntax.Location
+{
+    let first = name_location(ast, label)
+    let span = syntax.Span { start: first.span.start, end: end_after_parentheses(r, end_of(ast, goal)) }
+    syntax.Location { span, position: first.position }
+}
+
+/// `NEW x \in S`
+priv fn place_of_new(ast: syntax.Ast, r: Resolver, name: syntax.Name.Id, domain: syntax.Expr.Id) -> Place {
+    let first = token_index(r, name_location(ast, name).span.start)
+    while first > 0 && (r.tokens[first - 1].kind is .Keyword(.New) | .Keyword(.Constant)) { first -= 1 }
+    place_until(r, location_of_token(r, first), end_after_parentheses(r, end_of(ast, domain)))
+}
+
+priv fn end_of_assertion(ast: syntax.Ast, r: Resolver, assertion: syntax.Assertion) -> u64 {
+    let last = match assertion {
+        .Expr(id) => id
+        .Sequent(id) => ast.nodes.sequents[id.index.to_u64()].goal
+    }
+    end_after_parentheses(r, end_of(ast, last))
+}
+
+priv fn add_claim(mut b: Builder, claim: Claim) -> u32 {
+    b.outline.claims.push(claim)
+    (b.outline.claims.len() - 1).to_u32()
+}
+
+priv fn add_proof(mut b: Builder, move proof: Proof) -> u32 {
+    b.outline.proofs.push(proof)
+    (b.outline.proofs.len() - 1).to_u32()
+}
+
+/// Resolves the proof of a theorem or a step. `goal` holds the `NEW` symbols that the proof can use, and
+/// the proof starts after the offset `end`.
+priv fn resolve_proof_of(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    proof: syntax.Proof,
+    end: u64,
+    move goal: Option<(Sequent.Id, Scope)>,
+) -> u32 fails { Error } {
+    let .Some((sequent, scope)) = goal else { return resolve_proof(ast, mut r, proof, end)? }
+    r.scopes.push(scope)
+    r.b.outline.open_goals.insert(sequent.index)
+    let id = resolve_proof(ast, mut r, proof, end)?
+    r.b.outline.open_goals.remove(sequent.index)
+    pop_scope(mut r)
+    id
+}
+
+/// Recursion is as deep as the proofs are inside each other, which `syntax.MAX_PROOF_DEPTH` limits.
+priv fn resolve_proof(ast: syntax.Ast, mut r: Resolver, proof: syntax.Proof, end: u64) -> u32 fails { Error } {
+    match proof {
+        .Obvious | .Omitted => add_proof(mut r.b, .Leaf(syntax.List { start: 0, count: 0 }))
+        .By(facts) => {
+            let list = resolve_facts(ast, mut r, facts, false, end)?
+            add_proof(mut r.b, .Leaf(list))
+        }
+        .Steps(steps) => {
+            let depth = r.scopes.len()
+            push_scope(mut r)
+            let found: Vec<ProofStep> = []
+            let right: Option<Expr.Id> = .None
+            for index in steps.start..steps.start + steps.count {
+                found.push(resolve_step(ast, mut r, index.to_u64(), mut right)?)
+            }
+            r.scopes.truncate(depth)
+            add_proof(mut r.b, .Steps(found))
+        }
+    }
+}
+
+/// A step that is being resolved.
+priv struct OpenStep {
+    /// `<1>a`, with the location of that label.
+    priv name: Option<str>
+    priv label: syntax.Location
+    priv whole: syntax.Location
+    /// The token after the label.
+    priv body: syntax.Location
+}
+
+/// `right` is the last operand of the step before, when that step is an infix expression. `@` at the start
+/// of this step stands for it.
+priv fn resolve_step(ast: syntax.Ast, mut r: Resolver, index: u64, mut right: Option<Expr.Id>) -> ProofStep
+    fails { Error }
+{
+    let step = ast.nodes.steps[index]
+    let whole = ast.locations.steps[index]
+    let first = token_index(r, whole.span.start)
+    let name: Option<str> = match step.name {
+        .Some(text) => .Some("<${step.level}>${ast.nodes.texts[text.index.to_u64()]}")
+        .None => .None
+    }
+    let s = OpenStep {
+        name: name.clone(), label: location_of_token(r, first), whole, body: location_of_token(r, first + 1)
+    }
+    let mark = r.source[whole.span.start + 1]
+    if name.is_some() {
+        if mark == '*' || mark == '+' { fail refuse(r, .NameOfImplicitStep, s.label) }
+        open_labels(mut r)
+    }
+    let is_claim = !(step.kind is .Define(_) | .Instance(_) | .Use(_) | .Hide(_))
+    if !(step.kind is .Assert(_) | .Suffices(_)) { right = .None }
+    if is_claim { return .Claim(resolve_claim(ast, mut r, step, s, mut right)?) }
+    resolve_plain_step(ast, mut r, step, s)?
+}
+
+/// A step that claims nothing.
+priv fn resolve_plain_step(ast: syntax.Ast, mut r: Resolver, step: syntax.Step, s: OpenStep) -> ProofStep
+    fails { Error }
+{
+    let found: ProofStep = match step.kind {
+        .Define(list) => {
+            let definitions: Vec<Definition.Id> = []
+            let instances: Vec<Instance.Id> = []
+            for id in ast.nodes.definition_lists.items(list) {
+                let made = resolve_definition(ast, mut r, id)?
+                if is_instance(ast, id) { instances.push(last_instance(r.b)) } else { definitions.append_copy(made) }
+            }
+            .Define { definitions, instances }
+        }
+        .Instance(instance) => {
+            let location = syntax.Location {
+                span: syntax.Span { start: s.body.span.start, end: s.whole.span.end }, position: s.body.position
+            }
+            resolve_open_instance(ast, mut r, instance, false, location)?
+            .Instance(last_instance(r.b))
+        }
+        .Use(facts) => .Facts(resolve_facts(ast, mut r, facts, false, s.body.span.start)?)
+        .Hide(facts) => .Facts(resolve_facts(ast, mut r, facts, true, s.body.span.start)?)
+        _ => .Facts(syntax.List { start: 0, count: 0 })
+    }
+    if s.name is .Some(name) {
+        close_labels(mut r)
+        if admits(r, name, .Step, 0, s.whole)? { bind(mut r, name, .Step { defines: step.kind is .Define(_) }, true) }
+    }
+    found
+}
+
+/// What a claim brings into the scope of its own proof or of the steps after it.
+priv struct ClaimBody {
+    priv body: Body
+    /// Where the body ends, and its proof can start.
+    priv end: u64
+    priv goal: Option<(Sequent.Id, Scope)>
+    /// The names of a `PICK`.
+    priv picked: Option<Scope>
+}
+
+priv fn resolve_claim(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    step: syntax.Step,
+    s: OpenStep,
+    mut right: Option<Expr.Id>,
+) -> u32 fails { Error } {
+    let c = resolve_claim_body(ast, mut r, step.kind, s, mut right)?
+    let definition: Option<Definition.Id> = .None
+    if s.name is .Some(name) {
+        close_labels(mut r)
+        definition = .Some(define_step(mut r, name, c.body, s.label)?)
+    }
+    let is_suffices = step.kind is .Suffices(_)
+    let proof: Option<u32> = .None
+    if step.proof is .Some(found) {
+        let goal: Option<(Sequent.Id, Scope)> = if is_suffices { .None } else { c.goal.clone() }
+        proof = .Some(resolve_proof_of(ast, mut r, found, c.end, move goal)?)
+    }
+    if is_suffices && c.goal is .Some((sequent, scope)) {
+        // `resolve_proof` removes the scope after the last step.
+        r.b.outline.open_goals.insert(sequent.index)
+        r.scopes.push(scope)
+    }
+    if c.picked is .Some(scope) {
+        for (name, entry) in scope.names.into_entries() { bind(mut r, name, entry.named, entry.local) }
+    }
+    add_claim(mut r.b, Claim { definition, body: c.body, proof })
+}
+
+priv fn define_step(mut r: Resolver, name: str, body: Body, label: syntax.Location) -> Definition.Id
+    fails { Error }
+{
+    let is_new = admits(r, name, .Fact, 0, label)?
+    let id = add_definition(mut r.b, Definition {
+        name: intern(mut r.b, name), kind: .Theorem, module: r.module, parameters: syntax.List { start: 0, count: 0 }
+        body, local: true, recursive: false, place: place_at(r, label), origin: .None
+    })
+    if is_new { bind(mut r, name, .Symbol(.Definition(id)), true) }
+    id
+}
+
+priv fn resolve_claim_body(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    kind: syntax.Step.Kind,
+    s: OpenStep,
+    mut right: Option<Expr.Id>,
+) -> ClaimBody fails { Error } {
+    match kind {
+        .Assert(.Sequent(id)) | .Suffices(.Sequent(id)) => {
+            right = .None
+            push_scope(mut r)
+            let sequent = resolve_sequent(ast, mut r, id)?
+            let goal: Option<(Sequent.Id, Scope)> = .Some((sequent, pop_scope(mut r)))
+            if kind is .Suffices(_) { r.b.outline.suffices.insert(sequent.index) }
+            ClaimBody { body: .Sequent(sequent), end: end_of_assertion(ast, r, .Sequent(id)), goal, picked: .None }
+        }
+        .Assert(.Expr(id)) => {
+            let expr = resolve_assertion(ast, mut r, id, s, mut right)?
+            ClaimBody { body: .Expr(expr), end: end_of_assertion(ast, r, .Expr(id)), goal: .None, picked: .None }
+        }
+        .Suffices(.Expr(id)) | .Have(id) | .Case(id) => {
+            let step: StepKind = match kind {
+                .Have(_) => .Have
+                .Case(_) => .Case
+                _ => .Suffices
+            }
+            let operand = resolve_expr(ast, mut r, id)?
+            close_step(mut r, step, [operand], s, end_of_assertion(ast, r, .Expr(id)))?
+        }
+        .Witness(list) => {
+            let operands: Vec<Expr.Id> = []
+            for id in ast.nodes.expr_lists.items(list) { operands.push(resolve_expr(ast, mut r, id)?) }
+            close_step(mut r, .Witness, operands, s, s.whole.span.end)?
+        }
+        .Take(bounds) => {
+            let (list, _) = resolve_bounds(ast, mut r, bounds)?
+            let domains = [bound.domain for bound in r.b.spec.bounds.items(list)]
+            close_step(mut r, .Take, domains, s, s.whole.span.end)?
+        }
+        .TakeNames(names) => {
+            declare_names(ast, mut r, names, .Bound)?
+            close_step(mut r, .Take, [], s, s.whole.span.end)?
+        }
+        .Pick { body, .. } | .PickNames { body, .. } => {
+            push_scope(mut r)
+            let expr: Expr = if kind is .Pick { bounds, .. } {
+                let (list, names) = resolve_bounds(ast, mut r, bounds)?
+                .Quantified { quantifier: .Exists, bounds: list, body: resolve_scoped(ast, mut r, body, names)? }
+            } else {
+                let names: Vec<Local.Id> = []
+                if kind is .PickNames { names: list, .. } { names = declare_names(ast, mut r, list, .Bound)? }
+                let list = store(mut r.b.spec.local_lists, names)
+                .Unbounded { quantifier: .Exists, names: list, body: resolve_scoped(ast, mut r, body, names)? }
+            }
+            let picked = pop_scope(mut r)
+            let end = end_of_assertion(ast, r, .Expr(body))
+            let id = add_step(mut r, .Pick, expr, place_until(r, s.body, end))?
+            ClaimBody { body: .Expr(id), end, goal: .None, picked: .Some(picked) }
+        }
+        _ => close_step(mut r, .Qed, [], s, s.body.span.end)?
+    }
+}
+
+priv fn add_step(mut r: Resolver, kind: StepKind, expr: Expr, place: Place) -> Expr.Id fails { Error } {
+    let id = add_expr(mut r.b, expr, place)?
+    r.b.outline.steps.insert(id.index, kind)
+    id
+}
+
+priv fn close_step(mut r: Resolver, kind: StepKind, operands: Vec<Expr.Id>, s: OpenStep, end: u64) -> ClaimBody
+    fails { Error }
+{
+    let list = store(mut r.b.spec.expr_lists, operands)
+    let id = add_step(mut r, kind, .Tuple(list), place_until(r, s.body, end))?
+    ClaimBody { body: .Expr(id), end, goal: .None, picked: .None }
+}
+
+priv fn resolve_assertion(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    id: syntax.Expr.Id,
+    s: OpenStep,
+    mut right: Option<Expr.Id>,
+) -> Expr.Id fails { Error } {
+    let location = ast.locations.exprs[id.index.to_u64()]
+    let before = right
+    right = .None
+    let .Infix { operator, left, right: operand } = ast.nodes.exprs[id.index.to_u64()] else {
+        return resolve_expr(ast, mut r, id)?
+    }
+    if location.span.start != s.body.span.start { return resolve_expr(ast, mut r, id)? }
+    let at = ast.locations.exprs[left.index.to_u64()]
+    let is_at = ast.nodes.exprs[left.index.to_u64()] is .Name(name) && name_symbol(ast, name) == .At
+        && at.span.start == location.span.start
+    let expr = if is_at && before is .Some(value) {
+        let symbol = resolve_symbol(mut r, operator, at.span.end, location)?
+        let other = resolve_expr(ast, mut r, operand)?
+        let (copy, _) = refresh(mut r.b, value, [])?
+        add_layer(mut r.b, copy, .Whole(place_at(r, at)))
+        add_call(mut r.b, symbol, [.Expr(copy), .Expr(other)], place_at(r, location))?
+    } else {
+        resolve_expr(ast, mut r, id)?
+    }
+    if expr_of(r.b.spec, expr) is .Apply { arguments, .. } && arguments.count == 2
+        && r.b.spec.arguments.items(arguments)[1] is .Expr(last)
+    {
+        right = .Some(last)
+    }
+    expr
+}
+
+/// Resolves what follows `BY`, `USE` or `HIDE`. That word is the first one after the offset `start`, apart
+/// from `PROOF`.
+priv fn resolve_facts(ast: syntax.Ast, mut r: Resolver, facts: syntax.Facts, is_hidden: bool, start: u64)
+    -> syntax.List<Premise> fails { Error }
+{
+    let found: Vec<Premise> = []
+    let to_check: Vec<(Premise, syntax.Location)> = []
+    for fact in ast.nodes.facts.items(facts.facts) {
+        match fact {
+            .Module(name) => refuse_unknown_module(ast, r, name)?
+            .Expr(id) => {
+                if resolve_fact(ast, mut r, id)? is .Some(premise) {
+                    found.push(premise)
+                    to_check.push((premise, ast.locations.exprs[id.index.to_u64()]))
+                }
+            }
+        }
+    }
+    for fact in ast.nodes.facts.items(facts.definitions) {
+        match fact {
+            .Module(name) => refuse_unknown_module(ast, r, name)?
+            .Expr(id) => {
+                let location = ast.locations.exprs[id.index.to_u64()]
+                let whole = with_parentheses(r, location)
+                let parts = parts_of(ast, r, id)?
+                if parts.len() == 0 || whole != location { fail refuse(r, .DefinitionExpected, whole) }
+                follow_path(ast, mut r, parts, ANY_ARITY, location, .Definition)?
+            }
+        }
+    }
+    if facts.facts.count + facts.definitions.count == 0 { fail refuse(r, .EmptyFacts, clause_at(r, start)) }
+    if is_hidden {
+        for (premise, location) in to_check {
+            if !can_be_hidden(r.b, premise) { fail refuse(r, .HiddenExpression, location) }
+        }
+    }
+    store(mut r.b.spec.premises, found)
+}
+
+/// `PROOF BY ONLY` or a part of it.
+priv fn clause_at(r: Resolver, start: u64) -> syntax.Location {
+    let at = token_index(r, start)
+    let first = location_of_token(r, at)
+    let end = first.span.end
+    while at < r.tokens.len()
+        && (r.tokens[at].kind is .Keyword(.Proof) | .Keyword(.By) | .Keyword(.Use) | .Keyword(.Hide) | .Keyword(.Only))
+    {
+        end = r.tokens[at].span.end
+        at += 1
+    }
+    syntax.Location { span: syntax.Span { start: first.span.start, end }, position: first.position }
+}
+
+priv fn refuse_unknown_module(ast: syntax.Ast, r: Resolver, name: syntax.Name.Id) fails { Error } {
+    let text = identifier(ast, name)
+    if look_up_module(r, text).is_some() || text == module_of(r.b, r.module).name { return }
+    fail refuse(r, .UnknownFactModule { name: text }, name_location(ast, name))
+}
+
+/// A name or a path can lead to something that is not an expression. `.None` is a fact without levels.
+priv fn resolve_fact(ast: syntax.Ast, mut r: Resolver, id: syntax.Expr.Id) -> Option<Premise> fails { Error } {
+    let location = ast.locations.exprs[id.index.to_u64()]
+    if !is_plain_path(ast, r, id) { return .Some(.Expr(resolve_expr(ast, mut r, id)?)) }
+    match follow_path(ast, mut r, parts_of(ast, r, id)?, 0, location, .Fact)? {
+        .Argument(.Expr(expr)) => .Some(.Expr(expr))
+        .Premise(premise) => .Some(premise)
+        _ => .None
+    }
+}
+
+/// Whether SANY reads the expression as a name or a path, and not as a call or an expression in
+/// parentheses.
+priv fn is_plain_path(ast: syntax.Ast, r: Resolver, id: syntax.Expr.Id) -> bool {
+    let location = ast.locations.exprs[id.index.to_u64()]
+    if with_parentheses(r, location) != location { return false }
+    match ast.nodes.exprs[id.index.to_u64()] {
+        .Name(_) => true
+        .Select(selectors) => {
+            let list = ast.nodes.selectors.items(selectors)
+            !(list[list.len() - 1] is .Call { .. })
+        }
+        _ => false
+    }
+}
+
+priv fn can_be_hidden(b: Builder, premise: Premise) -> bool {
+    match premise {
+        .New { .. } => true
+        .Sequent(id) => b.spec.sequents[id.index.to_u64()].label.is_none()
+        .Expr(id) => match node_kind(b, id) {
+            .Other => true
+            .Application(.Some(.Definition(definition))) => definition_of(b.spec, definition).kind != .Operator
+            _ => false
+        }
+    }
+}

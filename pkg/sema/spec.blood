@@ -4,6 +4,8 @@ namespace sema
 ///
 /// Nodes refer to each other by index into these lists. Read a `syntax.List` with `items` on the list that
 /// holds its entries, as in `spec.expr_lists.items(factors)`.
+///
+/// The lists also hold what the proofs mention, but no module, definition or theorem leads there.
 pub struct Spec {
     /// In the order that SANY reads them, with the root first. A later stage interns strings in this
     /// order, so it is part of the contract.
@@ -14,6 +16,8 @@ pub struct Spec {
     pub constants: Vec<Constant>
     pub variables: Vec<Variable>
     pub definitions: Vec<Definition>
+    /// `levels[i]` are those of `definitions[i]`.
+    pub levels: Vec<Definition.Levels>
     pub locals: Vec<Local>
     pub instances: Vec<Instance>
     pub assumptions: Vec<Assumption>
@@ -28,6 +32,7 @@ pub struct Spec {
     pub expr_lists: Vec<Expr.Id>
     pub arguments: Vec<Argument>
     pub local_lists: Vec<Local.Id>
+    pub parameter_levels: Vec<Definition.ParameterLevel>
     pub definition_lists: Vec<Definition.Id>
     pub bounds: Vec<Bound>
     pub updates: Vec<Update>
@@ -36,7 +41,8 @@ pub struct Spec {
     pub fields: Vec<Field>
     pub premises: Vec<Premise>
     pub substitutions: Vec<Substitution>
-    /// What every name in the sources refers to, in the order that SANY resolves them.
+    /// What every name in the sources refers to, in the order that SANY resolves them. It includes the names
+    /// in proofs.
     pub references: Vec<Reference>
 }
 
@@ -87,6 +93,8 @@ pub enum Scope.Named {
     Symbol(Symbol)
     /// `arity` also counts the parameters of `I` in `I!J`.
     Instance { instance: Instance.Id, arity: u32 }
+    /// The name of a `DEFINE`, `INSTANCE`, `USE` or `HIDE` step. It occurs only inside a proof.
+    Step { defines: bool }
 }
 
 @derive(Copy, Eq, Show)
@@ -278,7 +286,8 @@ pub struct Assumption {
 pub struct Theorem {
     pub definition: Option<Definition.Id>
     pub body: Body
-    /// The theorem has a proof, which nothing has resolved or checked.
+    /// The theorem has a proof. Its names and levels are right, and nothing checks that it proves the
+    /// theorem.
     pub has_unchecked_proof: bool
     pub place: Place
 }
@@ -442,6 +451,9 @@ pub fn Spec.name(spec: Spec, symbol: Symbol) -> str {
         .Builtin(builtin) => builtin.name()
     }
 }
+
+/// The levels of a definition.
+pub fn Spec.levels_of(spec: Spec, id: Definition.Id) -> Definition.Levels { spec.levels[id.index.to_u64()] }
 
 /// Where the symbol is declared or defined. A built-in operator has no place.
 pub fn Spec.declared_at(spec: Spec, symbol: Symbol) -> Option<Place> {

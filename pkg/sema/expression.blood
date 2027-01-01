@@ -255,6 +255,8 @@ priv fn resolve_except(
         let new_value = resolve_expr(ast, mut r, update.value)?
         r.ats.truncate(r.ats.len() - 1)
         found.push(Update { path: store(mut r.b.spec.update_steps, steps), at, value: new_value })
+        let end = end_after_parentheses(r, end_of(ast, update.value))
+        r.b.outline.update_places.insert(at, Place { end: end.to_u32(), ..place })
     }
     .Except { function: value, updates: store(mut r.b.spec.updates, found) }
 }
@@ -309,9 +311,13 @@ priv fn resolve_let(
     r.let_level += 1
     if r.open_recursions.len() == r.let_level { r.open_recursions.push(0) } else { r.open_recursions[r.let_level] = 0 }
     let definitions: Vec<Definition.Id> = []
+    let instances: Vec<Instance.Id> = []
     for item in ast.nodes.let_items.items(items) {
         match item {
-            .Definition(id) => definitions.append_copy(resolve_definition(ast, mut r, id)?)
+            .Definition(id) => {
+                definitions.append_copy(resolve_definition(ast, mut r, id)?)
+                if is_instance(ast, id) { instances.push(last_instance(r.b)) }
+            }
             .Recursive(declarations) => declare_recursive(ast, mut r, declarations)?
         }
     }
@@ -319,7 +325,9 @@ priv fn resolve_let(
     r.let_level -= 1
     let value = resolve_expr(ast, mut r, body)?
     pop_scope(mut r)
-    add_let(mut r.b, definitions, value, place_at(r, location))?
+    let id = add_let(mut r.b, definitions, value, place_at(r, location))?
+    if instances.len() > 0 { r.b.outline.let_instances.insert(id.index, instances) }
+    id
 }
 
 priv fn open_labels(mut r: Resolver) { r.labels.push(LabelScope { names: Set.new(), bound: [] }) }
@@ -344,8 +352,7 @@ priv fn resolve_label(
     whole: syntax.Location,
 ) -> Expr.Id fails { Error } {
     let label = identifier(ast, name)
-    let location = name_location(ast, name)
-    open_label(r, label, location)?
+    open_label(r, label, whole)?
     open_labels(mut r)
     let value = resolve_expr(ast, mut r, body)?
     close_labels(mut r)
@@ -357,7 +364,7 @@ priv fn resolve_label(
             _ => fail refuse(r, .LabelParameterNotBound { label, name: text }, name_location(ast, parameter))
         }
     }
-    finish_label(mut r, label, locals, location)?
+    finish_label(mut r, label, locals, whole)?
     let list = store(mut r.b.spec.local_lists, locals)
     let expr: Expr = .Label { name: intern(mut r.b, label), parameters: list, body: value }
     add_expr(mut r.b, expr, place_at(r, whole))?

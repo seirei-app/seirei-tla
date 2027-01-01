@@ -1,0 +1,367 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/LevelNode.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/SetOfLevelConstraints.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/SetOfArgLevelConstraints.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/Subst.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace sema
+
+/// What the value of an expression can depend on. Each level includes the ones before it.
+@derive(Copy, Eq, Ord, Show)
+pub enum Level {
+    /// It is the same in every state.
+    Constant
+    /// It depends on one state.
+    State
+    /// It depends on two states, as `x'` does.
+    Action
+    /// It depends on a whole behavior, as `[]P` does.
+    Temporal
+}
+
+/// The levels of one definition.
+@derive(Copy, Eq, Show)
+pub struct Definition.Levels {
+    /// The level of a use whose arguments are all constant.
+    pub level: Level
+    pub parameters: syntax.List<Definition.ParameterLevel>
+}
+
+@derive(Copy, Eq, Show)
+pub struct Definition.ParameterLevel {
+    /// The highest level that an argument can have.
+    pub maximum: Level
+    /// Whether a use has at least the level of this argument. `'` is an operator where it does not count.
+    pub counts: bool
+}
+
+/// One argument of an operator that has no definition, such as the first argument of a parameter `F(_)`.
+@derive(Copy, Eq, Hash)
+priv struct ArgumentPlace {
+    priv operator: Symbol
+    priv index: u32
+}
+
+/// `parameter` occurs in the argument `place`.
+@derive(Copy, Eq, Hash)
+priv struct ArgumentUse {
+    priv place: ArgumentPlace
+    priv parameter: Symbol
+}
+
+/// What SANY knows of an expression. A *parameter* here is a declared constant or anything that an
+/// operator or a binder introduces, because each of them can get a value of a higher level later.
+priv struct Levels {
+    /// The level when every parameter is constant.
+    priv level: Level
+    /// The parameters whose level counts in the level of the expression.
+    priv parameters: Set<Symbol>
+    /// The highest level that a parameter can have. An entry for `Temporal` is not the same as none: see
+    /// `constraints_in_instance`.
+    priv constraints: Map<Symbol, Level>
+    /// The level that an argument of an unknown operator has, so the operator must allow it.
+    priv argument_levels: Map<ArgumentPlace, Level>
+    priv argument_uses: Set<ArgumentUse>
+    priv all_parameters: Set<Symbol>
+    /// The parameters in a place where equal values do not give equal results, as in `p'`.
+    priv non_leibniz: Set<Symbol>
+}
+
+priv fn constant_levels() -> Levels { levels_at(.Constant) }
+
+priv fn levels_at(level: Level) -> Levels {
+    Levels {
+        level, parameters: Set.new(), constraints: Map.new(), argument_levels: Map.new(), argument_uses: Set.new()
+        all_parameters: Set.new(), non_leibniz: Set.new()
+    }
+}
+
+priv fn higher(one: Level, other: Level) -> Level { if one > other { one } else { other } }
+
+priv fn add_all<T: std.Eq + std.Hash + std.Clone>(mut into: Set<T>, from: Set<T>) {
+    for item in from.items() { into.insert(item.clone()) }
+}
+
+priv fn constrain(mut constraints: Map<Symbol, Level>, symbol: Symbol, maximum: Level) {
+    if constraints.lookup(symbol) is .Some(known) && known <= maximum { return }
+    constraints.insert(symbol, maximum)
+}
+
+priv fn constrain_all(mut into: Map<Symbol, Level>, from: Map<Symbol, Level>) {
+    from.for_each { symbol, maximum => constrain(mut into, symbol, maximum) }
+}
+
+priv fn require_level(mut levels: Map<ArgumentPlace, Level>, place: ArgumentPlace, level: Level) {
+    if levels.lookup(place) is .Some(known) && known >= level { return }
+    levels.insert(place, level)
+}
+
+priv fn require_all(mut into: Map<ArgumentPlace, Level>, from: Map<ArgumentPlace, Level>) {
+    from.for_each { place, level => require_level(mut into, place, level) }
+}
+
+/// Everything that a node takes over from a part, apart from `parameters`, `non_leibniz` and the level.
+priv fn take_limits(mut into: Levels, part: Levels) {
+    add_all(mut into.all_parameters, part.all_parameters)
+    constrain_all(mut into.constraints, part.constraints)
+    require_all(mut into.argument_levels, part.argument_levels)
+    add_all(mut into.argument_uses, part.argument_uses)
+}
+
+priv fn take_part(mut into: Levels, part: Levels) {
+    into.level = higher(into.level, part.level)
+    add_all(mut into.parameters, part.parameters)
+    add_all(mut into.non_leibniz, part.non_leibniz)
+    take_limits(mut into, part)
+}
+
+/// What a use of an operator needs to know of its definition.
+priv struct Meaning {
+    /// What stands for the parameters in the levels. The parameters of a copy have other ids.
+    priv formals: Vec<Symbol>
+    priv arities: Vec<u32>
+    /// The levels of a use, without what the arguments add.
+    priv levels: Levels
+    /// The levels of the body. An instance substitutes into these. `.None` when they equal `levels`.
+    priv body: Option<Levels>
+    priv maximums: Vec<Level>
+    priv counts: Vec<bool>
+    /// By parameter and argument, the lowest level that an operator argument must allow there.
+    priv minimums: Vec<Vec<Level>>
+    /// The uses of one parameter in an argument of another one.
+    priv conditions: Set<Condition>
+    priv leibniz: Vec<bool>
+    priv is_leibniz: bool
+}
+
+/// `parameter` occurs in argument `argument` of the parameter `operator`. All of them are indexes.
+@derive(Copy, Eq, Hash)
+priv struct Condition {
+    priv operator: u32
+    priv argument: u32
+    priv parameter: u32
+}
+
+priv fn body_levels(meaning: Meaning) -> Levels {
+    if meaning.body is .Some(body) { body.clone() } else { meaning.levels.clone() }
+}
+
+priv fn minimum_of(meaning: Meaning, parameter: u64, argument: u64) -> Level {
+    if meaning.minimums.len() == 0 { .Constant } else { meaning.minimums[parameter][argument] }
+}
+
+priv fn index_in(symbols: Vec<Symbol>, symbol: Symbol) -> Option<u64> { symbols.find_index { one => one == symbol } }
+
+/// The meaning of `Op(formals) == body`. SANY never counts the parameters of a theorem or an assumption.
+priv fn close_body(formals: Vec<Symbol>, arities: Vec<u32>, body: Levels, is_fact: bool) -> Meaning {
+    let maximums: Vec<Level> = []
+    let counts: Vec<bool> = []
+    let leibniz: Vec<bool> = []
+    let minimums: Vec<Vec<Level>> = []
+    for i in 0..formals.len() {
+        maximums.push(body.constraints.lookup(formals[i]) ?? .Temporal)
+        counts.push(!is_fact && body.parameters.contains(formals[i]))
+        let is_kept = !is_fact || i + 1 == formals.len()
+        leibniz.push(is_kept && !body.non_leibniz.contains(formals[i]))
+        let allowed: Vec<Level> = []
+        for index in 0..arities[i] {
+            allowed.push(body.argument_levels.lookup(ArgumentPlace { operator: formals[i], index }) ?? .Constant)
+        }
+        minimums.push(allowed)
+    }
+    let is_leibniz = !std.slice.any(formals, { formal => body.non_leibniz.contains(formal) })
+    let m = Meaning {
+        formals: formals.clone(), arities: arities.clone(), levels: body.clone(), body: .None, maximums, counts
+        minimums, conditions: Set.new(), leibniz, is_leibniz
+    }
+    if formals.len() == 0 { return m }
+    for formal in formals {
+        m.levels.parameters.remove(formal)
+        m.levels.all_parameters.remove(formal)
+        m.levels.non_leibniz.remove(formal)
+        m.levels.constraints.remove(formal)
+    }
+    for place in body.argument_levels.keys() {
+        if formals.contains(place.operator) { m.levels.argument_levels.remove(place) }
+    }
+    for found in body.argument_uses.items_view() {
+        let .Some(operator) = index_in(formals, found.place.operator) else { continue }
+        let .Some(parameter) = index_in(formals, found.parameter) else { continue }
+        m.conditions.insert(Condition {
+            operator: operator.to_u32(), argument: found.place.index, parameter: parameter.to_u32()
+        })
+        m.levels.argument_uses.remove(found)
+    }
+    m.body = .Some(body.clone())
+    m
+}
+
+/// An operator as an argument or as the value of a constant.
+@derive(Eq)
+priv enum OperatorValue {
+    /// A parameter of the surroundings, of which nothing is known.
+    Unknown(Symbol)
+    /// A definition, a `LAMBDA` or a built-in operator.
+    Known { maximums: Vec<Level>, leibniz: Vec<bool>, is_leibniz: bool }
+}
+
+priv struct Operand {
+    priv levels: Levels
+    /// `.None` for an expression.
+    priv operator: Option<OperatorValue>
+}
+
+/// What replaces the constants and variables of a module in one `INSTANCE`.
+priv struct Values {
+    priv targets: Vec<Symbol>
+    priv operands: Vec<Operand>
+    /// Whether nothing in the instantiated module is above the constant level.
+    priv is_constant: bool
+}
+
+/// The symbols that count where `symbol` counts.
+priv fn replaced(values: Values, symbol: Symbol) -> Vec<Symbol> {
+    if index_in(values.targets, symbol) is .Some(i) { values.operands[i].levels.parameters.items() } else { [symbol] }
+}
+
+/// What the operator `symbol` becomes.
+priv fn replaced_operator(values: Values, symbol: Symbol) -> OperatorValue {
+    let .Some(i) = index_in(values.targets, symbol) else { return .Unknown(symbol) }
+    if values.operands[i].operator is .Some(operator) { operator.clone() } else { .Unknown(symbol) }
+}
+
+/// SANY gives a constant of a module with variables at most a constant value, as soon as something
+/// limits it.
+priv fn constraints_in_instance(body: Levels, values: Values) -> Map<Symbol, Level> {
+    let found: Map<Symbol, Level> = Map.new()
+    body.constraints.for_each { symbol, maximum =>
+        let limit: Level = match symbol {
+            .Constant(_) if !values.is_constant => .Constant
+            .Variable(_) if !values.is_constant => .State
+            _ => maximum
+        }
+        for one in replaced(values, symbol) { constrain(mut found, one, limit) }
+    }
+    for used in body.argument_uses.items_view() {
+        if index_in(values.targets, used.place.operator).is_none() { continue }
+        if replaced_operator(values, used.place.operator) is .Known { maximums, .. } {
+            let limit = maximums[used.place.index.to_u64()]
+            for one in replaced(values, used.parameter) { constrain(mut found, one, limit) }
+        }
+    }
+    found
+}
+
+priv fn argument_levels_in_instance(body: Levels, values: Values) -> Map<ArgumentPlace, Level> {
+    let found: Map<ArgumentPlace, Level> = Map.new()
+    body.argument_levels.for_each { place, level =>
+        if replaced_operator(values, place.operator) is .Unknown(operator) {
+            require_level(mut found, ArgumentPlace { operator, index: place.index }, level)
+        }
+    }
+    for used in body.argument_uses.items_view() {
+        let .Some(i) = index_in(values.targets, used.parameter) else { continue }
+        if replaced_operator(values, used.place.operator) is .Unknown(operator) {
+            let place = ArgumentPlace { operator, index: used.place.index }
+            require_level(mut found, place, values.operands[i].levels.level)
+        }
+    }
+    found
+}
+
+/// As in SANY, an operator that stays keeps its uses unchanged, also when its argument has a value.
+priv fn argument_uses_in_instance(body: Levels, values: Values) -> Set<ArgumentUse> {
+    let found: Set<ArgumentUse> = Set.new()
+    for used in body.argument_uses.items_view() {
+        if index_in(values.targets, used.place.operator).is_none() {
+            found.insert(used)
+            continue
+        }
+        if replaced_operator(values, used.place.operator) is .Unknown(operator) {
+            let place = ArgumentPlace { operator, index: used.place.index }
+            for parameter in replaced(values, used.parameter) { found.insert(ArgumentUse { place, parameter }) }
+        }
+    }
+    found
+}
+
+/// The levels of a body after the substitution of an `INSTANCE`.
+priv fn levels_in_instance(body: Levels, values: Values, is_fact: bool) -> Levels {
+    let result = levels_at(body.level)
+    for i in 0..values.targets.len() {
+        if body.parameters.contains(values.targets[i]) {
+            result.level = higher(result.level, values.operands[i].levels.level)
+        }
+    }
+    for symbol in body.parameters.items_view() {
+        for one in replaced(values, symbol) { result.parameters.insert(one) }
+    }
+    if is_fact {
+        for symbol in body.all_parameters.items_view() {
+            match index_in(values.targets, symbol) {
+                .Some(i) => add_all(mut result.all_parameters, values.operands[i].levels.all_parameters)
+                .None => { result.all_parameters.insert(symbol) }
+            }
+        }
+    } else {
+        // SANY replaces one symbol after the other, in the order of a hash table. That differs when a value
+        // mentions another symbol that is replaced, as in `v <- C, C <- 1` after `EXTENDS`.
+        for symbol in body.all_parameters.items_view() {
+            let .Some(i) = index_in(values.targets, symbol) else {
+                result.all_parameters.insert(symbol)
+                continue
+            }
+            let value = values.operands[i].levels
+            add_all(mut result.all_parameters, value.all_parameters)
+            add_all(mut result.non_leibniz, value.non_leibniz)
+            if body.non_leibniz.contains(symbol) { add_all(mut result.non_leibniz, value.all_parameters) }
+        }
+        for symbol in body.non_leibniz.items_view() {
+            if index_in(values.targets, symbol).is_none() { result.non_leibniz.insert(symbol) }
+        }
+    }
+    result.constraints = constraints_in_instance(body, values)
+    result.argument_levels = argument_levels_in_instance(body, values)
+    result.argument_uses = argument_uses_in_instance(body, values)
+    result
+}
+
+/// A local of a `LET` that a path copied, and the one in the original.
+@derive(Copy)
+priv struct Rename {
+    priv from: Local.Id
+    priv to: Local.Id
+}
+
+priv fn rename_symbol(renames: Vec<Rename>, symbol: Symbol) -> Symbol {
+    if symbol is .Local(id) {
+        for rename in renames {
+            if rename.from == id { return .Local(rename.to) }
+        }
+    }
+    symbol
+}
+
+priv fn rename_set(renames: Vec<Rename>, symbols: Set<Symbol>) -> Set<Symbol> {
+    let found: Set<Symbol> = Set.new()
+    for symbol in symbols.items_view() { found.insert(rename_symbol(renames, symbol)) }
+    found
+}
+
+priv fn rename_levels(renames: Vec<Rename>, levels: Levels) -> Levels {
+    let result = levels_at(levels.level)
+    result.parameters = rename_set(renames, levels.parameters)
+    result.all_parameters = rename_set(renames, levels.all_parameters)
+    result.non_leibniz = rename_set(renames, levels.non_leibniz)
+    levels.constraints.for_each { symbol, maximum =>
+        constrain(mut result.constraints, rename_symbol(renames, symbol), maximum)
+    }
+    levels.argument_levels.for_each { place, level =>
+        let renamed = ArgumentPlace { operator: rename_symbol(renames, place.operator), index: place.index }
+        require_level(mut result.argument_levels, renamed, level)
+    }
+    for used in levels.argument_uses.items_view() {
+        let place = ArgumentPlace { operator: rename_symbol(renames, used.place.operator), index: used.place.index }
+        result.argument_uses.insert(ArgumentUse { place, parameter: rename_symbol(renames, used.parameter) })
+    }
+    result
+}

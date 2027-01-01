@@ -14,7 +14,7 @@ const PINNED: [str; 6] = [
 test "the recorded corpus has SANY's verdicts and references" {
     provide { std.sys.Host } {
         let folder = checkout.file("pkg/sema")?
-        compare_cases(std.path.join(folder, "corpus/corpus.cases"), folder, 0, 1, [], false)?
+        let _ = compare_cases(std.path.join(folder, "corpus/corpus.cases"), folder, 0, 1, [], false)?
     }
 }
 
@@ -22,7 +22,9 @@ test "the recorded corpus has SANY's verdicts and references" {
 test "the recorded quirks have SANY's verdicts and references" {
     provide { std.sys.Host } {
         let folder = checkout.file("pkg/sema")?
-        compare_cases(std.path.join(folder, "corpus/quirks.cases"), folder, 0, 1, PINNED, false)?
+        let covered = compare_cases(std.path.join(folder, "corpus/quirks.cases"), folder, 0, 1, PINNED, false)?
+        // Every error of a level or a proof has a module that shows its exact range.
+        for code in RANGED_CODES { assert covered.contains(code) }
     }
 }
 

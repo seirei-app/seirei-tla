@@ -34,7 +34,7 @@ import tla2sany.st.TreeNode;
 import util.SimpleFilenameToStream;
 import util.ToolIO;
 
-/** Runs SANY on many root modules and writes its verdicts and the references it resolved. */
+/** Runs SANY on many root modules and writes its verdicts, the references it resolved, and its levels. */
 public class SanyResolve {
   record Case(String name, Path root, List<Path> libraries) {}
 
@@ -133,7 +133,10 @@ public class SanyResolve {
       String name = module.getName().toString();
       if (resolver.isStandardModule(name)) bundled.add(name);
     }
-    return new Verdict("ok", SanyReferences.of(spec.getExternalModuleTable(), bundled));
+    ModuleNode[] modules = spec.getExternalModuleTable().getModuleNodes();
+    Set<String> lines = new TreeSet<>(SanyReferences.of(modules, bundled));
+    lines.addAll(SanyLevels.of(modules, bundled));
+    return new Verdict("ok", String.join("", lines));
   }
 
   private static Verdict refused(SpecObj spec, Errors errors, boolean crashed) {
@@ -156,7 +159,7 @@ public class SanyResolve {
   private static String describe(SpecObj spec, Location place) {
     ParseUnit unit = spec.parseUnitContext.get(place.source());
     if (unit == null) return "-";
-    String text = SanyReferences.text(place);
+    String text = SanyReferences.text(place) + '-' + place.endLine() + ':' + place.endColumn();
     boolean proof = unit.getParseTree() != null && inProof(unit.getParseTree(), place);
     return proof ? text + "\tproof" : text;
   }

@@ -62,7 +62,10 @@ fn walk_definition(spec: Spec, mut w: Walker, id: Definition.Id, home: Definitio
             }
             walk(spec, mut w, body, home)
         }
-        .Sequent(body) => walk_sequent(spec, mut w, body, home)
+        .Sequent(body) => {
+            bind_all(spec, mut w, definition.parameters, spec.sequents[body.index.to_u64()].goal)
+            walk_sequent(spec, mut w, body, home)
+        }
     }
 }
 
@@ -181,11 +184,13 @@ fn walk(spec: Spec, mut w: Walker, id: Expr.Id, home: Definition.Id) {
 /// A constant or a variable that the definitions of a module reach, and that the module cannot name.
 fn foreign_symbol(spec: Spec, w: Walker, module: Module) -> Option<str> {
     let own: Set<Symbol> = Set.new()
-    let at: Option<Module> = .Some(module.clone())
-    while at is .Some(one) {
+    // Two extended modules can declare the same name, and the scope has only the first one.
+    let reachable = [module.clone()].to_vec()
+    while (try reachable.pop()).ok() is .Some(one) {
         for id in one.constants { own.insert(.Constant(id)) }
         for id in one.variables { own.insert(.Variable(id)) }
-        at = if one.outer is .Some(outer) { .Some(spec.modules[outer.index.to_u64()].clone()) } else { .None }
+        for id in one.extends { reachable.push(spec.modules[id.index.to_u64()].clone()) }
+        if one.outer is .Some(outer) { reachable.push(spec.modules[outer.index.to_u64()].clone()) }
     }
     let pending: Vec<Definition.Id> = []
     module.scope.names.for_each { _, entry =>

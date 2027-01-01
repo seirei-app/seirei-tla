@@ -1,0 +1,80 @@
+namespace seirei_tla
+
+priv struct Ran {
+    priv status: u8
+    priv out: str
+    priv err: str
+}
+
+priv fn run_captured(args: Vec<str>) -> Ran needs { std.sys.Fs } fails { std.Malformed } {
+    provide { std.sys.Stdio.Capture } {
+        let status = run(args)
+        Ran { status, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()? }
+    }
+}
+
+/// Writes one module to `/spec/Root.tla` and parses it.
+priv fn parse_root(body: str) -> Ran needs { std.sys.Fs } fails { std.Malformed, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/spec")?
+    std.sys.write_text("/spec/Root.tla", "---- MODULE Root ----\n$body\n====\n")?
+    run_captured(["parse", "/spec/Root.tla"])?
+}
+
+test "a correct specification exits with 0 and says what was checked" {
+    provide { std.sys.MemFs } {
+        let ran = parse_root("EXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x' = x + 1")?
+        assert ran.status == 0
+        assert ran.out == "Root: names and levels are correct (files: 2, definitions: 2)\n"
+        assert ran.err == ""
+    }
+}
+
+test "a proof with correct names and levels is reported as not verified" {
+    provide { std.sys.MemFs } {
+        let ran = parse_root("THEOREM T == FALSE\n<1>1. FALSE OBVIOUS\n<1> QED BY <1>1\nTHEOREM TRUE")?
+        assert ran.status == 0
+        assert ran.out.contains("theorems with a proof that was not verified: 1")
+    }
+}
+
+test "an unknown name in a proof step exits with 150" {
+    provide { std.sys.MemFs } {
+        let ran = parse_root("THEOREM T == TRUE\n<1>1. nowhere\n<1> QED BY <1>1")?
+        assert ran.status == 150
+        assert ran.out == ""
+        assert ran.err == "/spec/Root.tla:3:7: `nowhere` is not defined\n"
+    }
+}
+
+test "a level error, a syntax error and a missing file exit with 150" {
+    provide { std.sys.MemFs } {
+        let level = parse_root("VARIABLE x\nOp == (x')'")?
+        assert level.status == 150
+        assert level.err.starts_with("/spec/Root.tla:3:7: ")
+        assert parse_root("Op == (1")?.status == 150
+        assert run_captured(["parse", "/spec/Gone.tla"])?.status == 150
+    }
+}
+
+test "include folders are searched in their order" {
+    provide { std.sys.MemFs } {
+        for folder in ["/one", "/two"] { std.sys.Fs.make_dir_all(folder)? }
+        std.sys.write_text("/two/Helper.tla", "---- MODULE Helper ----\nOp == 1\n====\n")?
+        assert parse_root("EXTENDS Helper\nUse == Op")?.status == 150
+        assert run_captured(["parse", "-I", "/one", "-I", "/two", "/spec/Root.tla"])?.status == 0
+        std.sys.write_text("/one/Helper.tla", "---- MODULE Helper ----\nOther == 1\n====\n")?
+        assert run_captured(["parse", "-I", "/one", "-I", "/two", "/spec/Root.tla"])?.status == 150
+    }
+}
+
+test "wrong usage exits with 1 and a usage text, and help with 0" {
+    provide { std.sys.MemFs } {
+        for line in ["", "parse", "check Root.tla", "parse --unknown Root.tla"] {
+            let ran = run_captured([word.clone() for word in line.split(" ") if !word.is_empty()])?
+            assert ran.status == 1
+            assert ran.err.contains("Usage: seirei-tla")
+            assert ran.out == ""
+        }
+        assert run_captured(["--help"])?.status == 0
+    }
+}

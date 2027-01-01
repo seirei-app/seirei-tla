@@ -1,0 +1,1367 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/OpApplNode.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/OpDefNode.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/ThmOrAssumpDefNode.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/InstanceNode.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/ModuleNode.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/LetInNode.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/AtNode.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/AssumeProveNode.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/TheoremNode.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/BuiltInOperators.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace sema
+
+/// What is known so far. It follows the definitions of the text. What an `INSTANCE` made of a definition
+/// gets its levels from those of the original, as in SANY, and not from its own body.
+priv struct Checker {
+    priv meanings: Map<Definition.Id, Meaning>
+    /// By instance.
+    priv values: Map<u32, Values>
+    priv instances: Map<u32, Levels>
+    priv modules: Map<u32, ModuleLevels>
+    /// By the index in `Outline.units`.
+    priv units: Map<u32, Levels>
+    /// The level of what each claim says.
+    priv claims: Map<u32, Level>
+    /// What each `@` stands for.
+    priv ats: Map<Local.Id, Levels>
+    /// The path and the value of an update together, by its `@`.
+    priv updates: Map<Local.Id, Levels>
+    /// The section of every definition in `Outline.sections`, for the first `known_sections` of them.
+    priv section_of: Map<Definition.Id, u32>
+    priv known_sections: u64
+    priv finished_sections: Set<u32>
+    priv run: SectionRun
+    /// SANY reads a `LAMBDA` only once, so those of a section keep what its first pass found. By body.
+    priv lambdas: Map<u32, Meaning>
+}
+
+priv struct ModuleLevels {
+    priv levels: Levels
+    priv is_constant: bool
+}
+
+/// SANY reads the definitions of a section twice. In the first pass, it takes a recursive operator for a
+/// constant one that allows actions. Outside a section, `pass` is 0 and the rest is empty.
+priv struct SectionRun {
+    priv members: Map<Definition.Id, SectionMember>
+    /// The last pass that read each member.
+    priv passes: Map<Definition.Id, u32>
+    priv pass: u32
+    /// The copies of members that were read. Their levels can change until the section ends.
+    priv copies: Vec<Definition.Id>
+}
+
+priv fn new_checker() -> Checker {
+    Checker {
+        meanings: Map.new(), values: Map.new(), instances: Map.new(), modules: Map.new(), units: Map.new()
+        claims: Map.new(), ats: Map.new(), updates: Map.new(), section_of: Map.new(), known_sections: 0
+        finished_sections: Set.new()
+        run: new_run(), lambdas: Map.new()
+    }
+}
+
+priv fn new_run() -> SectionRun {
+    SectionRun { members: Map.new(), passes: Map.new(), pass: 0, copies: [] }
+}
+
+/// Checks the modules from `first` on. Every module that they need is checked already.
+priv fn check_levels(b: Builder, mut c: Checker, first: u64) fails { Error } {
+    for i in c.known_sections..b.outline.sections.len() {
+        for member in b.outline.sections[i] { c.section_of.insert(member.definition, i.to_u32()) }
+    }
+    c.known_sections = b.outline.sections.len()
+    for index in first..b.spec.modules.len() {
+        for id in b.spec.modules[index].definitions { learn_meaning(b, mut c, id)? }
+        for unit in b.outline.module_units[index] { learn_unit(b, mut c, unit)? }
+    }
+}
+
+/// The levels of all definitions, for `Spec.levels`.
+priv fn publish_levels(mut b: Builder, mut c: Checker) fails { Error } {
+    for i in 0..b.spec.definitions.len() {
+        let id = Definition.Id { index: i.to_u32() }
+        learn_meaning(b, mut c, id)?
+        let .Some(meaning) = c.meanings.get_view(id) else { continue }
+        let parameters: Vec<Definition.ParameterLevel> = []
+        for j in 0..meaning.maximums.len() {
+            parameters.push(Definition.ParameterLevel { maximum: meaning.maximums[j], counts: meaning.counts[j] })
+        }
+        let level = meaning.levels.level
+        let list = store(mut b.spec.parameter_levels, parameters)
+        b.spec.levels.push(Definition.Levels { level, parameters: list })
+    }
+}
+
+priv fn place_of_definition(b: Builder, id: Definition.Id) -> Place {
+    b.outline.recursive_places.lookup(id) ?? definition_of(b.spec, id).place
+}
+
+/// Makes sure that `c.meanings` has the definition. Definitions come after what they use, so this does not
+/// recurse deeply.
+priv fn learn_meaning(b: Builder, mut c: Checker, id: Definition.Id) fails { Error } {
+    if c.run.members.contains(id) { return learn_member(b, mut c, id)? }
+    let can_change = c.run.pass > 0 && b.outline.moved.contains(id)
+    if c.meanings.contains(id) && !can_change { return }
+    if c.section_of.lookup(id) is .Some(section) && !c.finished_sections.contains(section) {
+        return run_section(b, mut c, section)?
+    }
+    let meaning = read_definition(b, mut c, id)?
+    c.meanings.insert(id, meaning)
+    if can_change { c.run.copies.push(id) }
+}
+
+/// A member that is being read, and the members that it uses.
+priv struct Reading {
+    priv definition: Definition.Id
+    priv uses: Vec<Definition.Id>
+    priv next: u64
+}
+
+/// Whether the current pass has to read the definition now. A member that is being read counts as read,
+/// because SANY uses what it knows of it so far.
+priv fn starts_reading(mut c: Checker, id: Definition.Id) -> bool {
+    let .Some(member) = c.run.members.lookup(id) else { return false }
+    let read = c.run.passes.lookup(id) ?? 0
+    if read >= c.run.pass || (read > 0 && !member.is_read_twice) { return false }
+    c.run.passes.insert(id, c.run.pass)
+    true
+}
+
+/// Reads a member after the members that it uses, in the order in which reading it would come across them.
+/// The members can be a long chain, so this does not recurse.
+priv fn learn_member(b: Builder, mut c: Checker, id: Definition.Id) fails { Error } {
+    if !starts_reading(mut c, id) { return }
+    let open: Vec<Reading> = [Reading { definition: id, uses: members_used(b, c, id), next: 0 }]
+    while open.len() > 0 {
+        let last = open.len() - 1
+        if open[last].next < open[last].uses.len() {
+            let used = open[last].uses[open[last].next]
+            open[last].next += 1
+            if starts_reading(mut c, used) {
+                open.push(Reading { definition: used, uses: members_used(b, c, used), next: 0 })
+            }
+            continue
+        }
+        let done = open[last].definition
+        open.truncate(last)
+        let meaning = read_definition(b, mut c, done)?
+        if c.meanings.get_view(done) is .Some(earlier) { keep_earlier(mut meaning, earlier) }
+        c.meanings.insert(done, meaning)
+    }
+}
+
+@derive(Copy)
+priv enum Mention {
+    Expr(Expr.Id)
+    Definition(Definition.Id)
+}
+
+/// The members of the section that the definition uses, also through definitions that are not read yet.
+priv fn members_used(b: Builder, c: Checker, id: Definition.Id) -> Vec<Definition.Id> {
+    let found: Vec<Definition.Id> = []
+    let seen: Set<Definition.Id> = Set.new()
+    let pending = mentions_in_definition(b, id)
+    pending.reverse()
+    while (try pending.pop()).ok() is .Some(mention) {
+        let next: Vec<Mention> = []
+        match mention {
+            .Definition(used) => {
+                if !seen.insert(used) { continue }
+                if c.run.members.contains(used) {
+                    found.push(used)
+                } else if b.outline.moved.contains(used) || !c.meanings.contains(used) {
+                    next = mentions_in_definition(b, used)
+                }
+            }
+            .Expr(expr) => next = mentions_in_expr(b, expr)
+        }
+        for i in 0..next.len() { pending.push(next[next.len() - 1 - i]) }
+    }
+    found
+}
+
+priv fn mentions_in_definition(b: Builder, id: Definition.Id) -> Vec<Mention> {
+    if b.outline.moved.get_view(id) is .Some(moved) { return [.Definition(moved.original)] }
+    if b.outline.remade.lookup(id) is .Some(remade) { return [.Definition(remade.original)] }
+    let definition = definition_of(b.spec, id)
+    if definition.origin is .Some(origin) {
+        let found: Vec<Mention> = [.Definition(origin.source)]
+        for substitution in b.spec.substitutions.items(instance_of(b, origin.instance).substitutions) {
+            add_argument_mentions(mut found, substitution.value)
+        }
+        return found
+    }
+    let found: Vec<Mention> = []
+    for part in body_parts(b.spec, definition.body) { found.push(.Expr(part)) }
+    found
+}
+
+priv fn add_argument_mentions(mut found: Vec<Mention>, argument: Argument) {
+    match argument {
+        .Expr(id) | .Lambda { body: id, .. } => found.push(.Expr(id))
+        .Operator(.Definition(id)) => found.push(.Definition(id))
+        .Operator(_) => {}
+    }
+}
+
+priv fn mentions_in_expr(b: Builder, id: Expr.Id) -> Vec<Mention> {
+    let found: Vec<Mention> = []
+    match expr_of(b.spec, id) {
+        .Apply { operator, arguments } => {
+            for argument in b.spec.arguments.items(arguments) { add_argument_mentions(mut found, argument) }
+            if operator is .Definition(used) { found.push(.Definition(used)) }
+        }
+        .Let { definitions, body } => {
+            for definition in b.spec.definition_lists.items(definitions) { found.push(.Definition(definition)) }
+            found.push(.Expr(body))
+        }
+        expr => for part in children(b.spec, expr) { found.push(.Expr(part)) }
+    }
+    found
+}
+
+priv fn keep_earlier(mut meaning: Meaning, earlier: Meaning) {
+    if meaning.body.is_none() { meaning.body = .Some(meaning.levels.clone()) }
+    meaning.levels.level = higher(meaning.levels.level, earlier.levels.level)
+    add_all(mut meaning.levels.parameters, earlier.levels.parameters)
+    add_all(mut meaning.levels.all_parameters, earlier.levels.all_parameters)
+    add_all(mut meaning.levels.non_leibniz, earlier.levels.non_leibniz)
+    add_all(mut meaning.levels.argument_uses, earlier.levels.argument_uses)
+    for i in 0..meaning.maximums.len() {
+        if earlier.maximums[i] < meaning.maximums[i] { meaning.maximums[i] = earlier.maximums[i] }
+        meaning.counts[i] = meaning.counts[i] || earlier.counts[i]
+        meaning.leibniz[i] = meaning.leibniz[i] && earlier.leibniz[i]
+        meaning.levels.parameters.remove(meaning.formals[i])
+        meaning.levels.all_parameters.remove(meaning.formals[i])
+        if meaning.levels.non_leibniz.remove(meaning.formals[i]) {
+            meaning.leibniz[i] = false
+            meaning.is_leibniz = false
+        }
+    }
+    meaning.is_leibniz = meaning.is_leibniz && earlier.is_leibniz
+}
+
+/// The recursive members can depend on a parameter of another one.
+priv fn drop_own_parameters(mut meaning: Meaning) {
+    for formal in meaning.formals.clone() {
+        meaning.levels.parameters.remove(formal)
+        meaning.levels.all_parameters.remove(formal)
+    }
+}
+
+priv fn run_section(b: Builder, mut c: Checker, section: u32) fails { Error } {
+    let list = b.outline.sections[section.to_u64()].clone()
+    let members: Map<Definition.Id, SectionMember> = Map.new()
+    let passes: Map<Definition.Id, u32> = Map.new()
+    for member in list {
+        members.insert(member.definition, member)
+        passes.insert(member.definition, if member.is_recursive { 1 } else { 0 })
+        if member.is_recursive { c.meanings.insert(member.definition, assumed_meaning(b, member.definition)) }
+    }
+    let outer = std.mem.replace(mut c.run, SectionRun { members, passes, pass: 1, copies: [] })
+    forget_instances(mut c)
+    for member in list {
+        if member.is_recursive { c.run.passes.insert(member.definition, 0) }
+        learn_meaning(b, mut c, member.definition)?
+        check_recursive_limits(b, c, member)?
+    }
+    raise_members(mut c, list)
+    for member in list {
+        if member.is_recursive { c.run.passes.insert(member.definition, 2) }
+    }
+    c.run.pass = 2
+    forget_instances(mut c)
+    for member in list {
+        if member.is_recursive { c.run.passes.insert(member.definition, 1) }
+        learn_meaning(b, mut c, member.definition)?
+    }
+    // SANY reads the section of an inner module again with that module, when it knows the final levels.
+    let is_inner = list.len() > 0 && module_of(b, definition_of(b.spec, list[0].definition).module).outer.is_some()
+    if is_inner {
+        for member in list { check_recursive_limits(b, c, member)? }
+        raise_members(mut c, list)
+        for member in list {
+            if member.is_read_twice { c.meanings.modify(member.definition) { meaning => drop_own_parameters(mut meaning) } }
+        }
+    }
+    for copy in c.run.copies.clone() { c.meanings.remove(copy) }
+    forget_instances(mut c)
+    c.run = outer
+    let _ = c.finished_sections.insert(section)
+}
+
+/// What an `INSTANCE` in a `LET` means can depend on the members of a section.
+priv fn forget_instances(mut c: Checker) {
+    c.values.clear()
+    c.instances.clear()
+}
+
+priv fn check_recursive_limits(b: Builder, c: Checker, member: SectionMember) fails { Error } {
+    if !member.is_recursive { return }
+    let .Some(meaning) = c.meanings.get_view(member.definition) else { return }
+    for i in 0..meaning.maximums.len() {
+        if meaning.maximums[i] < .Action {
+            let name = b.spec.name(.Definition(member.definition))
+            let kind: Error.Kind = .RecursiveParameterPrimed { name, argument: (i + 1).to_u32() }
+            fail error_at(b, kind, place_of_definition(b, member.definition))
+        }
+    }
+}
+
+/// Every member gets the highest level of the recursive ones, and everything that they depend on.
+priv fn raise_members(mut c: Checker, list: Vec<SectionMember>) {
+    let raised = constant_levels()
+    for member in list {
+        if !member.is_recursive { continue }
+        let .Some(meaning) = c.meanings.get_view(member.definition) else { continue }
+        raised.level = higher(raised.level, meaning.levels.level)
+        add_all(mut raised.parameters, meaning.levels.parameters)
+        add_all(mut raised.all_parameters, meaning.levels.all_parameters)
+    }
+    for member in list {
+        c.meanings.modify(member.definition) { meaning =>
+            if meaning.body.is_none() { meaning.body = .Some(meaning.levels.clone()) }
+            meaning.levels.level = higher(meaning.levels.level, raised.level)
+            add_all(mut meaning.levels.parameters, raised.parameters)
+            add_all(mut meaning.levels.all_parameters, raised.all_parameters)
+        }
+    }
+}
+
+priv fn formals_of(b: Builder, parameters: syntax.List<Local.Id>) -> (Vec<Symbol>, Vec<u32>) {
+    let formals: Vec<Symbol> = []
+    let arities: Vec<u32> = []
+    for id in b.spec.local_lists.items(parameters) {
+        formals.push(.Local(id))
+        arities.push(local_of(b, id).arity)
+    }
+    (formals, arities)
+}
+
+priv fn assumed_meaning(b: Builder, id: Definition.Id) -> Meaning {
+    let (formals, arities) = formals_of(b, definition_of(b.spec, id).parameters)
+    let meaning = close_body(formals, arities, constant_levels(), false)
+    for i in 0..formals.len() {
+        meaning.maximums[i] = .Action
+        meaning.counts[i] = true
+    }
+    meaning
+}
+
+priv fn read_definition(b: Builder, mut c: Checker, id: Definition.Id) -> Meaning fails { Error } {
+    if b.outline.moved.contains(id) { return read_moved(b, mut c, id)? }
+    let definition = definition_of(b.spec, id)
+    let is_fact = definition.kind != .Operator
+    if b.outline.remade.lookup(id) is .Some(remade) {
+        learn_meaning(b, mut c, remade.original)?
+        let .Some(original) = c.meanings.lookup(remade.original) else { return no_meaning() }
+        let body = levels_after(b, mut c, body_levels(original), remade.instance, is_fact)?
+        let (formals, arities) = formals_of(b, remade.extra)
+        formals.append_copy(original.formals)
+        arities.append_copy(original.arities)
+        return close_body(formals, arities, body, is_fact)
+    }
+    let .Some(origin) = definition.origin else {
+        // The copy of an `INSTANCE` keeps the body of a `LAMBDA` in a definition.
+        if definition.body is .Expr(body) && c.lambdas.lookup(body.index) is .Some(known) { return known }
+        let (formals, arities) = formals_of(b, definition.parameters)
+        let body = levels_of_body(b, mut c, definition.body)?
+        return close_body(formals, arities, body, is_fact)
+    }
+    let instance = instance_of(b, origin.instance)
+    learn_meaning(b, mut c, origin.source)?
+    if instance.substitutions.count > 0 { learn_values(b, mut c, origin.instance)? }
+    let .Some(source) = c.meanings.get_view(origin.source) else { return no_meaning() }
+    let (formals, arities) = formals_of(b, instance.parameters)
+    formals.append_copy(source.formals)
+    arities.append_copy(source.arities)
+    let body = match c.values.get_view(origin.instance.index) {
+        .Some(values) if instance.substitutions.count > 0 => levels_in_instance(body_levels(source), values, is_fact)
+        _ => body_levels(source)
+    }
+    close_body(formals, arities, body, is_fact)
+}
+
+/// The levels of a copy in a `LET`. Its own body can hold the values of an `INSTANCE`, and SANY checks
+/// those only against the module.
+priv fn read_moved(b: Builder, mut c: Checker, id: Definition.Id) -> Meaning fails { Error } {
+    let .Some(moved) = b.outline.moved.get_view(id) else { return no_meaning() }
+    learn_meaning(b, mut c, moved.original)?
+    let .Some(original) = c.meanings.lookup(moved.original) else { return no_meaning() }
+    if moved.instance.is_none() {
+        original.body = .Some(rename_levels(moved.renames, body_levels(original)))
+        original.levels = rename_levels(moved.renames, original.levels)
+        return original
+    }
+    let is_fact = definition_of(b.spec, id).kind != .Operator
+    let body = levels_after(b, mut c, body_levels(original), moved.instance, is_fact)?
+    let meaning = close_body(original.formals, original.arities, rename_levels(moved.renames, body), is_fact)
+    // Only under `ENABLED` or next to `\cdot` does a copy hold an argument in place of a parameter. The
+    // argument is at most an action there.
+    let takes_argument = std.slice.any(moved.given, { local => original.levels.parameters.contains(.Local(local)) })
+    let levels = levels_after(b, mut c, original.levels, moved.instance, is_fact)?
+    original.levels = rename_levels(moved.renames, levels)
+    if takes_argument { original.levels.level = higher(original.levels.level, .Action) }
+    keep_earlier(mut meaning, original)
+    meaning
+}
+
+/// The levels after the substitution of the instance, if there is one.
+priv fn levels_after(b: Builder, mut c: Checker, levels: Levels, instance: Option<Instance.Id>, is_fact: bool)
+    -> Levels fails { Error }
+{
+    let .Some(id) = instance else { return levels.clone() }
+    learn_values(b, mut c, id)?
+    let .Some(values) = c.values.get_view(id.index) else { return levels.clone() }
+    levels_in_instance(levels, values, is_fact)
+}
+
+priv fn no_meaning() -> Meaning { close_body([], [], constant_levels(), false) }
+
+priv fn levels_of_body(b: Builder, mut c: Checker, body: Body) -> Levels fails { Error } {
+    match body {
+        .Expr(id) => levels_of(b, mut c, id)?
+        .Sequent(id) => levels_of_sequent(b, mut c, id)?
+    }
+}
+
+priv fn learn_values(b: Builder, mut c: Checker, id: Instance.Id) fails { Error } {
+    if c.values.contains(id.index) { return }
+    let instance = instance_of(b, id)
+    let targets: Vec<Symbol> = []
+    let operands: Vec<Operand> = []
+    let done: Map<u32, Levels> = Map.new()
+    for substitution in b.spec.substitutions.items(instance.substitutions) {
+        targets.push(substitution.target)
+        operands.push(read_argument(b, mut c, mut done, substitution.value)?)
+    }
+    learn_module(b, mut c, instance.module)?
+    let is_constant = c.modules.get_view(instance.module.index) is .Some(module) && module.is_constant
+    c.values.insert(id.index, Values { targets, operands, is_constant })
+}
+
+/// The levels of everything that a module holds, which matter when something instantiates it.
+priv fn learn_module(b: Builder, mut c: Checker, id: Module.Id) fails { Error } {
+    if c.modules.contains(id.index) { return }
+    let module = module_of(b, id)
+    let found = constant_levels()
+    let is_constant = module.variables.len() == 0
+    for entry in module.scope.names.values() {
+        let .Symbol(.Definition(definition)) = entry.named else { continue }
+        learn_meaning(b, mut c, definition)?
+        if definition_of(b.spec, definition).kind != .Operator { continue }
+        let .Some(meaning) = c.meanings.get_view(definition) else { continue }
+        if body_levels(meaning).level != .Constant { is_constant = false }
+        constrain_all(mut found.constraints, meaning.levels.constraints)
+        require_all(mut found.argument_levels, meaning.levels.argument_levels)
+        for used in meaning.levels.argument_uses.items_view() {
+            if !mentions(used, meaning.formals) { found.argument_uses.insert(used) }
+        }
+    }
+    for index in b.outline.module_units[id.index.to_u64()] {
+        learn_unit(b, mut c, index)?
+        let .Some(levels) = c.units.get_view(index) else { continue }
+        if b.outline.units[index.to_u64()] is .Theorem(_) && levels.level != .Constant { is_constant = false }
+        take_limits(mut found, levels)
+    }
+    if !is_constant {
+        for constant in module.constants { constrain(mut found.constraints, .Constant(constant), .Constant) }
+    }
+    c.modules.insert(id.index, ModuleLevels { levels: found, is_constant })
+}
+
+priv fn mentions(used: ArgumentUse, symbols: Vec<Symbol>) -> bool {
+    symbols.contains(used.place.operator) || symbols.contains(used.parameter)
+}
+
+priv fn learn_unit(b: Builder, mut c: Checker, index: u32) fails { Error } {
+    if c.units.contains(index) { return }
+    let levels = match b.outline.units[index.to_u64()] {
+        .Assumption(id) => levels_of_assumption(b, mut c, id)?
+        .Theorem(claim) => levels_of_claim(b, mut c, claim)?
+        .Instance(id) => levels_of_instance(b, mut c, id)?
+        .Facts(facts) => levels_of_facts(b, mut c, facts)?
+    }
+    c.units.insert(index, levels)
+}
+
+priv fn levels_of_assumption(b: Builder, mut c: Checker, id: Assumption.Id) -> Levels fails { Error } {
+    let assumption = b.spec.assumptions[id.index.to_u64()]
+    let levels = levels_of_named(b, mut c, assumption.definition, .Expr(assumption.body))?.1
+    if levels.level != .Constant {
+        fail error_at(b, .AssumptionNotConstant { level: levels.level }, assumption.place)
+    }
+    levels
+}
+
+/// The levels of a named theorem or assumption, and those of its body.
+priv fn levels_of_named(b: Builder, mut c: Checker, definition: Option<Definition.Id>, body: Body)
+    -> (Levels, Levels) fails { Error }
+{
+    let .Some(id) = definition else {
+        let levels = levels_of_body(b, mut c, body)?
+        return (levels.clone(), levels)
+    }
+    learn_meaning(b, mut c, id)?
+    let .Some(meaning) = c.meanings.get_view(id) else { return (constant_levels(), constant_levels()) }
+    (meaning.levels.clone(), body_levels(meaning))
+}
+
+priv fn levels_of_claim(b: Builder, mut c: Checker, index: u32) -> Levels fails { Error } {
+    let claim = b.outline.claims[index.to_u64()]
+    let (levels, body) = levels_of_named(b, mut c, claim.definition, claim.body)?
+    c.claims.insert(index, body.level)
+    if claim.proof is .Some(proof) { take_part(mut levels, levels_of_proof(b, mut c, proof)?) }
+    if body.level != .Temporal { return levels }
+    if claim.body is .Expr(id) && b.outline.steps.lookup(id.index) == .Some(.Pick)
+        && expr_of(b.spec, id) is .Quantified { bounds, .. }
+    {
+        for bound in b.spec.bounds.items(bounds) {
+            if levels_of(b, mut c, bound.domain)?.level != .Constant {
+                fail error_at(b, .PickBoundNotConstant, place_of(b.spec, bound.domain))
+            }
+        }
+    }
+    if claim.proof is .Some(proof) { check_temporal_proof(b, c, proof)? }
+    levels
+}
+
+/// When the goal is temporal, a step that changes the goal must be constant.
+priv fn check_temporal_proof(b: Builder, c: Checker, proof: u32) fails { Error } {
+    let .Steps(steps) = b.outline.proofs[proof.to_u64()] else { return }
+    for step in steps {
+        let .Claim(index) = step else { continue }
+        let claim = b.outline.claims[index.to_u64()]
+        let .Expr(id) = claim.body else { continue }
+        let .Some(kind) = b.outline.steps.lookup(id.index) else { continue }
+        let is_constant = c.claims.lookup(index) == .Some(.Constant)
+        match kind {
+            .Take | .Witness | .Have => {
+                if !is_constant { fail error_at(b, .StepNotConstant, place_of(b.spec, id)) }
+            }
+            .Case | .Qed => {
+                if !is_constant { fail error_at(b, .CaseNotConstant, place_of(b.spec, id)) }
+                if claim.proof is .Some(inner) { check_temporal_proof(b, c, inner)? }
+            }
+            .Pick | .Suffices => {}
+        }
+    }
+}
+
+priv fn levels_of_proof(b: Builder, mut c: Checker, index: u32) -> Levels fails { Error } {
+    match b.outline.proofs[index.to_u64()].clone() {
+        .Leaf(facts) => levels_of_facts(b, mut c, facts)?
+        .Steps(steps) => {
+            let found = constant_levels()
+            for step in steps { take_part(mut found, levels_of_step(b, mut c, step)?) }
+            found
+        }
+    }
+}
+
+priv fn levels_of_step(b: Builder, mut c: Checker, step: ProofStep) -> Levels fails { Error } {
+    match step {
+        .Claim(index) => levels_of_claim(b, mut c, index)?
+        .Instance(id) => levels_of_instance(b, mut c, id)?
+        .Facts(facts) => levels_of_facts(b, mut c, facts)?
+        .Define { definitions, instances } => {
+            let found = constant_levels()
+            for id in definitions {
+                learn_meaning(b, mut c, id)?
+                if c.meanings.get_view(id) is .Some(meaning) { take_part(mut found, meaning.levels) }
+            }
+            for id in instances { take_part(mut found, levels_of_instance(b, mut c, id)?) }
+            found
+        }
+    }
+}
+
+priv fn levels_of_facts(b: Builder, mut c: Checker, facts: syntax.List<Premise>) -> Levels fails { Error } {
+    let found = constant_levels()
+    for fact in b.spec.premises.items(facts) { take_part(mut found, levels_of_premise(b, mut c, fact)?) }
+    found
+}
+
+priv fn level_of_local(kind: Local.Kind) -> Level {
+    match kind {
+        .New(.Variable) | .New(.State) => .State
+        .New(.Action) => .Action
+        .New(.Temporal) => .Temporal
+        _ => .Constant
+    }
+}
+
+priv fn levels_of_premise(b: Builder, mut c: Checker, premise: Premise) -> Levels fails { Error } {
+    match premise {
+        .Expr(id) => levels_of(b, mut c, id)?
+        .Sequent(id) => levels_of_sequent(b, mut c, id)?
+        .New { local, domain } => {
+            let own = level_of_local(local_of(b, local).kind)
+            let .Some(set) = domain else { return levels_at(own) }
+            let levels = levels_of(b, mut c, set)?
+            levels.level = higher(levels.level, own)
+            levels.non_leibniz.clear()
+            if levels.level == .Temporal {
+                fail error_at(b, .TemporalDomainOfNew, b.outline.new_places.lookup(local) ?? place_of(b.spec, set))
+            }
+            levels
+        }
+    }
+}
+
+priv fn levels_of_sequent(b: Builder, mut c: Checker, id: Sequent.Id) -> Levels fails { Error } {
+    let sequent = b.spec.sequents[id.index.to_u64()]
+    let found = levels_of(b, mut c, sequent.goal)?
+    for premise in b.spec.premises.items(sequent.premises) {
+        take_part(mut found, levels_of_premise(b, mut c, premise)?)
+    }
+    found.non_leibniz.clear()
+    for symbol in found.parameters.items_view() {
+        if symbol is .Constant(_) { constrain(mut found.constraints, symbol, .Action) }
+    }
+    found
+}
+
+/// Checks that the values of an `INSTANCE` fit the module.
+priv fn levels_of_instance(b: Builder, mut c: Checker, id: Instance.Id) -> Levels fails { Error } {
+    if c.instances.lookup(id.index) is .Some(known) { return known }
+    learn_values(b, mut c, id)?
+    let instance = instance_of(b, id)
+    learn_module(b, mut c, instance.module)?
+    let found = constant_levels()
+    if c.values.get_view(id.index) is .Some(values) && c.modules.get_view(instance.module.index) is .Some(module) {
+        check_values(b, instance, values, module)?
+        found = limits_of_instance(b, instance, values, module.levels)
+    }
+    c.instances.insert(id.index, found.clone())
+    found
+}
+
+priv fn limits_of_instance(b: Builder, instance: Instance, values: Values, module: Levels) -> Levels {
+    let (parameters, _) = formals_of(b, instance.parameters)
+    let all = constant_levels()
+    all.constraints = constraints_in_instance(module, values)
+    all.argument_levels = argument_levels_in_instance(module, values)
+    all.argument_uses = argument_uses_in_instance(module, values)
+    for operand in values.operands {
+        constrain_all(mut all.constraints, operand.levels.constraints)
+        require_all(mut all.argument_levels, operand.levels.argument_levels)
+        add_all(mut all.argument_uses, operand.levels.argument_uses)
+    }
+    for symbol in parameters { all.constraints.remove(symbol) }
+    all.argument_levels.retain { place, _ => !parameters.contains(place.operator) }
+    all.argument_uses.retain { used => !mentions(used, parameters) }
+    all
+}
+
+priv fn check_values(b: Builder, instance: Instance, values: Values, module: ModuleLevels) fails { Error } {
+    let module_name = module_of(b, instance.module).name.clone()
+    for i in 0..values.targets.len() {
+        let operand = values.operands[i]
+        let name = b.spec.name(values.targets[i])
+        let limit: Level = if module.is_constant {
+            .Temporal
+        } else if values.targets[i] is .Variable(_) {
+            .State
+        } else {
+            .Constant
+        }
+        if module.levels.constraints.lookup(values.targets[i]) is .Some(maximum) && maximum < limit { limit = maximum }
+        if operand.levels.level > limit {
+            fail error_at(b, .ValueLevelTooHigh { name, module: module_name, maximum: limit }, instance.place)
+        }
+        let .Some(.Known { maximums, is_leibniz, .. }) = operand.operator else { continue }
+        if !is_leibniz { fail error_at(b, .NonLeibnizValue { name, module: module_name }, instance.place) }
+        for j in 0..maximums.len() {
+            let place = ArgumentPlace { operator: values.targets[i], index: j.to_u32() }
+            if module.levels.argument_levels.lookup(place) is .Some(minimum) && maximums[j] < minimum {
+                let argument = (j + 1).to_u32()
+                let kind: Error.Kind = .ValueTooStrict { name, module: module_name, argument, minimum }
+                fail error_at(b, kind, instance.place)
+            }
+        }
+    }
+    for used in module.levels.argument_uses.items_view() {
+        let .Some(i) = index_in(values.targets, used.place.operator) else { continue }
+        let .Some(j) = index_in(values.targets, used.parameter) else { continue }
+        let .Some(.Known { maximums, .. }) = values.operands[i].operator else { continue }
+        let maximum = maximums[used.place.index.to_u64()]
+        if values.operands[j].levels.level > maximum {
+            let name = b.spec.name(used.place.operator)
+            let argument = used.place.index + 1
+            let kind: Error.Kind = .ValueArgumentTooHigh { name, module: module_name, argument, maximum }
+            fail error_at(b, kind, instance.place)
+        }
+    }
+}
+
+/// How a built-in operator or construct treats its operands.
+@derive(Copy)
+priv struct Rule {
+    priv level: Level
+    priv first: Level
+    /// For the operands after the first.
+    priv others: Level
+    priv counts: bool
+}
+
+priv fn rule(level: Level, first: Level, others: Level, counts: bool) -> Rule { Rule { level, first, others, counts } }
+
+/// For an operator on values.
+priv const VALUES: Rule = Rule { level: .Constant, first: .Action, others: .Action, counts: true }
+
+/// For an operator on formulas.
+priv const FORMULAS: Rule = Rule { level: .Constant, first: .Temporal, others: .Temporal, counts: true }
+
+priv const TEMPORAL: Rule = Rule { level: .Temporal, first: .Temporal, others: .Temporal, counts: false }
+
+/// For `[A]_v` and `<<A>>_v`.
+priv const ACTION: Rule = Rule { level: .Action, first: .Action, others: .State, counts: false }
+
+priv fn Rule.maximum(rule: Rule, index: u64) -> Level { if index == 0 { rule.first } else { rule.others } }
+
+priv fn rule_of_builtin(builtin: Builtin) -> Rule {
+    match builtin {
+        .Prime => rule(.Action, .State, .State, false)
+        .Unchanged => rule(.Action, .State, .State, false)
+        .Enabled => rule(.State, .Action, .Action, false)
+        .Cdot => rule(.Action, .Action, .Action, false)
+        .Always | .Eventually | .LeadsTo | .PlusArrow => TEMPORAL
+        .Not | .And | .Or | .Equiv | .Implies => FORMULAS
+        _ => VALUES
+    }
+}
+
+priv fn rule_of_step(kind: StepKind) -> Rule { if kind == .Witness { VALUES } else { FORMULAS } }
+
+/// The rule of a construct that is neither a use of an operator, a `LET`, a label nor an `EXCEPT`.
+priv fn rule_of_construct(expr: Expr) -> Rule {
+    match expr {
+        .Conjunction(_) | .Disjunction(_) | .Function { .. } | .Record(_) | .If { .. } | .Case { .. }
+            | .Quantified { .. } | .Unbounded { .. } => FORMULAS
+        .Temporal { .. } => TEMPORAL
+        .BoxAction { .. } | .AngleAction { .. } => ACTION
+        .Fairness { .. } => rule(.Temporal, .State, .Action, false)
+        _ => VALUES
+    }
+}
+
+priv fn construct_name(expr: Expr) -> str {
+    match expr {
+        .Product(_) => "\\X"
+        .Conjunction(_) => "/\\"
+        .Disjunction(_) => "\\/"
+        .Tuple(_) => "<<...>>"
+        .Set(_) | .SetFilter { .. } | .SetMap { .. } => "{...}"
+        .Function { .. } => "[x \\in S |-> e]"
+        .FunctionSet { .. } => "[S -> T]"
+        .Index { .. } => "f[x]"
+        .Record(_) => "[a |-> e]"
+        .RecordSet(_) => "[a : S]"
+        .Member { .. } => "r.a"
+        .Except { .. } => "EXCEPT"
+        .BoxAction { .. } => "[A]_v"
+        .AngleAction { .. } => "<<A>>_v"
+        .Fairness { strength, .. } => if strength == .Weak { "WF_v(A)" } else { "SF_v(A)" }
+        .If { .. } => "IF"
+        .Case { .. } => "CASE"
+        .Quantified { quantifier, .. } | .Unbounded { quantifier, .. } => {
+            if quantifier == .ForAll { "\\A" } else { "\\E" }
+        }
+        .Temporal { quantifier, .. } => if quantifier == .ForAll { "\\AA" } else { "\\EE" }
+        .Choose { .. } => "CHOOSE"
+        _ => "this expression"
+    }
+}
+
+/// A part of the work for one expression.
+@derive(Copy)
+priv enum Visit {
+    /// Plans the work for the operands and then for the expression.
+    Enter(Expr.Id)
+    /// Reads the definitions of a `LET` before its body.
+    Learn(Expr.Id)
+    /// Finds what `@` stands for in an update of an `EXCEPT`, and completes the update before it.
+    At { except: Expr.Id, index: u32 }
+    /// Combines the operands.
+    Finish(Expr.Id)
+}
+
+/// The height of an expression needs no stack here. Only a `LET` in a definition of another `LET` does.
+priv fn levels_of(b: Builder, mut c: Checker, root: Expr.Id) -> Levels fails { Error } {
+    let done: Map<u32, Levels> = Map.new()
+    let visits: Vec<Visit> = [.Enter(root)]
+    while (try visits.pop()).ok() is .Some(visit) {
+        match visit {
+            .Enter(id) => enter_expr(b, c, id, mut visits)
+            .Learn(id) => learn_let(b, mut c, id)?
+            .At { except, index } => learn_at(b, mut c, mut done, except, index.to_u64())?
+            .Finish(id) => {
+                let levels = finish_expr(b, mut c, mut done, id)?
+                if is_whole_selection(b, id) { allow_all_levels(mut levels) }
+                done.insert(id.index, levels)
+            }
+        }
+    }
+    done.remove(root.index) ?? constant_levels()
+}
+
+priv fn enter_expr(b: Builder, c: Checker, id: Expr.Id, mut visits: Vec<Visit>) {
+    let next: Vec<Visit> = []
+    if b.outline.function_names.contains(id.index) {
+        visits.push(.Finish(id))
+        return
+    }
+    match expr_of(b.spec, id) {
+        .Integer { .. } | .Decimal(_) | .String(_) => {}
+        .Apply { arguments, .. } => {
+            for argument in b.spec.arguments.items(arguments) {
+                match argument {
+                    .Expr(part) => next.push(.Enter(part))
+                    .Lambda { body, .. } => { if !c.lambdas.contains(body.index) { next.push(.Enter(body)) } }
+                    .Operator(_) => {}
+                }
+            }
+        }
+        .Let { body, .. } => {
+            next.push(.Learn(id))
+            next.push(.Enter(body))
+        }
+        .Label { body, .. } => next.push(.Enter(body))
+        .Except { function, updates } => {
+            next.push(.Enter(function))
+            let index: u32 = 0
+            for update in b.spec.updates.items(updates) {
+                next.push(.At { except: id, index })
+                index += 1
+                for step in b.spec.update_steps.items(update.path) {
+                    let .Index(list) = step else { continue }
+                    for part in b.spec.expr_lists.items(list) { next.push(.Enter(part)) }
+                }
+                next.push(.Enter(update.value))
+            }
+        }
+        expr => {
+            let parts = parts_of_construct(b, expr)
+            for part in parts.operands { next.push(.Enter(part)) }
+            for part in parts.domains { next.push(.Enter(part)) }
+        }
+    }
+    next.push(.Finish(id))
+    for i in 0..next.len() { visits.push(next[next.len() - 1 - i]) }
+}
+
+/// The levels of an operand. `done` has them, unless the expression is not part of the one that is being
+/// read.
+priv fn take_levels(b: Builder, mut c: Checker, mut done: Map<u32, Levels>, id: Expr.Id) -> Levels
+    fails { Error }
+{
+    if done.remove(id.index) is .Some(levels) { levels } else { levels_of(b, mut c, id)? }
+}
+
+priv fn take_all(b: Builder, mut c: Checker, mut done: Map<u32, Levels>, ids: [Expr.Id]) -> Vec<Levels>
+    fails { Error }
+{
+    let found: Vec<Levels> = []
+    for id in ids { found.push(take_levels(b, mut c, mut done, id)?) }
+    found
+}
+
+priv fn finish_expr(b: Builder, mut c: Checker, mut done: Map<u32, Levels>, id: Expr.Id) -> Levels
+    fails { Error }
+{
+    if b.outline.function_names.lookup(id.index) is .Some(name) { return use_unknown(b, .Local(name), []) }
+    match expr_of(b.spec, id) {
+        .Integer { .. } | .Decimal(_) | .String(_) => constant_levels()
+        .Apply { operator, arguments } => finish_use(b, mut c, mut done, operator, arguments, id)?
+        .Let { definitions, body } => {
+            let levels = take_levels(b, mut c, mut done, body)?
+            if !b.outline.added_lets.contains(id.index) { add_let_limits(b, mut c, mut levels, id, definitions)? }
+            levels
+        }
+        .Label { body, .. } => {
+            let levels = take_levels(b, mut c, mut done, body)?
+            // SANY forgets these here.
+            levels.non_leibniz.clear()
+            levels
+        }
+        .Except { function, updates } => {
+            let list = b.spec.updates.items(updates).to_vec()
+            let operands: Vec<Levels> = [take_levels(b, mut c, mut done, function)?]
+            for i in 0..list.len() {
+                if i + 1 == list.len() { finish_update(b, mut c, mut done, list[i])? }
+                if c.updates.remove(list[i].at) is .Some(levels) { operands.push(levels) }
+            }
+            combine(b, VALUES, "EXCEPT", operands, [], [], place_of(b.spec, id))?
+        }
+        expr => {
+            let parts = parts_of_construct(b, expr)
+            let operands = take_all(b, mut c, mut done, parts.operands)?
+            let domains = take_all(b, mut c, mut done, parts.domains)?
+            finish_construct(b, id, parts, operands, domains)?
+        }
+    }
+}
+
+/// SANY puts an operator without an effect around a part that a path selected.
+priv fn is_whole_selection(b: Builder, id: Expr.Id) -> bool {
+    b.selections.get_view(id.index) is .Some(layers) && std.slice.any(layers.view_of(), { layer => layer is .Whole(_) })
+}
+
+priv fn allow_all_levels(mut levels: Levels) {
+    for symbol in levels.parameters.items_view() { constrain(mut levels.constraints, symbol, .Temporal) }
+}
+
+/// The operands, the domains and the bound variables, as SANY divides them. A `CASE` or a record has its
+/// parts right below it here.
+priv struct Parts {
+    priv operands: Vec<Expr.Id>
+    priv domains: Vec<Expr.Id>
+    priv bound: Vec<Symbol>
+}
+
+priv fn parts_of_construct(b: Builder, expr: Expr) -> Parts {
+    let parts = Parts { operands: [], domains: [], bound: [] }
+    match expr {
+        .SetFilter { bound, condition } => {
+            parts.operands.push(condition)
+            add_bound(b, mut parts, bound)
+        }
+        .SetMap { body, bounds } | .Quantified { body, bounds, .. } => {
+            parts.operands.push(body)
+            for bound in b.spec.bounds.items(bounds) { add_bound(b, mut parts, bound) }
+        }
+        .Function { recursive, bounds, body } => {
+            parts.operands.push(body)
+            for bound in b.spec.bounds.items(bounds) { add_bound(b, mut parts, bound) }
+            if recursive is .Some(id) { parts.bound.push(.Local(id)) }
+        }
+        .Unbounded { names, body, .. } | .Temporal { names, body, .. } => {
+            parts.operands.push(body)
+            add_names(b, mut parts, names)
+        }
+        .Choose { binder, domain, body } => {
+            parts.operands.push(body)
+            if domain is .Some(id) { parts.domains.push(id) }
+            add_names(b, mut parts, names_of(binder))
+        }
+        .Fairness { subscript, action, .. } => {
+            parts.operands.push(subscript)
+            parts.operands.push(action)
+        }
+        _ => { parts.operands = children(b.spec, expr) }
+    }
+    parts
+}
+
+priv fn add_bound(b: Builder, mut parts: Parts, bound: Bound) {
+    parts.domains.push(bound.domain)
+    add_names(b, mut parts, names_of(bound.binder))
+}
+
+priv fn add_names(b: Builder, mut parts: Parts, names: syntax.List<Local.Id>) {
+    for id in b.spec.local_lists.items(names) { parts.bound.push(.Local(id)) }
+}
+
+priv fn finish_construct(b: Builder, id: Expr.Id, parts: Parts, operands: Vec<Levels>, domains: Vec<Levels>)
+    -> Levels fails { Error }
+{
+    let expr = expr_of(b.spec, id)
+    let place = place_of(b.spec, id)
+    let step = b.outline.steps.lookup(id.index)
+    if step == .Some(.Take) {
+        // The operands of this tuple are domains.
+        return combine(b, FORMULAS, "TAKE", [], operands, [], place)?
+    }
+    let used = if step is .Some(kind) { rule_of_step(kind) } else { rule_of_construct(expr) }
+    let levels = combine(b, used, construct_name(expr), operands, domains, parts.bound, place)?
+    if step.is_some() { return levels }
+    if expr is .Conjunction(_) | .Disjunction(_) { refuse_mixed(b, construct_name(expr), operands, place)? }
+    if expr is .Quantified { .. } && levels.level == .Temporal {
+        for i in 0..domains.len() {
+            if domains[i].level == .Action {
+                fail error_at(b, .ActionBoundOfTemporal, place_of(b.spec, parts.domains[i]))
+            }
+        }
+    }
+    levels
+}
+
+priv fn refuse_mixed(b: Builder, operator: str, operands: Vec<Levels>, place: Place) fails { Error } {
+    let has_action = std.slice.any(operands, { operand => operand.level == .Action })
+    let has_temporal = std.slice.any(operands, { operand => operand.level == .Temporal })
+    if has_action && has_temporal { fail error_at(b, .ActionBesideTemporal { operator: operator.clone() }, place) }
+}
+
+/// The levels of a built-in operator or construct with these operands.
+priv fn combine(
+    b: Builder,
+    used: Rule,
+    operator: str,
+    operands: Vec<Levels>,
+    domains: Vec<Levels>,
+    bound: Vec<Symbol>,
+    place: Place,
+) -> Levels fails { Error } {
+    for i in 0..operands.len() {
+        if operands[i].level > used.maximum(i) {
+            let argument = (i + 1).to_u32()
+            fail error_at(b, .LevelTooHigh { operator: operator.clone(), argument, maximum: used.maximum(i) }, place)
+        }
+    }
+    let result = levels_at(used.level)
+    for operand in operands {
+        if used.counts {
+            result.level = higher(result.level, operand.level)
+            add_all(mut result.parameters, operand.parameters)
+        }
+        add_all(mut result.non_leibniz, if used.counts { operand.non_leibniz } else { operand.all_parameters })
+        if !used.counts { add_all(mut result.non_leibniz, operand.non_leibniz) }
+        take_limits(mut result, operand)
+    }
+    for symbol in bound {
+        result.parameters.remove(symbol)
+        result.all_parameters.remove(symbol)
+        result.non_leibniz.remove(symbol)
+        result.constraints.remove(symbol)
+    }
+    if bound.len() > 0 { result.argument_uses.retain { use_of => !bound.contains(use_of.parameter) } }
+    for domain in domains {
+        if domain.level == .Temporal { fail error_at(b, .TemporalBound { operator: operator.clone() }, place) }
+        take_part(mut result, domain)
+    }
+    // SANY limits the bound variables too, and does not take them out again.
+    for i in 0..operands.len() {
+        for symbol in operands[i].parameters.items_view() {
+            constrain(mut result.constraints, symbol, used.maximum(i))
+        }
+    }
+    result
+}
+
+priv fn learn_let(b: Builder, mut c: Checker, id: Expr.Id) fails { Error } {
+    let .Let { definitions, .. } = expr_of(b.spec, id) else { return }
+    if b.outline.added_lets.contains(id.index) { return }
+    for definition in b.spec.definition_lists.items(definitions) {
+        if !b.hidden.contains(definition) { learn_meaning(b, mut c, definition)? }
+    }
+}
+
+priv fn add_let_limits(
+    b: Builder,
+    mut c: Checker,
+    mut found: Levels,
+    id: Expr.Id,
+    definitions: syntax.List<Definition.Id>,
+) fails { Error } {
+    found.non_leibniz.clear()
+    for definition in b.spec.definition_lists.items(definitions) {
+        if b.hidden.contains(definition) { continue }
+        let .Some(meaning) = c.meanings.get_view(definition) else { continue }
+        constrain_all(mut found.constraints, meaning.levels.constraints)
+        require_all(mut found.argument_levels, meaning.levels.argument_levels)
+        for used in meaning.levels.argument_uses.items_view() {
+            if !mentions(used, meaning.formals) { found.argument_uses.insert(used) }
+        }
+    }
+    for instance in b.outline.let_instances.lookup(id.index) ?? [] {
+        add_all(mut found.argument_uses, levels_of_instance(b, mut c, instance)?.argument_uses)
+    }
+}
+
+/// `@` stands for the function with the updates before its own.
+priv fn learn_at(b: Builder, mut c: Checker, mut done: Map<u32, Levels>, except: Expr.Id, index: u64)
+    fails { Error }
+{
+    let .Except { function, updates } = expr_of(b.spec, except) else { return }
+    let list = b.spec.updates.items(updates).to_vec()
+    let seen = constant_levels()
+    if index == 0 {
+        seen = take_levels(b, mut c, mut done, function)?
+        done.insert(function.index, seen.clone())
+    } else {
+        let before = list[index - 1]
+        finish_update(b, mut c, mut done, before)?
+        seen = c.ats.lookup(before.at) ?? constant_levels()
+        if c.updates.get_view(before.at) is .Some(update) { take_part(mut seen, update) }
+    }
+    seen.non_leibniz.clear()
+    c.ats.insert(list[index].at, seen)
+}
+
+priv fn finish_update(b: Builder, mut c: Checker, mut done: Map<u32, Levels>, update: Update) fails { Error } {
+    let place = b.outline.update_places.lookup(update.at) ?? place_of(b.spec, update.value)
+    let steps: Vec<Levels> = []
+    for step in b.spec.update_steps.items(update.path).to_vec() {
+        let .Index(list) = step else { continue }
+        let indexes = take_all(b, mut c, mut done, b.spec.expr_lists.items(list))?
+        steps.push(combine(b, VALUES, "EXCEPT", indexes, [], [], place)?)
+    }
+    let path = combine(b, VALUES, "EXCEPT", steps, [], [], place)?
+    let value = take_levels(b, mut c, mut done, update.value)?
+    c.updates.insert(update.at, combine(b, FORMULAS, "EXCEPT", [path, value], [], [], place)?)
+}
+
+priv fn levels_of_at(b: Builder, mut c: Checker, at: Local.Id) -> Levels fails { Error } {
+    if c.ats.lookup(at) is .Some(known) { return known }
+    // A definition of a `LET` in the update can come first when it is in a recursive section.
+    for i in 0..b.spec.exprs.len() {
+        let .Except { updates, .. } = b.spec.exprs[i] else { continue }
+        let list = b.spec.updates.items(updates).to_vec()
+        for index in 0..list.len() {
+            let nothing: Map<u32, Levels> = Map.new()
+            if std.slice.any(list, { update => update.at == at }) {
+                learn_at(b, mut c, mut nothing, Expr.Id { index: i.to_u32() }, index)?
+            }
+            if list[index].at == at { return c.ats.lookup(at) ?? constant_levels() }
+        }
+    }
+    constant_levels()
+}
+
+/// What a constant, a variable or a local adds where it stands.
+priv fn levels_of_symbol(b: Builder, symbol: Symbol) -> Levels {
+    let level: Level = match symbol {
+        .Variable(_) => .State
+        .Local(id) => level_of_local(local_of(b, id).kind)
+        _ => .Constant
+    }
+    levels_at(level)
+}
+
+priv fn finish_use(
+    b: Builder,
+    mut c: Checker,
+    mut done: Map<u32, Levels>,
+    operator: Symbol,
+    arguments: syntax.List<Argument>,
+    id: Expr.Id,
+) -> Levels fails { Error } {
+    if operator is .Local(local) && local_of(b, local).kind == .At { return levels_of_at(b, mut c, local)? }
+    let operands: Vec<Operand> = []
+    for argument in b.spec.arguments.items(arguments) { operands.push(read_argument(b, mut c, mut done, argument)?) }
+    match operator {
+        .Builtin(builtin) => use_builtin(b, builtin, operands, arguments, id)?
+        .Definition(definition) => {
+            learn_meaning(b, mut c, definition)?
+            let .Some(meaning) = c.meanings.get_view(definition) else { return constant_levels() }
+            use_meaning(b, meaning, operator, operands, place_of(b.spec, id))?
+        }
+        _ => use_unknown(b, operator, operands)
+    }
+}
+
+priv fn read_argument(b: Builder, mut c: Checker, mut done: Map<u32, Levels>, argument: Argument) -> Operand
+    fails { Error }
+{
+    match argument {
+        .Expr(id) => Operand { levels: take_levels(b, mut c, mut done, id)?, operator: .None }
+        .Lambda { parameters, body } => read_lambda(b, mut c, mut done, parameters, body)?
+        .Operator(symbol) => read_operator(b, mut c, symbol)?
+    }
+}
+
+priv fn read_operator(b: Builder, mut c: Checker, symbol: Symbol) -> Operand fails { Error } {
+    match symbol {
+        .Definition(id) => {
+            learn_meaning(b, mut c, id)?
+            operand_of(c.meanings.lookup(id) ?? no_meaning())
+        }
+        .Builtin(builtin) => {
+            let used = rule_of_builtin(builtin)
+            let maximums = [used.maximum(i.to_u64()) for i in 0..builtin.arity()]
+            let leibniz = [used.counts for _ in 0..builtin.arity()]
+            let is_leibniz = used.counts || builtin.arity() == 0
+            Operand { levels: levels_at(used.level), operator: .Some(.Known { maximums, leibniz, is_leibniz }) }
+        }
+        _ => {
+            let levels = levels_of_symbol(b, symbol)
+            // SANY counts neither a variable nor a `NEW` symbol here.
+            let is_parameter = symbol is .Constant(_) || symbol is .Local(id) && !(local_of(b, id).kind is .New(_))
+            if is_parameter {
+                levels.parameters.insert(symbol)
+                levels.all_parameters.insert(symbol)
+            }
+            Operand { levels, operator: .Some(.Unknown(symbol)) }
+        }
+    }
+}
+
+priv fn operand_of(meaning: Meaning) -> Operand {
+    let levels = meaning.levels.clone()
+    levels.non_leibniz.clear()
+    let maximums = meaning.maximums.clone()
+    let leibniz = meaning.leibniz.clone()
+    Operand { levels, operator: .Some(.Known { maximums, leibniz, is_leibniz: meaning.is_leibniz }) }
+}
+
+priv fn read_lambda(
+    b: Builder,
+    mut c: Checker,
+    mut done: Map<u32, Levels>,
+    parameters: syntax.List<Local.Id>,
+    body: Expr.Id,
+) -> Operand fails { Error } {
+    if c.lambdas.get_view(body.index) is .Some(known) { return operand_of(known) }
+    let (formals, arities) = formals_of(b, parameters)
+    let meaning = close_body(formals, arities, take_levels(b, mut c, mut done, body)?, false)
+    if c.run.pass > 0 { c.lambdas.insert(body.index, meaning.clone()) }
+    operand_of(meaning)
+}
+
+priv fn use_builtin(
+    b: Builder,
+    builtin: Builtin,
+    operands: Vec<Operand>,
+    arguments: syntax.List<Argument>,
+    id: Expr.Id,
+) -> Levels fails { Error } {
+    let place = place_of(b.spec, id)
+    let parts = [operand.levels.clone() for operand in operands]
+    let levels = combine(b, rule_of_builtin(builtin), builtin.name(), parts, [], [], place)?
+    match builtin {
+        .Always | .Eventually => {
+            let wanted: NodeKind = if builtin == .Always { .BoxAction } else { .AngleAction }
+            if parts[0].level == .Action && b.spec.arguments.items(arguments)[0] is .Expr(argument) {
+                let kind = node_kind(b, argument)
+                if kind != .Other && kind != wanted {
+                    let error: Error.Kind = if builtin == .Always { .ActionUnderAlways } else { .ActionUnderEventually }
+                    fail error_at(b, error, place)
+                }
+            }
+        }
+        .LeadsTo | .PlusArrow => {
+            if std.slice.any(parts, { part => part.level == .Action }) {
+                fail error_at(b, .ActionInTemporal { operator: builtin.name() }, place)
+            }
+        }
+        .And | .Or | .Implies | .Equiv => refuse_mixed(b, builtin.name(), parts, place)?
+        _ => {}
+    }
+    levels
+}
+
+/// The use of a constant or a parameter, whose meaning is not known yet.
+priv fn use_unknown(b: Builder, symbol: Symbol, operands: Vec<Operand>) -> Levels {
+    let result = levels_of_symbol(b, symbol)
+    result.parameters.insert(symbol)
+    result.all_parameters.insert(symbol)
+    for i in 0..operands.len() {
+        let levels = operands[i].levels
+        take_part(mut result, levels)
+        let place = ArgumentPlace { operator: symbol, index: i.to_u32() }
+        require_level(mut result.argument_levels, place, levels.level)
+        for parameter in levels.parameters.items_view() {
+            result.argument_uses.insert(ArgumentUse { place, parameter })
+        }
+    }
+    result
+}
+
+priv fn check_use(b: Builder, meaning: Meaning, symbol: Symbol, operands: Vec<Operand>, place: Place)
+    fails { Error }
+{
+    for i in 0..operands.len() {
+        let argument = (i + 1).to_u32()
+        if operands[i].levels.level > meaning.maximums[i] {
+            let maximum = meaning.maximums[i]
+            fail error_at(b, .LevelTooHigh { operator: b.spec.name(symbol), argument, maximum }, place)
+        }
+        let .Some(.Known { maximums, .. }) = operands[i].operator else { continue }
+        for j in 0..maximums.len() {
+            let minimum = minimum_of(meaning, i, j)
+            if maximums[j] < minimum {
+                let operator = b.spec.name(symbol)
+                fail error_at(b, .OperatorTooStrict { operator, argument, position: (j + 1).to_u32(), minimum }, place)
+            }
+        }
+    }
+    for condition in meaning.conditions.items_view() {
+        let .Some(.Known { maximums, .. }) = operands[condition.operator.to_u64()].operator else { continue }
+        let maximum = maximums[condition.argument.to_u64()]
+        if operands[condition.parameter.to_u64()].levels.level > maximum {
+            let operator = b.spec.name(symbol)
+            let argument = condition.parameter + 1
+            fail error_at(b, .PassedLevelTooHigh { operator, argument, maximum }, place)
+        }
+    }
+}
+
+priv fn use_meaning(b: Builder, meaning: Meaning, symbol: Symbol, operands: Vec<Operand>, place: Place) -> Levels
+    fails { Error }
+{
+    check_use(b, meaning, symbol, operands, place)?
+    let result = meaning.levels.clone()
+    result.argument_uses = Set.new()
+    for i in 0..operands.len() {
+        let levels = operands[i].levels
+        if meaning.counts[i] {
+            result.level = higher(result.level, levels.level)
+            add_all(mut result.parameters, levels.parameters)
+        }
+        add_all(mut result.non_leibniz, levels.non_leibniz)
+        if !meaning.leibniz[i] { add_all(mut result.non_leibniz, levels.all_parameters) }
+        take_limits(mut result, levels)
+        for parameter in levels.parameters.items_view() {
+            constrain(mut result.constraints, parameter, meaning.maximums[i])
+        }
+        if operands[i].operator is .Some(.Unknown(operator)) {
+            for index in 0..meaning.arities[i] {
+                let minimum = minimum_of(meaning, i, index.to_u64())
+                require_level(mut result.argument_levels, ArgumentPlace { operator, index }, minimum)
+            }
+        }
+    }
+    for condition in meaning.conditions.items_view() { apply_condition(mut result, condition, operands) }
+    for used in meaning.levels.argument_uses.items_view() { apply_use(mut result, used, meaning.formals, operands) }
+    result
+}
+
+/// An argument goes to an operator that is an argument too.
+priv fn apply_condition(mut result: Levels, condition: Condition, operands: Vec<Operand>) {
+    let passed = operands[condition.parameter.to_u64()].levels
+    match operands[condition.operator.to_u64()].operator {
+        .Some(.Known { maximums, leibniz, .. }) => {
+            let maximum = maximums[condition.argument.to_u64()]
+            for parameter in passed.parameters.items_view() { constrain(mut result.constraints, parameter, maximum) }
+            if !leibniz[condition.argument.to_u64()] {
+                add_all(mut result.non_leibniz, passed.all_parameters)
+            }
+        }
+        .Some(.Unknown(operator)) => {
+            let place = ArgumentPlace { operator, index: condition.argument }
+            require_level(mut result.argument_levels, place, passed.level)
+            for parameter in passed.parameters.items_view() {
+                result.argument_uses.insert(ArgumentUse { place, parameter })
+            }
+        }
+        .None => {}
+    }
+}
+
+/// A use in the definition of which at most one side is a parameter of the definition.
+priv fn apply_use(mut result: Levels, used: ArgumentUse, formals: Vec<Symbol>, operands: Vec<Operand>) {
+    if index_in(formals, used.place.operator) is .Some(i) {
+        // SANY names the parameter of the definition here, and not what stands for it.
+        require_level(mut result.argument_levels, used.place, operands[i].levels.level)
+        match operands[i].operator {
+            .Some(.Known { maximums, .. }) => {
+                constrain(mut result.constraints, used.parameter, maximums[used.place.index.to_u64()])
+            }
+            .Some(.Unknown(operator)) => {
+                let place = ArgumentPlace { operator, index: used.place.index }
+                result.argument_uses.insert(ArgumentUse { place, parameter: used.parameter })
+            }
+            .None => {}
+        }
+        return
+    }
+    let .Some(i) = index_in(formals, used.parameter) else {
+        result.argument_uses.insert(used)
+        return
+    }
+    for parameter in operands[i].levels.parameters.items_view() {
+        result.argument_uses.insert(ArgumentUse { place: used.place, parameter })
+    }
+}

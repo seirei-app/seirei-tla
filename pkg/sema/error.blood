@@ -1,6 +1,6 @@
 namespace sema
 
-/// Why a specification was refused, and where. Resolution stops at the first error.
+/// Why a specification was refused, and where. `load` stops at the first error.
 @derive(Eq)
 pub struct Error {
     pub kind: Error.Kind
@@ -84,6 +84,50 @@ pub enum Error.Kind {
     LabeledSequent
     /// `[]ASSUME` without `[]PROVE` or the other way round, or `[]ASSUME` in a plain `ASSUME`.
     MixedBoxes
+    /// The level of an argument is above `maximum`, as in `x''` or `([]P) + 1`. Arguments count from 1.
+    LevelTooHigh { operator: str, argument: u32, maximum: Level }
+    AssumptionNotConstant { level: Level }
+    /// The operator that `argument` gives to `operator` must allow `minimum` for its parameter `position`.
+    OperatorTooStrict { operator: str, argument: u32, position: u32, minimum: Level }
+    /// `operator` passes `argument` on to another of its arguments, which allows only `maximum`.
+    PassedLevelTooHigh { operator: str, argument: u32, maximum: Level }
+    /// In the value of `name` in an `INSTANCE`.
+    ValueLevelTooHigh { name: str, module: str, maximum: Level }
+    /// The operator can give different results for equal arguments, as `F(p) == p'` does.
+    NonLeibnizValue { name: str, module: str }
+    ValueTooStrict { name: str, module: str, argument: u32, minimum: Level }
+    ValueArgumentTooHigh { name: str, module: str, argument: u32, maximum: Level }
+    RecursiveParameterPrimed { name: str, argument: u32 }
+    /// `[]A` where the action `A` is not `[B]_v`.
+    ActionUnderAlways
+    /// `<>A` where the action `A` is not `<<B>>_v`.
+    ActionUnderEventually
+    /// An action beside `~>` or `-+->`.
+    ActionInTemporal { operator: str }
+    ActionBesideTemporal { operator: str }
+    /// `\A x \in S : P`, where `S` is an action and `P` is temporal.
+    ActionBoundOfTemporal
+    TemporalBound { operator: str }
+    /// `NEW x \in S`, where `S` is temporal.
+    TemporalDomainOfNew
+    /// `<*>a` or `<+>a`
+    NameOfImplicitStep
+    /// `<1>a` in an expression, where the step is a `HAVE` or the like.
+    StepAsExpression { name: str }
+    /// `<1>a` where the step is a `DEFINE`, `INSTANCE`, `USE` or `HIDE`.
+    StepWithoutFact { name: str }
+    /// A `TAKE`, `WITNESS` or `HAVE` that is not constant, for a temporal goal.
+    StepNotConstant
+    CaseNotConstant
+    /// `PICK x \in S : P`, where `P` is temporal and `S` is not constant.
+    PickBoundNotConstant
+    /// `HIDE e`, where `e` is not the name of a theorem, an assumption or a step.
+    HiddenExpression
+    /// An entry of `DEF` that is not the name of a definition.
+    DefinitionExpected
+    /// `USE`, `HIDE` or `BY` with nothing after it.
+    EmptyFacts
+    UnknownFactModule { name: str }
     /// A construct that SANY accepts and this package does not.
     Unsupported { construct: str }
     /// See `MAX_HEIGHT`, `MAX_LET_DEPTH`, `MAX_EXPRS` and `MAX_EXPORTS`.
@@ -167,7 +211,40 @@ pub fn Error.Kind.sany_code(kind: Error.Kind) -> Option<u32> {
         .LabelRedefined { .. } => .Some(4336)
         .LabelArgumentCount { .. } => .Some(4337)
         .SequentAsExpression => .Some(4355)
+        .EmptyFacts => .Some(4003)
+        .StepWithoutFact { .. } => .Some(4004)
+        .UnknownFactModule { .. } => .Some(4005)
+        .DefinitionExpected => .Some(4200)
+        .LevelTooHigh { .. } => .Some(4205)
+        .AssumptionNotConstant { .. } => .Some(4206)
+        .NonLeibnizValue { .. } => .Some(4244)
+        .ValueLevelTooHigh { .. } => .Some(4245)
+        .ValueTooStrict { .. } => .Some(4246)
+        .ValueArgumentTooHigh { .. } => .Some(4247)
+        .OperatorTooStrict { .. } => .Some(4272)
+        .PassedLevelTooHigh { .. } => .Some(4273)
+        .RecursiveParameterPrimed { .. } => .Some(4290)
+        .ActionUnderAlways => .Some(4310)
+        .ActionUnderEventually => .Some(4311)
+        .ActionInTemporal { .. } => .Some(4312)
+        .ActionBesideTemporal { .. } => .Some(4313)
+        .ActionBoundOfTemporal => .Some(4314)
+        .TemporalBound { .. } => .Some(4315)
+        .NameOfImplicitStep => .Some(4350)
+        .StepAsExpression { .. } => .Some(4351)
+        .StepNotConstant => .Some(4352)
+        .CaseNotConstant => .Some(4353)
+        .PickBoundNotConstant => .Some(4354)
+        .TemporalDomainOfNew => .Some(4356)
+        .HiddenExpression => .Some(4357)
     }
+}
+
+/// The exit status of a program that stops at this error. TLC ends with 150 for every specification that
+/// it cannot read, parse or resolve.
+pub fn Error.exit_status(error: Error) -> u8 {
+    let _ = error
+    150
 }
 
 impl std.Show for Error {
@@ -235,9 +312,58 @@ priv fn message(kind: Error.Kind) -> str {
         .SequentAsExpression => "an `ASSUME/PROVE` cannot be an expression"
         .LabeledSequent => "this `ASSUME/PROVE` cannot have a label"
         .MixedBoxes => "`[]ASSUME` needs `[]PROVE`, and it cannot be inside a plain `ASSUME`"
+        .LevelTooHigh { operator, argument, maximum } => {
+            "argument $argument of `$operator` must be at most ${level_name(maximum)}"
+        }
+        .AssumptionNotConstant { level } => "an assumption must be constant, and this one is ${level_name(level)}"
+        .OperatorTooStrict { operator, argument, position, minimum } => {
+            "argument $argument of `$operator` must be an operator whose argument $position can be ${level_name(minimum)}"
+        }
+        .PassedLevelTooHigh { operator, argument, maximum } => {
+            "`$operator` gives its argument $argument to an operator that only takes ${level_name(maximum)} here"
+        }
+        .ValueLevelTooHigh { name, module, maximum } => {
+            "the value of `$name` of module `$module` must be at most ${level_name(maximum)}"
+        }
+        .NonLeibnizValue { name, module } => {
+            "the operator for `$name` of module `$module` must give equal results for equal arguments"
+        }
+        .ValueTooStrict { name, module, argument, minimum } => {
+            "argument $argument of the operator for `$name` of module `$module` must be able to be ${level_name(minimum)}"
+        }
+        .ValueArgumentTooHigh { name, module, argument, maximum } => {
+            "module `$module` gives argument $argument of `$name` a level above ${level_name(maximum)}"
+        }
+        .RecursiveParameterPrimed { name, argument } => "the recursive operator `$name` primes its argument $argument"
+        .ActionUnderAlways => "an action after `[]` must have the form `[A]_v`"
+        .ActionUnderEventually => "an action after `<>` must have the form `<<A>>_v`"
+        .ActionInTemporal { operator } => "`$operator` takes no action"
+        .ActionBesideTemporal { operator } => "`$operator` cannot combine an action and a temporal formula"
+        .ActionBoundOfTemporal => "the set of a quantifier over a temporal formula must be at most a state function"
+        .TemporalBound { operator } => "a bound variable of `$operator` ranges over a temporal formula"
+        .TemporalDomainOfNew => "the set of a `NEW` symbol cannot be a temporal formula"
+        .NameOfImplicitStep => "a step with `<*>` or `<+>` cannot have a name"
+        .StepAsExpression { name } => "step `$name` is not an expression"
+        .StepWithoutFact { name } => "step `$name` states nothing"
+        .StepNotConstant => "this step must be constant, because the goal is a temporal formula"
+        .CaseNotConstant => "this `CASE` must be constant, because the goal is a temporal formula"
+        .PickBoundNotConstant => "the set of this `PICK` must be constant, because its body is a temporal formula"
+        .HiddenExpression => "`HIDE` takes only the name of a theorem, an assumption or a step"
+        .DefinitionExpected => "`DEF` takes only the name of a definition"
+        .EmptyFacts => "a fact or a definition must follow"
+        .UnknownFactModule { name } => "nothing here extends or instantiates module `$name`"
         .Unsupported { construct } => "not supported: $construct"
         .TooDeep => "the specification is nested too deeply here"
         .TooLarge => "the specification is too large"
+    }
+}
+
+priv fn level_name(level: Level) -> str {
+    match level {
+        .Constant => "constant"
+        .State => "a state function"
+        .Action => "an action"
+        .Temporal => "a temporal formula"
     }
 }
 

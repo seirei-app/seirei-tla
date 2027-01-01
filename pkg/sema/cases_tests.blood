@@ -1,9 +1,9 @@
 namespace sema
 
-/// The codes that only level checking gives. Issue #16 owns them.
-const LEVEL_CODES: [str; 16] = [
+/// The codes that only the levels and the proofs give.
+const RANGED_CODES: [str; 22] = [
     "4205", "4206", "4244", "4245", "4246", "4247", "4272", "4273", "4290", "4310", "4311", "4312", "4313", "4314"
-    "4315", "4356"
+    "4315", "4350", "4351", "4352", "4353", "4354", "4356", "4357"
 ]
 
 /// What SANY said about one root module.
@@ -25,10 +25,14 @@ struct Difference {
 struct Tally {
     accepted: u64 = 0
     refused: u64 = 0
-    /// SANY refuses these for their proofs only, or for their levels only.
-    proof_only: u64 = 0
-    level_only: u64 = 0
     references: u64 = 0
+    levels: u64 = 0
+    /// The refusals whose code and exact range are both SANY's.
+    ranges: u64 = 0
+    /// The codes of those refusals.
+    ranged_codes: Set<str> = Set.new()
+    /// The accepted cases in which SANY's lists of all parameters are accidental. See `depends_on_hash_order`.
+    accidental: u64 = 0
     deliberate: u64 = 0
     /// Why, for the deliberate differences.
     reasons: Vec<str> = []
@@ -52,8 +56,10 @@ fn read_case(cases: [u8], mut at: u64, base: str) -> SanyCase fails { std.Malfor
 /// Paths in the file are relative to `base`, or absolute.
 ///
 /// `pinned` names the cases that must show a deliberate difference. No other case may show one, unless
-/// the cases are random edits, which can come across them again.
+/// the cases are random edits, which can come across them again. The result holds the codes that an error
+/// had together with SANY's exact range.
 fn compare_cases(file: str, base: str, part: u64, parts: u64, pinned: [str], is_random: bool)
+    -> Set<str>
     needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.test.Asserts }
     fails { std.sys.IoError, std.Malformed, std.Overflow }
 {
@@ -83,31 +89,32 @@ fn compare_cases(file: str, base: str, part: u64, parts: u64, pinned: [str], is_
         std.sys.Stdio.eprintln("== ${differences[i].name}\n${differences[i].text}")
     }
     std.sys.Stdio.eprintln("$file: $count cases, ${differences.len()} differences")
-    std.sys.Stdio.eprintln("  ${tally.accepted} accepted, with ${tally.references} equal references")
-    std.sys.Stdio.eprintln("  ${tally.refused} refused, with a code that SANY gives")
-    std.sys.Stdio.eprintln("  ${tally.level_only} accepted, where SANY refuses only the levels")
-    std.sys.Stdio.eprintln("  ${tally.proof_only} accepted, where SANY refuses only proofs, USE or HIDE")
+    let equal = "${tally.references} equal references and ${tally.levels} equal level lines"
+    std.sys.Stdio.eprintln("  ${tally.accepted} accepted, with $equal")
+    std.sys.Stdio.eprintln("  ${tally.accidental} of these compared without the lists of all parameters")
+    let ranged = "${tally.ranges} at its exact range"
+    std.sys.Stdio.eprintln("  ${tally.refused} refused, with a code that SANY gives, $ranged")
     std.sys.Stdio.eprintln("  ${tally.deliberate} deliberate differences: ${std.text.join(tally.reasons, "; ")}")
     assert count > 0
     assert is_random || tally.deliberate == pinned.len()
     assert differences.is_empty()
+    tally.ranged_codes
 }
 
 fn differs(case: SanyCase, mut tally: Tally) -> Option<str> needs { std.sys.Fs } {
-    let unowned = unowned_lines(case)
     let refuses = case.verdict != "ok"
-    match try load(case.root, case.library) {
-        .Ok(spec) => {
-            if refuses && unowned.len() > 0 { return .Some("SANY refuses this with ${case.verdict}, and we accept it") }
-            if refuses {
-                if case.body.contains("\tproof\n") { tally.proof_only += 1 } else { tally.level_only += 1 }
-                return .None
-            }
-            if defect(spec) is .Some(text) { return .Some("the result is malformed. $text") }
-            let difference = compare_references(case.body, spec)
+    match try load_and_check(case.root, case.library) {
+        .Ok((b, c)) => {
+            if refuses { return .Some("SANY refuses this with ${case.verdict}, and we accept it") }
+            if defect(b.spec) is .Some(text) { return .Some("the result is malformed. $text") }
+            let is_accidental = depends_on_hash_order(b, mut c)
+            let difference = compare_lines(case.body, b, c, is_accidental)
             if difference.is_none() {
                 tally.accepted += 1
-                tally.references += case.body.count("\n")
+                if is_accidental { tally.accidental += 1 }
+                let levels = case.body.count("level\t") + case.body.count("module\t")
+                tally.levels += levels
+                tally.references += case.body.count("\n") - levels
             }
             difference
         }
@@ -124,10 +131,69 @@ fn differs(case: SanyCase, mut tally: Tally) -> Option<str> needs { std.sys.Fs }
             let codes = case.verdict.split(",")
             let is_same = refuses && std.slice.any(codes, { one => one == code || one == "internal" })
             if !is_same { return .Some("SANY has ${case.verdict}, and we have $code: $error") }
+            let has_range = has_same_range(case.body, code, error)
+            if has_range {
+                tally.ranges += 1
+                tally.ranged_codes.insert(code.clone())
+            }
+            if !has_range && codes.contains(code) && needs_range(case.body, code) {
+                let range = range_text(error, module_name(error.path))
+                return .Some("SANY has another range for this:\n${case.body}We have $code $range: $error")
+            }
             tally.refused += 1
             .None
         }
     }
+}
+
+/// Whether the error is one of a level, a proof step or a name in a proof, which must have SANY's exact
+/// range.
+fn needs_range(body: str, code: str) -> bool {
+    if std.slice.any(RANGED_CODES, { known => known == code }) { return true }
+    std.slice.any(["4003", "4004", "4005", "4200"], { known => known == code })
+        && !std.slice.any(body.lines(), { line => line.starts_with("$code\t") && !line.ends_with("\tproof") })
+}
+
+fn has_same_range(body: str, code: str, error: Error) -> bool needs { std.sys.Fs } {
+    for line in body.lines() {
+        let fields = line.split("\t")
+        if fields[0] != code { continue }
+        let place = fields[1].split(":")
+        if place.len() != 4 { continue }
+        if range_text(error, place[0]) == "${place[1]}:${place[2]}:${place[3]}" { return true }
+    }
+    false
+}
+
+/// `line:column-line:column`, where the end is the last character, as SANY counts. In a module that it
+/// took out of the root file, it counts the lines from the first one of that module.
+fn range_text(error: Error, module: str) -> str needs { std.sys.Fs } {
+    let .Some(location) = error.location else { return "-" }
+    let start = location.position
+    let source = source_of(error.path)
+    let offset: u64 = 0
+    if module != module_name(error.path) && extract_module(source, module) is .Some(extracted) {
+        offset = (extracted.find_index { byte => byte != '\n' }) ?? 0
+        source = extracted
+    }
+    let end = std.num.min(location.span.end, source.len())
+    let tokens = match try syntax.lex(source[..end]) {
+        .Ok(lexed) => lexed.tokens
+        .Err(_) => []
+    }
+    if tokens.len() == 0 { return "-" }
+    let last = tokens[tokens.len() - 1]
+    let column = last.position.column + last.span.end - last.span.start - 1
+    if start.line <= offset { return "-" }
+    "${start.line - offset}:${start.column}-${last.position.line - offset}:$column"
+}
+
+/// The path of a bundled module names no file.
+fn source_of(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    for (name, text) in BUNDLED {
+        if path == "modules/$name.tla" { return std.bytes.of_str(text) }
+    }
+    std.sys.Fs.read(path) ?? []
 }
 
 /// Why we refuse something that SANY accepts. The README explains each one.
@@ -141,20 +207,8 @@ fn known_difference(kind: Error.Kind) -> Option<str> {
     }
 }
 
-/// The codes of the errors that this package must find, which leaves out proofs and levels.
-fn unowned_lines(case: SanyCase) -> Vec<str> {
-    if case.verdict == "ok" { return [] }
-    let found: Vec<str> = []
-    for line in case.body.lines() {
-        let fields = line.split("\t")
-        if line.ends_with("\tproof") || std.slice.any(LEVEL_CODES, { code => code == fields[0] }) { continue }
-        found.push(fields[0].clone())
-    }
-    if found.is_empty() && case.verdict.contains("internal") { found.push("internal") }
-    found
-}
-
-fn compare_references(expected: str, spec: Spec) -> Option<str> {
+fn compare_lines(expected: str, b: Builder, c: Checker, is_accidental: bool) -> Option<str> {
+    let spec = b.spec
     let wanted: Set<str> = Set.new()
     for line in expected.lines() { wanted.insert(line.clone()) }
     let given: Set<str> = Set.new()
@@ -174,6 +228,12 @@ fn compare_references(expected: str, spec: Spec) -> Option<str> {
                 }
             }
         }
+    }
+    let known = c.clone()
+    add_level_lines(b, mut known, mut given)
+    if is_accidental {
+        given = without_all_parameters(given)
+        wanted = without_all_parameters(wanted)
     }
     let lines: Vec<str> = []
     for line in given.items() {
@@ -219,4 +279,114 @@ fn place_text(spec: Spec, place: Place) -> str {
         line -= file.ast.locations.modules[file.ast.root.index.to_u64()].position.line - 1
     }
     "${file.name}:$line:${place.column}"
+}
+
+/// The lines that `SanyLevels` writes. See corpus/README.md.
+fn add_level_lines(b: Builder, mut known: Checker, mut lines: Set<str>) {
+    for index in 0..b.spec.modules.len() {
+        let module = b.spec.modules[index]
+        if b.spec.files[module.place.file.index.to_u64()].bundled { continue }
+        let id = Module.Id { index: index.to_u32() }
+        let is_learned = (try learn_module(b, mut known, id)) is .Ok(_)
+        let is_constant = is_learned && known.modules.get_view(id.index) is .Some(levels) && levels.is_constant
+        lines.insert("module\t${module.name}\t${if is_constant { "constant" } else { "other" }}")
+        for (name, entry) in module.scope.names.entries() {
+            let .Symbol(.Definition(definition)) = entry.named else { continue }
+            let file = b.spec.definitions[definition.index.to_u64()].place.file
+            if b.spec.files[file.index.to_u64()].bundled { continue }
+            let .Some(meaning) = known.meanings.get_view(definition) else { continue }
+            let text = "${meaning_text(meaning)}\t${free_text(b.spec, meaning.levels)}"
+            lines.insert("level\t${module.name}\t$name\t${digit(meaning.levels.level)}\t$text")
+        }
+    }
+}
+
+/// Whether the value of a symbol in an `INSTANCE` mentions another one that the same `INSTANCE` replaces.
+/// SANY replaces them one after the other, in the order of a hash table, so what it says of all parameters
+/// is accidental.
+fn depends_on_hash_order(b: Builder, mut known: Checker) -> bool {
+    for i in 0..b.spec.instances.len() {
+        let id = Instance.Id { index: i.to_u32() }
+        if !((try learn_values(b, mut known, id)) is .Ok(_)) { continue }
+        let .Some(values) = known.values.get_view(id.index) else { continue }
+        for j in 0..values.targets.len() {
+            for symbol in values.operands[j].levels.all_parameters.items() {
+                if symbol != values.targets[j] && values.targets.contains(symbol) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// Drops the last two groups of every level line.
+fn without_all_parameters(lines: Set<str>) -> Set<str> {
+    let found: Set<str> = Set.new()
+    for line in lines.items() {
+        let fields = line.split("\t")
+        if fields[0] != "level" || fields[5] == "-" {
+            found.insert(line.clone())
+            continue
+        }
+        let groups = fields[5].split(";")
+        groups.truncate(4)
+        fields[5] = std.text.join(groups, ";")
+        if fields[5] == ";;;" { fields[5] = "-" }
+        found.insert(std.text.join(fields, "\t"))
+    }
+    found
+}
+
+fn digit(level: Level) -> str {
+    match level {
+        .Constant => "0"
+        .State => "1"
+        .Action => "2"
+        .Temporal => "3"
+    }
+}
+
+fn flag(value: bool) -> str { if value { "1" } else { "0" } }
+
+fn meaning_text(meaning: Meaning) -> str {
+    let all: Vec<str> = []
+    for i in 0..meaning.maximums.len() {
+        let conditions: Vec<str> = []
+        for one in meaning.conditions.items_view() {
+            if one.operator == i.to_u32() { conditions.push("${one.parameter}/${one.argument}") }
+        }
+        conditions.sort()
+        let minimums = std.text.join([digit(level) for level in meaning.minimums[i]], "")
+        let flags = "${flag(meaning.counts[i])},${flag(meaning.leibniz[i])}"
+        all.push("${digit(meaning.maximums[i])},$flags,$minimums,${std.text.join(conditions, "+")}")
+    }
+    if all.is_empty() { "-" } else { std.text.join(all, ";") }
+}
+
+fn free_text(spec: Spec, levels: Levels) -> str {
+    let constraints: Vec<str> = []
+    levels.constraints.for_each { symbol, level => constraints.push("${spec.name(symbol)}=${digit(level)}") }
+    let arguments: Vec<str> = []
+    levels.argument_levels.for_each { place, level =>
+        arguments.push("${spec.name(place.operator)}/${place.index}=${digit(level)}")
+    }
+    let uses: Vec<str> = []
+    for one in levels.argument_uses.items_view() {
+        uses.push("${spec.name(one.place.operator)}/${one.place.index}/${spec.name(one.parameter)}")
+    }
+    let groups = [
+        names_text(spec, levels.parameters), joined(constraints), joined(arguments), joined(uses)
+        names_text(spec, levels.all_parameters), names_text(spec, levels.non_leibniz)
+    ].to_vec()
+    let text = std.text.join(groups, ";")
+    if text == ";;;;;" { "-" } else { text }
+}
+
+fn names_text(spec: Spec, symbols: Set<Symbol>) -> str { joined([spec.name(symbol) for symbol in symbols.items()]) }
+
+fn joined(items: Vec<str>) -> str {
+    let found: Set<str> = Set.new()
+    for item in items { found.insert(item.clone()) }
+    let sorted = found.items()
+    sorted.sort()
+    std.text.join(sorted, ",")
 }

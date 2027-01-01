@@ -22,7 +22,7 @@ priv enum Part.Kind {
 }
 
 /// A definition that a path goes into.
-priv struct Level {
+priv struct Entered {
     priv definition: Definition.Id
     /// The definition as the text writes it, and the instances that made `definition` from it. The
     /// outermost instance comes first. A selection follows the text, because a copy can differ from it.
@@ -42,7 +42,27 @@ priv enum Target {
     Expr { id: Expr.Id, layers: u64 }
     Operator(Argument)
     Sequent(Sequent.Id)
-    New
+    New { local: Local.Id, domain: Option<Expr.Id> }
+}
+
+/// What a path must lead to.
+@derive(Copy, Eq)
+priv enum Purpose {
+    /// An expression or an operator.
+    Value
+    /// An entry of `BY`, `USE` or `HIDE`.
+    Fact
+    /// An entry of `DEF`.
+    Definition
+}
+
+@derive(Copy)
+priv enum Found {
+    Argument(Argument)
+    /// A fact that is not an expression.
+    Premise(Premise)
+    /// An instance, a step or a definition, which has no levels to check.
+    Nothing
 }
 
 priv fn resolve_path_expr(ast: syntax.Ast, mut r: Resolver, id: syntax.Expr.Id) -> Expr.Id fails { Error } {
@@ -102,7 +122,9 @@ priv fn parts_of(ast: syntax.Ast, r: Resolver, id: syntax.Expr.Id) -> Vec<Part> 
         .Name(name) => parts.push(name_part(ast, name, .None))
         .Apply { operator, arguments } => parts.push(name_part(ast, operator, .Some(arguments)))
         .Select(selectors) => {
+            let places = selector_locations(r, whole)
             for selector in ast.nodes.selectors.items(selectors) {
+                let location = if parts.len() < places.len() { places[parts.len()] } else { whole }
                 let kind: Part.Kind = match selector {
                     .Name(name) => {
                         parts.push(name_part(ast, name, .None))
@@ -113,13 +135,13 @@ priv fn parts_of(ast: syntax.Ast, r: Resolver, id: syntax.Expr.Id) -> Vec<Part> 
                         continue
                     }
                     .Arguments(arguments) => {
-                        parts.push(Part { kind: .Arguments, arguments: .Some(arguments), location: whole })
+                        parts.push(Part { kind: .Arguments, arguments: .Some(arguments), location })
                         continue
                     }
                     .Number { radix, digits } => {
                         let value = std.num.parse_u64(ast.nodes.texts[digits.index.to_u64()]) ?? std.u64.MAX
                         if radix != .Decimal || value > 0x7fff_ffff {
-                            fail refuse(r, .BadSelection(.BadNumber), whole)
+                            fail refuse(r, .BadSelection(.BadNumber), location)
                         }
                         .Number(value)
                     }
@@ -129,12 +151,38 @@ priv fn parts_of(ast: syntax.Ast, r: Resolver, id: syntax.Expr.Id) -> Vec<Part> 
                     // After `]_`, `>>_`, `WF_` and `SF_`, SANY reads `@` as the name of a label.
                     .At => if is_subscript(r, whole) { .Name("@") } else { .At }
                 }
-                parts.push(Part { kind, arguments: .None, location: whole })
+                parts.push(Part { kind, arguments: .None, location })
             }
         }
         _ => {}
     }
     parts
+}
+
+/// Where the parts between the `!` of a path are. A name is without its arguments.
+priv fn selector_locations(r: Resolver, whole: syntax.Location) -> Vec<syntax.Location> {
+    let found: Vec<syntax.Location> = []
+    let depth: u64 = 0
+    let is_start = true
+    let is_arguments = false
+    for at in token_index(r, whole.span.start)..r.tokens.len() {
+        let token = r.tokens[at]
+        if token.span.start >= whole.span.end { break }
+        if is_start {
+            found.push(syntax.Location { span: token.span, position: token.position })
+            is_arguments = token.kind == .Punctuation(.LeftParen)
+        }
+        is_start = false
+        match token.kind {
+            .Punctuation(.LeftParen) => depth += 1
+            .Punctuation(.RightParen) => depth -= 1
+            .Punctuation(.Bang) if depth == 0 => is_start = true
+            _ => {}
+        }
+        if is_arguments { found[found.len() - 1].span.end = token.span.end }
+        if depth == 0 { is_arguments = false }
+    }
+    found
 }
 
 priv fn is_subscript(r: Resolver, location: syntax.Location) -> bool {
@@ -160,12 +208,15 @@ priv fn operand_index(kind: Part.Kind, count: u64) -> Option<u64> {
 /// A walk along a path. It is in one of SANY's three modes: it looks for a name, it follows labels, or
 /// it goes into an expression.
 priv struct Walk {
-    priv levels: Vec<Level>
+    priv levels: Vec<Entered>
     /// The arguments so far, for the names of all levels.
     priv values: Vec<Argument>
     /// The scope for the next name: a `LET`, or `.None` for the current scope.
     priv inside: Option<Expr.Id>
     priv at: u64
+    priv purpose: Purpose
+    /// Whether the last part was the 1 in `<1>2!1!2`, where step `<1>2` is a `SUFFICES ASSUME`.
+    priv in_suffices: bool
 }
 
 /// Resolves a name or a path where an operator with `arity` parameters belongs, or an expression when
@@ -173,12 +224,28 @@ priv struct Walk {
 priv fn resolve_path(ast: syntax.Ast, mut r: Resolver, parts: Vec<Part>, arity: u32, whole: syntax.Location)
     -> Argument fails { Error }
 {
-    let w = Walk { levels: [], values: [], inside: .None, at: 0 }
+    match follow_path(ast, mut r, parts, arity, whole, .Value)? {
+        .Argument(argument) => argument
+        _ => fail refuse(r, .BadSelection(.NotAnExpression), whole)
+    }
+}
+
+/// In a `DEF` clause, `arity` is `ANY_ARITY`, because its entries have no arguments.
+priv fn follow_path(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    parts: Vec<Part>,
+    arity: u32,
+    whole: syntax.Location,
+    purpose: Purpose,
+) -> Found fails { Error } {
+    let w = Walk { levels: [], values: [], inside: .None, at: 0, purpose, in_suffices: false }
     loop {
-        let symbol = find_name(ast, mut r, mut w, parts, arity, whole)?
+        let .Some(symbol) = find_name(ast, mut r, mut w, parts, arity, whole)? else { return .Nothing }
         if w.at == parts.len() {
-            if w.levels.len() == 0 { return name_alone(mut r, w, symbol, arity, whole)? }
-            return finish_at_name(mut r, w, symbol, arity, whole)?
+            if purpose == .Definition { return name_definition(mut r, symbol, whole)? }
+            if w.levels.len() == 0 { return .Argument(name_alone(mut r, w, symbol, arity, whole)?) }
+            return .Argument(finish_at_name(mut r, w, symbol, arity, whole)?)
         }
         let .Definition(id) = symbol else { fail refuse(r, .BadSelection(.NotADefinition), whole) }
         w.levels.push(open_level(r, id, whole)?)
@@ -187,8 +254,22 @@ priv fn resolve_path(ast: syntax.Ast, mut r: Resolver, parts: Vec<Part>, arity: 
     }
 }
 
+const ANY_ARITY: u32 = 0xffff_ffff
+
+/// The end of a `DEF` entry.
+priv fn name_definition(mut r: Resolver, symbol: Symbol, whole: syntax.Location) -> Found fails { Error } {
+    if symbol is .Definition(id) {
+        let name = r.b.spec.name(symbol)
+        if definition_of(r.b.spec, id).kind == .Operator || !name.starts_with("<") {
+            refer(mut r, whole, symbol)
+            return .Nothing
+        }
+    }
+    fail refuse(r, .DefinitionExpected, whole)
+}
+
 /// Reads `I!J!Op` up to the first prefix that names something other than an instance. `w.at` goes to
-/// the part after it.
+/// the part after it. The result is `.None` where a path in a proof ends at an instance or a step.
 priv fn find_name(
     ast: syntax.Ast,
     mut r: Resolver,
@@ -196,40 +277,55 @@ priv fn find_name(
     parts: Vec<Part>,
     arity: u32,
     whole: syntax.Location,
-) -> Symbol fails { Error } {
+) -> Option<Symbol> fails { Error } {
     let name = ""
     let counted: u64 = 0
     let waiting: Vec<syntax.Expr.Id> = []
     let is_start = true
+    let known: Option<syntax.Location> = .None
     while w.at < parts.len() {
         let part = parts[w.at]
         if is_start && arity > 0 && part.arguments.is_some() {
-            fail refuse(r, .BadSelection(.UnexpectedArguments), whole)
+            fail refuse(r, .BadSelection(.UnexpectedArguments), part.location)
         }
         is_start = false
         if part.arguments is .Some(list) { waiting.append_copy(ast.nodes.expr_lists.items(list).to_vec()) }
         let .Name(text) = part.kind else {
-            if name.is_empty() { fail refuse(r, .BadSelection(.NoName), whole) }
+            if name.is_empty() { fail refuse(r, .BadSelection(.NoName), part.location) }
             w.at += 1
             continue
         }
         name = if name.is_empty() { text.clone() } else { "$name!$text" }
+        known = .Some(extended_to(known, part.location))
         let found = if w.inside is .Some(let_id) { look_up_in(r, let_id, name) } else { look_up(r, name) }
         w.at += 1
         let .Some(named) = found else { continue }
         if named is .Symbol(.Definition(id)) && w.at < parts.len() && open_recursion_of(r, id).is_some() {
             take_arguments(ast, mut r, mut w, named, name, arity, mut counted, mut waiting, part, whole)?
-            fail refuse(r, .BadSelection(.InsideItself), whole)
+            fail refuse(r, .BadSelection(.InsideItself), part.location)
         }
-        if named is .Symbol(symbol) && !(symbol is .Definition(_)) && parts.len() > 1 {
-            fail refuse(r, .BadSelection(.NotADefinition), whole)
+        let is_declared = named is .Symbol(symbol) && !(symbol is .Definition(_)) || named is .Step { .. }
+        if is_declared && parts.len() > 1 {
+            fail refuse(r, .BadSelection(.NotADefinition), part.location)
         }
         take_arguments(ast, mut r, mut w, named, name, arity, mut counted, mut waiting, part, whole)?
-        if named is .Symbol(symbol) { return symbol }
-        if w.at == parts.len() { fail refuse(r, .IncompleteName { name }, whole) }
+        if named is .Symbol(symbol) { return .Some(symbol) }
+        if named is .Step { defines } {
+            if w.purpose == .Definition && defines { return .None }
+            fail refuse(r, .StepWithoutFact { name }, whole)
+        }
+        if w.at == parts.len() {
+            if w.purpose != .Value { return .None }
+            fail refuse(r, .IncompleteName { name }, part.location)
+        }
         is_start = true
     }
-    fail refuse(r, .Undefined { name }, whole)
+    fail refuse(r, .Undefined { name }, known ?? whole)
+}
+
+priv fn extended_to(first: Option<syntax.Location>, last: syntax.Location) -> syntax.Location {
+    let .Some(start) = first else { return last }
+    syntax.Location { span: syntax.Span { start: start.span.start, end: last.span.end }, position: start.position }
 }
 
 priv fn look_up_in(r: Resolver, let_id: Expr.Id, name: str) -> Option<Scope.Named> {
@@ -257,7 +353,7 @@ priv fn take_arguments(
     let total = arity_of(r.b, named).to_u64()
     if arity == 0 {
         if counted + waiting.len() != total {
-            let location = if part.arguments.is_some() { part.location } else { whole }
+            let location = if part.arguments.is_some() { arguments_of(r, part) } else { whole }
             let expected = (total - std.num.min(counted, total)).to_u32()
             let kind: Error.Kind = .WrongArgumentCount { name: name.clone(), expected, found: waiting.len().to_u32() }
             fail refuse(r, kind, location)
@@ -277,6 +373,23 @@ priv fn take_arguments(
     }
     waiting.clear()
     counted = total
+}
+
+/// `(a, b)`
+priv fn arguments_of(r: Resolver, part: Part) -> syntax.Location {
+    if part.kind == .Arguments { return part.location }
+    let at = token_index(r, part.location.span.end)
+    let first = location_of_token(r, at)
+    let depth: u64 = 0
+    while at < r.tokens.len() {
+        if r.tokens[at].kind == .Punctuation(.LeftParen) { depth += 1 }
+        if r.tokens[at].kind == .Punctuation(.RightParen) { depth -= 1 }
+        if depth == 0 { break }
+        at += 1
+    }
+    syntax.Location {
+        span: syntax.Span { start: first.span.start, end: r.tokens[at].span.end }, position: first.position
+    }
 }
 
 /// The parameters of `I!J`: those of `I`, and then those of `J`.
@@ -351,18 +464,25 @@ priv fn name_alone(mut r: Resolver, w: Walk, symbol: Symbol, arity: u32, whole: 
         }
         return .Operator(symbol)
     }
-    if symbol is .Definition(id) && definition_of(r.b.spec, id).body is .Sequent(_) {
-        fail refuse(r, .SequentAsExpression, whole)
+    if w.purpose == .Value && symbol is .Definition(id) {
+        match definition_of(r.b.spec, id).body {
+            .Sequent(_) => fail refuse(r, .SequentAsExpression, whole)
+            .Expr(body) => {
+                if definition_of(r.b.spec, id).kind != .Operator && r.b.outline.steps.contains(body.index) {
+                    fail refuse(r, .StepAsExpression { name: r.b.spec.name(symbol) }, whole)
+                }
+            }
+        }
     }
     .Expr(add_call(mut r.b, symbol, w.values, place_at(r, whole))?)
 }
 
-priv fn open_level(r: Resolver, id: Definition.Id, whole: syntax.Location) -> Level fails { Error } {
+priv fn open_level(r: Resolver, id: Definition.Id, whole: syntax.Location) -> Entered fails { Error } {
     let original = id
     let instances: Vec<Instance.Id> = []
     while definition_of(r.b.spec, original).origin is .Some(origin) {
         if r.b.detached.contains(original) {
-            if r.b.copiers[origin.instance.index.to_u64()].shadows.len() > 0 {
+            if !r.in_proof && r.b.copiers[origin.instance.index.to_u64()].shadows.len() > 0 {
                 let construct = "a path into an operator of an `INSTANCE` in a `LET` that a path selected"
                 fail refuse(r, .Unsupported { construct }, whole)
             }
@@ -372,7 +492,7 @@ priv fn open_level(r: Resolver, id: Definition.Id, whole: syntax.Location) -> Le
         original = origin.source
     }
     let names = r.b.spec.local_lists.items(definition_of(r.b.spec, original).parameters).to_vec()
-    Level { definition: id, original, instances, names, lets: [], functions: [] }
+    Entered { definition: id, original, instances, names, lets: [], functions: [] }
 }
 
 /// Goes into the definition of the last level. It stops at the end of the path, or at a `LET` whose
@@ -394,7 +514,10 @@ priv fn follow(
     if parts[w.at].kind is .Name(_) {
         while w.at < parts.len() && parts[w.at].kind is .Name(label) {
             let is_outer = !after_name
-            target = follow_label(ast, mut r, mut w, target, is_outer, label, parts[w.at].arguments, arity, whole)?
+            let part = parts[w.at]
+            target = follow_label(
+                ast, mut r, mut w, target, is_outer, label, part.arguments, arity, part.location
+            )?
             after_name = false
             w.at += 1
         }
@@ -404,24 +527,26 @@ priv fn follow(
     let is_first = true
     while w.at < parts.len() {
         let part = parts[w.at]
-        if part.arguments.is_some() && arity > 0 { fail refuse(r, .BadSelection(.UnexpectedArguments), whole) }
+        if part.arguments.is_some() && arity > 0 { fail refuse(r, .BadSelection(.UnexpectedArguments), part.location) }
         let is_last = w.at + 1 == parts.len()
         if part.kind == .Colon {
             let before_name = !is_last && parts[w.at + 1].kind is .Name(_)
             if !is_first || !(before_name || (is_last && after_name)) {
-                fail refuse(r, .BadSelection(.MisplacedColon), whole)
+                fail refuse(r, .BadSelection(.MisplacedColon), part.location)
             }
         } else {
-            target = select(ast, mut r, mut w, target, parts, whole)?
+            target = select(ast, mut r, mut w, target, parts)?
         }
         w.at += 1
         is_first = false
         if w.at == parts.len() { break }
-        if parts[w.at].kind == .Colon { fail refuse(r, .BadSelection(.MisplacedColon), whole) }
+        if parts[w.at].kind == .Colon { fail refuse(r, .BadSelection(.MisplacedColon), part.location) }
         if parts[w.at].kind is .Name(_) {
-            let .Expr { id, layers } = without_labels(r.b, target) else { fail refuse(r, .BadSelection(.NoLet), whole) }
+            let .Expr { id, layers } = without_labels(r.b, target) else {
+                fail refuse(r, .BadSelection(.NoLet), part.location)
+            }
             if layers < layers_of(r.b, id) || !(expr_of(r.b.spec, id) is .Let { .. }) {
-                fail refuse(r, .BadSelection(.NoLet), whole)
+                fail refuse(r, .BadSelection(.NoLet), part.location)
             }
             w.levels[level].lets.push(id)
             w.inside = .Some(id)
@@ -470,9 +595,9 @@ priv fn follow_label(
     label: str,
     arguments: Option<syntax.List<syntax.Expr.Id>>,
     arity: u32,
-    whole: syntax.Location,
+    location: syntax.Location,
 ) -> Target fails { Error } {
-    if arity > 0 && arguments.is_some() { fail refuse(r, .BadSelection(.UnexpectedArguments), whole) }
+    if arity > 0 && arguments.is_some() { fail refuse(r, .BadSelection(.UnexpectedArguments), location) }
     let hit: Option<LabelHit> = .None
     if r.b.text_indexes.lookup(label) is .Some(text) {
         hit = match if from_label { without_label(r.b, from) } else { from } {
@@ -481,8 +606,9 @@ priv fn follow_label(
             _ => .None
         }
     }
-    let .Some(found) = hit else { fail refuse(r, .UnknownLabel { name: label.clone() }, whole) }
-    if found.depends_on_new { fail refuse(r, .BadSelection(.DependsOnNew), whole) }
+    let .Some(found) = hit else { fail refuse(r, .UnknownLabel { name: label.clone() }, location) }
+    let is_open = from is .Sequent(id) && r.b.outline.open_goals.contains(id.index)
+    if found.depends_on_new && !is_open { fail refuse(r, .BadSelection(.DependsOnNew), location) }
     let given: Vec<syntax.Expr.Id> = match arguments {
         .Some(list) => ast.nodes.expr_lists.items(list).to_vec()
         .None => []
@@ -491,7 +617,7 @@ priv fn follow_label(
         if given.len() != found.parameters.count {
             let expected = found.parameters.count
             let count = given.len().to_u32()
-            fail refuse(r, .LabelArgumentCount { label: label.clone(), expected, found: count }, whole)
+            fail refuse(r, .LabelArgumentCount { label: label.clone(), expected, found: count }, location)
         }
         for id in given { w.values.push(.Expr(resolve_operand(ast, mut r, id)?)) }
     }
@@ -570,16 +696,26 @@ priv fn select(
     mut w: Walk,
     from: Target,
     parts: Vec<Part>,
-    whole: syntax.Location,
 ) -> Target fails { Error } {
-    let no_operand = refuse(r, .BadSelection(.NoSuchOperand), whole)
     let part = parts[w.at]
+    let no_operand = refuse(r, .BadSelection(.NoSuchOperand), part.location)
     match without_labels(r.b, from) {
-        .New => fail refuse(r, .BadSelection(.NotAnExpression), whole)
-        .Sequent(id) => select_in_sequent(r, id, part, whole)?
+        // SANY blames the part that selected the `NEW`.
+        .New { .. } => fail refuse(r, .BadSelection(.NotAnExpression), parts[w.at - 1].location)
+        .Sequent(id) => {
+            if r.b.outline.suffices.contains(id.index) && !w.in_suffices {
+                if operand_index(part.kind, 1).is_none() { fail no_operand }
+                w.in_suffices = true
+                return .Sequent(id)
+            }
+            w.in_suffices = false
+            select_in_sequent(r, id, part)?
+        }
         .Operator(argument) => {
-            let .Lambda { parameters, body } = argument else { fail refuse(r, .BadSelection(.NotADefinition), whole) }
-            select_body(ast, mut r, mut w, parameters, body, part, whole)?
+            let .Lambda { parameters, body } = argument else {
+                fail refuse(r, .BadSelection(.NotADefinition), part.location)
+            }
+            select_body(ast, mut r, mut w, parameters, body, part)?
         }
         .Expr { id, layers } => {
             let all = if r.b.selections.get_view(id.index) is .Some(view_of) { view_of.to_owned() } else { [] }
@@ -592,7 +728,7 @@ priv fn select(
                     .Applied => return operand_of_call(r.b, values_of(r.b, id), part.kind) ?? fail no_operand
                 }
             }
-            select_in_expr(ast, mut r, mut w, id, parts, whole)?
+            select_in_expr(ast, mut r, mut w, id, parts)?
         }
     }
 }
@@ -613,22 +749,24 @@ priv fn operand_of_call(b: Builder, arguments: Vec<Argument>, kind: Part.Kind) -
     }
 }
 
-priv fn select_in_sequent(r: Resolver, id: Sequent.Id, part: Part, whole: syntax.Location) -> Target
+priv fn select_in_sequent(r: Resolver, id: Sequent.Id, part: Part) -> Target
     fails { Error }
 {
     let sequent = r.b.spec.sequents[id.index.to_u64()]
     let premises = r.b.spec.premises.items(sequent.premises)
     let .Some(index) = operand_index(part.kind, premises.len() + 1) else {
-        fail refuse(r, .BadSelection(.NoSuchOperand), whole)
+        fail refuse(r, .BadSelection(.NoSuchOperand), part.location)
     }
     for i in 0..index {
-        if premises[i] is .New { .. } { fail refuse(r, .BadSelection(.DependsOnNew), whole) }
+        if premises[i] is .New { .. } && !r.b.outline.open_goals.contains(id.index) {
+            fail refuse(r, .BadSelection(.DependsOnNew), part.location)
+        }
     }
     if index == premises.len() { return .Expr { id: sequent.goal, layers: 0 } }
     match premises[index] {
         .Expr(premise) => .Expr { id: premise, layers: 0 }
         .Sequent(inner) => .Sequent(inner)
-        .New { .. } => .New
+        .New { local, domain } => .New { local, domain }
     }
 }
 
@@ -640,12 +778,11 @@ priv fn select_body(
     names: syntax.List<Local.Id>,
     body: Expr.Id,
     part: Part,
-    whole: syntax.Location,
 ) -> Target fails { Error } {
-    if part.kind != .At && part.kind != .Arguments { fail refuse(r, .BadSelection(.NoSuchOperand), whole) }
+    if part.kind != .At && part.kind != .Arguments { fail refuse(r, .BadSelection(.NoSuchOperand), part.location) }
     let locals = r.b.spec.local_lists.items(names).to_vec()
     if part.arguments is .Some(list) {
-        if list.count != locals.len() { fail refuse(r, .BadSelection(.WrongArgumentCount), whole) }
+        if list.count != locals.len() { fail refuse(r, .BadSelection(.WrongArgumentCount), part.location) }
         for id in ast.nodes.expr_lists.items(list) { w.values.push(.Expr(resolve_operand(ast, mut r, id)?)) }
     }
     let level = w.levels.len() - 1
@@ -659,7 +796,6 @@ priv fn select_in_expr(
     mut w: Walk,
     id: Expr.Id,
     parts: Vec<Part>,
-    whole: syntax.Location,
 ) -> Target fails { Error } {
     let part = parts[w.at]
     let expr = expr_of(r.b.spec, id)
@@ -667,7 +803,7 @@ priv fn select_in_expr(
     let operands: Vec<Expr.Id> = match expr {
         .Apply { arguments, .. } => {
             let list = r.b.spec.arguments.items(arguments).to_vec()
-            return operand_of_call(r.b, list, part.kind) ?? fail refuse(r, .BadSelection(.NoSuchOperand), whole)
+            return operand_of_call(r.b, list, part.kind) ?? fail refuse(r, .BadSelection(.NoSuchOperand), part.location)
         }
         .Let { body, .. } => {
             let level = w.levels.len() - 1
@@ -683,7 +819,7 @@ priv fn select_in_expr(
                     let level = w.levels.len() - 1
                     w.levels[level].functions.push(id)
                 }
-                return select_body(ast, mut r, mut w, names, body, part, whole)?
+                return select_body(ast, mut r, mut w, names, body, part)?
             }
             domains
         }
@@ -701,26 +837,26 @@ priv fn select_in_expr(
         }
         .Except { function, updates } => {
             if operand_index(part.kind, updates.count.to_u64() + 1) is .Some(index) && index > 0 {
-                fail refuse(r, .BadSelection(.ExceptUpdate), whole)
+                fail refuse(r, .BadSelection(.ExceptUpdate), part.location)
             }
             if operand_index(part.kind, updates.count.to_u64() + 1).is_some() { [function] } else { [] }
         }
         .Fairness { subscript, action, .. } => [subscript, action]
         .Case { arms, other } => {
             w.at += 1
-            if w.at == parts.len() { fail refuse(r, .BadSelection(.CaseNeedsTwo), whole) }
+            if w.at == parts.len() { fail refuse(r, .BadSelection(.CaseNeedsTwo), part.location) }
             let list = r.b.spec.arms.items(arms).to_vec()
             let count = list.len() + if other.is_some() { 1 } else { 0 }
             let .Some(arm) = operand_index(part.kind, count) else {
-                fail refuse(r, .BadSelection(.NoSuchOperand), whole)
+                fail refuse(r, .BadSelection(.NoSuchOperand), part.location)
             }
             let .Some(side) = operand_index(parts[w.at].kind, 2) else {
-                fail refuse(r, .BadSelection(.CaseNeedsTwo), whole)
+                fail refuse(r, .BadSelection(.CaseNeedsTwo), parts[w.at].location)
             }
             let chosen = if arm < list.len() {
                 if side == 0 { list[arm].condition } else { list[arm].value }
             } else {
-                if side == 0 { fail refuse(r, .BadSelection(.CaseNeedsTwo), whole) }
+                if side == 0 { fail refuse(r, .BadSelection(.CaseNeedsTwo), parts[w.at].location) }
                 other ?? id
             }
             return .Expr { id: chosen, layers: 0 }
@@ -728,7 +864,7 @@ priv fn select_in_expr(
         _ => children(r.b.spec, expr)
     }
     let .Some(index) = operand_index(part.kind, operands.len()) else {
-        fail refuse(r, .BadSelection(.NoSuchOperand), whole)
+        fail refuse(r, .BadSelection(.NoSuchOperand), part.location)
     }
     .Expr { id: operands[index], layers: 0 }
 }
@@ -768,7 +904,9 @@ priv fn finish_at_name(mut r: Resolver, w: Walk, symbol: Symbol, arity: u32, who
 {
     let .Definition(id) = symbol else { fail refuse(r, .BadSelection(.NotADefinition), whole) }
     let place = place_at(r, whole)
-    if definition_of(r.b.spec, id).body is .Sequent(_) { fail refuse(r, .SequentAsExpression, whole) }
+    if w.purpose == .Value && definition_of(r.b.spec, id).body is .Sequent(_) {
+        fail refuse(r, .SequentAsExpression, whole)
+    }
     let parameters = r.b.spec.local_lists.items(definition_of(r.b.spec, id).parameters).to_vec()
     if is_closed(w) {
         // Nothing but the `LET`s stands between the name and its definition, so this is a plain call.
@@ -801,7 +939,7 @@ priv fn record(mut r: Resolver, w: Walk, place: Place, selected: Place) {
     r.b.spec.references.push(Reference { place, target: .Selection { definition, selected } })
 }
 
-priv fn put_in_lets(mut b: Builder, levels: Vec<Level>, body: Expr.Id) -> Expr.Id fails { Error } {
+priv fn put_in_lets(mut b: Builder, levels: Vec<Entered>, body: Expr.Id) -> Expr.Id fails { Error } {
     let result = body
     for i in 0..levels.len() {
         let lets = levels[levels.len() - 1 - i].lets
@@ -809,6 +947,7 @@ priv fn put_in_lets(mut b: Builder, levels: Vec<Level>, body: Expr.Id) -> Expr.I
             let let_id = lets[lets.len() - 1 - j]
             let .Let { definitions, .. } = expr_of(b.spec, let_id) else { continue }
             result = add_expr(mut b, .Let { definitions, body: result }, place_of(b.spec, let_id))?
+            b.outline.added_lets.insert(result.index)
         }
     }
     result
@@ -836,19 +975,27 @@ priv fn place_of_target(b: Builder, target: Target, place: Place) -> Place {
     place_of(b.spec, id)
 }
 
-priv fn finish(mut r: Resolver, w: Walk, target: Target, arity: u32, whole: syntax.Location) -> Argument
+priv fn finish(mut r: Resolver, w: Walk, target: Target, arity: u32, whole: syntax.Location) -> Found
     fails { Error }
 {
     let place = place_at(r, whole)
+    if w.purpose == .Definition && !(target is .Sequent(_) | .New { .. }) { fail refuse(r, .DefinitionExpected, whole) }
     match target {
         .Sequent(id) => {
+            if w.purpose == .Fact {
+                if r.b.outline.sequent_places.lookup(id.index) is .Some(selected) { record(mut r, w, place, selected) }
+                return .Premise(.Sequent(id))
+            }
             let has_label = r.b.spec.sequents[id.index.to_u64()].label.is_some()
             fail refuse(r, if has_label { .SequentAsExpression } else { .BadSelection(.NotAnExpression) }, whole)
         }
-        .New => fail refuse(r, .BadSelection(.NotAnExpression), whole)
+        .New { local, domain } => {
+            if w.purpose == .Fact { return .Premise(.New { local, domain }) }
+            fail refuse(r, .BadSelection(.NotAnExpression), whole)
+        }
         .Expr { id, layers } => {
             record(mut r, w, place, place_of_target(r.b, without_labels(r.b, target), place))
-            build(mut r, w, without_layers(mut r.b, id, layers)?, [], arity, whole)?
+            .Argument(build(mut r, w, without_layers(mut r.b, id, layers)?, [], arity, whole)?)
         }
         .Operator(argument) => {
             if arity == 0 { fail refuse(r, .BadSelection(.NotAnOperator), whole) }
@@ -868,7 +1015,7 @@ priv fn finish(mut r: Resolver, w: Walk, target: Target, arity: u32, whole: synt
             }
             // SANY uses the argument itself then, so the path leaves no trace.
             if !is_closed(w) { record(mut r, w, place, selected) }
-            build(mut r, w, body, names, arity, whole)?
+            .Argument(build(mut r, w, body, names, arity, whole)?)
         }
     }
 }
@@ -904,7 +1051,7 @@ priv fn build(
             names = fresh_locals(mut r.b, r.b.spec.local_lists.items(parameters).to_vec())
             let arguments = pass_all(mut r.b, names, place)?
             let call = add_expr(mut r.b, .Apply { operator: .Definition(copy.operator), arguments }, place)?
-            body = add_let(mut r.b, copy.definitions, call, place)?
+            body = add_path_let(mut r.b, copy.definitions, call, place)?
             made = .Some(copy)
         }
     }
@@ -915,7 +1062,7 @@ priv fn build(
     if arity == 0 && names.len() != w.values.len() { fail refuse(r, .BadSelection(.NeedsArguments), whole) }
     if arity == 0 && made is .Some(instance_copy) {
         let call = add_call(mut r.b, .Definition(instance_copy.operator), w.values, place)?
-        let result = add_let(mut r.b, instance_copy.definitions, call, place)?
+        let result = add_path_let(mut r.b, instance_copy.definitions, call, place)?
         add_layer(mut r.b, result, if names.len() == 0 { .Whole(place) } else { .Applied })
         return .Expr(result)
     }
@@ -927,7 +1074,7 @@ priv fn build(
     }
     let operator = name_selection(mut r.b, owner, copy, parameters, place)
     let call = add_call(mut r.b, .Definition(operator), w.values, place)?
-    let result = add_let(mut r.b, [operator], call, place)?
+    let result = add_path_let(mut r.b, [operator], call, place)?
     add_layer(mut r.b, result, .Applied)
     .Expr(result)
 }
@@ -943,6 +1090,15 @@ priv fn add_let(mut b: Builder, definitions: Vec<Definition.Id>, body: Expr.Id, 
 {
     let list = store(mut b.spec.definition_lists, definitions)
     add_expr(mut b, .Let { definitions: list, body }, place)?
+}
+
+/// A `LET` that the text does not have.
+priv fn add_path_let(mut b: Builder, definitions: Vec<Definition.Id>, body: Expr.Id, place: Place) -> Expr.Id
+    fails { Error }
+{
+    let id = add_let(mut b, definitions, body, place)?
+    b.outline.added_lets.insert(id.index)
+    id
 }
 
 /// A definition that holds the selected part of `owner`.
@@ -982,10 +1138,18 @@ priv fn select_in_instance(
     let index = instance.index.to_u64()
     let copies = r.b.copiers[index].copies.clone()
     let operators = r.b.copiers[index].operators.clone()
+    let shadows = r.b.copiers[index].shadows.clone()
+    let usages = r.b.copiers[index].usages.clone()
+    if r.in_proof {
+        r.b.copiers[index].shadows = Map.new()
+        r.b.copiers[index].usages = Map.new()
+    }
     let made = run_instance(mut r, instance, [original])?
     // Nothing else may find the new definitions, because they live in this `LET` only.
     r.b.copiers[index].copies = copies
     r.b.copiers[index].operators = operators
+    r.b.copiers[index].shadows = shadows
+    r.b.copiers[index].usages = usages
     let operator = made.copies[0]
     let definitions = made.created.clone()
     if !definitions.contains(operator) { definitions.push(operator) }

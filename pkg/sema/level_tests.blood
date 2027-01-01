@@ -1,0 +1,151 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/test/tla2sany/semantic/TestLevelChecking.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace sema
+
+/// An expression, and whether its levels are right.
+const SANY_TESTS: [(str, bool); 51] = [
+    ("\\neg c", true),
+    ("c.foo", true),
+    ("([]c).foo", false),
+    ("[]c", true),
+    ("□c", true),
+    ("<>c", true),
+    ("◇c", true),
+    ("[]x", true),
+    ("□x", true),
+    ("<>x", true),
+    ("◇x", true),
+    ("[](x')", false),
+    ("□(x')", false),
+    ("<>(x')", false),
+    ("◇(x')", false),
+    ("[][c]_x", true),
+    ("□[c]_x", true),
+    ("[]<<c>>_x", false),
+    ("□⟨c⟩_x", false),
+    ("<><<c>>_x", true),
+    ("◇⟨c⟩_x", true),
+    ("<>[c]_x", false),
+    ("◇[c]_x", false),
+    ("c ~> c", true),
+    ("x' ~> c", false),
+    ("c ~> x'", false),
+    ("c ↝ c", true),
+    ("x' ↝ c", false),
+    ("c ↝ x'", false),
+    ("c -+-> c", true),
+    ("x' -+-> c", false),
+    ("c -+-> x'", false),
+    ("c ⇸ c", true),
+    ("x' ⇸ c", false),
+    ("c ⇸ x'", false),
+    ("c /\\ c", true),
+    ("c ∧ c", true),
+    ("x /\\ c", true),
+    ("x ∧ c", true),
+    ("[]c /\\ c", true),
+    ("□c ∧ c", true),
+    ("c /\\ x'", true),
+    ("c ∧ x'", true),
+    ("[]c /\\ x'", false),
+    ("□c ∧ x'", false),
+    ("∀ v ∈ c  : v", true),
+    ("∃ v ∈ x  : v", true),
+    ("∀ v ∈ x' : v", true),
+    ("∃ v ∈ x  : □v", true),
+    ("∀ v ∈ x' : □v", false),
+    ("∃ v ∈ □x : v", false),
+]
+
+test "the expressions of SANY's own level test get its answers" {
+    provide { std.sys.MemFs } {
+        for (expression, is_right) in SANY_TESTS {
+            let answer = refusal([("Test", "CONSTANT c\nVARIABLE x\nop == $expression")])?
+            if (answer == "accepted") != is_right { dbg("$expression: $answer") }
+            assert (answer == "accepted") == is_right
+        }
+    }
+}
+
+/// The level, and for each parameter the highest level and a `+` when it counts, all as SANY's numbers.
+fn levels_text(spec: Spec, name: str) -> str fails { NotFound } {
+    let levels = spec.levels_of(definition_named(spec, name)?)
+    let text = digit(levels.level)
+    for one in spec.parameter_levels.items(levels.parameters) {
+        text.push(" ${digit(one.maximum)}${if one.counts { "+" } else { "-" }}")
+    }
+    text
+}
+
+const USES: str = "I(k) == INSTANCE M WITH v <- x, C <- k\nTwice == I(N)!Step /\\ I(N)!Both(x)"
+
+const OPERATORS: str = """
+Plain(a) == a
+Next(a) == a'
+Holds(a) == ENABLED a
+Step == v' = C
+Both(a) == a = v
+Ever == []v
+Fixed == C
+Pass(F(_), a) == F(a)
+"""
+
+test "every definition has a level, and a limit for each parameter" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "VARIABLE x\nCONSTANT N\n$USES"),
+            ("M", "VARIABLE v\nCONSTANT C\n$OPERATORS"),
+        ])?
+        // The first parameter of `I!Op` is the `k` of `I(k)`, which stands for `C`.
+        let expected = [
+            ("I!Plain", "0 3- 3+"), ("I!Next", "2 3- 1-"), ("I!Holds", "1 3- 2-"), ("I!Step", "2 0+")
+            ("I!Both", "1 3- 2+"), ("I!Ever", "3 3-"), ("I!Fixed", "0 3+"), ("I!Pass", "0 3- 3+ 3+"), ("Twice", "2")
+        ]
+        for (name, text) in expected {
+            assert "$name ${levels_text(spec, name)?}" == "$name $text"
+        }
+        assert spec.levels.len() == spec.definitions.len()
+    }
+}
+
+test "the operators of a recursive section have the level of the highest one" {
+    provide { std.sys.MemFs } {
+        let section = "RECURSIVE Low(_), High\nLow(a) == 1\nMiddle(a) == a\nHigh == Low(High) = v'"
+        let spec = resolve_modules([
+            ("Root", "VARIABLE x\nI == INSTANCE M WITH v <- x\nINSTANCE M WITH v <- x"), ("M", "VARIABLE v\n$section")
+        ])?
+        assert levels_text(spec, "I!High")? == "2"
+        // An instance starts again from the body, which does not depend on the other operators.
+        assert levels_text(spec, "I!Low")? == "0 3-"
+        assert levels_text(spec, "Middle")? == "0 3+"
+        let own = resolve_modules([("Root", "VARIABLE v\n$section")])?
+        assert levels_text(own, "Low")? == "2 2+"
+        assert levels_text(own, "Middle")? == "2 3+"
+    }
+}
+
+test "a recursive operator in the LET of an instance keeps its level" {
+    provide { std.sys.MemFs } {
+        let body = "Op == LET RECURSIVE Low(_), High\nLow(a) == 1\nHigh == Low(High) = v\nIN Low(1)"
+        let spec = resolve_modules([
+            ("Root", "VARIABLE x\nI == INSTANCE M WITH v <- x"), ("M", "VARIABLE v\n$body")
+        ])?
+        let copies = [i for i in 0..spec.definitions.len() if spec.text(spec.definitions[i].name) == "Low"]
+        assert copies.len() == 2
+        for i in copies { assert spec.levels[i].level == .State }
+    }
+}
+
+test "an error of a level names the operator and the limit" {
+    provide { std.sys.MemFs } {
+        let declared = "VARIABLE x\nCONSTANT C\n"
+        assert refusal([("Root", "${declared}A == x''")])?
+            == "Root.tla:4:6: argument 1 of `'` must be at most a state function"
+        assert refusal([("Root", "${declared}A == [](x' = 1)")])?
+            == "Root.tla:4:6: an action after `[]` must have the form `[A]_v`"
+        assert refusal([("Root", "${declared}ASSUME x = C")])?
+            == "Root.tla:4:1: an assumption must be constant, and this one is a state function"
+        assert refusal([("Root", "${declared}INSTANCE M WITH D <- x"), ("M", "CONSTANT D\nVARIABLE x")])?
+            == "Root.tla:4:1: the value of `D` of module `M` must be at most constant"
+    }
+}

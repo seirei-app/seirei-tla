@@ -11,8 +11,14 @@ pub const MAX_LET_DEPTH: u64 = 99
 /// among the modules that come with SANY, and at last in `root` itself. It accepts and refuses what
 /// SANY 1.8.0 does. The package README lists every difference.
 pub fn load(root: str, library: [str]) -> Spec needs { std.sys.Fs } fails { Error } {
+    load_and_check(root, library)?.0.spec
+}
+
+/// The specification, and what the level checker knows of it.
+priv fn load_and_check(root: str, library: [str]) -> (Builder, Checker) needs { std.sys.Fs } fails { Error } {
     let loaded = load_files(root, library)?
     let b = new_builder(loaded.files)
+    let c = new_checker()
     let finished: Map<str, Module.Id> = Map.new()
     for index in loaded.order {
         let file = loaded.files[index]
@@ -25,18 +31,22 @@ pub fn load(root: str, library: [str]) -> Spec needs { std.sys.Fs } fails { Erro
             b, file: File.Id { index: index.to_u32() }, source: file.source.clone(), tokens
             module: Module.Id { index: 0 }, scopes: [], finished, let_level: 0, open_recursions: [0]
             recursions: [], labels: [], ats: [], sequents: [], recursive_functions: Set.new()
+            in_proof: false
         }
+        let first = r.b.spec.modules.len()
         let id = resolve_module(file.ast, mut r, file.ast.root, .None)?
         b = r.b
         finished = r.finished
+        check_levels(b, mut c, first)?
         finished.insert(file.name.clone(), id)
         if index == 0 { b.spec.root = id }
     }
     let postponed = std.mem.replace(mut b.postponed, .None)
     if postponed is .Some(error) { fail error }
     refuse_moved_operators(mut b)?
+    publish_levels(mut b, mut c)?
     b.spec.files = loaded.files
-    b.spec
+    (b, c)
 }
 
 /// The body of a definition whose text has not been read yet.
@@ -53,6 +63,7 @@ priv fn resolve_module(ast: syntax.Ast, mut r: Resolver, id: syntax.Module.Id, o
         name, place, outer, extends: [], constants: [], variables: [], assumptions: [], theorems: []
         definitions: [], instances: [], scope: new_scope()
     })
+    r.b.outline.module_units.push([])
     r.module = module
     push_scope(mut r)
     for extended in ast.nodes.name_lists.items(syntax_module.extends) {
@@ -114,14 +125,16 @@ priv fn resolve_unit(ast: syntax.Ast, mut r: Resolver, unit: syntax.Unit, locati
         .Definition(id) => {
             let made = resolve_definition(ast, mut r, id)?
             r.b.spec.modules[current].definitions.append_copy(made)
+            if is_instance(ast, id) { add_unit(mut r, .Instance(last_instance(r.b))) }
         }
         .Instance { local, instance } => {
             let made = resolve_open_instance(ast, mut r, instance, local, location)?
             r.b.spec.modules[current].definitions.append_copy(made)
+            add_unit(mut r, .Instance(last_instance(r.b)))
         }
         .Assumption { name, body } => resolve_assumption(ast, mut r, name, body, location)?
         .Theorem { name, assertion, proof } => {
-            resolve_theorem(ast, mut r, name, assertion, proof.is_some(), location)?
+            resolve_theorem(ast, mut r, name, assertion, proof, location)?
         }
         .Module(inner) => {
             let id = resolve_module(ast, mut r, inner, .Some(r.module))?
@@ -134,9 +147,44 @@ priv fn resolve_unit(ast: syntax.Ast, mut r: Resolver, unit: syntax.Unit, locati
             let last = r.scopes.len() - 1
             r.scopes[last].modules.insert(name, id)
         }
-        // They only tell a proof which facts to use, and nothing here checks proofs.
-        .Use(_) | .Hide(_) => {}
+        .Use(facts) | .Hide(facts) => {
+            let first = enter_proof(mut r)
+            let list = resolve_facts(ast, mut r, facts, unit is .Hide(_), location.span.start)?
+            leave_proof(mut r, first)
+            add_unit(mut r, .Facts(list))
+        }
     }
+}
+
+/// Nothing evaluates a proof, so what this package cannot evaluate is no reason to refuse one.
+priv fn enter_proof(mut r: Resolver) -> u64 {
+    r.in_proof = true
+    r.b.spec.exprs.len()
+}
+
+priv fn leave_proof(mut r: Resolver, first: u64) {
+    r.in_proof = false
+    r.b.outline.proof_exprs.push((first, r.b.spec.exprs.len()))
+}
+
+priv fn add_unit(mut r: Resolver, unit: OutlineUnit) {
+    r.b.outline.module_units[r.module.index.to_u64()].push(r.b.outline.units.len().to_u32())
+    r.b.outline.units.push(unit)
+}
+
+priv fn is_instance(ast: syntax.Ast, id: syntax.Definition.Id) -> bool {
+    ast.nodes.definitions[id.index.to_u64()].kind is .Instance { .. }
+}
+
+/// The instance of the statement that was resolved last. Those in its `WITH` clause came before it.
+priv fn last_instance(b: Builder) -> Instance.Id { Instance.Id { index: (b.spec.instances.len() - 1).to_u32() } }
+
+/// Remembers a definition between a `RECURSIVE` declaration and the last definition that it asks for.
+priv fn note_section(mut r: Resolver, definition: Definition.Id) {
+    if !has_open_recursion(r) { return }
+    let last = r.b.outline.sections.len() - 1
+    let is_read_twice = r.open_recursions[r.let_level] > 0
+    r.b.outline.sections[last].push(SectionMember { definition, is_recursive: false, is_read_twice })
 }
 
 priv fn has_open_recursion(r: Resolver) -> bool { std.slice.any(r.open_recursions, { count => count > 0 }) }
@@ -156,6 +204,7 @@ priv fn refuse_open_recursion(r: Resolver) fails { Error } {
 priv fn declare_recursive(ast: syntax.Ast, mut r: Resolver, declarations: syntax.List<syntax.Declaration>)
     fails { Error }
 {
+    if !has_open_recursion(r) { r.b.outline.sections.push([]) }
     for declaration in ast.nodes.declarations.items(declarations) {
         let name = identifier(ast, declaration.name)
         let location = name_location(ast, declaration.name)
@@ -174,6 +223,8 @@ priv fn declare_recursive(ast: syntax.Ast, mut r: Resolver, declarations: syntax
         })
         if is_new { bind(mut r, name, .Symbol(.Definition(id)), false) }
         r.recursions.push(Recursion { definition: id, let_level: r.let_level, is_defined: false })
+        let last = r.b.outline.sections.len() - 1
+        r.b.outline.sections[last].push(SectionMember { definition: id, is_recursive: true, is_read_twice: true })
     }
 }
 
@@ -277,6 +328,7 @@ priv fn resolve_operator(
         if !fits { fail refuse(r, .RecursiveArity { name: text }, location) }
         r.b.spec.definitions[id.index.to_u64()].parameters = list
         r.b.spec.definitions[id.index.to_u64()].place = place_at(r, name_location(ast, name))
+        r.b.outline.recursive_places.insert(id, place_at(r, location))
     }
     open_labels(mut r)
     let expr = resolve_expr(ast, mut r, body)?
@@ -288,7 +340,9 @@ priv fn resolve_operator(
         close_recursion(mut r, index)
         return id
     }
-    define(ast, mut r, name, .Operator, list, .Expr(expr), local)?
+    let id = define(ast, mut r, name, .Operator, list, .Expr(expr), local)?
+    note_section(mut r, id)
+    id
 }
 
 priv fn define(
@@ -373,9 +427,12 @@ priv fn resolve_function(
         let start = add_expr(mut r.b, unfinished, place_at(r, location))?
         r.b.spec.definitions[id.index.to_u64()].body = .Expr(start)
         r.b.spec.definitions[id.index.to_u64()].place = place_at(r, name_location(ast, name))
+        r.b.outline.recursive_places.insert(id, place_at(r, location))
         id
     } else {
-        define(ast, mut r, name, .Operator, syntax.List { start: 0, count: 0 }, PENDING, local)?
+        let id = define(ast, mut r, name, .Operator, syntax.List { start: 0, count: 0 }, PENDING, local)?
+        note_section(mut r, id)
+        id
     }
     let count: u32 = 0
     for one in r.b.spec.bounds.items(list) { count += if one.binder is .Names(names) { names.count } else { 1 } }
@@ -413,6 +470,7 @@ priv fn resolve_assumption(
     let place = place_at(r, location)
     r.b.spec.assumptions.push(Assumption { definition, body: expr, place })
     r.b.spec.modules[r.module.index.to_u64()].assumptions.push(id)
+    add_unit(mut r, .Assumption(id))
 }
 
 priv fn add_to_module(mut r: Resolver, definition: Option<Definition.Id>) {
@@ -424,16 +482,17 @@ priv fn resolve_theorem(
     mut r: Resolver,
     name: Option<syntax.Name.Id>,
     assertion: syntax.Assertion,
-    has_proof: bool,
+    proof: Option<syntax.Proof>,
     location: syntax.Location,
 ) fails { Error } {
     if name.is_some() { open_labels(mut r) }
+    let goal: Option<(Sequent.Id, Scope)> = .None
     let body: Body = match assertion {
         .Expr(id) => .Expr(resolve_expr(ast, mut r, id)?)
         .Sequent(id) => {
             push_scope(mut r)
-            let sequent = resolve_sequent(ast, mut r, id, location)?
-            pop_scope(mut r)
+            let sequent = resolve_sequent(ast, mut r, id)?
+            goal = .Some((sequent, pop_scope(mut r)))
             if r.b.spec.sequents[sequent.index.to_u64()].label.is_some() { fail refuse(r, .LabeledSequent, location) }
             .Sequent(sequent)
         }
@@ -447,29 +506,40 @@ priv fn resolve_theorem(
     }
     let id = Theorem.Id { index: r.b.spec.theorems.len().to_u32() }
     let place = place_at(r, location)
-    r.b.spec.theorems.push(Theorem { definition, body, has_unchecked_proof: has_proof, place })
+    r.b.spec.theorems.push(Theorem { definition, body, has_unchecked_proof: proof.is_some(), place })
     r.b.spec.modules[r.module.index.to_u64()].theorems.push(id)
+    let checked: Option<u32> = .None
+    if proof is .Some(found) {
+        let first = enter_proof(mut r)
+        checked = .Some(resolve_proof_of(ast, mut r, found, end_of_assertion(ast, r, assertion), move goal)?)
+        leave_proof(mut r, first)
+    }
+    add_unit(mut r, .Theorem(add_claim(mut r.b, Claim { definition, body, proof: checked })))
 }
 
+/// As in SANY, a name in the scope of every `ASSUME` without `[]`. No text can contain it.
+const IN_ASSUME: str = "$$$$InAssume"
+
 /// The caller opens the scope of an outermost sequent.
-priv fn resolve_sequent(ast: syntax.Ast, mut r: Resolver, id: syntax.Sequent.Id, location: syntax.Location)
-    -> Sequent.Id fails { Error }
-{
+priv fn resolve_sequent(ast: syntax.Ast, mut r: Resolver, id: syntax.Sequent.Id) -> Sequent.Id fails { Error } {
     let sequent = ast.nodes.sequents[id.index.to_u64()]
-    if sequent.label is .Some(label) { open_label(r, identifier(ast, label), name_location(ast, label))? }
+    if sequent.label is .Some(label) {
+        open_label(r, identifier(ast, label), location_of_label(ast, r, label, sequent.goal))?
+    }
     if sequent.label.is_some() { open_labels(mut r) }
-    let in_plain = std.slice.any(r.sequents, { open => open.is_plain })
+    let in_plain = look_up(r, IN_ASSUME).is_some()
     if sequent.boxed_assume != sequent.boxed_prove || (sequent.boxed_assume && in_plain) {
-        fail refuse(r, .MixedBoxes, location)
+        fail refuse(r, .MixedBoxes, location_of_token(r, assume_token(ast, r, id)))
     }
     let is_inner = r.sequents.len() > 0
-    r.sequents.push(OpenSequent { is_plain: !sequent.boxed_assume, has_new: false })
+    r.sequents.push(OpenSequent { has_new: false })
     if is_inner { push_scope(mut r) }
+    if !sequent.boxed_assume && !in_plain { bind(mut r, IN_ASSUME, .Symbol(.Builtin(.True)), true) }
     let premises: Vec<Premise> = []
     for assumption in ast.nodes.assumptions.items(sequent.assumptions) {
         premises.push(match assumption {
             .Expr(part) => .Expr(resolve_expr(ast, mut r, part)?)
-            .Sequent(part) => .Sequent(resolve_sequent(ast, mut r, part, location)?)
+            .Sequent(part) => .Sequent(resolve_sequent(ast, mut r, part)?)
             .New { level, declaration, domain } => {
                 let set: Option<Expr.Id> = match domain {
                     .Some(part) => .Some(resolve_expr(ast, mut r, part)?)
@@ -478,6 +548,10 @@ priv fn resolve_sequent(ast: syntax.Ast, mut r: Resolver, id: syntax.Sequent.Id,
                 let local = declare_local(ast, mut r, declaration.name, declaration.arity, .New(level))?
                 let last = r.sequents.len() - 1
                 r.sequents[last].has_new = true
+                if domain is .Some(part) {
+                    let place = place_of_new(ast, r, declaration.name, part)
+                    r.b.outline.new_places.insert(local, place)
+                }
                 .New { local, domain: set }
             }
         })
@@ -490,10 +564,15 @@ priv fn resolve_sequent(ast: syntax.Ast, mut r: Resolver, id: syntax.Sequent.Id,
         close_labels(mut r)
         let text = identifier(ast, name)
         label = .Some(intern(mut r.b, text))
-        finish_label(mut r, text, [], name_location(ast, name))?
+        finish_label(mut r, text, [], location_of_label(ast, r, name, sequent.goal))?
     }
     let list = store(mut r.b.spec.premises, premises)
-    add_sequent(mut r.b, Sequent { label, boxed: sequent.boxed_assume, premises: list, goal })
+    let made = add_sequent(mut r.b, Sequent { label, boxed: sequent.boxed_assume, premises: list, goal })
+    if label.is_some() {
+        let place = place_at(r, location_of_token(r, assume_token(ast, r, id)))
+        r.b.outline.sequent_places.insert(made.index, place)
+    }
+    made
 }
 
 /// `LOCAL INSTANCE M` or `INSTANCE M`. The names of `M` become names of this module.
@@ -522,9 +601,13 @@ priv fn resolve_open_instance(
         // SANY forgets to put these into the scope.
         if is_theorem && has_values && is_shared && !local { continue }
         let copy = made.copies[i]
-        if copy == original && !is_shared && (is_theorem || r.b.index_counts.contains(original)) {
-            copy = add_definition(mut r.b, Definition { module: r.module, ..definition })
+        // SANY starts again from the body here, without what a section added to the levels of its members.
+        if copy == original && (!is_shared || local) {
+            let owner = if is_shared { definition.module } else { r.module }
+            copy = add_definition(mut r.b, Definition { module: owner, ..definition })
             made.created.push(copy)
+            let replacing: Option<Instance.Id> = if is_shared { .None } else { .Some(id) }
+            r.b.outline.remade.insert(copy, Remade { original, instance: replacing, extra: syntax.List { start: 0, count: 0 } })
         }
         export(mut r, name, copy, local, location)?
     }
@@ -563,6 +646,7 @@ priv fn export(mut r: Resolver, name: str, id: Definition.Id, local: bool, locat
         r.b.spec.definitions[id.index.to_u64()].local = local
         r.b.hidden.remove(id)
     }
+    if definition.kind == .Operator { note_section(mut r, id) }
     if look_up(r, name) == .Some(.Symbol(.Definition(id))) { return }
     // SANY compares a theorem before it gives it its parameters, so a second `I(x)!T` is refused.
     let arity = if class == .Fact { 0 } else { definition.parameters.count }
@@ -602,7 +686,7 @@ priv fn resolve_named_instance(
                     bind(mut r, full, .Instance { instance: nested, arity: total }, local)
                 }
             }
-            .Symbol(_) => {}
+            .Symbol(_) | .Step { .. } => {}
         }
     }
     let made = run_instance(mut r, id, [original for (_, original) in exports])?
@@ -638,13 +722,14 @@ priv fn resolve_instance(
         name, module, instantiated_by: r.module, parameters: store(mut r.b.spec.local_lists, parameters)
         substitutions: store(mut r.b.spec.substitutions, substitutions), local, place
     })
-    r.b.spec.modules[r.module.index.to_u64()].instances.push(id)
+    if !r.in_proof { r.b.spec.modules[r.module.index.to_u64()].instances.push(id) }
     let values: Map<Symbol, Argument> = Map.new()
     for substitution in substitutions {
         // `N <- N` where both are the same constant of a module that both modules extend.
         if !is_itself(r.b.spec, substitution) { values.insert(substitution.target, substitution.value) }
     }
-    let shadows = make_shadows(mut r.b, id, substitutions)
+    let shadows: Map<Variable.Id, Variable.Id> = Map.new()
+    if !r.in_proof { shadows = make_shadows(mut r.b, id, substitutions) }
     r.b.copiers.push(new_copier(.Some(id), parameters, values, shadows))
     (id, module)
 }
@@ -727,7 +812,11 @@ priv fn refuse_moved_operators(mut b: Builder) fails { Error } {
     let usages = measure_definitions(b.spec, all, Map.new())
     loop {
         let before = b.bound_operators.len()
+        let next_proof: u64 = 0
         for i in 0..b.spec.exprs.len() {
+            let proofs = b.outline.proof_exprs.len()
+            while next_proof < proofs && b.outline.proof_exprs[next_proof].1 <= i { next_proof += 1 }
+            if next_proof < proofs && b.outline.proof_exprs[next_proof].0 <= i { continue }
             let .Apply { operator: .Definition(id), arguments } = b.spec.exprs[i] else { continue }
             let parameters = locals_in(b.spec, definition_of(b.spec, id).parameters)
             for at in 0..parameters.len() {
@@ -791,7 +880,8 @@ priv fn resolve_substitutions(
     for i in 0..found.len() {
         if found[i] is .Some(substitution) && substitution.implicit {
             let expected = r.b.spec.arity(targets[i])
-            if expected == 0 && lacks_arguments(r.b.spec, substitution.value) && r.b.postponed.is_none() {
+            let is_first = r.b.postponed.is_none() && !r.in_proof
+            if expected == 0 && lacks_arguments(r.b.spec, substitution.value) && is_first {
                 // SANY accepts this, although it leaves an operator without its arguments. Any other error is
                 // a better one to report.
                 let name = r.b.spec.name(targets[i])
