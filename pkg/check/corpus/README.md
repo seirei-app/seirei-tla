@@ -18,10 +18,11 @@ A case is a `.cfg`. A line `\* MODULE Other` names its module. Without it, the m
 | `Counts*` | 38 | Duplicates, loops, empty initial predicates, constraints, and what is checked in a state that they cut. In `CountsOrder*` every check prints, which shows their order. |
 | `Verdicts*` | 53 | Each kind of violation, `CHECK_DEADLOCK`, `-deadlock`, and `POSTCONDITION` with and without a violation before it |
 | `Errors*` | 192 | 17 classes of evaluation errors in 8 places, and 4 of the classes in 14 more situations, such as in a state that is cut |
-| `States*` | 40 | States that lack a value or have no fingerprint |
+| `States*` | 42 | States that lack a value, have no fingerprint, or do not come up again for a behavior |
 | `Several*` | 24 | More than one violation or error in a run |
-| `Traces*` | 56 | Names and places of actions, `ALIAS`, and `-difftrace` |
+| `Traces*` | 58 | Names and places of actions, `ALIAS`, and `-difftrace` |
 | `Facts*` | 48 | `TLCGet` of each name in each place, under a prime, in `TLCEval`, and in a definition that looks constant |
+| `Levels*` | 32 | `TLCGet("level")` in `ENABLED`, under a prime, in values that are built later, where the next-state relation is split, and in constants |
 | `Registers*` | 8 | Registers that `ASSUME`, `Init` and `Next` write. Printing a trace writes them again. |
 | `Exit*` | 17 | `TLCSet("exit", TRUE)` in each place |
 | `Values*` | 71 | How a value is written after it went through the queue of states |

@@ -68,7 +68,7 @@ An evaluation reaches outside through the service `World`. All workers share one
 | `number` | Strings that no source contains, such as the value of `"a" \o "b"`. Each new text gets a number, the same one for every worker. Strings order by it, after those of the sources. |
 | `stop`, `is_stopped` | `TLCSet("exit", TRUE)`. Whoever evaluates has to ask. In `prepare` it stops nothing, as in TLC. |
 | `has_registers` | Whether `TLCSet` has registers to store in. Only `prepare_search` and `actions` go without. |
-| `fact` | `TLCGet("level")`, `TLCGet("distinct")` and the other names that TLC knows itself. They are about a search for states, so `World.Live` knows none, and [`check`](../check/README.md) has a layer that does. |
+| `fact` | `TLCGet("level")`, `TLCGet("distinct")` and the other names that TLC knows itself. Most are about a search for states, and [`check`](../check/README.md) has a layer that knows them. `World.Live` knows the duration, and the level where there is no state. A state carries what it is for `TLCGet`, a `Viewpoint`, into a `'`, an `ENABLED` and every value that captures it. |
 
 `World.Live` prints to the standard output and reads the clock.
 

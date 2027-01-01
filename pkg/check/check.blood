@@ -63,7 +63,11 @@ pub fn run(
         fpset.Fp64.OutOfRange { index } => return refuse(GENERAL, "There is no fingerprint polynomial $index.")?
     }
     bound.arena.seed_random(options.seed)
-    let split = match try split_next(mut bound) {
+    let strings = bound.strings.clone()
+    // TLC splits the next-state relation before it has a checker, and asks for its actions only later.
+    let early = about_of(bound, [], options, fingerprints.of([]))
+    let taken = provide { Board.Live, Facts(move early, strings.clone()) } { try split_next(mut bound) }
+    let split = match taken {
         .Ok(actions) => actions
         .Err(error) => {
             let failure = failure_of(mut bound, error)
@@ -72,7 +76,6 @@ pub fn run(
         }
     }
     let about = about_of(bound, split, options, fingerprints.of([]))
-    let strings = bound.strings.clone()
     provide { Board.Live, Facts(move about, move strings) } { run_in(mut bound, options, split, fingerprints)? }
 }
 

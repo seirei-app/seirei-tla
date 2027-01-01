@@ -44,7 +44,7 @@ priv fn evaluate_constant(mut b: Binder, id: sema.Definition.Id) -> Result<value
     let .Some(program) = b.program else {
         return .Err(eval.placeless(.NotAnExpression))
     }
-    try eval.evaluate(program, mut b.arena, .Definition(id), .None)
+    try eval.evaluate_constant(program, mut b.arena, id)
 }
 
 priv fn eval_message(mut b: Binder, e: eval.Error) -> str needs { eval.World } {

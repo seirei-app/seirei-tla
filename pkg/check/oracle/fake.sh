@@ -30,6 +30,7 @@ case $mode in
   order) edit='/STARTMSG 2194/,/ENDMSG 2194/d' ;;
   variables) edit='/^\/\\ x = /{N;s/\(.*\)\n\(.*\)/\2\n\1/;}' ;;
   intended) edit='/STARTMSG 2193/,/ENDMSG 2193/d' ;;
+  success) edit='/STARTMSG 2128/,$d' ;;
   unsupported) printf '@!@!@STARTMSG 2156:1 @!@!@\nVIEW is not supported.\n@!@!@ENDMSG 2156 @!@!@\n'; exit 255 ;;
   crash) kill -s SEGV $$ ;;
   hang) exec sleep 600 ;;
@@ -37,5 +38,9 @@ case $mode in
 esac
 sed -e '$d' -e "$edit" "$answer"
 if [ "$mode" = order ]; then sed -n '/STARTMSG 2194/,/ENDMSG 2194/p' "$answer"; fi
+if [ "$mode" = success ]; then
+  printf '@!@!@STARTMSG 2193:0 @!@!@\nModel checking completed. No error has been found.\n@!@!@ENDMSG 2193 @!@!@\n'
+  exit 0
+fi
 if [ "$mode" = intended ] && [ "$status" -eq 0 ] && grep -q 'STARTMSG 2110:1' "$answer"; then status=12; fi
 exit "$status"

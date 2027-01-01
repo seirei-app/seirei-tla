@@ -172,6 +172,7 @@ priv fn print_checked(
     name: str
 ) needs { Board, eval.World, Listener, std.sys.Fs } fails { Failure, std.sys.IoError } {
     try { print_steps(mut run, mut bound, from, .Some(found))? } catch {
+        Failure { kind: .Lost, text, .. } => report_problem(LOST_STATE, text)?
         Failure { kind, text, calls } => {
             let failure = Failure { kind, text, calls }
             fail_check(mut run, mut bound, from, found, checked, name, failure)?

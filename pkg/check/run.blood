@@ -102,12 +102,15 @@ priv enum Failure.Kind {
     NoFingerprint
     /// Its stack is exhausted.
     TooDeep
+    /// The states were generated again for a behavior, and one of them did not come up.
+    Lost
 }
 
 fn Failure.code(f: Failure) -> u32 {
     match f.kind {
         .Module(code) => code
         .TooDeep => STACK_OVERFLOW
+        .Lost => LOST_STATE
         .Other | .NoFingerprint => GENERAL
     }
 }
@@ -271,7 +274,7 @@ priv fn write_state(
     let _ = eval.normalize(bound.program, mut bound.arena, state) catch { error => fail failure_of(mut bound, error) }
     provide { value.Predicates.None } {
         store.encode_written(mut bound.arena, items_of(bound, state), bound.strings, mut out) catch {
-            _ => fail plain_failure("A state has no bytes.")
+            _ => fail plain_failure("A value of this state is nested more than ${store.MAX_DEPTH} levels deep. seirei-tla does not keep such a state.")
         }
     }
 }

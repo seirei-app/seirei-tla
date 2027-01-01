@@ -81,11 +81,12 @@ priv fn apply_function(
     match value.application(mut a, function, argument)? {
         .Done { value: result } => .Return(result)
         .Body { function: number, scope, arguments, rest } => {
-            let (env, now, next) = a.open_scope(scope)
+            let (env, _, _) = a.open_scope(scope)
+            let (now, next) = captured_states(a, scope)
             let index = number / 2
             m.push(.Body { function: index, place: task.code, bindings: a.binding_count(), rest })?
             let mode = m.look.mode
-            m.look_at(state_of(now), state_of(next), mode)
+            m.look_at(now, next, mode)
             let inner = bind_all(mut a, env, arguments)
             .Evaluate(Task { code: p.functions[index.to_u64()].body, env: inner, lazy: task.lazy })
         }

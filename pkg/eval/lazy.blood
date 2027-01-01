@@ -96,11 +96,12 @@ priv fn evaluate_open(
     lazy: bool
     used: Use.Target
 ) -> value.Value needs { Log, World } fails { value.Error } {
-    let (env, now, next) = a.open_scope(scope)
+    let (env, _, _) = a.open_scope(scope)
+    let (now, next) = captured_states(a, scope)
     let bindings = a.binding_count()
     let inner = bind_all(mut a, env, names)
     let place = place_at(p, code)
-    let m = new_machine(state_of(now), state_of(next), frames, place)
+    let m = new_machine(now, next, frames, place)
     match try run(p, mut a, mut m, Task { code, env: inner, lazy }) {
         .Ok(result) => {
             a.release(bindings)

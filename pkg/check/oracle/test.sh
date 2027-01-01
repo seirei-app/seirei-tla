@@ -33,6 +33,7 @@ expect 1 'differences in order: ' order VerdictsSuccess
 expect 0 '1 agree, 1 intended, 0 unsupported, 0 different' intended VerdictsInvariantSecond
 expect 0 'intended: 2 order of variables' variables VerdictsInvariantSecond
 expect 1 'differences in trace: ' variables TracesAliasPrimes
+expect 1 'differences in status: ' success StatesNextToNatInvariant
 expect 0 '0 agree, 0 intended, 2 unsupported, 0 different' unsupported VerdictsInvariantSecond
 expect 1 '+signal 11' crash VerdictsInvariantSecond
 expect 1 '+timeout after 1 s' hang VerdictsInvariantSecond --timeout 1

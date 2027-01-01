@@ -202,7 +202,7 @@ priv fn read_register(
     }
     let text = a.text(name, p.strings).to_owned()
     if std.slice.any(FACTS, { fact => fact == text }) {
-        match World.fact(mut a, text, m.look.viewpoint) {
+        match World.fact(mut a, text, m.look.now.viewpoint) {
             .Known(answer) => return answer
             .Undefined => fail m.refuse(.EmptyRegister { register: text })
             .TooBig(count) => fail m.refuse(.CountTooBig { count })

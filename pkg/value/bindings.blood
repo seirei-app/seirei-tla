@@ -232,11 +232,17 @@ pub fn Arena.keep_bindings(mut a: Arena) { a.captured = a.binding_count() }
 /// A scope for a filtered set or a function that is not built yet: `env`, and the current and the next state
 /// as far as they are there. The arena keeps its bindings.
 pub fn Arena.scope(mut a: Arena, env: Env, now: Option<Value>, next: Option<Value>) -> Value {
+    a.noted_scope(env, now, next, 0)
+}
+
+/// `Arena.scope` with a small number of the evaluator, which `Arena.scope_note` gives back.
+pub fn Arena.noted_scope(mut a: Arena, env: Env, now: Option<Value>, next: Option<Value>, note: u32) -> Value {
     a.keep_bindings()
     let nothing = a.bool(false)
     let items: Vec<Value> = [a.int(env.last.to_i32())]
-    if now.is_some() || next.is_some() { items.push(now ?? nothing) }
-    if next is .Some(state) { items.push(state) }
+    if now.is_some() || next.is_some() || note != 0 { items.push(now ?? nothing) }
+    if next.is_some() || note != 0 { items.push(next ?? nothing) }
+    if note != 0 { items.push(a.int(note.to_i32())) }
     a.tuple(items)
 }
 
@@ -244,6 +250,11 @@ pub fn Arena.scope(mut a: Arena, env: Env, now: Option<Value>, next: Option<Valu
 pub fn Arena.open_scope(a: Arena, scope: Value) -> (Env, Option<Value>, Option<Value>) {
     let env = Env { last: (as_integer(a, a.item(scope, 0)) ?? 0).to_u32() }
     (env, captured_state(a, scope, 1), captured_state(a, scope, 2))
+}
+
+pub fn Arena.scope_note(a: Arena, scope: Value) -> u32 {
+    let .Tuple { len } = a.view(scope) else { return 0 }
+    if len < 4 { 0 } else { (as_integer(a, a.item(scope, 3)) ?? 0).to_u32() }
 }
 
 priv fn captured_state(a: Arena, scope: Value, i: u32) -> Option<Value> {

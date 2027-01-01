@@ -17,6 +17,8 @@ pub struct Search {
     priv phase: Phase
     /// It evaluates the expressions in the formula, and its draft is the state that the search assigns.
     priv machine: Machine
+    /// The state that it assigns, as the expressions in the formula see it.
+    priv draft: State
     /// The frames of the machines that wait for this search.
     priv frames_below: u32
     /// The lists of goals share their ends, so a goal knows the index of the next one.
@@ -113,45 +115,49 @@ priv fn new_search(
     mut a: value.Arena
     phase: Phase
     now: State
+    draft: State
     marks: [Mark]
     frames_below: u32
     place: sema.Place
 ) -> Search {
     let machine = match phase {
-        .Initial => new_machine(.Draft, .Nowhere, frames_below, place)
-        _ => new_machine(now, .Draft, frames_below, place)
+        .Initial => new_machine(draft, BLANK, frames_below, place)
+        _ => new_machine(now, draft, frames_below, place)
     }
     machine.draft = new_draft(p, mut a, marks)
     Search {
-        phase, machine, frames_below, goals: [], choices: [], wheels: [], elements: [], middles: [], entries: []
+        phase, machine, draft, frames_below, goals: [], choices: [], wheels: [], elements: [], middles: [], entries: []
         step: .Done, at: END, action: .None
         first_binding: a.binding_count(), last_binding: a.binding_count()
     }
 }
 
-/// A search that starts with `code`. `now` is its current state, which an initial predicate does not have.
+/// A search for next states that starts with `code`. `now` is its current state, and the next one is `next` for `TLCGet`.
 priv fn search_for(
     p: Program
     mut a: value.Arena
     phase: Phase
     now: State
+    next: Viewpoint
     marks: [Mark]
     frames_below: u32
     code: CodeId
     env: value.Env
 ) -> Search {
-    let s = new_search(p, mut a, phase, now, marks, frames_below, place_at(p, code))
+    let s = new_search(p, mut a, phase, now, State { source: .Draft, viewpoint: next }, marks, frames_below, place_at(p, code))
     s.step = .Expand(Goal { kind: .Holds, code, env, now: s.machine.look.now, entry: END, next: END })
     s
 }
 
 /// The states that satisfy all of `init`. A state is a tuple as in `evaluate`.
 pub fn initial_states(program: Program, mut a: value.Arena, init: [Root]) -> Search fails { Error } {
-    let s = new_search(program, mut a, .Initial, .Draft, [], 0, program.places[0])
+    // TLC does not count the state that an initial predicate makes yet.
+    let draft = State { source: .Draft, viewpoint: .Nowhere }
+    let s = new_search(program, mut a, .Initial, draft, draft, [], 0, program.places[0])
     let next = END
     for i in 0..init.len() {
         let (code, env) = start_of(program, a, init[init.len() - 1 - i])?
-        next = s.add_goal(Goal { kind: .Holds, code, env, now: .Draft, entry: END, next })
+        next = s.add_goal(Goal { kind: .Holds, code, env, now: draft, entry: END, next })
     }
     // TLC looks into the first one even if there is nothing to assign.
     if next != END { s.step = .Expand(s.goals[s.goals.len() - 1]) }
@@ -294,7 +300,7 @@ priv fn retry(
                 return .Retry
             }
             s.choices[last].options = .Middles { goal, next: next + 1 }
-            .Expand(Goal { now: .Fixed(s.middles[top][next]), ..goal })
+            .Expand(Goal { now: fixed(s.middles[top][next], .Blank), ..goal })
         }
     }
 }
@@ -384,13 +390,13 @@ priv fn part_value(
 
 /// Makes the states of `goal` those of the machine.
 fn Search.look_at_goal(mut s: Search, goal: Goal) {
-    let next: State = if s.phase == .Initial { .Nowhere } else { .Draft }
+    let next = if s.phase == .Initial { BLANK } else { s.draft }
     let mode: value.Mode = if s.phase == .Enabled { .Enabled } else { .Plain }
     s.look(goal.now, next, mode)
 }
 
 fn Search.look(mut s: Search, now: State, next: State, mode: value.Mode) {
-    s.machine.look = new_look(now, next, mode)
+    s.machine.look = Look { now, next, mode, reads: NOTHING_READ }
     s.machine.frames_below = s.frames()
 }
 

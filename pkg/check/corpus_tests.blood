@@ -27,6 +27,8 @@ test "errors of invariants, properties and postconditions end a run as in TLC" {
 
 test "errors of initial states, steps and constraints end a run as in TLC" { provide { std.sys.Host } { replay_groups(["ErrorsInit", "ErrorsNext", "ErrorsImplied", "ErrorsConstraint", "ErrorsAction", "ErrorsStep"], 150)? } }
 
+test "TLCGet tells the level of the state that an expression looks at, as in TLC" { provide { std.sys.Host } { replay_groups(["Levels"], 60)? } }
+
 test "states without a value or a fingerprint end a run as in TLC" { provide { std.sys.Host } { replay_groups(["States"], 70)? } }
 
 test "behaviors name the actions and show the states as in TLC" { provide { std.sys.Host } { replay_groups(["Traces"], 100)? } }
@@ -39,7 +41,7 @@ test "every case of the corpus belongs to a test" {
     provide { std.sys.Host } {
         let groups = ["Counts", "Verdicts", "Several", "ErrorsInvariant", "ErrorsProperty", "ErrorsPost", "ErrorsAlias", "ErrorsInit"
             "ErrorsNext", "ErrorsImplied", "ErrorsConstraint", "ErrorsAction", "ErrorsStep", "States", "Traces", "Facts", "Registers"
-            "Exit", "Values"]
+            "Exit", "Values", "Levels"]
         let lost = [name.clone() for name in case_names()? if !std.slice.any(groups, { group => name.starts_with(group) })]
         assert lost.is_empty()
     }
@@ -239,6 +241,7 @@ fn difference_of(one: Case, goes_on: bool, wanted: Answer, found: Answer) -> str
     let end = left.find_index { note => note == "2128" }
     if status == 1 && end is .Some(at) {
         // TLC takes the lost state for a mistake of its own and ends. Here the run goes on.
+        if found.status == 0 || found.notes.contains("2193") { return "it reports a success" }
         for i in 0..at { if i >= found.notes.len() || left[i] != found.notes[i] { return first_difference(left, found.notes) } }
         return ""
     }

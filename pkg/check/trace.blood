@@ -39,7 +39,10 @@ priv fn print_trace(
     next: Option<Found>
 ) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
     try { print_steps(mut run, mut bound, from, next)? } catch {
-        Failure { text, .. } => report_problem(GENERAL, text)?
+        Failure { kind, text, calls } => {
+            let code = if kind == .Lost { LOST_STATE } else { GENERAL }
+            report_problem(code, text)?
+        }
         std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
     }
 }
@@ -81,7 +84,7 @@ priv fn print_steps(
     print_step(mut run, mut bound, before.len() + 1, last, shown, if next.is_some() { previous } else { .None })?
     if next is .Some(target) {
         let .Some(end) = step_to(mut run, mut bound, target, from)? else {
-            report_problem(LOST_STATE, "Failed to recover the initial state from its fingerprint.")?
+            report_problem(LOST_STATE, LOST_TEXT)?
             let shown = print_fields(mut bound, plain_fields(bound, target), .None)?
             Listener.report(.LostState { state: shown })?
             return
@@ -134,6 +137,11 @@ priv fn trace_to(
     steps
 }
 
+/// For TLC a state that it found by its fingerprint is a mistake of its own if it does not come up again.
+priv fn lost_by_fingerprint() -> Failure { Failure { kind: .Lost, text: LOST_TEXT.clone(), calls: [] } }
+
+priv const LOST_TEXT: str = "Failed to recover the initial state from its fingerprint."
+
 priv fn lost() -> Failure { plain_failure("A state of the behavior did not come up when the states were generated again.") }
 
 priv fn initial_by_fingerprint(
@@ -153,7 +161,7 @@ priv fn initial_by_fingerprint(
             result = .Some(Found { state, level: 1, print, at: .None, complete: true })
         }
     }
-    Step { found: result ?? fail lost(), action: .None }
+    Step { found: result ?? fail lost_by_fingerprint(), action: .None }
 }
 
 priv fn step_by_fingerprint(
@@ -171,7 +179,7 @@ priv fn step_by_fingerprint(
             }
         }
     }
-    fail lost()
+    fail lost_by_fingerprint()
 }
 
 /// Fails if TLC cannot compare `target` with itself. It cannot for a set without end, and for one with too many elements.

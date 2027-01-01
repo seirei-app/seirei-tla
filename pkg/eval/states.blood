@@ -7,9 +7,22 @@
 // MIT license, see THIRD-PARTY-NOTICES.md
 namespace eval
 
-/// A state that an evaluation can look at.
+/// A state that an evaluation can look at, and what it is for `TLCGet`. That belongs to the state, so it stays the same
+/// inside of a `'` or an `ENABLED`, and in a value that captured the state.
+@derive(Copy)
+priv struct State {
+    priv source: State.Source
+    priv viewpoint: Viewpoint
+}
+
+/// No state, as in an assumption.
+priv const NOWHERE: State = State { source: State.Source.Nowhere, viewpoint: Viewpoint.Nowhere }
+
+/// No state either, where TLC has one without values.
+priv const BLANK: State = State { source: State.Source.Nowhere, viewpoint: Viewpoint.Blank }
+
 @derive(Copy, Eq)
-priv enum State {
+priv enum State.Source {
     Nowhere
     /// A tuple with a value for each slot, see `Program.slots`. The shadows are absent if it ends before them.
     Fixed(value.Value)
@@ -23,8 +36,6 @@ priv struct Look {
     priv now: State
     priv next: State
     priv mode: value.Mode
-    /// What `TLCGet` tells the level of.
-    priv viewpoint: Viewpoint
     /// What the evaluation has read since this look began.
     priv reads: value.Reads
 }
@@ -145,34 +156,33 @@ fn Draft.has(d: Draft, number: u64, or_earlier: bool) -> bool {
     false
 }
 
-priv fn state_of(state: Option<value.Value>) -> State { if state is .Some(known) { .Fixed(known) } else { .Nowhere } }
+priv fn fixed(state: value.Value, viewpoint: Viewpoint) -> State { State { source: .Fixed(state), viewpoint } }
+
+priv fn state_of(state: Option<value.Value>, viewpoint: Viewpoint) -> State {
+    if state is .Some(known) { fixed(known, viewpoint) } else { State { source: .Nowhere, viewpoint } }
+}
+
+/// `state` for another machine, which does not have the draft of this one.
+priv fn frozen(p: Program, mut a: value.Arena, mut m: Machine, state: State) -> State {
+    state_of(copy_of(p, mut a, mut m, state), state.viewpoint)
+}
 
 /// Goes on in other states until `look_back`.
 fn Machine.look_at(mut m: Machine, now: State, next: State, mode: value.Mode) {
     m.looks.push(m.look)
-    m.look = new_look(now, next, mode)
-}
-
-priv fn new_look(now: State, next: State, mode: value.Mode) -> Look {
-    let viewpoint = if mode == .Primed || mode == .EnabledNext {
-        Viewpoint.Next
-    } else {
-        // Only an initial predicate has a state to assign as its current one.
-        if now is .Fixed(_) { Viewpoint.Current } else { Viewpoint.Nowhere }
-    }
-    Look { now, next, mode, viewpoint, reads: NOTHING_READ }
+    m.look = Look { now, next, mode, reads: NOTHING_READ }
 }
 
 /// Goes on in the same states until `look_back`, or only in the current one.
 fn Machine.look_here(mut m: Machine, with_next: bool) {
     let here = m.look
-    m.look_at(here.now, if with_next { here.next } else { .Nowhere }, here.mode)
+    m.look_at(here.now, if with_next { here.next } else { BLANK }, here.mode)
 }
 
 /// Goes on in the next state until `look_back`, as `'` does.
 fn Machine.look_ahead(mut m: Machine) {
     let next = m.look.next
-    m.look_at(next, .Nowhere, .Primed)
+    m.look_at(next, BLANK, .Primed)
 }
 
 /// Returns to the states before the last `look_at`, and gives what was read since then.
@@ -189,7 +199,7 @@ fn Machine.read(mut m: Machine, reads: value.Reads) {
 
 /// What is in `slot`: a value, `Program.unassigned` or `Program.absent`.
 priv fn content(p: Program, a: value.Arena, m: Machine, state: State, slot: u32) -> value.Value {
-    match state {
+    match state.source {
         .Nowhere => p.absent
         .Draft => m.draft.slots[slot.to_u64()]
         .Fixed(tuple) => if a.view(tuple) is .Tuple { len } && slot < len { a.item(tuple, slot) } else { p.absent }
@@ -214,7 +224,7 @@ priv fn read_variable(
 }
 
 priv fn copy_of(p: Program, mut a: value.Arena, mut m: Machine, state: State) -> Option<value.Value> {
-    match state {
+    match state.source {
         .Nowhere => .None
         .Fixed(tuple) => .Some(tuple)
         .Draft => .Some(m.draft.freeze(p, mut a))
@@ -227,15 +237,41 @@ priv fn capture(p: Program, mut a: value.Arena, mut m: Machine, env: value.Env) 
     let now = copy_of(p, mut a, mut m, m.look.now)
     let next = copy_of(p, mut a, mut m, m.look.next)
     m.read(value.Reads { now: now.is_some(), next: next.is_some() })
-    a.scope(env, now, next)
+    a.noted_scope(env, now, next, note_of(m.look.now.viewpoint) * 4 + note_of(m.look.next.viewpoint))
+}
+
+/// The states that `capture` put in `scope`.
+priv fn captured_states(a: value.Arena, scope: value.Value) -> (State, State) {
+    let (_, now, next) = a.open_scope(scope)
+    let note = a.scope_note(scope)
+    (state_of(now, viewpoint_of(note / 4)), state_of(next, viewpoint_of(note % 4)))
+}
+
+/// A number below 4.
+priv fn note_of(viewpoint: Viewpoint) -> u32 {
+    match viewpoint {
+        .Nowhere => 0
+        .Blank => 1
+        .Current => 2
+        .Next => 3
+    }
+}
+
+priv fn viewpoint_of(note: u32) -> Viewpoint {
+    match note {
+        0 => .Nowhere
+        1 => .Blank
+        2 => .Current
+        _ => .Next
+    }
 }
 
 /// Whether `state` has not changed since `moment`. A draft that got more values since then is fine if `or_later`.
 priv fn is_at(m: Machine, moment: value.Moment, state: State, or_later: bool) -> bool {
     match moment {
-        .Nowhere => state == .Nowhere
-        .Fixed { state: tuple } => state == .Fixed(tuple)
-        .Draft { number, .. } => state == .Draft && m.draft.has(number, or_later)
+        .Nowhere => state.source == .Nowhere
+        .Fixed { state: tuple } => state.source == .Fixed(tuple)
+        .Draft { number, .. } => state.source == .Draft && m.draft.has(number, or_later)
     }
 }
 
@@ -315,7 +351,7 @@ priv fn moment_of(
     state: State
     with_copy: bool
 ) -> value.Moment {
-    match state {
+    match state.source {
         .Nowhere => .Nowhere
         .Fixed(tuple) => .Fixed { state: tuple }
         .Draft => {
@@ -363,7 +399,7 @@ priv fn is_part(
         }
     }
     for slot in 0..p.slot_count {
-        let wanted = content(p, a, m, .Fixed(earlier), slot)
+        let wanted = content(p, a, m, fixed(earlier, .Current), slot)
         let found = content(p, a, m, state, slot)
         // What replaces a variable was read where its shadow is absent, and the shadow is read where it is there.
         if (wanted == p.absent) != (found == p.absent) { return false }

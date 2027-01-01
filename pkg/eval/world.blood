@@ -14,8 +14,8 @@ pub shareable service World {
     fn is_stopped() -> bool;
     /// Whether `TLCSet` has registers to store in. `prepare_search` and `actions` see none, whatever this says.
     fn has_registers() -> bool;
-    /// The answer of `TLCGet(name)` for a name that TLC itself knows, such as `"level"` or `"distinct"`. `at` is the
-    /// state that the expression looks at, which decides the level.
+    /// The answer of `TLCGet(name)` for a name that TLC itself knows, such as `"level"` or `"distinct"`. `at` tells
+    /// which state the expression looks at, and that decides the level.
     fn fact(mut a: value.Arena, name: str, at: Viewpoint) -> Fact;
 }
 
@@ -25,8 +25,9 @@ pub enum Viewpoint {
     /// None, as in an assumption. An initial predicate makes its state only now, so it has none either.
     Nowhere
     Current
-    /// The operand of a `TLCEval` of the constant level. TLC evaluates it once, in a state without values that it takes
-    /// for an initial one.
+    /// A state that TLC takes for an initial one: the next state of an `ENABLED`, the one in the middle of `A \cdot B`,
+    /// and the one without values where it evaluates constant definitions and the operand of a constant `TLCEval`, and
+    /// splits a next-state relation.
     Blank
     /// The next one, inside of `'`.
     Next
@@ -43,17 +44,25 @@ pub enum Fact {
     Unsupported
 }
 
-/// Prints to the standard output. It knows no facts, because those are about a search for states.
+/// Prints to the standard output. It knows the facts that hold before a search for states.
 pub layer World.Live: World needs { std.sys.Clock, std.sys.Stdio } {
     let numbers: std.sync.Mutex<Map<str, ()>> = std.sync.Mutex.new(no_texts())
     let stopped: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
+    let started: i64 = std.time.wall_ns()
     fn print(text: str) fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }
     fn seconds() -> i64 { std.time.wall_ns() / 1000000000 }
     fn number(text: str) -> u32 { numbers.with { mut texts => texts.ensure_str(text, ()).to_u32() } }
     fn stop() { stopped.with { mut flag => flag = true } }
     fn is_stopped() -> bool { stopped.with { mut flag => flag } }
     fn has_registers() -> bool { true }
-    fn fact(mut a: value.Arena, name: str, at: Viewpoint) -> Fact { .Unsupported }
+    fn fact(mut a: value.Arena, name: str, at: Viewpoint) -> Fact {
+        match (name, at) {
+            ("level", .Nowhere) => .Known(a.int(0))
+            ("level", .Blank) => .Known(a.int(1))
+            ("duration", _) => .Known(a.int(((std.time.wall_ns() - started) / 1000000000).to_i32()))
+            _ => .Unsupported
+        }
+    }
 }
 
 /// The world while `prepare` runs. TLC has nothing to stop then, so `TLCSet("exit", TRUE)` only has its value.

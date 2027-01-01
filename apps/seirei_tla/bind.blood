@@ -36,6 +36,8 @@ priv fn bound_model(
     include: [str]
     file: str
 ) -> model.Model needs { eval.World, std.sys.Fs } fails { Unfit, sema.Error } {
+    // Without the module, its error matters more than that of a configuration that is not there either.
+    if (try std.sys.Fs.exists(file)) is .Ok(false) { let _ = sema.load(file, include)? }
     let settings = read_config(config_path)?
     let spec = sema.load(file, include)?
     model.bind(move spec, settings) catch { error => fail unfit(config_path, error) }

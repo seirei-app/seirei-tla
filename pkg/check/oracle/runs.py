@@ -52,6 +52,8 @@ NOT_A_NUMBER = re.compile(
 CALL_STACK = re.compile(r"(\nexpressions at the following positions:)\n(?:(?!@!@!@)[^\n]*\n)*(@!@!@ENDMSG)")
 FINGERPRINT_STACK = re.compile(r"(\nFingerprint Stack Trace:)\n(?:(?!Reason:)[^\n]*\n)*(Reason:)")
 # What TLC says when it looks for a state without a value in its trace file, and what is true about that.
+NULL_STATE = re.compile(r'Cannot read field "state" because "\w+" is null')
+LOST = "A state of the behavior did not come up when the states were generated again."
 OUT_OF_BOUNDS = "Index 32767 out of bounds for length 1", "A state without a value for some variable is not in the trace."
 WARNING = r"@!@!@STARTMSG 2140:3 @!@!@\n[^@]*@!@!@ENDMSG 2140 @!@!@\n"
 WARNINGS = re.compile(f"(?:{WARNING})+")
@@ -202,6 +204,7 @@ WORDINGS = [
     ("TLC takes a lost state for its own bug", lambda answer: BUG_MESSAGE.sub("", answer)),
     ("order of variables", in_one_order),
     ("Java class cast", lambda answer: NOT_A_NUMBER.sub("not a number", CAST.sub("not a number", answer))),
+    ("null pointer at a lost state in TLC", lambda answer: NULL_STATE.sub(LOST, answer)),
     ("index out of bounds in TLC", lambda answer: answer.replace(*OUT_OF_BOUNDS)),
 ]
 
@@ -252,8 +255,11 @@ def with_same_texts(oracle, second):
 
 
 def other_end(oracle, second):
-    """Why the second answer may go on in another way, and how many parts come before that. Or None."""
-    (status, ours), (_, theirs) = parts(oracle), parts(second)
+    """Why the second answer may go on in another way, and how many parts come before that. Or None. No reason is one to
+    report a success."""
+    (status, ours), (ending, theirs) = parts(oracle), parts(second)
+    if ending == "0" or any(code == SUCCESS for code, _, _ in theirs):
+        return None
     if any('does not evaluate TLCGet("revision")' in text for _, _, text in theirs):
         return 'TLCGet("revision")', 0
     if any(code == NO_CONSTANT and "the postcondition" in text for code, _, text in theirs):

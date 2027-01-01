@@ -44,6 +44,13 @@ test "a queue that does not fit in memory gives the same answer" {
     assert answer(body, "INVARIANT Inv", Options { queue_memory: 512, ..DEFAULT })? == usual
 }
 
+test "a state that is nested too deeply is refused by the limit" {
+    let body = "VARIABLE x\nInit == x = 0\nNext == TLCGet(\"level\") < 1200 /\\ x' = <<x>>"
+    let found = plain(body, "CHECK_DEADLOCK FALSE")?
+    assert found.starts_with("255\n")
+    assert found.contains("is nested more than 1000 levels deep")
+}
+
 test "a folder that is there already is left alone" {
     provide { std.sys.MemFs, Notes.Live, Noted, Quiet } {
         std.sys.Fs.make_dir_all("/run/states")?
