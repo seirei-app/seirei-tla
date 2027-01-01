@@ -301,7 +301,7 @@ priv fn transitive_closure(
         if ends.len() != 2 {
             let shown = wrapped(mut a, pair, p.strings)?
             let text = "Attempted to apply TransitiveClosure to a set containing\nthe following value:\n$shown"
-            fail m.refuse(.OperandRefused { operator: "TransitiveClosure", text })
+            fail m.refuse(.OperatorRefused { operator: "TransitiveClosure", text })
         }
         let places: Vec<u64> = []
         for end in ends {

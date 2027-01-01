@@ -209,7 +209,7 @@ fn run_module(mut w: Writer, cases: u64) -> Count fails { Refused } {
         let written = try write_modules([("M", "EXTENDS Integers, Sequences, FiniteSets, Bags, TLC\n$HELPERS\n${std.text.join(bodies, "\n")}")])
         assert written is .Ok(_)
         match try sema.load("/spec/M.tla", []) {
-            .Ok(spec) => provide { World.Recording(Map.new()) } { count_answers(move spec, cases, mut count)? }
+            .Ok(spec) => provide { World.Recording } { count_answers(move spec, cases, mut count)? }
             .Err(e) => {
                 dbg("$e")
                 fail Refused { message: "$e" }

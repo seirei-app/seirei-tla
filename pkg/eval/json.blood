@@ -1,0 +1,213 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/Json.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13.
+// Copyright (c) 2019 Microsoft Research. All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+//
+// TLC has a version of this class too. Where it finds both, as the recorder does, the one of the community modules counts.
+namespace eval
+
+/// What a call of `write_json` inside another one costs, in the terms of `value.STACK_BUDGET`.
+priv const JSON_COST: u32 = 7000
+
+/// What to make of a value at the top. Values inside of it are always `Any`.
+@derive(Copy, Eq)
+priv enum JsonForm { Any, Array, Object }
+
+/// Adds the JSON text of `v` to `out`. As in TLC, a set in `v` gets sorted.
+priv fn write_json(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    v: value.Value
+    form: JsonForm
+    mut out: str
+) needs { value.Predicates } fails { value.Error } {
+    a.enter(JSON_COST)?
+    defer a.leave(JSON_COST)
+    match a.view(v) {
+        .Bool { value: answer } if form == .Any => out.push(if answer { "true" } else { "false" })
+        .Int { value: number } if form == .Any => out.push("$number")
+        .Str { name } | .Model { name } if form == .Any => push_json_text(mut out, a.text(name, p.strings).to_owned())
+        .Tuple { len } if form == .Object => {
+            let entries: Vec<(str, value.Value)> = []
+            for i in 0..len { entries.push(("$i", a.item(v, i))) }
+            write_object(p, mut a, mut m, entries, mut out)?
+        }
+        .Tuple { len } => write_array(p, mut a, mut m, [a.item(v, i) for i in 0..len], mut out)?
+        .Record { len } if form != .Array && a.is_record(v) => {
+            let entries: Vec<(str, value.Value)> = []
+            for i in 0..len { entries.push((a.text(a.field(v, i), p.strings).to_owned(), a.item(v, i))) }
+            write_object(p, mut a, mut m, entries, mut out)?
+        }
+        .Function { .. } | .Range { .. } | .Record { .. } if !a.is_record(v) => write_function(p, mut a, mut m, v, mut out)?
+        .Set { .. } | .Interval { .. } | .Lazy { .. } if form != .Object => {
+            let items = value.sorted_elements(mut a, v)? ?? fail no_json(a, mut m, v)
+            write_array(p, mut a, mut m, items, mut out)?
+        }
+        _ => fail no_json(a, mut m, v)
+    }
+}
+
+priv fn no_json(a: value.Arena, mut m: Machine, v: value.Value) -> value.Error {
+    m.refuse(.OperatorFailed { operator: "ToJson", text: "Cannot convert value: unsupported value type ${java_class(a, v)}" })
+}
+
+/// An array if the domain is `1..n`, and else an object.
+priv fn write_function(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    v: value.Value
+    mut out: str
+) needs { value.Predicates } fails { value.Error } {
+    let pairs = value.function_pairs(mut a, v)? ?? fail no_json(a, mut m, v)
+    let keys: Vec<(i32, value.Value)> = []
+    for (key, item) in pairs {
+        if integer(a, key) is .Some(number) { keys.push((number, item)) }
+    }
+    if keys.len() == pairs.len() {
+        keys.sort_by { l, r => l.0.cmp(r.0) }
+        let is_sequence = true
+        for i in 0..keys.len() { is_sequence = is_sequence && keys[i].0.to_i64() == i.to_i64() + 1 }
+        if is_sequence { return write_array(p, mut a, mut m, [item for (_, item) in keys], mut out)? }
+        let entries: Vec<(str, value.Value)> = []
+        for (number, item) in keys { entries.push(("$number", item)) }
+        return write_object(p, mut a, mut m, entries, mut out)?
+    }
+    let entries: Vec<(str, value.Value)> = []
+    for (key, item) in pairs {
+        let text = if a.view(key) is .Str { name } {
+            a.text(name, p.strings).to_owned()
+        } else {
+            value.print_open(mut a, key, p.strings)?
+        }
+        entries.push((text, item))
+    }
+    write_object(p, mut a, mut m, entries, mut out)?
+}
+
+priv fn write_array(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    items: [value.Value]
+    mut out: str
+) needs { value.Predicates } fails { value.Error } {
+    out.push("[")
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        write_json(p, mut a, mut m, items[i], .Any, mut out)?
+    }
+    out.push("]")
+}
+
+/// Two keys can have one text: a model value `m` and the string `"m"`. Then the last value takes the place of the first.
+priv fn write_object(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    entries: [(str, value.Value)]
+    mut out: str
+) needs { value.Predicates } fails { value.Error } {
+    let texts: Map<str, str> = Map.new()
+    for (key, item) in entries {
+        let text = ""
+        write_json(p, mut a, mut m, item, .Any, mut text)?
+        texts.insert(key.clone(), text)
+    }
+    out.push("{")
+    for i in 0..texts.len() {
+        if i > 0 { out.push(",") }
+        push_json_text(mut out, texts.keys_view()[i])
+        out.push(":")
+        out.push(texts.values_view()[i])
+    }
+    out.push("}")
+}
+
+/// Adds `text` as a string of JSON, with the escapes of TLC. It does not escape `<`, `&` and the like.
+priv fn push_json_text(mut out: str, text: str) {
+    out.push("\"")
+    let start: u64 = 0
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        let width: u64 = 1
+        let escaped = match byte {
+            '"' => "\\\""
+            '\\' => "\\\\"
+            '\t' => "\\t"
+            '\n' => "\\n"
+            '\r' => "\\r"
+            8 => "\\b"
+            12 => "\\f"
+            // U+2028 and U+2029, which end a line in JavaScript.
+            0xE2 if i + 2 < text.len() && text.byte(i + 1) == 0x80 && (text.byte(i + 2) == 0xA8 || text.byte(i + 2) == 0xA9) => {
+                width = 3
+                if text.byte(i + 2) == 0xA8 { "\\u2028" } else { "\\u2029" }
+            }
+            _ if byte < 32 => "\\u${std.text.fmt_hex_u64(byte.to_u64(), 4)}"
+            _ => continue
+        }
+        out.push(text[start..i])
+        out.push(escaped)
+        start = i + width
+    }
+    out.push(text[start..text.len()])
+    out.push("\"")
+}
+
+/// The value of a JSON text. `operator` is for the error.
+priv fn value_of_json(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    text: str
+) -> value.Value needs { World } fails { value.Error } {
+    let tree = read_json(text) catch {
+        JsonFault { text: reason } => fail m.refuse(.OperatorFailed { operator: operator.clone(), text: reason })
+    }
+    built_json(p, mut a, mut m, operator, tree, tree.root)?
+}
+
+/// Arrays become tuples, and objects records. The text nests at most `NESTING_LIMIT` deep.
+priv fn built_json(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    tree: JsonTree
+    at: u64
+) -> value.Value needs { World } fails { value.Error } {
+    a.enter(JSON_COST)?
+    defer a.leave(JSON_COST)
+    match tree.nodes[at] {
+        .Null => {
+            fail m.refuse(.OperatorFailed { operator: operator.clone(), text: "Cannot convert value: unsupported JSON value null" })
+        }
+        .Bool(answer) => a.bool(answer)
+        .Number(digits) => a.int(json_integer(digits) catch {
+            JsonFault { text } => fail m.refuse(.OperatorFailed { operator: operator.clone(), text })
+        })
+        .Text(units) => string_value(p, mut a, json_string(mut m, operator, units)?)
+        .Array(items) => {
+            let values: Vec<value.Value> = []
+            for item in items { values.push(built_json(p, mut a, mut m, operator, tree, item)?) }
+            a.tuple(values)
+        }
+        .Object(entries) => {
+            let fields: Vec<(value.Name, value.Value)> = []
+            for (units, item) in entries {
+                let name = text_name(p, mut a, json_string(mut m, operator, units)?)
+                fields.push((name, built_json(p, mut a, mut m, operator, tree, item)?))
+            }
+            a.record(fields)
+        }
+    }
+}
+
+priv fn json_string(mut m: Machine, operator: str, units: [u16]) -> str fails { value.Error } {
+    std.utf16.utf16_to_utf8_strict(units) catch {
+        _ => fail m.refuse(.Unsupported { construct: "$operator of a text with one half of a surrogate pair" })
+    }
+}

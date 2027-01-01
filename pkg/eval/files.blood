@@ -1,0 +1,432 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/IOUtils.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13.
+// Copyright (c) 2020 Microsoft Research. All rights reserved.
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Json.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/_TLCTrace.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd.
+// Copyright (c) 2019 Microsoft Research. All rights reserved.
+// Copyright (c) 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+//
+// The operators that read and write a whole value.
+namespace eval
+
+/// Operand `at`, which Java takes only as a string.
+priv fn string_operand(p: Program, a: value.Arena, mut m: Machine, operator: str, values: [value.Value], at: u64) -> str fails { value.Error } {
+    let .Str { name } = a.view(values[at]) else {
+        fail m.refuse(.Unchecked { operator: operator.clone(), operand: at.to_u32() + 1, wanted: "a string", found: values[at], crash: .Cast })
+    }
+    a.text(name, p.strings).to_owned()
+}
+
+priv fn boolean_operand(a: value.Arena, mut m: Machine, operator: str, values: [value.Value], at: u64) -> bool fails { value.Error } {
+    let .Bool { value: answer } = a.view(values[at]) else {
+        fail m.refuse(.Unchecked { operator: operator.clone(), operand: at.to_u32() + 1, wanted: "a boolean", found: values[at], crash: .Cast })
+    }
+    answer
+}
+
+priv fn formatted(mut m: Machine, operator: str, template: str, arguments: [str]) -> str fails { value.Error } {
+    java_format(template, arguments) catch {
+        FormatFault { text, is_ours } => {
+            if is_ours { fail m.refuse(.Unsupported { construct: "$operator with $text" }) }
+            fail m.refuse(.OperatorFailed { operator: operator.clone(), text })
+        }
+    }
+}
+
+priv fn file_failed(mut m: Machine, operator: str, e: std.sys.IoError, path: str, is_reading: bool, words: FileWords) -> value.Error {
+    m.refuse(.OperatorFailed { operator: operator.clone(), text: file_words(e, path, is_reading, words) })
+}
+
+priv fn read_path(mut m: Machine, operator: str, path: str, words: FileWords) -> Vec<u8> needs { World } fails { value.Error } {
+    World.read_file(path) catch { e => fail file_failed(mut m, operator, e, path, true, words) }
+}
+
+priv fn write_path(
+    mut m: Machine
+    operator: str
+    path: str
+    move bytes: Vec<u8>
+    how: Writing
+    words: FileWords
+) needs { World } fails { value.Error } {
+    World.write_file(path, bytes, how) catch { e => fail file_failed(mut m, operator, e, path, false, words) }
+}
+
+/// `JsonDeserialize(file)`, or `ndJsonDeserialize(file)` with a value on each line that is not empty.
+priv fn json_deserialize(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+    by_line: bool
+) -> value.Value needs { World } fails { value.Error } {
+    let operator = if by_line { "ndJsonDeserialize" } else { "JsonDeserialize" }
+    let path = string_operand(p, a, mut m, operator, values, 0)?
+    let text = decode_utf8(read_path(mut m, operator, path, .Stream)?).text
+    if !by_line { return value_of_json(p, mut a, mut m, operator, text)? }
+    let items: Vec<value.Value> = []
+    for line in java_lines(text) {
+        let trimmed = trimmed_line(line)
+        if !trimmed.is_empty() { items.push(value_of_json(p, mut a, mut m, operator, trimmed)?) }
+    }
+    a.tuple(items)
+}
+
+/// `String.trim`, which takes away spaces and control characters.
+priv fn trimmed_line(line: str) -> str {
+    let start: u64 = 0
+    let end = line.len()
+    while start < end && line.byte(start) <= 32 { start += 1 }
+    while end > start && line.byte(end - 1) <= 32 { end -= 1 }
+    line[start..end].clone()
+}
+
+/// `JsonSerialize(file, value)`. As in TLC, a value that has no JSON text leaves an empty file.
+priv fn json_serialize(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let path = string_operand(p, a, mut m, "JsonSerialize", values, 0)?
+    if value.tuple_items(mut a, values[1])?.is_none() && as_record(mut a, values[1])?.is_none() {
+        fail wrong_operand(mut m, "JsonSerialize", 2, "a sequence or record", values[1], .Argument)
+    }
+    write_path(mut m, "JsonSerialize", path, [], Writing { makes_folders: true }, .Stream)?
+    let text = ""
+    write_json(p, mut a, mut m, values[1], .Any, mut text)?
+    write_path(mut m, "JsonSerialize", path, std.bytes.of_str(text), Writing {}, .Stream)?
+    a.bool(true)
+}
+
+/// `ndJsonSerialize(file, values)`. What comes before a value without a JSON text stays in the file.
+priv fn nd_json_serialize(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let path = string_operand(p, a, mut m, "ndJsonSerialize", values, 0)?
+    let items = value.tuple_items(mut a, values[1])? ?? fail wrong_operand(mut m, "ndJsonSerialize", 2, "a sequence", values[1], .Argument)
+    write_path(mut m, "ndJsonSerialize", path, [], Writing { makes_folders: true }, .Stream)?
+    let (text, ended) = json_lines(p, mut a, mut m, items)
+    write_path(mut m, "ndJsonSerialize", path, std.bytes.of_str(text), Writing {}, .Stream)?
+    ended?
+    a.bool(true)
+}
+
+/// The lines up to the first value without a JSON text, and whether there is one.
+priv fn json_lines(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    items: [value.Value]
+) -> (str, Result<(), value.Error>) needs { value.Predicates } {
+    let text = ""
+    for item in items {
+        let line = ""
+        if (try write_json(p, mut a, mut m, item, .Any, mut line)) is .Err(e) { return (text, .Err(e)) }
+        text.push("$line\n")
+    }
+    (text, .Ok(()))
+}
+
+/// `IOSerialize(value, file, compress)`, and `_TLCTraceSerialize(value, file)`, which sorts the value first and always
+/// compresses.
+priv fn stream_serialize(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+    is_trace: bool
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let operator = if is_trace { "_TLCTraceSerialize" } else { "IOSerialize" }
+    let path = string_operand(p, a, mut m, operator, values, 1)?
+    let compresses = is_trace || boolean_operand(a, mut m, operator, values, 2)?
+    write_path(mut m, operator, path, [], Writing {}, .Stream)?
+    if is_trace { value.sort_deeply(mut a, values[0])? }
+    let w = ValueWriter.new(operator)
+    let ended = try write_value(p, mut a, mut m, mut w, values[0])
+    // For a trace TLC looks at the whole value before it writes.
+    let bytes = if is_trace && ended is .Err(_) { [] } else { w.bytes.view_of().to_vec() }
+    if compresses { bytes = std.compress.gzip.compress(bytes) }
+    write_path(mut m, operator, path, move bytes, Writing {}, .Stream)?
+    ended?
+    a.bool(true)
+}
+
+/// `IODeserialize(file, compressed)` and `_TLCTraceDeserialize(file)`. Without a file the second one gives an empty
+/// record, because TLC asks for it also where nobody gave it a file.
+priv fn stream_deserialize(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+    is_trace: bool
+) -> value.Value needs { World } fails { value.Error } {
+    let operator = if is_trace { "_TLCTraceDeserialize" } else { "IODeserialize" }
+    let path = string_operand(p, a, mut m, operator, values, 0)?
+    let compressed = is_trace || boolean_operand(a, mut m, operator, values, 1)?
+    if is_trace {
+        let exists = World.has_file(path) catch { e => fail file_failed(mut m, operator, e, path, true, .Stream) }
+        if !exists { return a.record([]) }
+    }
+    let bytes = read_path(mut m, operator, path, .Stream)?
+    if compressed { bytes = unpacked(mut m, operator, bytes)? }
+    value_of_stream(p, mut a, mut m, operator, move bytes)?
+}
+
+/// The open options of Java that change something here, and those that only say how safe the bytes have to be.
+priv const OPEN_OPTIONS: [str; 10] = [
+    "READ", "WRITE", "APPEND", "TRUNCATE_EXISTING", "CREATE", "CREATE_NEW", "DELETE_ON_CLOSE", "SPARSE", "SYNC", "DSYNC",
+]
+
+/// Why `Serialize` or `Deserialize` could not do it, as the exception that Java throws.
+priv struct JavaFault { priv text: str }
+
+/// A file with a text, and how to open it.
+priv struct TextFile {
+    priv path: str
+    priv charset: str
+    priv options: Vec<str>
+}
+
+/// `Serialize(value, file, options)` for the formats `"NDJSON"` and `"TXT"`. `.None` for all others.
+priv fn serialize(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> Option<value.Value> needs { value.Predicates, World } fails { value.Error } {
+    // TLC turns every error here into one of another class.
+    m.is_wrapping = true
+    let options = as_record(mut a, values[2])? ?? fail wrong_operand(mut m, "ndJsonSerialize", 3, "a sequence", values[2], .Argument)
+    let format = format_of(p, mut a, mut m, "Serialize", options)?
+    let result: Option<value.Value> = match format {
+        "NDJSON" => .Some(serialize_lines(p, mut a, mut m, values, options)?)
+        "TXT" => .Some(serialize_text(p, mut a, mut m, values)?)
+        _ => .None
+    }
+    m.is_wrapping = false
+    result
+}
+
+priv fn option_of(p: Program, mut a: value.Arena, record: value.Value, name: str) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let key = string_value(p, mut a, name)
+    value.apply(mut a, record, key)?
+}
+
+priv fn format_of(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    options: value.Value
+) -> str needs { value.Predicates, World } fails { value.Error } {
+    let held = option_of(p, mut a, options, "format")?
+    let .Str { name } = a.view(held) else { fail m.refuse(.Unchecked { operator: operator.clone(), operand: 1, wanted: "a record whose field format is a string", found: options, crash: .Cast }) }
+    a.text(name, p.strings).to_owned()
+}
+
+priv fn serialize_lines(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+    options: value.Value
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let items = value.tuple_items(mut a, values[0])? ?? fail wrong_operand(mut m, "Serialize", 1, "a sequence", values[0], .Argument)
+    let .Str { name } = a.view(values[1]) else { fail wrong_operand(mut m, "ndJsonSerialize", 2, "a sequence", values[1], .Argument) }
+    let opened = option_of(p, mut a, options, "openOptions")?
+    let charset = option_of(p, mut a, options, "charset")?
+    let words: Vec<str> = []
+    let wrong: Error.Kind = .Unchecked { operator: "Serialize", operand: 3, wanted: "a record with a sequence of strings and a charset", found: values[2], crash: .Cast }
+    let .Tuple { len } = a.view(opened) else { fail m.refuse(wrong.clone()) }
+    for i in 0..len {
+        let .Str { name: word } = a.view(a.item(opened, i)) else { fail m.refuse(wrong.clone()) }
+        words.push(a.text(word, p.strings).to_owned())
+    }
+    let .Str { name: known } = a.view(charset) else { fail m.refuse(wrong.clone()) }
+    let file = TextFile { path: a.text(name, p.strings).to_owned(), charset: a.text(known, p.strings).to_owned(), options: words }
+    // Java opens the file before it makes the lines.
+    let started: Result<(), JavaFault> = match file.opening(mut m)? {
+        .Ok(how) => file.write(mut m, "", how)?
+        .Err(e) => .Err(JavaFault { text: e.text.clone() })
+    }
+    if started is .Err(e) { fail m.refuse(.OperatorFailed { operator: "Serialize", text: e.text.clone() }) }
+    let (text, ended) = json_lines(p, mut a, mut m, items)
+    let rest = Writing { creates: false, appends: file.has("APPEND"), truncates: false }
+    if file.write(mut m, text, rest)? is .Err(e) { fail m.refuse(.OperatorFailed { operator: "Serialize", text: e.text.clone() }) }
+    if ended is .Err(e) {
+        // Java wraps this one once more.
+        if m.failure is .Some(.OperatorFailed { text: reason, .. }) {
+            fail m.refuse(.OperatorFailed { operator: "Serialize", text: "java.io.IOException: $reason" })
+        }
+        fail e
+    }
+    a.bool(true)
+}
+
+priv fn serialize_text(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let given = text_parameters(p, mut a, values[2], [values[0], values[1]], true)?
+    if given is .Err(e) { return outcome_record(p, mut a, 1, "", "Serialize error invalid parameters: ${e.text}") }
+    let .Ok((texts, file)) = given else { fail m.refuse(.NotAnExpression) }
+    let written: Result<(), JavaFault> = match file.opening(mut m)? {
+        .Ok(how) => file.write(mut m, texts[0], how)?
+        .Err(e) => .Err(JavaFault { text: e.text.clone() })
+    }
+    match written {
+        .Ok(_) => outcome_record(p, mut a, 0, "Finish writing to the file with success!", "")
+        .Err(e) => outcome_record(p, mut a, 1, "", "Serialize error writing to the file: ${e.text}")
+    }
+}
+
+/// `Deserialize(file, options)` for the format `"TXT"`. `.None` for all others.
+priv fn deserialize(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> Option<value.Value> needs { value.Predicates, World } fails { value.Error } {
+    m.is_wrapping = true
+    let invalid = "Deserialize error invalid parameters: "
+    if !a.is_record(values[1]) {
+        m.is_wrapping = false
+        return .Some(outcome_record(p, mut a, 1, "", "$invalid${class_cast(a, values[1], "RecordValue")}"))
+    }
+    let format = format_of(p, mut a, mut m, "Deserialize", values[1])?
+    if format != "TXT" {
+        m.is_wrapping = false
+        return .None
+    }
+    let given = text_parameters(p, mut a, values[1], [values[0]], false)?
+    let result = match given {
+        .Err(e) => outcome_record(p, mut a, 1, "", "$invalid${e.text}")
+        .Ok((_, file)) => match file.read(mut m)? {
+            .Ok(text) => outcome_record(p, mut a, 0, text, "")
+            .Err(e) => outcome_record(p, mut a, 1, "", "Deserialize error reading from the file: ${e.text}")
+        }
+    }
+    m.is_wrapping = false
+    .Some(result)
+}
+
+/// How Java words that it wanted another class of value.
+priv fn class_cast(a: value.Arena, v: value.Value, wanted: str) -> str {
+    let found = java_class(a, v)
+    let class = "tlc2.value.impl.$wanted"
+    "java.lang.ClassCastException: class $found cannot be cast to class $class ($found and $class are in unnamed module of loader 'app')"
+}
+
+/// The texts of `operands`, whose last one is the path, and the file that `options` tell of. Java looks at them in this
+/// order, and throws the first exception.
+priv fn text_parameters(
+    p: Program
+    mut a: value.Arena
+    options: value.Value
+    operands: [value.Value]
+    is_writing: bool
+) -> Result<(Vec<str>, TextFile), JavaFault> needs { value.Predicates, World } fails { value.Error } {
+    if !a.is_record(options) { return .Err(JavaFault { text: class_cast(a, options, "RecordValue") }) }
+    let texts: Vec<str> = []
+    for operand in operands {
+        let .Str { name } = a.view(operand) else { return .Err(JavaFault { text: class_cast(a, operand, "StringValue") }) }
+        texts.push(a.text(name, p.strings).to_owned())
+    }
+    let opened: Option<value.Value> = .None
+    let charset: Option<value.Value> = .None
+    for name in ["openOptions", "charset"] {
+        if name == "openOptions" && !is_writing { continue }
+        match try option_of(p, mut a, options, name) {
+            .Ok(held) => if name == "charset" { charset = .Some(held) } else { opened = .Some(held) }
+            .Err(e) => {
+                let reason = value.describe_open(mut a, e, p.strings)?
+                return .Err(JavaFault { text: "util.Assert$$TLCRuntimeException: $reason" })
+            }
+        }
+        let held = (if name == "charset" { charset } else { opened }) ?? options
+        if name == "openOptions" && !(a.view(held) is .Tuple { .. }) { return .Err(JavaFault { text: class_cast(a, held, "TupleValue") }) }
+        if name == "charset" && !(a.view(held) is .Str { .. }) { return .Err(JavaFault { text: class_cast(a, held, "StringValue") }) }
+    }
+    let words: Vec<str> = []
+    if opened is .Some(list) && a.view(list) is .Tuple { len } {
+        for i in 0..len {
+            let word = a.item(list, i)
+            let .Str { name } = a.view(word) else { return .Err(JavaFault { text: class_cast(a, word, "StringValue") }) }
+            words.push(a.text(name, p.strings).to_owned())
+        }
+    }
+    let known = if charset is .Some(held) && a.view(held) is .Str { name } { a.text(name, p.strings).to_owned() } else { "" }
+    .Ok((texts, TextFile { path: texts[texts.len() - 1].clone(), charset: known, options: words }))
+}
+
+/// The charset, or the exception for a name that Java takes for none. Java knows more of them than this package, so any
+/// other name is refused.
+fn TextFile.known_charset(file: TextFile, mut m: Machine) -> Result<Charset, JavaFault> fails { value.Error } {
+    if !is_charset_name(file.charset) {
+        return .Err(JavaFault { text: "java.nio.charset.IllegalCharsetNameException: ${file.charset}" })
+    }
+    .Ok(charset_named(file.charset) ?? fail m.refuse(.Unsupported { construct: "the charset ${file.charset}" }))
+}
+
+fn TextFile.read(file: TextFile, mut m: Machine) -> Result<str, JavaFault> needs { World } fails { value.Error } {
+    let charset = match file.known_charset(mut m)? {
+        .Ok(known) => known
+        .Err(e) => return .Err(JavaFault { text: e.text.clone() })
+    }
+    let bytes = match try World.read_file(file.path) {
+        .Ok(found) => found.clone()
+        // The empty path is the working folder.
+        .Err(e) if file.path.is_empty() => return .Err(JavaFault { text: "java.io.IOException: Is a directory" })
+        .Err(e) => return .Err(JavaFault { text: file_words(e, file.path, true, .Exception) })
+    }
+    let decoded = decode_text(move bytes, charset)
+    if decoded.malformed.is_some() {
+        return .Err(JavaFault { text: "java.nio.charset.MalformedInputException: Input length = ${decoded.malformed_at_once}" })
+    }
+    .Ok(decoded.text)
+}
+
+/// What the open options mean, or the exception for those that Java refuses.
+fn TextFile.opening(file: TextFile, mut m: Machine) -> Result<Writing, JavaFault> fails { value.Error } {
+    if file.known_charset(mut m)? is .Err(e) { return .Err(JavaFault { text: e.text.clone() }) }
+    for option in file.options {
+        if !std.slice.any(OPEN_OPTIONS, { known => known == option }) {
+            return .Err(JavaFault { text: "java.lang.IllegalArgumentException: No enum constant java.nio.file.StandardOpenOption.$option" })
+        }
+    }
+    if file.options.is_empty() { return .Ok(Writing {}) }
+    if file.has("READ") { return .Err(JavaFault { text: "java.lang.IllegalArgumentException: READ not allowed" }) }
+    if file.has("APPEND") && file.has("TRUNCATE_EXISTING") {
+        return .Err(JavaFault { text: "java.lang.IllegalArgumentException: APPEND + TRUNCATE_EXISTING not allowed" })
+    }
+    if file.has("DELETE_ON_CLOSE") { fail m.refuse(.Unsupported { construct: "the open option DELETE_ON_CLOSE" }) }
+    .Ok(Writing {
+        creates: file.has("CREATE"), only_new: file.has("CREATE_NEW"), appends: file.has("APPEND")
+        truncates: file.has("TRUNCATE_EXISTING")
+    })
+}
+
+fn TextFile.has(file: TextFile, option: str) -> bool { std.slice.any(file.options, { one => one == option }) }
+
+/// Java makes the bytes before it opens the file.
+fn TextFile.write(file: TextFile, mut m: Machine, text: str, how: Writing) -> Result<(), JavaFault> needs { World } fails { value.Error } {
+    let charset = match file.known_charset(mut m)? {
+        .Ok(known) => known
+        .Err(e) => return .Err(JavaFault { text: e.text.clone() })
+    }
+    let .Some(bytes) = encode_text(text, charset) else {
+        return .Err(JavaFault { text: "java.nio.charset.UnmappableCharacterException: Input length = 1" })
+    }
+    match try World.write_file(file.path, bytes, how) {
+        .Ok(_) => .Ok(())
+        .Err(e) => .Err(JavaFault { text: file_words(e, file.path, false, .Exception) })
+    }
+}

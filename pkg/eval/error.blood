@@ -11,8 +11,8 @@ pub struct Error {
     pub omitted: u64
     /// What states were being generated for, if the error ended that.
     pub phase: Option<Phase>
-    /// It came up in a `TLCEval` or a `TLCGet`. TLC turns every error there into one of another class, so a
-    /// membership test does not report it as undecided.
+    /// It came up in a `TLCEval`, a `TLCGet`, or an operator of `ATTEMPTED`. TLC turns every error there into one of
+    /// another class, so a membership test does not report it as undecided.
     pub wrapped: bool
     /// The text, if making it was part of the evaluation. Making it again could print again.
     priv text: Option<Box<str>>
@@ -154,7 +154,7 @@ pub enum Error.Kind {
     /// An operator that TLC has in Java fails with a text of its own.
     OperatorFailed { operator: str, text: str }
     /// The same for a text that TLC throws as an `EvalException`.
-    OperandRefused { operator: str, text: str }
+    OperatorRefused { operator: str, text: str }
     /// The same where the Java code crashes.
     Broken { operator: str, crash: Crash, text: str }
     SubsetOfNotEnumerable { set: value.Value }
@@ -228,7 +228,7 @@ pub fn Error.undecided(e: Error, a: value.Arena) -> bool {
     match e.kind {
         .Arithmetic(_) | .NotComparable { .. } | .WrongOperand { .. } | .EmptySequence { .. } | .NotAnIndex { .. } => true
         .UnionOfOthers { .. } | .NoCardinality { .. } | .NotAPredicate { .. } | .AssertionFailed { .. } => true
-        .CountTooBig { .. } | .OperandRefused { .. } | .NotACount { .. } | .Unchecked { crash: .Null, .. } | .Broken { crash: .Null, .. } => true
+        .CountTooBig { .. } | .OperatorRefused { .. } | .NotACount { .. } | .Unchecked { crash: .Null, .. } | .Broken { crash: .Null, .. } => true
         .Value(inner) => value.is_undecided(a, inner)
         _ => false
     }

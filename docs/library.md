@@ -61,16 +61,16 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 |---|---|---|---|
 | `IsSequence` (local) | 2 | pure TLA+ | Through the operators that use it |
 | `ToJsonKeyValue` (local) | 2 | pure TLA+ | Through the operators that use it |
-| `ToJsonObjectString` | 2 | pure TLA+ | MISSING |
-| `ToJsonArrayString` | 2 | pure TLA+ | MISSING |
-| `ToJsonString` | 2 | pure TLA+ | MISSING |
-| `ToJson` | 1 | refused | MISSING |
-| `ToJsonArray` | 1 | refused | MISSING |
-| `ToJsonObject` | 1 | refused | MISSING |
-| `JsonSerialize` | 2 | refused | MISSING |
-| `JsonDeserialize` | 1 | refused | MISSING |
-| `ndJsonSerialize` | 2 | refused | MISSING |
-| `ndJsonDeserialize` | 1 | refused | MISSING |
+| `ToJsonObjectString` | 2 | pure TLA+ | Recorded |
+| `ToJsonArrayString` | 2 | pure TLA+ | Recorded |
+| `ToJsonString` | 2 | pure TLA+ | Recorded |
+| `ToJson` | 1 | native | Recorded |
+| `ToJsonArray` | 1 | native | Recorded |
+| `ToJsonObject` | 1 | native | Recorded |
+| `JsonSerialize` | 2 | native | Recorded |
+| `JsonDeserialize` | 1 | native | Recorded |
+| `ndJsonSerialize` | 2 | native | Recorded |
+| `ndJsonDeserialize` | 1 | native | Recorded |
 
 ### `_JsonTrace`
 
@@ -223,8 +223,8 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `_TLCTraceDeserialize` (local) | 1 | refused | Through the operators that use it |
-| `_TLCTraceSerialize` (local) | 2 | refused | Through the operators that use it |
+| `_TLCTraceDeserialize` (local) | 1 | native | Through the operators that use it |
+| `_TLCTraceSerialize` (local) | 2 | native | Through the operators that use it |
 | `_TLCTrace0` (local) | 1 | pure TLA+ | Through the operators that use it |
 | `_TLCTraceSilent` (local) | 0 | pure TLA+ | Through the operators that use it |
 | `_TLCTrace` | 0 | pure TLA+ | MISSING |
@@ -238,9 +238,9 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `_TETrace` | 0 | pure TLA+ | TLC chooses from a set that cannot be enumerated. |
+| `_TETrace` | 0 | pure TLA+ | Recorded |
 | `_TETraceLength` (local) | 0 | pure TLA+ | Through the operators that use it |
-| `_TEPosition` | 0 | pure TLA+ | It needs `_TETrace`. |
+| `_TEPosition` | 0 | pure TLA+ | Recorded |
 
 ## CommunityModules
 
@@ -248,52 +248,52 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `BagAdd` | 2 | pure TLA+ | MISSING |
-| `BagRemove` | 2 | pure TLA+ | MISSING |
-| `BagRemoveAll` | 2 | pure TLA+ | MISSING |
-| `MapThenFoldBag` | 5 | pure TLA+ | MISSING |
-| `FoldBag` | 3 | refused | MISSING |
-| `SumBag` | 1 | pure TLA+ | MISSING |
-| `ProductBag` | 1 | pure TLA+ | MISSING |
+| `BagAdd` | 2 | pure TLA+ | Recorded |
+| `BagRemove` | 2 | pure TLA+ | Recorded |
+| `BagRemoveAll` | 2 | pure TLA+ | Recorded |
+| `MapThenFoldBag` | 5 | pure TLA+ | Recorded |
+| `FoldBag` | 3 | native | Recorded |
+| `SumBag` | 1 | pure TLA+ | Recorded |
+| `ProductBag` | 1 | pure TLA+ | Recorded |
 
 ### `Bitwise`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `And` | 4 | native | MISSING |
+| `And` | 4 | native | Recorded |
 | `&` | 2 | pure TLA+ | Recorded |
-| `Or` | 4 | refused | MISSING |
-| `\|` | 2 | pure TLA+ | MISSING |
-| `Xor` | 4 | refused | MISSING |
-| `^^` | 2 | pure TLA+ | MISSING |
-| `NotR` | 3 | pure TLA+ | MISSING |
-| `Not` | 1 | refused | MISSING |
-| `shiftR` | 2 | refused | MISSING |
+| `Or` | 4 | native | Recorded |
+| `\|` | 2 | pure TLA+ | Recorded |
+| `Xor` | 4 | native | Recorded |
+| `^^` | 2 | pure TLA+ | Recorded |
+| `NotR` | 3 | pure TLA+ | Recorded |
+| `Not` | 1 | native | Recorded |
+| `shiftR` | 2 | native | Recorded |
 
 ### `CBOR`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `ToCBOR` | 1 | refused | MISSING |
-| `FromCBOR` | 1 | refused | MISSING |
-| `CBORSerialize` | 2 | refused | MISSING |
-| `CBORDeserialize` | 1 | refused | MISSING |
+| `ToCBOR` | 1 | native | Recorded |
+| `FromCBOR` | 1 | native | Recorded |
+| `CBORSerialize` | 2 | native | Recorded |
+| `CBORDeserialize` | 1 | native | Recorded |
 
 ### `Combinatorics`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `factorial` | 0 | refused | MISSING |
-| `choose` | 2 | refused | MISSING |
+| `factorial` | 0 | pure TLA+ | Recorded |
+| `choose` | 2 | native | Recorded |
 
 ### `CSV`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `CSVWrite` | 3 | refused | MISSING |
-| `CSVWriteRecord` | 4 | refused | MISSING |
-| `CSVRead` | 3 | refused | MISSING |
-| `CSVRecords` | 1 | refused | MISSING |
+| `CSVWrite` | 3 | native | Recorded |
+| `CSVWriteRecord` | 4 | native | Recorded |
+| `CSVRead` | 3 | native | Recorded |
+| `CSVRecords` | 1 | native | Recorded |
 
 ### `DifferentialEquations`
 
@@ -304,7 +304,7 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 | `Nbhd` (local) | 2 | pure TLA+ | Through the operators that use it |
 | `IsFirstDeriv` (local) | 2 | pure TLA+ | Through the operators that use it |
 | `IsDeriv` (local) | 3 | pure TLA+ | Through the operators that use it |
-| `Integrate` | 4 | pure TLA+ | MISSING |
+| `Integrate` | 4 | pure TLA+ | TLC refuses an unbounded `CHOOSE`. |
 
 ### `DyadicRationals`
 
@@ -314,13 +314,13 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 | `Divisors` (local) | 1 | pure TLA+ | Through the operators that use it |
 | `GCD` (local) | 2 | pure TLA+ | Through the operators that use it |
 | `Rational` (local) | 2 | pure TLA+ | Through the operators that use it |
-| `Reduce` (local) | 1 | refused | Through the operators that use it |
-| `IsDyadicRational` | 1 | pure TLA+ | MISSING |
-| `Zero` | 0 | pure TLA+ | MISSING |
-| `One` | 0 | pure TLA+ | MISSING |
-| `Add` | 2 | pure TLA+ | MISSING |
-| `Half` | 1 | pure TLA+ | MISSING |
-| `PrettyPrint` | 1 | pure TLA+ | MISSING |
+| `Reduce` (local) | 1 | native | Through the operators that use it |
+| `IsDyadicRational` | 1 | pure TLA+ | Recorded |
+| `Zero` | 0 | pure TLA+ | Recorded |
+| `One` | 0 | pure TLA+ | Recorded |
+| `Add` | 2 | pure TLA+ | Recorded |
+| `Half` | 1 | pure TLA+ | Recorded |
+| `PrettyPrint` | 1 | pure TLA+ | Recorded |
 
 ### `FiniteSetsExtTheorems_proofs`
 
@@ -334,19 +334,19 @@ No operators, only theorems or declarations.
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `FoldSet` | 3 | refused | MISSING |
-| `SumSet` | 1 | pure TLA+ | MISSING |
-| `ProductSet` | 1 | pure TLA+ | MISSING |
-| `ReduceSet` | 3 | pure TLA+ | MISSING |
-| `MapThenSumSet` | 2 | pure TLA+ | MISSING |
-| `FlattenSet` | 1 | pure TLA+ | MISSING |
-| `SymDiff` | 2 | pure TLA+ | MISSING |
-| `Quantify` | 2 | refused | MISSING |
-| `kSubset` | 2 | refused | MISSING |
-| `Max` | 1 | pure TLA+ | MISSING |
-| `Min` | 1 | pure TLA+ | MISSING |
-| `Choices` | 1 | pure TLA+ | MISSING |
-| `ChooseUnique` | 2 | pure TLA+ | MISSING |
+| `FoldSet` | 3 | native | Recorded |
+| `SumSet` | 1 | pure TLA+ | Recorded |
+| `ProductSet` | 1 | pure TLA+ | Recorded |
+| `ReduceSet` | 3 | pure TLA+ | Recorded |
+| `MapThenSumSet` | 2 | pure TLA+ | Recorded |
+| `FlattenSet` | 1 | pure TLA+ | Recorded |
+| `SymDiff` | 2 | pure TLA+ | Recorded |
+| `Quantify` | 2 | native | Recorded |
+| `kSubset` | 2 | native | Recorded |
+| `Max` | 1 | pure TLA+ | Recorded |
+| `Min` | 1 | pure TLA+ | Recorded |
+| `Choices` | 1 | pure TLA+ | Recorded |
+| `ChooseUnique` | 2 | pure TLA+ | Recorded |
 
 ### `FoldsTheorems_proofs`
 
@@ -360,31 +360,31 @@ No operators, only theorems or declarations.
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `MapThenFoldSet` | 5 | pure TLA+ | MISSING |
+| `MapThenFoldSet` | 5 | pure TLA+ | Recorded |
 
 ### `Functions`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `Restrict` | 2 | pure TLA+ | MISSING |
-| `RestrictDomain` | 2 | pure TLA+ | MISSING |
-| `RestrictValues` | 2 | pure TLA+ | MISSING |
-| `IsRestriction` | 2 | pure TLA+ | MISSING |
-| `Range` | 1 | pure TLA+ | MISSING |
-| `Pointwise` | 3 | pure TLA+ | MISSING |
-| `Inverse` | 3 | pure TLA+ | MISSING |
-| `AntiFunction` | 1 | refused | MISSING |
-| `IsInjective` | 1 | refused | MISSING |
-| `Injection` | 2 | pure TLA+ | MISSING |
-| `Surjection` | 2 | pure TLA+ | MISSING |
-| `Bijection` | 2 | pure TLA+ | MISSING |
-| `ExistsInjection` | 2 | pure TLA+ | MISSING |
-| `ExistsSurjection` | 2 | pure TLA+ | MISSING |
-| `ExistsBijection` | 2 | pure TLA+ | MISSING |
-| `FoldFunctionOnSet` | 4 | refused | MISSING |
-| `FoldFunction` | 3 | refused | MISSING |
-| `SumFunctionOnSet` | 2 | pure TLA+ | MISSING |
-| `SumFunction` | 1 | pure TLA+ | MISSING |
+| `Restrict` | 2 | pure TLA+ | Recorded |
+| `RestrictDomain` | 2 | pure TLA+ | Recorded |
+| `RestrictValues` | 2 | pure TLA+ | Recorded |
+| `IsRestriction` | 2 | pure TLA+ | Recorded |
+| `Range` | 1 | pure TLA+ | Recorded |
+| `Pointwise` | 3 | pure TLA+ | Recorded |
+| `Inverse` | 3 | pure TLA+ | Recorded |
+| `AntiFunction` | 1 | native | Recorded |
+| `IsInjective` | 1 | native | Recorded |
+| `Injection` | 2 | pure TLA+ | Recorded |
+| `Surjection` | 2 | pure TLA+ | Recorded |
+| `Bijection` | 2 | pure TLA+ | Recorded |
+| `ExistsInjection` | 2 | pure TLA+ | Recorded |
+| `ExistsSurjection` | 2 | pure TLA+ | Recorded |
+| `ExistsBijection` | 2 | pure TLA+ | Recorded |
+| `FoldFunctionOnSet` | 4 | native | Recorded |
+| `FoldFunction` | 3 | native | Recorded |
+| `SumFunctionOnSet` | 2 | pure TLA+ | Recorded |
+| `SumFunction` | 1 | pure TLA+ | Recorded |
 
 ### `FunctionTheorems_proofs`
 
@@ -398,33 +398,33 @@ No operators, only theorems or declarations.
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `IsDirectedGraph` | 1 | pure TLA+ | MISSING |
-| `DirectedSubgraph` | 1 | pure TLA+ | MISSING |
-| `Transpose` | 1 | pure TLA+ | MISSING |
-| `IsUndirectedGraph` | 1 | pure TLA+ | MISSING |
-| `UndirectedSubgraph` | 1 | pure TLA+ | MISSING |
-| `Path` | 1 | pure TLA+ | MISSING |
-| `SimplePath` | 1 | refused | MISSING |
-| `AreConnectedIn` | 3 | refused | MISSING |
-| `IsStronglyConnected` | 1 | refused | MISSING |
-| `ConnectionsIn` | 1 | pure TLA+ | MISSING |
-| `IsTreeWithRoot` | 2 | pure TLA+ | MISSING |
-| `GraphUnion` | 2 | pure TLA+ | MISSING |
-| `IsBipartiteWithPartitions` | 3 | pure TLA+ | MISSING |
-| `HasCycle` | 1 | pure TLA+ | MISSING |
-| `IsDag` | 1 | pure TLA+ | MISSING |
-| `Successors` | 2 | pure TLA+ | MISSING |
-| `AllSuccessors` | 2 | pure TLA+ | MISSING |
-| `Predecessors` | 2 | pure TLA+ | MISSING |
-| `AllPredecessors` | 2 | pure TLA+ | MISSING |
-| `Ancestors` | 2 | pure TLA+ | MISSING |
-| `Descendants` | 2 | pure TLA+ | MISSING |
-| `InDegree` | 2 | pure TLA+ | MISSING |
-| `OutDegree` | 2 | pure TLA+ | MISSING |
-| `Roots` | 1 | pure TLA+ | MISSING |
-| `Leaves` | 1 | pure TLA+ | MISSING |
-| `EmptyGraph` | 0 | pure TLA+ | MISSING |
-| `Graphs` | 1 | pure TLA+ | MISSING |
+| `IsDirectedGraph` | 1 | pure TLA+ | Recorded |
+| `DirectedSubgraph` | 1 | pure TLA+ | Recorded |
+| `Transpose` | 1 | pure TLA+ | Recorded |
+| `IsUndirectedGraph` | 1 | pure TLA+ | Recorded |
+| `UndirectedSubgraph` | 1 | pure TLA+ | Recorded |
+| `Path` | 1 | pure TLA+ | Recorded |
+| `SimplePath` | 1 | native | Recorded |
+| `AreConnectedIn` | 3 | native | Recorded |
+| `IsStronglyConnected` | 1 | native | Recorded |
+| `ConnectionsIn` | 1 | pure TLA+ | Recorded |
+| `IsTreeWithRoot` | 2 | pure TLA+ | Recorded |
+| `GraphUnion` | 2 | pure TLA+ | Recorded |
+| `IsBipartiteWithPartitions` | 3 | pure TLA+ | Recorded |
+| `HasCycle` | 1 | pure TLA+ | Recorded |
+| `IsDag` | 1 | pure TLA+ | Recorded |
+| `Successors` | 2 | pure TLA+ | Recorded |
+| `AllSuccessors` | 2 | pure TLA+ | Recorded |
+| `Predecessors` | 2 | pure TLA+ | Recorded |
+| `AllPredecessors` | 2 | pure TLA+ | Recorded |
+| `Ancestors` | 2 | pure TLA+ | Recorded |
+| `Descendants` | 2 | pure TLA+ | Recorded |
+| `InDegree` | 2 | pure TLA+ | Recorded |
+| `OutDegree` | 2 | pure TLA+ | Recorded |
+| `Roots` | 1 | pure TLA+ | Recorded |
+| `Leaves` | 1 | pure TLA+ | Recorded |
+| `EmptyGraph` | 0 | pure TLA+ | Recorded |
+| `Graphs` | 1 | pure TLA+ | Recorded |
 
 ### `GraphTheorems_proofs`
 
@@ -438,54 +438,54 @@ No operators, only theorems or declarations.
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `DotDiGraph` | 3 | refused | MISSING |
+| `DotDiGraph` | 3 | native | MISSING |
 
 ### `HTML`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `HTMLFill` | 2 | pure TLA+ | MISSING |
+| `HTMLFill` | 2 | pure TLA+ | Recorded |
 | `StringSeqToString` (local) | 2 | pure TLA+ | Through the operators that use it |
-| `HTMLDocument` | 3 | pure TLA+ | MISSING |
-| `HTMLClass` | 2 | pure TLA+ | MISSING |
-| `HTMLAttribute` | 2 | pure TLA+ | MISSING |
-| `HTMLDefaultStyle` | 0 | pure TLA+ | MISSING |
-| `HTMLStyleSheet` | 1 | pure TLA+ | MISSING |
-| `HTMLScriptFile` | 1 | pure TLA+ | MISSING |
-| `HTMLScript` | 1 | pure TLA+ | MISSING |
-| `HTMLLink` | 2 | pure TLA+ | MISSING |
-| `HTMLHeader` | 3 | pure TLA+ | MISSING |
-| `HTMLBody` | 1 | pure TLA+ | MISSING |
-| `HTMLFrame` | 2 | pure TLA+ | MISSING |
-| `HTMLGridContainer` | 3 | pure TLA+ | MISSING |
-| `HTMLBox` | 4 | pure TLA+ | MISSING |
-| `HTMLCircle` | 4 | pure TLA+ | MISSING |
-| `HTMLText` | 2 | pure TLA+ | MISSING |
-| `HTMLSVG` | 4 | pure TLA+ | MISSING |
-| `HTMLSize` | 2 | pure TLA+ | MISSING |
-| `HTMLNewLine` | 0 | pure TLA+ | MISSING |
-| `HTMLFlexCenterAttributes` | 0 | pure TLA+ | MISSING |
-| `HTMLJSLineElems` | 2 | pure TLA+ | MISSING |
-| `HTMLJSLine` | 4 | pure TLA+ | MISSING |
-| `HTMLJSLineDash` | 4 | pure TLA+ | MISSING |
-| `HTMLJSKeyListener` | 1 | pure TLA+ | MISSING |
-| `HTMLJSNavigationKey` | 2 | pure TLA+ | MISSING |
+| `HTMLDocument` | 3 | pure TLA+ | Recorded |
+| `HTMLClass` | 2 | pure TLA+ | Recorded |
+| `HTMLAttribute` | 2 | pure TLA+ | Recorded |
+| `HTMLDefaultStyle` | 0 | pure TLA+ | Recorded |
+| `HTMLStyleSheet` | 1 | pure TLA+ | Recorded |
+| `HTMLScriptFile` | 1 | pure TLA+ | Recorded |
+| `HTMLScript` | 1 | pure TLA+ | Recorded |
+| `HTMLLink` | 2 | pure TLA+ | Recorded |
+| `HTMLHeader` | 3 | pure TLA+ | Recorded |
+| `HTMLBody` | 1 | pure TLA+ | Recorded |
+| `HTMLFrame` | 2 | pure TLA+ | Recorded |
+| `HTMLGridContainer` | 3 | pure TLA+ | Recorded |
+| `HTMLBox` | 4 | pure TLA+ | Recorded |
+| `HTMLCircle` | 4 | pure TLA+ | Recorded |
+| `HTMLText` | 2 | pure TLA+ | Recorded |
+| `HTMLSVG` | 4 | pure TLA+ | Recorded |
+| `HTMLSize` | 2 | pure TLA+ | Recorded |
+| `HTMLNewLine` | 0 | pure TLA+ | Recorded |
+| `HTMLFlexCenterAttributes` | 0 | pure TLA+ | Recorded |
+| `HTMLJSLineElems` | 2 | pure TLA+ | Recorded |
+| `HTMLJSLine` | 4 | pure TLA+ | Recorded |
+| `HTMLJSLineDash` | 4 | pure TLA+ | Recorded |
+| `HTMLJSKeyListener` | 1 | pure TLA+ | Recorded |
+| `HTMLJSNavigationKey` | 2 | pure TLA+ | Recorded |
 
 ### `IOUtils`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `IOSerialize` | 3 | refused | MISSING |
-| `IODeserialize` | 2 | refused | MISSING |
-| `Serialize` | 3 | refused | MISSING |
-| `Deserialize` | 2 | refused | MISSING |
-| `IOExec` | 1 | native | MISSING |
-| `IOEnvExec` | 2 | refused | MISSING |
-| `IOExecTemplate` | 2 | refused | MISSING |
-| `IOEnvExecTemplate` | 3 | refused | MISSING |
-| `IOEnv` | 0 | refused | MISSING |
+| `IOSerialize` | 3 | native | Recorded |
+| `IODeserialize` | 2 | native | Recorded |
+| `Serialize` | 3 | native for some operands, else pure TLA+ | Recorded |
+| `Deserialize` | 2 | native for some operands, else pure TLA+ | Recorded |
+| `IOExec` | 1 | native | Recorded |
+| `IOEnvExec` | 2 | native | Recorded |
+| `IOExecTemplate` | 2 | native | Recorded |
+| `IOEnvExecTemplate` | 3 | native | Recorded |
+| `IOEnv` | 0 | native | Recorded |
 | `atoi` | 1 | native | Recorded |
-| `zeroPadN` | 2 | pure TLA+ | MISSING |
+| `zeroPadN` | 2 | pure TLA+ | Recorded |
 
 ### `QuorumTheorems_proofs`
 
@@ -499,163 +499,163 @@ No operators, only theorems or declarations.
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `QuorumSystem` | 1 | pure TLA+ | MISSING |
+| `QuorumSystem` | 1 | pure TLA+ | Recorded |
 
 ### `Relation`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `IsReflexive` | 2 | pure TLA+ | MISSING |
-| `IsReflexiveUnder` | 2 | pure TLA+ | MISSING |
-| `IsIrreflexive` | 2 | pure TLA+ | MISSING |
-| `IsIrreflexiveUnder` | 2 | pure TLA+ | MISSING |
-| `IsSymmetric` | 2 | pure TLA+ | MISSING |
-| `IsSymmetricUnder` | 2 | pure TLA+ | MISSING |
-| `IsAntiSymmetric` | 2 | pure TLA+ | MISSING |
-| `IsAntiSymmetricUnder` | 2 | pure TLA+ | MISSING |
-| `IsAsymmetric` | 2 | pure TLA+ | MISSING |
-| `IsAsymmetricUnder` | 2 | pure TLA+ | MISSING |
-| `IsTransitive` | 2 | pure TLA+ | MISSING |
-| `IsTransitiveUnder` | 2 | pure TLA+ | MISSING |
-| `IsStrictlyPartiallyOrdered` | 2 | pure TLA+ | MISSING |
-| `IsStrictlyPartiallyOrderedUnder` | 2 | pure TLA+ | MISSING |
-| `IsPartiallyOrdered` | 2 | pure TLA+ | MISSING |
-| `IsPartiallyOrderedUnder` | 2 | pure TLA+ | MISSING |
-| `IsStrictlyTotallyOrdered` | 2 | pure TLA+ | MISSING |
-| `IsStrictlyTotallyOrderedUnder` | 2 | pure TLA+ | MISSING |
-| `IsTotallyOrdered` | 2 | pure TLA+ | MISSING |
-| `IsTotallyOrderedUnder` | 2 | pure TLA+ | MISSING |
-| `TransitiveClosure` | 2 | pure TLA+ | MISSING |
-| `ReflexiveTransitiveClosure` | 2 | pure TLA+ | MISSING |
-| `IsConnected` | 2 | pure TLA+ | MISSING |
+| `IsReflexive` | 2 | pure TLA+ | Recorded |
+| `IsReflexiveUnder` | 2 | pure TLA+ | Recorded |
+| `IsIrreflexive` | 2 | pure TLA+ | Recorded |
+| `IsIrreflexiveUnder` | 2 | pure TLA+ | Recorded |
+| `IsSymmetric` | 2 | pure TLA+ | Recorded |
+| `IsSymmetricUnder` | 2 | pure TLA+ | Recorded |
+| `IsAntiSymmetric` | 2 | pure TLA+ | Recorded |
+| `IsAntiSymmetricUnder` | 2 | pure TLA+ | Recorded |
+| `IsAsymmetric` | 2 | pure TLA+ | Recorded |
+| `IsAsymmetricUnder` | 2 | pure TLA+ | Recorded |
+| `IsTransitive` | 2 | pure TLA+ | Recorded |
+| `IsTransitiveUnder` | 2 | pure TLA+ | Recorded |
+| `IsStrictlyPartiallyOrdered` | 2 | pure TLA+ | Recorded |
+| `IsStrictlyPartiallyOrderedUnder` | 2 | pure TLA+ | Recorded |
+| `IsPartiallyOrdered` | 2 | pure TLA+ | Recorded |
+| `IsPartiallyOrderedUnder` | 2 | pure TLA+ | Recorded |
+| `IsStrictlyTotallyOrdered` | 2 | pure TLA+ | Recorded |
+| `IsStrictlyTotallyOrderedUnder` | 2 | pure TLA+ | Recorded |
+| `IsTotallyOrdered` | 2 | pure TLA+ | Recorded |
+| `IsTotallyOrderedUnder` | 2 | pure TLA+ | Recorded |
+| `TransitiveClosure` | 2 | pure TLA+ | Recorded |
+| `ReflexiveTransitiveClosure` | 2 | pure TLA+ | Recorded |
+| `IsConnected` | 2 | pure TLA+ | Recorded |
 
 ### `SequencesExtTheorems_proofs`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `StrictPrefixesDetermineDef` | 2 | pure TLA+ | MISSING |
-| `StrictSuffixesDetermineDef` | 2 | pure TLA+ | MISSING |
-| `TailInductiveDefHypothesis` | 4 | pure TLA+ | MISSING |
-| `TailInductiveDefConclusion` | 4 | pure TLA+ | MISSING |
-| `FrontInductiveDefHypothesis` | 4 | pure TLA+ | MISSING |
-| `FrontInductiveDefConclusion` | 4 | pure TLA+ | MISSING |
+| `StrictPrefixesDetermineDef` | 2 | pure TLA+ | TLC refuses an unbounded quantifier. |
+| `StrictSuffixesDetermineDef` | 2 | pure TLA+ | TLC refuses an unbounded quantifier. |
+| `TailInductiveDefHypothesis` | 4 | pure TLA+ | TLC refuses an unbounded `CHOOSE`. |
+| `TailInductiveDefConclusion` | 4 | pure TLA+ | Recorded |
+| `FrontInductiveDefHypothesis` | 4 | pure TLA+ | TLC refuses an unbounded `CHOOSE`. |
+| `FrontInductiveDefConclusion` | 4 | pure TLA+ | Recorded |
 
 ### `SequencesExtTheorems`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `StrictPrefixesDetermineDef` | 2 | pure TLA+ | MISSING |
-| `StrictSuffixesDetermineDef` | 2 | pure TLA+ | MISSING |
-| `TailInductiveDefHypothesis` | 4 | pure TLA+ | MISSING |
-| `TailInductiveDefConclusion` | 4 | pure TLA+ | MISSING |
-| `FrontInductiveDefHypothesis` | 4 | pure TLA+ | MISSING |
-| `FrontInductiveDefConclusion` | 4 | pure TLA+ | MISSING |
+| `StrictPrefixesDetermineDef` | 2 | pure TLA+ | TLC refuses an unbounded quantifier. |
+| `StrictSuffixesDetermineDef` | 2 | pure TLA+ | TLC refuses an unbounded quantifier. |
+| `TailInductiveDefHypothesis` | 4 | pure TLA+ | TLC refuses an unbounded `CHOOSE`. |
+| `TailInductiveDefConclusion` | 4 | pure TLA+ | Recorded |
+| `FrontInductiveDefHypothesis` | 4 | pure TLA+ | TLC refuses an unbounded `CHOOSE`. |
+| `FrontInductiveDefConclusion` | 4 | pure TLA+ | Recorded |
 
 ### `SequencesExt`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `ToSet` | 1 | pure TLA+ | MISSING |
-| `ToBag` | 1 | pure TLA+ | MISSING |
-| `SetToSeq` | 1 | refused | MISSING |
-| `SetToSeqs` | 1 | refused | MISSING |
-| `SetToSortSeq` | 2 | pure TLA+ | MISSING |
-| `SetToAllKPermutations` | 1 | pure TLA+ | MISSING |
-| `TupleOf` | 2 | pure TLA+ | MISSING |
-| `SeqOf` | 2 | pure TLA+ | MISSING |
-| `BoundedSeq` | 2 | pure TLA+ | MISSING |
+| `ToSet` | 1 | pure TLA+ | Recorded |
+| `ToBag` | 1 | pure TLA+ | Recorded |
+| `SetToSeq` | 1 | native | Recorded |
+| `SetToSeqs` | 1 | native | Recorded |
+| `SetToSortSeq` | 2 | pure TLA+ | Recorded |
+| `SetToAllKPermutations` | 1 | pure TLA+ | Recorded |
+| `TupleOf` | 2 | pure TLA+ | Recorded |
+| `SeqOf` | 2 | pure TLA+ | Recorded |
+| `BoundedSeq` | 2 | pure TLA+ | Recorded |
 | `Contains` | 2 | native | Recorded |
-| `IsSorted` | 2 | pure TLA+ | MISSING |
-| `Reverse` | 1 | pure TLA+ | MISSING |
-| `Remove` | 2 | pure TLA+ | MISSING |
-| `ReplaceAll` | 3 | pure TLA+ | MISSING |
-| `SelectInSeq` | 2 | refused | MISSING |
-| `SelectInSubSeq` | 4 | refused | MISSING |
-| `SelectLastInSeq` | 2 | refused | MISSING |
-| `SelectLastInSubSeq` | 4 | refused | MISSING |
-| `InsertAt` | 3 | pure TLA+ | MISSING |
-| `ReplaceAt` | 3 | pure TLA+ | MISSING |
-| `RemoveAt` | 2 | pure TLA+ | MISSING |
-| `RemoveFirst` | 2 | refused | MISSING |
-| `RemoveFirstMatch` | 2 | refused | MISSING |
-| `Cons` | 2 | pure TLA+ | MISSING |
-| `Snoc` | 2 | pure TLA+ | MISSING |
-| `Front` | 1 | pure TLA+ | MISSING |
-| `Last` | 1 | pure TLA+ | MISSING |
-| `IsPrefix` | 2 | refused | MISSING |
-| `IsStrictPrefix` | 2 | pure TLA+ | MISSING |
-| `IsSuffix` | 2 | pure TLA+ | MISSING |
-| `IsStrictSuffix` | 2 | pure TLA+ | MISSING |
-| `Prefixes` | 1 | pure TLA+ | MISSING |
-| `CommonPrefixes` | 1 | pure TLA+ | MISSING |
-| `LongestCommonPrefix` | 1 | refused | MISSING |
-| `Suffixes` | 1 | refused | MISSING |
-| `SeqMod` | 2 | pure TLA+ | MISSING |
-| `FoldSeq` | 3 | refused | MISSING |
+| `IsSorted` | 2 | pure TLA+ | Recorded |
+| `Reverse` | 1 | pure TLA+ | Recorded |
+| `Remove` | 2 | pure TLA+ | Recorded |
+| `ReplaceAll` | 3 | pure TLA+ | Recorded |
+| `SelectInSeq` | 2 | native | Recorded |
+| `SelectInSubSeq` | 4 | native | Recorded |
+| `SelectLastInSeq` | 2 | native | Recorded |
+| `SelectLastInSubSeq` | 4 | native | Recorded |
+| `InsertAt` | 3 | pure TLA+ | Recorded |
+| `ReplaceAt` | 3 | pure TLA+ | Recorded |
+| `RemoveAt` | 2 | pure TLA+ | Recorded |
+| `RemoveFirst` | 2 | native | Recorded |
+| `RemoveFirstMatch` | 2 | native | Recorded |
+| `Cons` | 2 | pure TLA+ | Recorded |
+| `Snoc` | 2 | pure TLA+ | Recorded |
+| `Front` | 1 | pure TLA+ | Recorded |
+| `Last` | 1 | pure TLA+ | Recorded |
+| `IsPrefix` | 2 | native | Recorded |
+| `IsStrictPrefix` | 2 | pure TLA+ | Recorded |
+| `IsSuffix` | 2 | pure TLA+ | Recorded |
+| `IsStrictSuffix` | 2 | pure TLA+ | Recorded |
+| `Prefixes` | 1 | pure TLA+ | Recorded |
+| `CommonPrefixes` | 1 | pure TLA+ | Recorded |
+| `LongestCommonPrefix` | 1 | native | Recorded |
+| `Suffixes` | 1 | native | Recorded |
+| `SeqMod` | 2 | pure TLA+ | Recorded |
+| `FoldSeq` | 3 | native | Recorded |
 | `FoldLeft` | 3 | native | Recorded |
-| `FoldRight` | 3 | refused | MISSING |
-| `FoldLeftDomain` | 3 | refused | MISSING |
-| `FoldRightDomain` | 3 | refused | MISSING |
-| `FlattenSeq` | 1 | pure TLA+ | MISSING |
-| `Zip` | 2 | pure TLA+ | MISSING |
-| `Interleave` | 2 | pure TLA+ | MISSING |
-| `SubSeqs` | 1 | pure TLA+ | MISSING |
-| `AllSubSeqs` | 1 | refused | MISSING |
-| `IndexFirstSubSeq` | 2 | pure TLA+ | MISSING |
-| `ReplaceSubSeqAt` | 4 | pure TLA+ | MISSING |
-| `ReplaceFirstSubSeq` | 3 | refused | MISSING |
-| `ReplaceAllSubSeqs` | 3 | refused | MISSING |
+| `FoldRight` | 3 | native | Recorded |
+| `FoldLeftDomain` | 3 | native | Recorded |
+| `FoldRightDomain` | 3 | native | Recorded |
+| `FlattenSeq` | 1 | pure TLA+ | Recorded |
+| `Zip` | 2 | pure TLA+ | Recorded |
+| `Interleave` | 2 | pure TLA+ | Recorded |
+| `SubSeqs` | 1 | pure TLA+ | Recorded |
+| `AllSubSeqs` | 1 | native | Recorded |
+| `IndexFirstSubSeq` | 2 | pure TLA+ | Recorded |
+| `ReplaceSubSeqAt` | 4 | pure TLA+ | Recorded |
+| `ReplaceFirstSubSeq` | 3 | native for some operands, else pure TLA+ | Recorded |
+| `ReplaceAllSubSeqs` | 3 | native for some operands, else pure TLA+ | Recorded |
 
 ### `ShiViz`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
 | `FnHost` (local) | 0 | pure TLA+ | Through the operators that use it |
-| `Host` | 0 | pure TLA+ | MISSING |
+| `Host` | 0 | pure TLA+ | Recorded |
 | `clock` (local) | 1 | pure TLA+ | Through the operators that use it |
 | `sum` (local) | 2 | pure TLA+ | Through the operators that use it |
 | `FnClock` (local) | 0 | pure TLA+ | Through the operators that use it |
-| `Clock` | 0 | pure TLA+ | MISSING |
+| `Clock` | 0 | pure TLA+ | Recorded |
 
 ### `Statistics`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `ChiSquare` | 3 | refused | MISSING |
+| `ChiSquare` | 3 | native | Recorded |
 
 ### `SVG`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
 | `Merge` (local) | 2 | pure TLA+ | Through the operators that use it |
-| `SVGElem` | 4 | pure TLA+ | MISSING |
-| `Line` | 5 | pure TLA+ | MISSING |
-| `Circle` | 4 | pure TLA+ | MISSING |
-| `Rect` | 5 | pure TLA+ | MISSING |
-| `Text` | 4 | pure TLA+ | MISSING |
-| `Image` | 6 | pure TLA+ | MISSING |
-| `Group` | 2 | pure TLA+ | MISSING |
-| `Svg` | 2 | pure TLA+ | MISSING |
-| `SVGDoc` | 6 | pure TLA+ | MISSING |
-| `SVGElemToString` | 1 | refused | MISSING |
-| `NodeOfRingNetwork` | 5 | refused | MISSING |
-| `NodesOfDirectedMultiGraph` | 3 | refused | MISSING |
-| `PointOnLine` | 3 | refused | MISSING |
-| `SVGSerialize` | 3 | pure TLA+ | MISSING |
+| `SVGElem` | 4 | pure TLA+ | Recorded |
+| `Line` | 5 | pure TLA+ | Recorded |
+| `Circle` | 4 | pure TLA+ | Recorded |
+| `Rect` | 5 | pure TLA+ | Recorded |
+| `Text` | 4 | pure TLA+ | Recorded |
+| `Image` | 6 | pure TLA+ | Recorded |
+| `Group` | 2 | pure TLA+ | Recorded |
+| `Svg` | 2 | pure TLA+ | Recorded |
+| `SVGDoc` | 6 | pure TLA+ | Recorded |
+| `SVGElemToString` | 1 | native | Recorded |
+| `NodeOfRingNetwork` | 5 | native | Recorded |
+| `NodesOfDirectedMultiGraph` | 3 | refused | It is refused here. TLC uses the layout algorithms of a Java library. |
+| `PointOnLine` | 3 | native | Recorded |
+| `SVGSerialize` | 3 | pure TLA+ | Recorded |
 
 ### `UndirectedGraphs`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `IsUndirectedGraph` | 1 | pure TLA+ | MISSING |
-| `IsLoopFreeUndirectedGraph` | 1 | pure TLA+ | MISSING |
-| `UndirectedSubgraph` | 1 | pure TLA+ | MISSING |
-| `Path` | 1 | pure TLA+ | MISSING |
-| `SimplePath` | 1 | refused | MISSING |
-| `AreConnectedIn` | 3 | refused | MISSING |
-| `ConnectedComponents` | 1 | refused | MISSING |
-| `IsStronglyConnected` | 1 | pure TLA+ | MISSING |
-| `UndirectedGraphs` | 1 | pure TLA+ | MISSING |
+| `IsUndirectedGraph` | 1 | pure TLA+ | Recorded |
+| `IsLoopFreeUndirectedGraph` | 1 | pure TLA+ | Recorded |
+| `UndirectedSubgraph` | 1 | pure TLA+ | Recorded |
+| `Path` | 1 | pure TLA+ | Recorded |
+| `SimplePath` | 1 | native | Recorded |
+| `AreConnectedIn` | 3 | native | Recorded |
+| `ConnectedComponents` | 1 | native | Recorded |
+| `IsStronglyConnected` | 1 | pure TLA+ | Recorded |
+| `UndirectedGraphs` | 1 | pure TLA+ | Recorded |
 
 ### `VectorClocks`
 
@@ -663,8 +663,8 @@ No operators, only theorems or declarations.
 |---|---|---|---|
 | `concurrent` (local) | 2 | pure TLA+ | Through the operators that use it |
 | `happenedBefore` (local) | 2 | pure TLA+ | Through the operators that use it |
-| `IsCausalOrder` | 2 | pure TLA+ | MISSING |
-| `CausalOrder` | 4 | refused | MISSING |
+| `IsCausalOrder` | 2 | pure TLA+ | Recorded |
+| `CausalOrder` | 4 | native | Recorded |
 
 ## TLAPS library
 
@@ -680,33 +680,33 @@ Refused, as by SANY 1.8.0: it defines `CopiesIn`, which `Bags` has too.
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `FiniteSubsetsOf` | 1 | pure TLA+ | MISSING |
-| `StrictSubsetOrdering` | 1 | pure TLA+ | MISSING |
+| `FiniteSubsetsOf` | 1 | pure TLA+ | Recorded |
+| `StrictSubsetOrdering` | 1 | pure TLA+ | Recorded |
 
 ### `FiniteSetTheorems`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `FiniteSubsetsOf` | 1 | pure TLA+ | MISSING |
-| `StrictSubsetOrdering` | 1 | pure TLA+ | MISSING |
+| `FiniteSubsetsOf` | 1 | pure TLA+ | Recorded |
+| `StrictSubsetOrdering` | 1 | pure TLA+ | Recorded |
 
 ### `NaturalsInduction_proofs`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `NatInductiveDefHypothesis` | 3 | pure TLA+ | MISSING |
-| `NatInductiveDefConclusion` | 3 | pure TLA+ | MISSING |
-| `FiniteNatInductiveDefHypothesis` | 5 | pure TLA+ | MISSING |
-| `FiniteNatInductiveDefConclusion` | 5 | pure TLA+ | MISSING |
+| `NatInductiveDefHypothesis` | 3 | pure TLA+ | TLC refuses an unbounded `CHOOSE`. |
+| `NatInductiveDefConclusion` | 3 | pure TLA+ | Recorded |
+| `FiniteNatInductiveDefHypothesis` | 5 | pure TLA+ | TLC refuses an unbounded `CHOOSE`. |
+| `FiniteNatInductiveDefConclusion` | 5 | pure TLA+ | Recorded |
 
 ### `NaturalsInduction`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `NatInductiveDefHypothesis` | 3 | pure TLA+ | MISSING |
-| `NatInductiveDefConclusion` | 3 | pure TLA+ | MISSING |
-| `FiniteNatInductiveDefHypothesis` | 5 | pure TLA+ | MISSING |
-| `FiniteNatInductiveDefConclusion` | 5 | pure TLA+ | MISSING |
+| `NatInductiveDefHypothesis` | 3 | pure TLA+ | TLC refuses an unbounded `CHOOSE`. |
+| `NatInductiveDefConclusion` | 3 | pure TLA+ | Recorded |
+| `FiniteNatInductiveDefHypothesis` | 5 | pure TLA+ | TLC refuses an unbounded `CHOOSE`. |
+| `FiniteNatInductiveDefConclusion` | 5 | pure TLA+ | Recorded |
 
 ### `SequenceTheorems_proofs`
 
@@ -720,111 +720,111 @@ No operators, only theorems or declarations.
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `SimpleArithmetic` | 0 | pure TLA+ | MISSING |
-| `SMT` | 0 | pure TLA+ | MISSING |
-| `SMTT` | 1 | pure TLA+ | MISSING |
-| `CVC3` | 0 | pure TLA+ | MISSING |
-| `CVC3T` | 1 | pure TLA+ | MISSING |
-| `CVC4` | 0 | pure TLA+ | MISSING |
-| `CVC4T` | 1 | pure TLA+ | MISSING |
-| `CVC5` | 0 | pure TLA+ | MISSING |
-| `CVC5T` | 1 | pure TLA+ | MISSING |
-| `Yices` | 0 | pure TLA+ | MISSING |
-| `YicesT` | 1 | pure TLA+ | MISSING |
-| `veriT` | 0 | pure TLA+ | MISSING |
-| `veriTT` | 1 | pure TLA+ | MISSING |
-| `Zipper` | 0 | pure TLA+ | MISSING |
-| `ZipperT` | 1 | pure TLA+ | MISSING |
-| `Z3` | 0 | pure TLA+ | MISSING |
-| `Z3T` | 1 | pure TLA+ | MISSING |
-| `Spass` | 0 | pure TLA+ | MISSING |
-| `SpassT` | 1 | pure TLA+ | MISSING |
-| `LS4` | 0 | pure TLA+ | MISSING |
-| `LS4T` | 1 | pure TLA+ | MISSING |
-| `PTL` | 0 | pure TLA+ | MISSING |
-| `Zenon` | 0 | pure TLA+ | MISSING |
-| `ZenonT` | 1 | pure TLA+ | MISSING |
-| `Isa` | 0 | pure TLA+ | MISSING |
-| `IsaT` | 1 | pure TLA+ | MISSING |
-| `IsaM` | 1 | pure TLA+ | MISSING |
-| `IsaMT` | 2 | pure TLA+ | MISSING |
-| `IsaWithSetExtensionality` | 0 | pure TLA+ | MISSING |
-| `SlowZenon` | 0 | pure TLA+ | MISSING |
-| `SlowerZenon` | 0 | pure TLA+ | MISSING |
-| `VerySlowZenon` | 0 | pure TLA+ | MISSING |
-| `SlowestZenon` | 0 | pure TLA+ | MISSING |
-| `Auto` | 0 | pure TLA+ | MISSING |
-| `SlowAuto` | 0 | pure TLA+ | MISSING |
-| `SlowerAuto` | 0 | pure TLA+ | MISSING |
-| `SlowestAuto` | 0 | pure TLA+ | MISSING |
-| `Force` | 0 | pure TLA+ | MISSING |
-| `SlowForce` | 0 | pure TLA+ | MISSING |
-| `SlowerForce` | 0 | pure TLA+ | MISSING |
-| `SlowestForce` | 0 | pure TLA+ | MISSING |
-| `SimplifyAndSolve` | 0 | pure TLA+ | MISSING |
-| `SlowSimplifyAndSolve` | 0 | pure TLA+ | MISSING |
-| `SlowerSimplifyAndSolve` | 0 | pure TLA+ | MISSING |
-| `SlowestSimplifyAndSolve` | 0 | pure TLA+ | MISSING |
-| `Simplification` | 0 | pure TLA+ | MISSING |
-| `SlowSimplification` | 0 | pure TLA+ | MISSING |
-| `SlowerSimplification` | 0 | pure TLA+ | MISSING |
-| `SlowestSimplification` | 0 | pure TLA+ | MISSING |
-| `Blast` | 0 | pure TLA+ | MISSING |
-| `SlowBlast` | 0 | pure TLA+ | MISSING |
-| `SlowerBlast` | 0 | pure TLA+ | MISSING |
-| `SlowestBlast` | 0 | pure TLA+ | MISSING |
-| `AutoBlast` | 0 | pure TLA+ | MISSING |
-| `AllProvers` | 0 | pure TLA+ | MISSING |
-| `AllProversT` | 1 | pure TLA+ | MISSING |
-| `AllSMT` | 0 | pure TLA+ | MISSING |
-| `AllSMTT` | 1 | pure TLA+ | MISSING |
-| `AllIsa` | 0 | pure TLA+ | MISSING |
-| `AllIsaT` | 1 | pure TLA+ | MISSING |
-| `ExpandENABLED` | 0 | pure TLA+ | MISSING |
-| `ExpandCdot` | 0 | pure TLA+ | MISSING |
-| `AutoUSE` | 0 | pure TLA+ | MISSING |
-| `Lambdify` | 0 | pure TLA+ | MISSING |
-| `ENABLEDaxioms` | 0 | pure TLA+ | MISSING |
-| `ENABLEDrewrites` | 0 | pure TLA+ | MISSING |
-| `ENABLEDrules` | 0 | pure TLA+ | MISSING |
-| `LevelComparison` | 0 | pure TLA+ | MISSING |
-| `EnabledWrapper` | 1 | pure TLA+ | MISSING |
-| `CdotWrapper` | 1 | pure TLA+ | MISSING |
-| `Trivial` | 0 | pure TLA+ | MISSING |
+| `SimpleArithmetic` | 0 | pure TLA+ | Recorded |
+| `SMT` | 0 | pure TLA+ | Recorded |
+| `SMTT` | 1 | pure TLA+ | Recorded |
+| `CVC3` | 0 | pure TLA+ | Recorded |
+| `CVC3T` | 1 | pure TLA+ | Recorded |
+| `CVC4` | 0 | pure TLA+ | Recorded |
+| `CVC4T` | 1 | pure TLA+ | Recorded |
+| `CVC5` | 0 | pure TLA+ | Recorded |
+| `CVC5T` | 1 | pure TLA+ | Recorded |
+| `Yices` | 0 | pure TLA+ | Recorded |
+| `YicesT` | 1 | pure TLA+ | Recorded |
+| `veriT` | 0 | pure TLA+ | Recorded |
+| `veriTT` | 1 | pure TLA+ | Recorded |
+| `Zipper` | 0 | pure TLA+ | Recorded |
+| `ZipperT` | 1 | pure TLA+ | Recorded |
+| `Z3` | 0 | pure TLA+ | Recorded |
+| `Z3T` | 1 | pure TLA+ | Recorded |
+| `Spass` | 0 | pure TLA+ | Recorded |
+| `SpassT` | 1 | pure TLA+ | Recorded |
+| `LS4` | 0 | pure TLA+ | Recorded |
+| `LS4T` | 1 | pure TLA+ | Recorded |
+| `PTL` | 0 | pure TLA+ | Recorded |
+| `Zenon` | 0 | pure TLA+ | Recorded |
+| `ZenonT` | 1 | pure TLA+ | Recorded |
+| `Isa` | 0 | pure TLA+ | Recorded |
+| `IsaT` | 1 | pure TLA+ | Recorded |
+| `IsaM` | 1 | pure TLA+ | Recorded |
+| `IsaMT` | 2 | pure TLA+ | Recorded |
+| `IsaWithSetExtensionality` | 0 | pure TLA+ | Recorded |
+| `SlowZenon` | 0 | pure TLA+ | Recorded |
+| `SlowerZenon` | 0 | pure TLA+ | Recorded |
+| `VerySlowZenon` | 0 | pure TLA+ | Recorded |
+| `SlowestZenon` | 0 | pure TLA+ | Recorded |
+| `Auto` | 0 | pure TLA+ | Recorded |
+| `SlowAuto` | 0 | pure TLA+ | Recorded |
+| `SlowerAuto` | 0 | pure TLA+ | Recorded |
+| `SlowestAuto` | 0 | pure TLA+ | Recorded |
+| `Force` | 0 | pure TLA+ | Recorded |
+| `SlowForce` | 0 | pure TLA+ | Recorded |
+| `SlowerForce` | 0 | pure TLA+ | Recorded |
+| `SlowestForce` | 0 | pure TLA+ | Recorded |
+| `SimplifyAndSolve` | 0 | pure TLA+ | Recorded |
+| `SlowSimplifyAndSolve` | 0 | pure TLA+ | Recorded |
+| `SlowerSimplifyAndSolve` | 0 | pure TLA+ | Recorded |
+| `SlowestSimplifyAndSolve` | 0 | pure TLA+ | Recorded |
+| `Simplification` | 0 | pure TLA+ | Recorded |
+| `SlowSimplification` | 0 | pure TLA+ | Recorded |
+| `SlowerSimplification` | 0 | pure TLA+ | Recorded |
+| `SlowestSimplification` | 0 | pure TLA+ | Recorded |
+| `Blast` | 0 | pure TLA+ | Recorded |
+| `SlowBlast` | 0 | pure TLA+ | Recorded |
+| `SlowerBlast` | 0 | pure TLA+ | Recorded |
+| `SlowestBlast` | 0 | pure TLA+ | Recorded |
+| `AutoBlast` | 0 | pure TLA+ | Recorded |
+| `AllProvers` | 0 | pure TLA+ | Recorded |
+| `AllProversT` | 1 | pure TLA+ | Recorded |
+| `AllSMT` | 0 | pure TLA+ | Recorded |
+| `AllSMTT` | 1 | pure TLA+ | Recorded |
+| `AllIsa` | 0 | pure TLA+ | Recorded |
+| `AllIsaT` | 1 | pure TLA+ | Recorded |
+| `ExpandENABLED` | 0 | pure TLA+ | Recorded |
+| `ExpandCdot` | 0 | pure TLA+ | Recorded |
+| `AutoUSE` | 0 | pure TLA+ | Recorded |
+| `Lambdify` | 0 | pure TLA+ | Recorded |
+| `ENABLEDaxioms` | 0 | pure TLA+ | Recorded |
+| `ENABLEDrewrites` | 0 | pure TLA+ | Recorded |
+| `ENABLEDrules` | 0 | pure TLA+ | Recorded |
+| `LevelComparison` | 0 | pure TLA+ | Recorded |
+| `EnabledWrapper` | 1 | pure TLA+ | Recorded |
+| `CdotWrapper` | 1 | pure TLA+ | Recorded |
+| `Trivial` | 0 | pure TLA+ | Recorded |
 
 ### `WellFoundedInduction_proofs`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `IsTransitivelyClosedOn` | 2 | pure TLA+ | MISSING |
-| `IsWellFoundedOn` | 2 | pure TLA+ | MISSING |
-| `SetLessThan` | 3 | pure TLA+ | MISSING |
-| `WFDefOn` | 3 | pure TLA+ | MISSING |
-| `OpDefinesFcn` | 3 | pure TLA+ | MISSING |
-| `WFInductiveDefines` | 3 | pure TLA+ | MISSING |
-| `WFInductiveUnique` | 2 | pure TLA+ | MISSING |
-| `TransitiveClosureOn` | 2 | pure TLA+ | MISSING |
-| `OpToRel` | 2 | pure TLA+ | MISSING |
-| `PreImage` | 3 | pure TLA+ | MISSING |
-| `LexPairOrdering` | 4 | pure TLA+ | MISSING |
-| `LexProductOrdering` | 3 | pure TLA+ | MISSING |
+| `IsTransitivelyClosedOn` | 2 | pure TLA+ | Recorded |
+| `IsWellFoundedOn` | 2 | pure TLA+ | Recorded |
+| `SetLessThan` | 3 | pure TLA+ | Recorded |
+| `WFDefOn` | 3 | pure TLA+ | TLC refuses an unbounded `\A`. |
+| `OpDefinesFcn` | 3 | pure TLA+ | TLC refuses an unbounded `CHOOSE`. |
+| `WFInductiveDefines` | 3 | pure TLA+ | Recorded |
+| `WFInductiveUnique` | 2 | pure TLA+ | TLC refuses an unbounded `\A`. |
+| `TransitiveClosureOn` | 2 | pure TLA+ | Recorded |
+| `OpToRel` | 2 | pure TLA+ | Recorded |
+| `PreImage` | 3 | pure TLA+ | Recorded |
+| `LexPairOrdering` | 4 | pure TLA+ | Recorded |
+| `LexProductOrdering` | 3 | pure TLA+ | Recorded |
 
 ### `WellFoundedInduction`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `IsTransitivelyClosedOn` | 2 | pure TLA+ | MISSING |
-| `IsWellFoundedOn` | 2 | pure TLA+ | MISSING |
-| `SetLessThan` | 3 | pure TLA+ | MISSING |
-| `WFDefOn` | 3 | pure TLA+ | MISSING |
-| `OpDefinesFcn` | 3 | pure TLA+ | MISSING |
-| `WFInductiveDefines` | 3 | pure TLA+ | MISSING |
-| `WFInductiveUnique` | 2 | pure TLA+ | MISSING |
-| `TransitiveClosureOn` | 2 | pure TLA+ | MISSING |
-| `OpToRel` | 2 | pure TLA+ | MISSING |
-| `PreImage` | 3 | pure TLA+ | MISSING |
-| `LexPairOrdering` | 4 | pure TLA+ | MISSING |
-| `LexProductOrdering` | 3 | pure TLA+ | MISSING |
+| `IsTransitivelyClosedOn` | 2 | pure TLA+ | Recorded |
+| `IsWellFoundedOn` | 2 | pure TLA+ | Recorded |
+| `SetLessThan` | 3 | pure TLA+ | Recorded |
+| `WFDefOn` | 3 | pure TLA+ | TLC refuses an unbounded `\A`. |
+| `OpDefinesFcn` | 3 | pure TLA+ | TLC refuses an unbounded `CHOOSE`. |
+| `WFInductiveDefines` | 3 | pure TLA+ | Recorded |
+| `WFInductiveUnique` | 2 | pure TLA+ | TLC refuses an unbounded `\A`. |
+| `TransitiveClosureOn` | 2 | pure TLA+ | Recorded |
+| `OpToRel` | 2 | pure TLA+ | Recorded |
+| `PreImage` | 3 | pure TLA+ | Recorded |
+| `LexPairOrdering` | 4 | pure TLA+ | Recorded |
+| `LexProductOrdering` | 3 | pure TLA+ | Recorded |
 
 ## Apalache
 
@@ -832,15 +832,15 @@ No operators, only theorems or declarations.
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `:=` | 2 | pure TLA+ | MISSING |
-| `Gen` | 1 | pure TLA+ | MISSING |
-| `Guess` | 1 | pure TLA+ | MISSING |
-| `SetAsFun` | 1 | pure TLA+ | MISSING |
-| `MkSeq` | 2 | pure TLA+ | MISSING |
-| `FunAsSeq` | 3 | pure TLA+ | MISSING |
-| `Skolem` | 1 | pure TLA+ | MISSING |
-| `Expand` | 1 | pure TLA+ | MISSING |
-| `ConstCardinality` | 1 | pure TLA+ | MISSING |
-| `ApaFoldSet` | 3 | pure TLA+ | MISSING |
-| `ApaFoldSeqLeft` | 3 | pure TLA+ | MISSING |
-| `Repeat` | 3 | pure TLA+ | MISSING |
+| `:=` | 2 | pure TLA+ | Recorded |
+| `Gen` | 1 | pure TLA+ | Recorded |
+| `Guess` | 1 | pure TLA+ | Recorded |
+| `SetAsFun` | 1 | pure TLA+ | Recorded |
+| `MkSeq` | 2 | pure TLA+ | Recorded |
+| `FunAsSeq` | 3 | pure TLA+ | Recorded |
+| `Skolem` | 1 | pure TLA+ | Recorded |
+| `Expand` | 1 | pure TLA+ | Recorded |
+| `ConstCardinality` | 1 | pure TLA+ | Recorded |
+| `ApaFoldSet` | 3 | pure TLA+ | Recorded |
+| `ApaFoldSeqLeft` | 3 | pure TLA+ | Recorded |
+| `Repeat` | 3 | pure TLA+ | Recorded |

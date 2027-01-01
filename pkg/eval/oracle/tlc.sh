@@ -6,7 +6,7 @@ java=${JAVA:-java}
 jobs=${JOBS:-4}
 
 # Usage: use_tlc TLA2TOOLS_JAR [COMMUNITY_MODULES_JAR]
-# The second jar adds the community modules.
+# The second jar adds the community modules. See overrides/TLCOverrides.java for their `Json`.
 use_tlc() {
   jar=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
   if [ $# -gt 1 ]; then
@@ -21,6 +21,9 @@ use_tlc() {
   trap 'rm -rf "$out"' EXIT
   mkdir "$out/classes" "$out/tmp"
   "$java" -m jdk.compiler/com.sun.tools.javac.Main -cp "$jar" -d "$out/classes" "$oracle"/*.java
+  if [ $# -gt 1 ]; then
+    "$java" -m jdk.compiler/com.sun.tools.javac.Main -cp "$jar:$community" -d "$out/classes" "$oracle"/overrides/*.java
+  fi
 }
 
 # Runs a class of this folder. Each JVM has its own folder for the modules that TLC unpacks.
@@ -34,7 +37,7 @@ tlc() {
   # table of strings, which is recorded. So Java gets these two and nothing of the computer, such as a secret.
   program=$(command -v "$java")
   (cd "$scratch" && env -i SEIREI_TEST="a b" EMPTY= nice "$program" -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xmx1g -Xss16m -Djava.io.tmpdir="$scratch" \
-    -cp "$jar:${community:+$community:}$out/classes" "$@")
+    -cp "$jar:$out/classes${community:+:$community}" "$@")
 }
 
 # Usage: record_folder FOLDER TARGET. Records every module of FOLDER that has a configuration.

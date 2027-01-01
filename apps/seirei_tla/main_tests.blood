@@ -333,3 +333,49 @@ test "check goes on, shows only changes and turns the deadlock check off on requ
         assert check_root(last, "INIT Init\nNEXT Next", ["--deadlock"])?.status == 0
     }
 }
+
+/// Counts the programs that a command starts.
+shareable service Starts {
+    fn count() -> u64;
+}
+
+layer Recorder: std.sys.Process, Starts {
+    let started: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        started.with { mut all => all += 1 }
+        std.sys.Output { status: .Code { code: 0 }, stdout: "from a program", stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { fail std.sys.io(.NotFound, "") }
+    fn pid() -> u32 { 1 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { fail std.os.Errno { code: std.os.ESRCH } }
+    fn ignore_sigpipe() {}
+    fn exit(code: u8) {}
+    fn count() -> u64 { started.with { mut all => all } }
+}
+
+test "a specification starts programs only with --allow-programs" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Empty, std.sys.Stdio.Capture, Recorder } {
+        std.sys.Fs.make_dir_all("/spec")?
+        let run_it = "IOExec(<<\"prog\">>).stdout = \"from a program\""
+        std.sys.write_text("/spec/Root.tla", "---- MODULE Root ----\nEXTENDS IOUtils\nVARIABLE x\nSay == IOExec(<<\"prog\">>).stdout\nInit == x = 0 /\\ $run_it\nNext == UNCHANGED x\nASSUME $run_it\n====\n")?
+        std.sys.write_text("/spec/Root.cfg", "INIT Init\nNEXT Next\n")?
+        for line in ["evaluate /spec/Root.tla Say", "states /spec/Root.tla", "bind /spec/Root.tla", "check /spec/Root.tla"] {
+            let words = line.split(" ")
+            let status = run([word.clone() for word in words])
+            assert status != 0
+            assert Starts.count() == 0
+        }
+        let told = "${std.sys.Stdio.Capture.stdout_text()?}${std.sys.Stdio.Capture.stderr_text()?}"
+        assert told.contains("Allow it with --allow-programs")
+        let before: u64 = 0
+        for line in ["evaluate /spec/Root.tla Say", "states /spec/Root.tla", "bind /spec/Root.tla", "check /spec/Root.tla"] {
+            let words = line.split(" ")
+            let args: Vec<str> = [words[0].clone(), "--allow-programs"]
+            for word in words[1..words.len()] { args.push(word.clone()) }
+            let status = run(args)
+            assert status == 0
+            assert Starts.count() > before
+            before = Starts.count()
+        }
+    }
+}

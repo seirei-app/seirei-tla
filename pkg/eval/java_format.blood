@@ -1,0 +1,314 @@
+// `String.format` of Java where every argument is a string, as `CSVWrite` and `IOExecTemplate` use it. Written from the
+// documentation of `java.util.Formatter` and from what Java 21 answers.
+namespace eval
+
+/// The text is the message of Java's exception.
+priv struct FormatFault {
+    priv text: str
+    /// Java has an answer, and this package does not.
+    priv is_ours: bool = false
+}
+
+/// The flags, in the order in which Java shows them. The position of each is its bit.
+priv const FLAGS: str = "-#+ 0,(<"
+priv const LEFT: u32 = 1
+priv const ALTERNATE: u32 = 2
+priv const PLUS: u32 = 4
+priv const SPACE: u32 = 8
+priv const ZERO: u32 = 16
+priv const GROUP: u32 = 32
+priv const PARENTHESES: u32 = 64
+priv const PREVIOUS: u32 = 128
+
+/// The most characters that a template may give.
+priv const MOST_FORMATTED: u64 = 1 << 26
+
+/// `%[index$][flags][width][.precision]conversion`
+@derive(Copy)
+priv struct Specifier {
+    priv flags: u32
+    /// From 1 on. 0 stands for the next argument.
+    priv index: u32
+    priv width: Option<u32>
+    priv precision: Option<u32>
+    priv is_date: bool
+    priv is_upper: bool
+    /// In lower case, unless it belongs to a date.
+    priv conversion: u8
+}
+
+priv enum Piece {
+    Text(str)
+    Argument(Specifier)
+}
+
+priv fn java_format(template: str, arguments: [str]) -> str fails { FormatFault } {
+    let pieces = format_pieces(template)?
+    let result = ""
+    // Ordinary specifiers count on their own. `<` takes the last argument, however it was chosen.
+    let ordinary: u64 = 0
+    let last: Option<u64> = .None
+    for piece in pieces {
+        match piece {
+            .Text(text) => result.push(text)
+            .Argument(one) => {
+                let text = ""
+                if one.conversion == '%' && !one.is_date {
+                    text = "%"
+                } else if one.conversion == 'n' && !one.is_date {
+                    text = "\n"
+                } else {
+                    if one.flags & PREVIOUS == 0 {
+                        last = .Some(if one.index > 0 { one.index.to_u64() - 1 } else { ordinary })
+                        if one.index == 0 { ordinary += 1 }
+                    }
+                    let at = last ?? arguments.len()
+                    if at >= arguments.len() { fail FormatFault { text: "Format specifier '${one.show()}'" } }
+                    text = one.convert(arguments[at])?
+                }
+                result.push(one.pad(text)?)
+            }
+        }
+        if result.len() > MOST_FORMATTED { fail too_long() }
+    }
+    result
+}
+
+priv fn too_long() -> FormatFault { FormatFault { text: "a template that gives more than $MOST_FORMATTED characters", is_ours: true } }
+
+/// Java checks the whole template before it looks at an argument.
+priv fn format_pieces(template: str) -> Vec<Piece> fails { FormatFault } {
+    let pieces: Vec<Piece> = []
+    let at: u64 = 0
+    while at < template.len() {
+        let percent = template.find_from("%", at) ?? template.len()
+        if percent > at { pieces.push(.Text(template[at..percent].clone())) }
+        if percent == template.len() { break }
+        let scan = Scan { text: template.clone(), at: percent + 1 }
+        pieces.push(.Argument(scan.specifier()?))
+        at = scan.at
+    }
+    pieces
+}
+
+priv struct Scan {
+    priv text: str
+    priv at: u64
+}
+
+/// The byte at the place of `scan`, or 0 at the end.
+fn Scan.peek(scan: Scan) -> u8 { if scan.at < scan.text.len() { scan.text.byte(scan.at) } else { 0 } }
+
+fn Scan.digits(mut scan: Scan) -> str {
+    let start = scan.at
+    while scan.peek() >= '0' && scan.peek() <= '9' { scan.at += 1 }
+    scan.text[start..scan.at].clone()
+}
+
+fn Scan.specifier(mut scan: Scan) -> Specifier fails { FormatFault } {
+    let start = scan.at
+    let index = scan.digits()
+    if index.is_empty() || scan.peek() != '$' {
+        index = ""
+        scan.at = start
+    } else {
+        scan.at += 1
+    }
+    let flags_at = scan.at
+    while scan.peek() != 0 && position_of(FLAGS, scan.peek()).is_some() { scan.at += 1 }
+    let flags = scan.text[flags_at..scan.at].clone()
+    let width = scan.digits()
+    let precision = ""
+    if scan.peek() == '.' {
+        scan.at += 1
+        precision = scan.digits()
+        if precision.is_empty() { fail unknown_conversion(scan.text, start) }
+    }
+    let conversion = scan.peek()
+    if !is_letter(conversion) && conversion != '%' { fail unknown_conversion(scan.text, start) }
+    scan.at += 1
+    let is_date = (conversion == 't' || conversion == 'T') && (is_letter(scan.peek()) || scan.peek() == '%')
+    let is_upper = conversion < 'a' && conversion != '%'
+    if is_date {
+        conversion = scan.peek()
+        scan.at += 1
+    }
+    let one = Specifier { flags: 0, index: 0, width: .None, precision: .None, is_date, is_upper, conversion }
+    if !index.is_empty() {
+        let .Some(number) = java_integer(index) else {
+            fail FormatFault { text: "Format argument index: (not representable as int)" }
+        }
+        if number == 0 { fail FormatFault { text: "Illegal format argument index = 0" } }
+        one.index = number
+    }
+    for i in 0..flags.len() {
+        let bit: u32 = 1 << (position_of(FLAGS, flags.byte(i)) ?? 0).to_u32()
+        if one.flags & bit != 0 { fail FormatFault { text: "Flags = '${flags[i..i + 1]}'" } }
+        one.flags |= bit
+    }
+    if one.flags & PREVIOUS != 0 { one.index = 0 }
+    if !width.is_empty() { one.width = .Some(java_integer(width) ?? fail FormatFault { text: "-2147483648" }) }
+    if !precision.is_empty() { one.precision = .Some(java_integer(precision) ?? fail FormatFault { text: "-2147483648" }) }
+    one.check()?
+    one
+}
+
+/// The message names the first character after the `%`.
+priv fn unknown_conversion(text: str, at: u64) -> FormatFault {
+    if at >= text.len() { return FormatFault { text: "Conversion = '%'" } }
+    let end = at + 1
+    while end < text.len() && !text.is_char_boundary(end) { end += 1 }
+    FormatFault { text: "Conversion = '${text[at..end]}'" }
+}
+
+priv fn java_integer(digits: str) -> Option<u32> {
+    let number: Option<i64> = try std.num.parse_i64(digits)
+    if number is .Some(known) && known <= std.i32.MAX.to_i64() { .Some(known.to_u32()) } else { .None }
+}
+
+priv fn is_letter(byte: u8) -> bool { (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') }
+
+priv fn position_of(text: str, byte: u8) -> Option<u64> {
+    for i in 0..text.len() {
+        if text.byte(i) == byte { return .Some(i) }
+    }
+    .None
+}
+
+/// The conversions that have a form in upper case.
+priv const WITH_UPPER: str = "BHSCXEGA"
+priv const CONVERSIONS: str = "bhscdoxefgan%"
+/// What may follow a `t`.
+priv const DATES: str = "HIklMNLQpsSTzZaAbBCdehjmyYrRcDF"
+
+/// Refuses what Java refuses before it looks at an argument, in the same order.
+fn Specifier.check(mut one: Specifier) fails { FormatFault } {
+    if one.is_date {
+        if one.precision is .Some(number) { fail FormatFault { text: "$number" } }
+        if position_of(DATES, one.conversion).is_none() {
+            fail FormatFault { text: "Conversion = 't${letter(one.conversion)}'" }
+        }
+        one.refuse_flags(ALTERNATE | PLUS | SPACE | ZERO | GROUP | PARENTHESES)?
+        return one.want_width(LEFT)?
+    }
+    let known = if one.is_upper { WITH_UPPER } else { CONVERSIONS }
+    if position_of(known, one.conversion).is_none() {
+        fail FormatFault { text: "Conversion = '${letter(one.conversion)}'" }
+    }
+    if one.is_upper { one.conversion += 32 }
+    match one.conversion {
+        '%' | 'n' => one.check_text()?
+        'b' | 'h' | 's' => {
+            if one.conversion != 's' { one.refuse_flags(ALTERNATE)? }
+            one.want_width(LEFT)?
+            // For `%s` Java notices this one only when it has the argument, which is no `Formattable` here.
+            one.refuse_flags(PLUS | SPACE | ZERO | GROUP | PARENTHESES)?
+        }
+        'c' => {
+            if one.precision is .Some(number) { fail FormatFault { text: "$number" } }
+            one.refuse_flags(ALTERNATE | PLUS | SPACE | ZERO | GROUP | PARENTHESES)?
+            one.want_width(LEFT)?
+        }
+        _ => {
+            one.want_width(LEFT | ZERO)?
+            let has_both_signs = one.flags & PLUS != 0 && one.flags & SPACE != 0
+            if has_both_signs || (one.flags & LEFT != 0 && one.flags & ZERO != 0) {
+                let (left, rest) = (flags_text(one.flags & LEFT), flags_text(one.flags & ~LEFT))
+                // To Java, upper case is one more flag.
+                fail FormatFault { text: "Flags = '$left${if one.is_upper { "^" } else { "" }}$rest'" }
+            }
+            if one.conversion == 'd' || one.conversion == 'o' || one.conversion == 'x' {
+                if one.precision is .Some(number) { fail FormatFault { text: "$number" } }
+            }
+            one.refuse_flags(match one.conversion {
+                'd' | 'g' => ALTERNATE
+                'o' | 'x' | 'e' => GROUP
+                'a' => PARENTHESES | GROUP
+                _ => 0
+            })?
+        }
+    }
+}
+
+fn Specifier.check_text(mut one: Specifier) fails { FormatFault } {
+    if one.precision is .Some(number) { fail FormatFault { text: "$number" } }
+    // It takes no argument, so Java forgets the index.
+    one.index = 0
+    if one.conversion == '%' {
+        if one.flags & ~LEFT != 0 { fail FormatFault { text: "Flags = '${flags_text(one.flags)}'" } }
+        return one.want_width(LEFT)?
+    }
+    if one.width is .Some(number) { fail FormatFault { text: "$number" } }
+    if one.flags != 0 { fail FormatFault { text: "Flags = '${flags_text(one.flags)}'" } }
+}
+
+/// Fails for one of `flags` that needs a width if there is none.
+fn Specifier.want_width(one: Specifier, flags: u32) fails { FormatFault } {
+    if one.width.is_none() && one.flags & flags != 0 { fail FormatFault { text: one.show() } }
+}
+
+fn Specifier.refuse_flags(one: Specifier, flags: u32) fails { FormatFault } {
+    let wrong = one.flags & flags
+    if wrong != 0 { fail FormatFault { text: "Conversion = ${letter(one.conversion)}, Flags = ${flags_text(wrong)}" } }
+}
+
+priv fn letter(byte: u8) -> str { std.text.from_utf8_lossy([byte]) }
+
+priv fn flags_text(flags: u32) -> str {
+    let shown = ""
+    for i in 0..FLAGS.len() {
+        if flags & (1 << i.to_u32()) != 0 { shown.push(FLAGS[i..i + 1]) }
+    }
+    shown
+}
+
+/// The specifier as Java writes it, which can have another order than the template.
+fn Specifier.show(one: Specifier) -> str {
+    let shown = "%${flags_text(one.flags)}"
+    if one.index > 0 { shown.push("${one.index}$$") }
+    if one.width is .Some(number) { shown.push("$number") }
+    if one.precision is .Some(number) { shown.push(".$number") }
+    if one.is_date { shown.push(if one.is_upper { "T" } else { "t" }) }
+    let upper = one.is_upper && one.conversion >= 'a'
+    shown.push(letter(if upper { one.conversion - 32 } else { one.conversion }))
+    shown
+}
+
+fn Specifier.convert(one: Specifier, argument: str) -> str fails { FormatFault } {
+    if one.is_date { fail FormatFault { text: "${letter(one.conversion)} != java.lang.String" } }
+    let text = match one.conversion {
+        's' => {
+            if one.flags & ALTERNATE != 0 { fail FormatFault { text: "Conversion = s, Flags = #" } }
+            argument.clone()
+        }
+        // Everything but `null` and `false` is true.
+        'b' => "true"
+        'h' => std.text.fmt_hex_u64(java_hash(argument).to_u64(), 0)
+        _ => fail FormatFault { text: "${letter(one.conversion)} != java.lang.String" }
+    }
+    if one.precision is .Some(most) {
+        let units = std.utf16.utf8_to_utf16(text)
+        if most.to_u64() < units.len() {
+            text = std.utf16.utf16_to_utf8_strict(units[0..most.to_u64()]) catch {
+                _ => fail FormatFault { text: "a precision that cuts a character in half", is_ours: true }
+            }
+        }
+    }
+    if !one.is_upper { return text }
+    for i in 0..text.len() {
+        // `ß` becomes `SS` in Java, and more letters have rules of their own.
+        if text.byte(i) >= 128 { fail FormatFault { text: "`%S` for text beyond ASCII", is_ours: true } }
+    }
+    std.text.ascii_upper_str(text)
+}
+
+/// `text` with spaces up to the width, which counts UTF-16 units.
+fn Specifier.pad(one: Specifier, text: str) -> str fails { FormatFault } {
+    let .Some(width) = one.width else { return text.clone() }
+    let length = std.utf16.utf8_to_utf16(text).len()
+    if width.to_u64() <= length { return text.clone() }
+    if width.to_u64() > MOST_FORMATTED { fail too_long() }
+    let spaces = ""
+    for _ in length..width.to_u64() { spaces.push(" ") }
+    if one.flags & LEFT != 0 { "$text$spaces" } else { "$spaces$text" }
+}

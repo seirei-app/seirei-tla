@@ -1,14 +1,42 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/IOUtils.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13, atoi only.
+// Copyright (c) 2020 Microsoft Research. All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
 namespace eval
 
 /// The operators that take values and that turn them into text or bytes, read and write files, or start programs: those
-/// of `Json`, `CSV`, `CBOR`, `IOUtils`, `SVG` and `_TLCTrace`.
+/// of `Json`, `CSV`, `CBOR`, `IOUtils` and `_TLCTrace`. Each format has a file of its own.
 @derive(Copy, Eq)
-priv enum Transfer { Atoi, Exec }
+priv enum Transfer {
+    ToJson, ToJsonArray, ToJsonObject, JsonDeserialize, NdJsonDeserialize, JsonSerialize, NdJsonSerialize
+    CsvWrite, CsvWriteRecord, CsvRead, CsvRecords
+    ToCbor, FromCbor, CborSerialize, CborDeserialize
+    Atoi, Environment, IoSerialize, IoDeserialize
+    Exec, EnvExec, ExecTemplate, EnvExecTemplate
+    TraceSerialize, TraceDeserialize
+    /// These two are in `ATTEMPTED`.
+    Serialize, Deserialize
+}
 
-priv const TRANSFERS: [(str, str, Transfer); 2] = [("IOUtils", "atoi", .Atoi), ("IOUtils", "IOExec", .Exec)]
+priv const TRANSFERS: [(str, str, Transfer); 25] = [
+    ("Json", "ToJson", .ToJson), ("Json", "ToJsonArray", .ToJsonArray), ("Json", "ToJsonObject", .ToJsonObject)
+    ("Json", "JsonDeserialize", .JsonDeserialize), ("Json", "ndJsonDeserialize", .NdJsonDeserialize)
+    ("Json", "JsonSerialize", .JsonSerialize), ("Json", "ndJsonSerialize", .NdJsonSerialize)
+    ("CSV", "CSVWrite", .CsvWrite), ("CSV", "CSVWriteRecord", .CsvWriteRecord), ("CSV", "CSVRead", .CsvRead)
+    ("CSV", "CSVRecords", .CsvRecords)
+    ("CBOR", "ToCBOR", .ToCbor), ("CBOR", "FromCBOR", .FromCbor), ("CBOR", "CBORSerialize", .CborSerialize)
+    ("CBOR", "CBORDeserialize", .CborDeserialize)
+    ("IOUtils", "atoi", .Atoi), ("IOUtils", "IOEnv", .Environment), ("IOUtils", "IOSerialize", .IoSerialize)
+    ("IOUtils", "IODeserialize", .IoDeserialize)
+    ("IOUtils", "IOExec", .Exec), ("IOUtils", "IOEnvExec", .EnvExec), ("IOUtils", "IOExecTemplate", .ExecTemplate)
+    ("IOUtils", "IOEnvExecTemplate", .EnvExecTemplate)
+    ("_TLCTrace", "_TLCTraceSerialize", .TraceSerialize), ("_TLCTrace", "_TLCTraceDeserialize", .TraceDeserialize)
+]
 
-/// Whether it depends on something outside of the specification, or changes it.
-fn Transfer.has_effect(operator: Transfer) -> bool { operator is .Exec }
+/// Whether it depends on something outside of the specification, or changes it. The environment stays the same.
+fn Transfer.has_effect(operator: Transfer) -> bool {
+    !(operator is .ToJson | .ToJsonArray | .ToJsonObject | .ToCbor | .FromCbor | .Atoi | .Environment)
+}
 
 priv fn transfer_value(
     p: Program
@@ -18,48 +46,78 @@ priv fn transfer_value(
     values: [value.Value]
 ) -> value.Value needs { value.Predicates, World } fails { value.Error } {
     match operator {
-        .Atoi => {
-            if a.view(values[0]) is .Str { name } {
-                let text = a.text(name, p.strings).to_owned()
-                let parsed: Option<i64> = try std.num.parse_i64(text)
-                if parsed is .Some(number) && number >= std.i32.MIN.to_i64() && number <= std.i32.MAX.to_i64() {
-                    return a.int(number.to_i32())
-                }
-            }
-            fail wrong_operand(mut m, "atoi", 1, "a string", values[0], .OnlyArgument)
+        .ToJson => json_text(p, mut a, mut m, values[0], .Any)?
+        .ToJsonArray => json_text(p, mut a, mut m, values[0], .Array)?
+        .ToJsonObject => json_text(p, mut a, mut m, values[0], .Object)?
+        .JsonDeserialize => json_deserialize(p, mut a, mut m, values, false)?
+        .NdJsonDeserialize => json_deserialize(p, mut a, mut m, values, true)?
+        .JsonSerialize => json_serialize(p, mut a, mut m, values)?
+        .NdJsonSerialize => nd_json_serialize(p, mut a, mut m, values)?
+        .CsvWrite => csv_write(p, mut a, mut m, values)?
+        .CsvWriteRecord => csv_write_record(p, mut a, mut m, values)?
+        .CsvRead => csv_read(p, mut a, mut m, values)?
+        .CsvRecords => csv_records(p, mut a, mut m, values)?
+        .ToCbor => {
+            let out = std.bytes.Bytes.new()
+            write_cbor(p, mut a, mut m, "ToCBOR", values[0], mut out)?
+            a.tuple([a.int(byte.to_i32()) for byte in out.view_of()])
         }
-        .Exec => {
-            if !(a.view(values[0]) is .Tuple { .. }) { fail wrong_operand(mut m, "IOExec", 1, "a sequence", values[0], .OnlyArgument) }
-            let command: Vec<str> = []
-            for item in value.tuple_items(mut a, values[0])? ?? [] { command.push(program_word(p, a, mut m, item)?) }
-            run_command(p, mut a, mut m, "IOExec", command, [])?
+        .FromCbor => {
+            let bytes = cbor_bytes(mut a, mut m, values[0])?
+            value_of_cbor(p, mut a, mut m, "FromCBOR", "FromCBOR", move bytes)?
         }
+        .CborSerialize => cbor_serialize(p, mut a, mut m, values)?
+        .CborDeserialize => cbor_deserialize(p, mut a, mut m, values[0])?
+        .Atoi => a.int(parsed_integer(p, a, values[0]) ?? fail wrong_operand(mut m, "atoi", 1, "a string", values[0], .OnlyArgument))
+        .Environment => environment(p, mut a, mut m)?
+        .IoSerialize => stream_serialize(p, mut a, mut m, values, false)?
+        .IoDeserialize => stream_deserialize(p, mut a, mut m, values, false)?
+        .Exec => start_program(p, mut a, mut m, "IOExec", values, false, false)?
+        .EnvExec => start_program(p, mut a, mut m, "IOEnvExec", values, true, false)?
+        .ExecTemplate => start_program(p, mut a, mut m, "IOExecTemplate", values, false, true)?
+        .EnvExecTemplate => start_program(p, mut a, mut m, "IOEnvExecTemplate", values, true, true)?
+        .TraceSerialize => stream_serialize(p, mut a, mut m, values, true)?
+        .TraceDeserialize => stream_deserialize(p, mut a, mut m, values, true)?
+        .Serialize | .Deserialize => fail m.refuse(.NotAnExpression)
     }
 }
 
-priv fn program_word(p: Program, a: value.Arena, mut m: Machine, word: value.Value) -> str fails { value.Error } {
-    let .Str { name } = a.view(word) else { fail wrong_operand(mut m, "IOExec", 1, "a sequence", word, .OnlyArgument) }
-    a.text(name, p.strings).to_owned()
-}
-
-/// Runs a program if the specification may, and gives the record with its status and output.
-priv fn run_command(
+priv fn json_text(
     p: Program
     mut a: value.Arena
     mut m: Machine
-    operator: str
-    command: [str]
-    variables: [(str, str)]
-) -> value.Value needs { World } fails { value.Error } {
-    let started = World.run_program(command.to_vec(), variables.to_vec()) catch {
-        std.sys.IoError { path, kind } => {
-            fail m.refuse(.FileFailed { operator: operator.clone(), path, reason: std.sys.IoKind.message(kind) })
-        }
+    v: value.Value
+    form: JsonForm
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let text = ""
+    write_json(p, mut a, mut m, v, form, mut text)?
+    string_value(p, mut a, text)
+}
+
+/// `Integer.parseInt`: digits after at most one sign. Java takes the digits of all scripts, and this only those of ASCII.
+priv fn parsed_integer(p: Program, a: value.Arena, v: value.Value) -> Option<i32> {
+    let .Str { name } = a.view(v) else { return .None }
+    let text = a.text(name, p.strings).to_owned()
+    let digits = if text.starts_with("-") || text.starts_with("+") { text[1..text.len()].clone() } else { text.clone() }
+    if digits.is_empty() { return .None }
+    let number: i64 = 0
+    for i in 0..digits.len() {
+        let byte = digits.byte(i)
+        if byte < '0' || byte > '9' { return .None }
+        number = number * 10 + (byte - 48).to_i64()
+        if number > 2147483648 { return .None }
     }
-    let .Some(ended) = started else { fail m.refuse(.ProgramNotAllowed { operator: operator.clone() }) }
+    if text.starts_with("-") { number = -number }
+    if number > 2147483647 { .None } else { .Some(number.to_i32()) }
+}
+
+/// `IOEnv`, a record with every environment variable. Java can have them in another order, which shows only between
+/// names that the specification does not mention.
+priv fn environment(p: Program, mut a: value.Arena, mut m: Machine) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let .Some(variables) = World.environment() else { fail m.refuse(.Unsupported { construct: "IOEnv" }) }
     let fields: Vec<(value.Name, value.Value)> = []
-    fields.push((text_name(p, mut a, "exitValue"), a.int(ended.status)))
-    fields.push((text_name(p, mut a, "stdout"), string_value(p, mut a, std.text.from_utf8_lossy(ended.output))))
-    fields.push((text_name(p, mut a, "stderr"), string_value(p, mut a, std.text.from_utf8_lossy(ended.errors))))
-    a.record(fields)
+    for (name, held) in variables { fields.push((text_name(p, mut a, name), string_value(p, mut a, held))) }
+    let record = a.record(fields)
+    value.sort(mut a, record)?
+    record
 }

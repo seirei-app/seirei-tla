@@ -1,0 +1,256 @@
+E1	value	1
+E2	value	0
+E3	value	0
+E4	value	"01"
+E5	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1.0
+E6	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1.5
+E7	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e2
+E8	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1E+2
+E9	value	2147483647
+E10	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 2147483648
+E11	value	-2147483648
+E12	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found -2147483649
+E13	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 9223372036854775808
+E14	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e10
+E15	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found -1e-1
+E16	value	"1."
+E17	value	".5"
+E18	value	"+1"
+E19	value	"1e"
+E20	value	"0x10"
+E21	value	"--1"
+E22	value	"-"
+E23	value	"NaN"
+E24	value	"Infinity"
+E25	value	"-Infinity"
+E26	value	"12"
+E27	value	"12"
+E28	value	TRUE
+E29	value	TRUE
+E30	value	TRUE
+E31	value	FALSE
+E32	error	assert	Cannot convert value: unsupported JSON value null
+E33	error	assert	Cannot convert value: unsupported JSON value null
+E34	value	"nul"
+E35	value	"abc"
+E36	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 4 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E37	value	"a-b"
+E38	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E39	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E40	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E41	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E42	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E43	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E44	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E45	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E46	value	"a'b"
+E47	value	"a\"b"
+E48	value	"a"
+E49	value	"a"
+E50	value	"a\"b"
+E51	value	"A"
+E52	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated escape sequence at line 1 column 4 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E53	error	assert	com.google.gson.stream.MalformedJsonException: Invalid escape sequence at line 1 column 4 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E54	value	"/"
+E55	value	"'"
+E56	value	""
+E57	value	"\f"
+E58	value	"a\nb"
+E59	value	"a\tb"
+E60	value	"\nb"
+E61	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated string at line 1 column 5 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E62	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated escape sequence at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E63	value	"😀"
+E64	value	" "
+E65	value	"😀"
+E66	value	"é"
+E67	error	assert	Cannot convert value: unsupported JSON value null
+E68	error	assert	Cannot convert value: unsupported JSON value null
+E69	error	assert	Cannot convert value: unsupported JSON value null
+E70	value	<<>>
+E71	value	<<1, 2>>
+E72	error	assert	Cannot convert value: unsupported JSON value null
+E73	error	assert	Cannot convert value: unsupported JSON value null
+E74	error	assert	Cannot convert value: unsupported JSON value null
+E75	error	assert	Cannot convert value: unsupported JSON value null
+E76	value	<<1, 2>>
+E77	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated array at line 1 column 5 path $[1]%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E78	error	assert	java.io.EOFException: End of input at line 1 column 3 path $[1]
+E79	error	assert	java.io.EOFException: End of input at line 1 column 2 path $[0]
+E80	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated array at line 1 column 4 path $[1]%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E81	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 7 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E82	value	<<1>>
+E83	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 6 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E84	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 6 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E85	value	1
+E86	value	1
+E87	value	1
+E88	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated comment at line 1 column 4 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E89	value	<<1, 2>>
+E90	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 4 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E91	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 4 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E92	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 5 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E93	error	assert	Cannot convert value: unsupported JSON value null
+E94	error	assert	Cannot convert value: unsupported JSON value null
+E95	value	[]
+E96	value	[a |-> 1]
+E97	value	[a |-> 1]
+E98	value	[a |-> 1]
+E99	value	[a |-> 1]
+E100	value	[a |-> 1]
+E101	value	[a |-> 1, b |-> 2]
+E102	error	assert	com.google.gson.stream.MalformedJsonException: Expected name at line 1 column 9 path $.a%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E103	error	assert	com.google.gson.stream.MalformedJsonException: Expected name at line 1 column 2 path $.%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E104	error	assert	com.google.gson.stream.MalformedJsonException: Expected ':' at line 1 column 6 path $.a%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E105	error	assert	com.google.gson.stream.MalformedJsonException: Expected ':' at line 1 column 7 path $.a%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E106	error	assert	com.google.gson.stream.MalformedJsonException: Expected value at line 1 column 6 path $.a%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E107	error	assert	com.google.gson.stream.MalformedJsonException: Unexpected value at line 1 column 7 path $.a%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E108	value	[a |-> 2]
+E109	value	[a |-> 3, b |-> 2]
+E110	value	[1 |-> 2]
+E111	value	[ |-> 1]
+E112	error	assert	Cannot convert value: unsupported JSON value null
+E113	error	assert	Cannot convert value: unsupported JSON value null
+E114	error	assert	java.io.EOFException: End of input at line 1 column 7 path $.a
+E115	error	assert	java.io.EOFException: End of input at line 1 column 5 path $.a
+E116	error	assert	java.io.EOFException: End of input at line 1 column 2 path $.
+E117	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated object at line 1 column 8 path $.a%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E118	error	assert	com.google.gson.stream.MalformedJsonException: Expected name at line 1 column 2 path $.%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E119	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated object at line 1 column 9 path $.a%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E120	value	[b |-> 1, a |-> <<[c |-> "d"]>>]
+E121	value	1
+E122	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E123	value	1
+E124	value	<<"﻿1">>
+E125	error	assert	com.google.gson.stream.MalformedJsonException: Expected value at line 1 column 1 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E126	error	assert	com.google.gson.stream.MalformedJsonException: Unexpected value at line 1 column 2 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E127	error	assert	com.google.gson.stream.MalformedJsonException: Unexpected value at line 1 column 2 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E128	error	assert	com.google.gson.stream.MalformedJsonException: Expected value at line 1 column 1 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E129	error	assert	com.google.gson.stream.MalformedJsonException: Unexpected value at line 1 column 2 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E130	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E131	value	<<"tru">>
+E132	value	<<TRUE, FALSE>>
+E133	value	<<"-">>
+E134	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1.0
+E135	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1.5
+E136	value	<<1, 2>>
+E137	value	<<"1 2">>
+E138	value	" 1"
+E139	value	"1"
+E140	value	<<"0123">>
+E141	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e400
+E142	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 123456789012345678901234567890
+E143	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found -0.0
+E144	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated array at line 1 column 7 path $[1]%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E145	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated array at line 1 column 7 path $[1]%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E146	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated array at line 1 column 4 path $[1]%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E147	error	assert	com.google.gson.stream.MalformedJsonException: Expected ':' at line 1 column 5 path $.a%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E148	value	[a b |-> 1]
+E149	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated array at line 1 column 4 path $[1]%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E150	value	<<"a\"b">>
+E151	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 100000000000
+E152	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 4294967296
+E153	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 4294967297
+E154	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 2147483647.9
+E155	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found -2147483648.9
+E156	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 2147483648.5
+E157	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e9
+E158	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 3e9
+E159	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1.9
+E160	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found -1.9
+E161	value	<<"1f">>
+E162	value	<<"1d">>
+E163	value	<<"0x1p3">>
+E164	value	<<"1_0">>
+E165	value	<<"00">>
+E166	value	<<"-01">>
+E167	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e5
+E168	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e05
+E169	value	<<"1e+">>
+E170	value	<<"1ee2">>
+E171	value	<<"1.e2">>
+E172	error	assert	com.google.gson.stream.MalformedJsonException: Malformed Unicode escape \uzz00 at line 1 column 4 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E173	error	assert	com.google.gson.stream.MalformedJsonException: Malformed Unicode escape \u00g1 at line 1 column 4 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E174	error	assert	com.google.gson.stream.MalformedJsonException: Malformed Unicode escape \u004" at line 1 column 4 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E175	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e0000000000005
+E176	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1.25e1
+E177	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 12345e-3
+E178	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 99999999999e-2
+E179	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found -5e-1
+E180	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated object at line 1 column 17 path $.a[1].b%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E181	error	assert	com.google.gson.stream.MalformedJsonException: Expected value at line 1 column 9 path $[1][1]%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E182	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated object at line 1 column 23 path $.c%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E183	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated array at line 3 column 5 path $[3]%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E184	error	assert	Cannot convert value: unsupported JSON value null
+E185	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated comment at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E186	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 2 column 9 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E187	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 6 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E188	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 6 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E189	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 5 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E190	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated object at line 1 column 11 path $.a b%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E191	value	[a |-> 1]
+E192	value	[a |-> 1, b |-> 2]
+E193	value	<<"a", "b", "c">>
+E194	value	[a" |-> 1]
+E195	error	assert	com.google.gson.stream.MalformedJsonException: Invalid escape sequence at line 2 column 3 path $[0]%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E196	error	assert	Cannot convert value: unsupported JSON value null
+E197	value	"nulls"
+E198	value	"truex"
+E199	error	assert	Cannot convert value: unsupported JSON value null
+E200	value	[m |-> 1, n |-> [m |-> 2]]
+E201	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 3 column 2 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E202	value	<<1>>
+E203	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 6 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E204	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated string at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E205	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated escape sequence at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E206	error	assert	java.io.EOFException: End of input at line 1 column 5 path $[2]
+E207	error	assert	java.io.EOFException: End of input at line 1 column 5 path $.a
+E208	error	assert	java.io.EOFException: End of input at line 1 column 4 path $.a
+E209	error	assert	java.io.EOFException: End of input at line 1 column 3 path $.a
+E210	error	assert	java.io.EOFException: End of input at line 1 column 6 path $.a
+E211	error	assert	java.io.EOFException: End of input at line 1 column 3 path $[0].
+E212	error	assert	java.io.EOFException: End of input at line 1 column 5 path $.a[0]
+E213	error	assert	com.google.gson.stream.MalformedJsonException: Expected value at line 1 column 1 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E214	error	assert	com.google.gson.stream.MalformedJsonException: Expected value at line 1 column 1 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E215	error	assert	Cannot convert value: unsupported JSON value null
+E216	error	assert	com.google.gson.stream.MalformedJsonException: Expected value at line 1 column 1 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E217	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated string at line 1 column 2 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E218	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated string at line 1 column 2 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E219	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 4 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E220	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 4 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E221	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 9 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+E222	value	TRUE
+E223	value	<<1>>
+E224	value	<<1, 2>>
+E225	value	<<1, 2>>
+E226	value	"-"
+E227	value	"-a"
+E228	value	"1a"
+E229	value	"1.5.5"
+E230	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e-5
+E231	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 0.0000001e7
+E232	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 0e5
+E233	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found -0e0
+E234	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 2147483647e0
+E235	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 2147483648e0
+E236	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found -2147483649e0
+EL1	value	<<1, 2>>
+EL2	value	<<1, "a", <<3>>>>
+EL3	value	<<1>>
+EL4	value	<<>>
+EL5	value	<<"x">>
+EL6	error	assert	java.io.EOFException: End of input at line 1 column 4 path $[1]
+EL7	value	<<[a |-> 1], [b |-> 2]>>
+EL8	error	assert	com.google.gson.stream.MalformedJsonException: Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON at line 1 column 4 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+EL9	error	assert	com.google.gson.stream.MalformedJsonException: Unterminated string at line 1 column 3 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+EL10	error	assert	Cannot convert value: unsupported JSON value null
+EL11	error	assert	Cannot convert value: unsupported JSON value null
+EL12	value	<<1>>
+EL13	value	<<1, 2>>
+EL14	value	<<<<1>>, []>>
+EL15	error	assert	java.io.EOFException: End of input at line 1 column 2 path $[0]
+EL16	error	assert	Cannot convert value: unsupported JSON value null
+EG1	error	assert	Cannot convert value: unsupported JSON value null
+EG2	error	assert	Cannot convert value: unsupported JSON value null
+EG3	error	assert	com.google.gson.stream.MalformedJsonException: Expected value at line 1 column 6 path $%0ASee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json
+EG4	error	assert	java.io.EOFException: End of input at line 2 column 8 path $[1]

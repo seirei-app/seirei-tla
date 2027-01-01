@@ -111,6 +111,7 @@ priv enum Frame {
     Turn { task: Task }
     /// An operand of an `Attempt` before `next`, and then the value that the text of the definition gives.
     Attempt { task: Task, next: u32 }
+    /// The text that answers for an `Attempt`. TLC evaluates it inside of its Java code, which shows in an error.
     Fallback
     /// An operand of a `Special`, which `stage` tells apart.
     Special { task: Task, operator: Special, stage: u32 }
@@ -259,7 +260,9 @@ priv fn recover(
             }
             add_use(mut error, Use { used: target(p, operator), place: place_at(p, task.code) })
         }
-        if frame is .Once { .. } | .Attempt { .. } | .Fallback | .Operands { primitive: .Some(.Standard(.TlcEval | .TlcGet)), .. } { error.wrapped = true }
+        if frame is .Once { .. } | .Attempt { .. } | .Fallback | .Operands { primitive: .Some(.Standard(.TlcEval | .TlcGet)), .. } {
+            error.wrapped = true
+        }
         if frame is .Call { operator, place, .. } {
             add_use(mut error, Use { used: target(p, operator), place: place_at(p, place) })
         }

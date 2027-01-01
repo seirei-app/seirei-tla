@@ -8,9 +8,10 @@
 namespace eval
 
 /// The operators that Java code replaces for some operands only. For the others the text of the definition counts.
-priv const ATTEMPTED: [(str, str, Library); 2] = [
+priv const ATTEMPTED: [(str, str, Library); 4] = [
     ("SequencesExt", "ReplaceFirstSubSeq", .Collection(.ReplaceFirstSubSeq))
     ("SequencesExt", "ReplaceAllSubSeqs", .Collection(.ReplaceAllSubSeqs))
+    ("IOUtils", "Serialize", .Transfer(.Serialize)), ("IOUtils", "Deserialize", .Transfer(.Deserialize))
 ]
 
 /// The value for `values`, or none if the text has to give it.
@@ -24,6 +25,8 @@ priv fn attempted_value(
     match library {
         .Collection(.ReplaceFirstSubSeq) => replaced_text(p, mut a, mut m, "ReplaceFirstSubSeq", values)?
         .Collection(.ReplaceAllSubSeqs) => replaced_text(p, mut a, mut m, "ReplaceAllSubSeqs", values)?
+        .Transfer(.Serialize) => serialize(p, mut a, mut m, values)?
+        .Transfer(.Deserialize) => deserialize(p, mut a, mut m, values)?
         _ => .None
     }
 }

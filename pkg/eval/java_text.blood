@@ -1,0 +1,181 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/IOUtils.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13, message texts only.
+// Copyright (c) 2020 Microsoft Research. All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+//
+// What the operators in Java take from Java itself: how it reads and writes text, and how it words a failure.
+namespace eval
+
+/// Bytes as Java decodes them.
+priv struct Decoded {
+    /// Each malformed sequence is one U+FFFD.
+    priv text: str
+    /// The length of the first malformed sequence, which Java shows where it does not replace it.
+    priv malformed: Option<u64>
+    /// The length that `Files.readString` gives for the same one.
+    priv malformed_at_once: u64
+}
+
+priv fn decode_utf8(move bytes: Vec<u8>) -> Decoded {
+    let good: Vec<u8> = []
+    let malformed: Option<u64> = .None
+    let malformed_at_once: u64 = 0
+    let at: u64 = 0
+    while at < bytes.len() {
+        if bytes[at] < 128 {
+            good.push(bytes[at])
+            at += 1
+            continue
+        }
+        match try std.bytes.utf8_step(bytes, at) {
+            .Ok(width) => {
+                for i in at..at + width { good.push(bytes[i]) }
+                at += width
+            }
+            .Err(_) => {
+                let length = malformed_length(bytes, at)
+                if malformed.is_none() {
+                    malformed = .Some(length)
+                    malformed_at_once = length_at_once(bytes, at, length)
+                }
+                // U+FFFD
+                good.push(0xEF)
+                good.push(0xBF)
+                good.push(0xBD)
+                at += length
+            }
+        }
+    }
+    Decoded { text: std.text.from_utf8_lossy(good), malformed, malformed_at_once }
+}
+
+/// How many bytes from `at` on Java takes for one malformed sequence. Other than most decoders, it takes an encoded
+/// surrogate for one and not for three.
+priv fn malformed_length(bytes: [u8], at: u64) -> u64 {
+    let left = bytes.len() - at
+    let lead = bytes[at]
+    let wanted: u64 = if lead >= 0xE0 && lead <= 0xEF { 3 } else if lead >= 0xF0 && lead <= 0xF4 { 4 } else { return 1 }
+    if left == 1 { return 1 }
+    let second = bytes[at + 1]
+    let is_overlong = (lead == 0xE0 && second < 0xA0) || (lead == 0xF0 && second < 0x90)
+    if !continues(second) || is_overlong || (lead == 0xF4 && second >= 0x90) { return 1 }
+    for i in 2..wanted {
+        if i == left || !continues(bytes[at + i]) { return i }
+    }
+    wanted
+}
+
+/// What `Files.readString` takes for the length: that of the whole character, unless the text ends in the middle of it.
+priv fn length_at_once(bytes: [u8], at: u64, length: u64) -> u64 {
+    let left = bytes.len() - at
+    let lead = bytes[at]
+    if lead >= 0xF0 && lead <= 0xF7 { return if left >= 4 { 4 } else { 1 } }
+    if lead < 0xE0 || lead > 0xEF || (left < 3 && length == left) { return 1 }
+    std.num.min(left, 3)
+}
+
+priv fn continues(byte: u8) -> bool { byte >= 0x80 && byte < 0xC0 }
+
+/// The lines of `text` as a `BufferedReader` gives them. A line ends with a line feed, a carriage return, or both.
+priv fn java_lines(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let byte = text.byte(at)
+        if byte != '\n' && byte != '\r' {
+            at += 1
+            continue
+        }
+        lines.push(text[start..at].clone())
+        at += if byte == '\r' && at + 1 < text.len() && text.byte(at + 1) == '\n' { 2 } else { 1 }
+        start = at
+    }
+    if start < text.len() { lines.push(text[start..text.len()].clone()) }
+    lines
+}
+
+/// `String.hashCode`
+priv fn java_hash(text: str) -> u32 {
+    let hash: u64 = 0
+    for unit in std.utf16.utf8_to_utf16(text) { hash = (hash * 31 + unit.to_u64()) & 0xFFFFFFFF }
+    hash.to_u32()
+}
+
+/// How a message of Java names a file and what went wrong with it.
+@derive(Copy, Eq)
+priv enum FileWords {
+    /// `files/x (No such file or directory)`, from the streams of `java.io`.
+    Stream
+    /// The message of an exception of `java.nio.file`. For a file that is missing it is only the path.
+    Path
+    /// The same after the name of the exception.
+    Exception
+}
+
+priv fn file_words(error: std.sys.IoError, path: str, is_reading: bool, words: FileWords) -> str {
+    let reason = std.sys.IoKind.message(error.kind)
+    if words == .Stream { return "$path ($reason)" }
+    // `java.nio` opens a folder, and fails only when it reads.
+    let (exception, text) = if error.kind == .IsDir && is_reading {
+        ("java.io.IOException", reason)
+    } else {
+        match error.kind {
+            .NotFound => ("java.nio.file.NoSuchFileException", path.clone())
+            .Exists => ("java.nio.file.FileAlreadyExistsException", path.clone())
+            .Denied => ("java.nio.file.AccessDeniedException", path.clone())
+            _ => ("java.nio.file.FileSystemException", "$path: $reason")
+        }
+    }
+    if words == .Path { text } else { "$exception: $text" }
+}
+
+/// The ways of writing text that `Serialize` and `Deserialize` know here. Java has many more.
+@derive(Copy, Eq)
+priv enum Charset { Utf8, Ascii, Latin1 }
+
+priv const CHARSETS: [(str, Charset); 8] = [
+    ("utf-8", .Utf8), ("utf8", .Utf8), ("us-ascii", .Ascii), ("ascii", .Ascii)
+    ("iso-8859-1", .Latin1), ("iso8859-1", .Latin1), ("iso8859_1", .Latin1), ("latin1", .Latin1)
+]
+
+priv fn charset_named(name: str) -> Option<Charset> {
+    let lower = std.text.ascii_lower_str(name)
+    for (known, charset) in CHARSETS {
+        if known == lower { return .Some(charset) }
+    }
+    .None
+}
+
+/// Whether Java takes `name` for the name of a charset at all.
+priv fn is_charset_name(name: str) -> bool {
+    for i in 0..name.len() {
+        let byte = name.byte(i)
+        let is_plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9')
+        let is_mark = byte == '-' || byte == '+' || byte == ':' || byte == '_' || byte == '.'
+        if !is_plain && !(is_mark && i > 0) { return false }
+    }
+    !name.is_empty()
+}
+
+/// The bytes of `text`, or none if the charset lacks one of its characters.
+priv fn encode_text(text: str, charset: Charset) -> Option<Vec<u8>> {
+    if charset == .Utf8 { return .Some(std.bytes.of_str(text)) }
+    let most: u16 = if charset == .Ascii { 0x7F } else { 0xFF }
+    let bytes: Vec<u8> = []
+    for unit in std.utf16.utf8_to_utf16(text) {
+        if unit > most { return .None }
+        bytes.push(unit.to_u8())
+    }
+    .Some(bytes)
+}
+
+priv fn decode_text(move bytes: Vec<u8>, charset: Charset) -> Decoded {
+    if charset == .Utf8 { return decode_utf8(move bytes) }
+    let units: Vec<u16> = []
+    for byte in bytes {
+        if charset == .Ascii && byte > 0x7F { return Decoded { text: "", malformed: .Some(1), malformed_at_once: 1 } }
+        units.push(byte.to_u16())
+    }
+    Decoded { text: std.utf16.utf16_to_utf8_lossy(units), malformed: .None, malformed_at_once: 0 }
+}

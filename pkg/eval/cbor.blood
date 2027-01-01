@@ -1,0 +1,476 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/CBOR.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13.
+// Copyright (c) 2019 TLA+
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+// The major types of RFC 8949, section 3.1.
+priv const UNSIGNED: u8 = 0
+priv const NEGATIVE: u8 = 1
+priv const BYTE_STRING: u8 = 2
+priv const TEXT_STRING: u8 = 3
+priv const ARRAY: u8 = 4
+priv const MAP: u8 = 5
+priv const TAG: u8 = 6
+priv const SIMPLE: u8 = 7
+
+/// Around the name of a model value.
+priv const MODEL_TAG: u64 = 39
+/// Around the array of the elements of a set.
+priv const SET_TAG: u64 = 258
+/// Around an array with a pair for each argument of a function that is neither a sequence nor a record.
+priv const FUNCTION_TAG: u64 = 33000
+
+/// What a call of `write_cbor` or `read_cbor` inside another one costs, in the terms of `value.STACK_BUDGET`.
+priv const CBOR_COST: u32 = 7000
+
+/// A function as a tuple, a record, or itself, whichever its domain allows first.
+priv fn cbor_form(
+    mut a: value.Arena
+    v: value.Value
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    if value.tuple_items(mut a, v)? is .Some(items) { return a.tuple(items) }
+    // This must come before sorting, which fails for arguments that cannot be compared.
+    for (key, _) in value.function_pairs(mut a, v)? ?? [] {
+        if !(a.view(key) is .Str { .. }) { return v }
+    }
+    as_record(mut a, v)? ?? v
+}
+
+/// Adds the only encoding of `v`. Equal values give the same bytes, so what has no order is sorted by its bytes.
+priv fn write_cbor(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    v: value.Value
+    mut out: std.bytes.Bytes
+) needs { value.Predicates } fails { value.Error } {
+    a.enter(CBOR_COST)?
+    defer a.leave(CBOR_COST)
+    match a.view(v) {
+        .Int { value: number } => {
+            if number >= 0 { push_head(mut out, UNSIGNED, number.to_u64()) } else { push_head(mut out, NEGATIVE, (-1 - number).to_u64()) }
+        }
+        .Bool { value: answer } => out.push_byte(if answer { 0xF5 } else { 0xF4 })
+        .Str { name } => push_cbor_text(mut out, a.text(name, p.strings))
+        .Model { name } => {
+            push_head(mut out, TAG, MODEL_TAG)
+            push_cbor_text(mut out, a.text(name, p.strings))
+        }
+        .Tuple { len } => {
+            push_head(mut out, ARRAY, len.to_u64())
+            for i in 0..len { write_cbor(p, mut a, mut m, operator, a.item(v, i), mut out)? }
+        }
+        .Record { .. } | .Range { .. } | .Function { .. } => write_cbor_function(p, mut a, mut m, operator, v, mut out)?
+        .Endless { .. } => fail no_cbor(p, mut a, mut m, operator, a.kind_text(v), v)?
+        .Set { .. } | .Interval { .. } | .Lazy { .. } => {
+            if !value.is_finite(mut a, v)? { fail no_cbor(p, mut a, mut m, operator, "an infinite set", v)? }
+            let set = value.as_explicit_set(mut a, v)? ?? v
+            let .Set { len } = a.view(set) else { fail m.refuse(.NotAnExpression) }
+            let items = cbor_each(p, mut a, mut m, operator, [a.item(set, i) for i in 0..len])?
+            items.sort_by { l, r => compare_bytes(l, r) }
+            // A set that nothing sorted yet can hold an element twice.
+            items.dedup()
+            push_head(mut out, TAG, SET_TAG)
+            push_head(mut out, ARRAY, items.len())
+            for item in items { out.push_bytes(item) }
+        }
+    }
+}
+
+priv fn write_cbor_function(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    v: value.Value
+    mut out: std.bytes.Bytes
+) needs { value.Predicates } fails { value.Error } {
+    if a.is_open_function(v) {
+        let domain = value.domain(mut a, v)?
+        if !value.is_finite(mut a, domain)? {
+            fail no_cbor(p, mut a, mut m, operator, "a function with the infinite domain", domain)?
+        }
+    }
+    let form = cbor_form(mut a, v)?
+    if a.view(form) is .Tuple { .. } { return write_cbor(p, mut a, mut m, operator, form, mut out)? }
+    let pairs = value.function_pairs(mut a, form)? ?? []
+    let is_record = a.is_record(form)
+    let keys = cbor_each(p, mut a, mut m, operator, [key for (key, _) in pairs])?
+    let order = [i for i in 0..pairs.len()]
+    order.sort_by { l, r => compare_bytes(keys[l], keys[r]) }
+    if !is_record { push_head(mut out, TAG, FUNCTION_TAG) }
+    push_head(mut out, if is_record { MAP } else { ARRAY }, pairs.len())
+    for i in order {
+        if !is_record { push_head(mut out, ARRAY, 2) }
+        out.push_bytes(keys[i])
+        write_cbor(p, mut a, mut m, operator, pairs[i].1, mut out)?
+    }
+}
+
+priv fn cbor_each(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    items: [value.Value]
+) -> Vec<Vec<u8>> needs { value.Predicates } fails { value.Error } {
+    let encoded: Vec<Vec<u8>> = []
+    for item in items {
+        let one = std.bytes.Bytes.new()
+        write_cbor(p, mut a, mut m, operator, item, mut one)?
+        encoded.push(std.bytes.Bytes.into_vec(move one))
+    }
+    encoded
+}
+
+priv fn compare_bytes(l: [u8], r: [u8]) -> Ordering {
+    for i in 0..std.num.min(l.len(), r.len()) {
+        if l[i] != r[i] { return l[i].cmp(r[i]) }
+    }
+    l.len().cmp(r.len())
+}
+
+priv fn push_cbor_text(mut out: std.bytes.Bytes, text: str) {
+    push_head(mut out, TEXT_STRING, text.len())
+    out.push_str(text)
+}
+
+/// The first byte, and the shortest form of the number after it.
+priv fn push_head(mut out: std.bytes.Bytes, major: u8, number: u64) {
+    let first = major * 32
+    if number < 24 {
+        out.push_byte(first + number.to_u8())
+    } else if number <= 0xFF {
+        out.push_byte(first + 24)
+        out.push_byte(number.to_u8())
+    } else if number <= 0xFFFF {
+        out.push_byte(first + 25)
+        out.push_u16_be(number.to_u16())
+    } else {
+        out.push_byte(first + 26)
+        out.push_u32_be(number.to_u32())
+    }
+}
+
+priv fn no_cbor(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    kind: str
+    v: value.Value
+) -> value.Error needs { value.Predicates } fails { value.Error } {
+    let shown = shown_value(p, mut a, v)?
+    m.refuse(.OperatorRefused { operator: operator.clone(), text: "$operator cannot encode $kind:\n$shown" })
+}
+
+priv fn shown_value(p: Program, mut a: value.Arena, v: value.Value) -> str needs { value.Predicates } fails { value.Error } {
+    value.wrap(value.print_open(mut a, v, p.strings)?, value.DEFAULT_WIDTH)
+}
+
+priv struct CborReader {
+    priv operator: str
+    /// What messages start with.
+    priv prefix: str
+    priv bytes: Vec<u8>
+    priv at: u64
+    /// The bytes that the unread items of the arrays and maps around this place need, at one byte an item.
+    priv owed: u64
+    priv models: Vec<value.Value>
+}
+
+/// The only value of `bytes`.
+priv fn value_of_cbor(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    prefix: str
+    move bytes: Vec<u8>
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let r = CborReader { operator: operator.clone(), prefix: prefix.clone(), bytes, at: 0, owed: 0, models: configured_models(p, a) }
+    let found = read_cbor(p, mut a, mut m, mut r)?
+    if r.at != r.bytes.len() { fail r.broken(mut m, r.at, "there are bytes after the first CBOR data item") }
+    found
+}
+
+fn CborReader.broken(r: CborReader, mut m: Machine, at: u64, problem: str) -> value.Error {
+    m.refuse(.OperatorRefused { operator: r.operator.clone(), text: "${r.prefix}: $problem at byte $at." })
+}
+
+fn CborReader.first(mut r: CborReader, mut m: Machine) -> u8 fails { value.Error } {
+    if r.at == r.bytes.len() { fail r.broken(mut m, r.at, "the input ends inside a CBOR data item") }
+    r.at += 1
+    r.bytes[r.at - 1]
+}
+
+fn CborReader.bad_first(r: CborReader, mut m: Machine, start: u64) -> value.Error {
+    r.broken(mut m, start, "the initial byte 0x${std.text.fmt_hex_u64(r.bytes[start].to_u64(), 2)} is not well-formed")
+}
+
+/// The number that belongs to the first byte at `start`, whose major type is `major`.
+fn CborReader.argument(mut r: CborReader, mut m: Machine, start: u64, major: u8) -> u64 fails { value.Error } {
+    let form = r.bytes[start] & 31
+    if form < 24 { return form.to_u64() }
+    if form == 31 && major >= BYTE_STRING && major <= MAP {
+        fail r.broken(mut m, start, "indefinite-length items are not supported")
+    }
+    if form > 27 { fail r.bad_first(mut m, start) }
+    let width: u64 = 1 << (form - 24).to_u64()
+    if r.bytes.len() - r.at < width { fail r.broken(mut m, start, "the input ends inside a CBOR data item") }
+    let number: u64 = 0
+    for _ in 0..width {
+        number = number << 8 | r.bytes[r.at].to_u64()
+        r.at += 1
+    }
+    number
+}
+
+/// Refuses a length before anything is made for it. The bytes that the items around this one need do not count as
+/// free, or each array inside of another could claim the whole rest.
+fn CborReader.count(r: CborReader, mut m: Machine, start: u64, number: u64, least: u64) -> u64 fails { value.Error } {
+    let left = r.bytes.len() - r.at
+    let free = if left > r.owed { left - r.owed } else { 0 }
+    if number > free / least { fail r.broken(mut m, start, "the input ends inside a CBOR data item") }
+    number
+}
+
+priv fn read_cbor(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut r: CborReader
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    a.enter(CBOR_COST)?
+    defer a.leave(CBOR_COST)
+    let start = r.at
+    let major = r.first(mut m)? / 32
+    if major == SIMPLE { return simple_cbor(a, mut m, r, start)? }
+    let number = r.argument(mut m, start, major)?
+    match major {
+        UNSIGNED | NEGATIVE => {
+            if number > 0x7FFFFFFF {
+                // `-1 - number`, which can need 65 bits.
+                let shown = if major == UNSIGNED { "$number" } else if number == std.u64.MAX { "-18446744073709551616" } else { "-${number + 1}" }
+                fail r.broken(mut m, start, "the integer $shown is outside TLC's range -2147483648..2147483647")
+            }
+            a.int(if major == NEGATIVE { -1 - number.to_i32() } else { number.to_i32() })
+        }
+        BYTE_STRING => fail r.broken(mut m, start, "a byte string has no TLA+ counterpart")
+        TEXT_STRING => string_value(p, mut a, r.text(mut m, start, number)?)
+        ARRAY => {
+            let count = r.count(mut m, start, number, 1)?
+            a.tuple(cbor_items(p, mut a, mut m, mut r, count)?)
+        }
+        MAP => {
+            let count = r.count(mut m, start, number, 2)?
+            let pairs: Vec<(value.Value, value.Value)> = []
+            r.owed += 2 * count
+            for _ in 0..count { pairs.push(cbor_pair(p, mut a, mut m, mut r)?) }
+            cbor_function(p, mut a, mut m, r, start, pairs)?
+        }
+        _ => tagged_cbor(p, mut a, mut m, mut r, start, number)?
+    }
+}
+
+priv fn cbor_items(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut r: CborReader
+    count: u64
+) -> Vec<value.Value> needs { value.Predicates, World } fails { value.Error } {
+    let items: Vec<value.Value> = []
+    r.owed += count
+    for _ in 0..count {
+        r.owed -= 1
+        items.push(read_cbor(p, mut a, mut m, mut r)?)
+    }
+    items
+}
+
+/// An argument and its value, which are owed already.
+priv fn cbor_pair(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut r: CborReader
+) -> (value.Value, value.Value) needs { value.Predicates, World } fails { value.Error } {
+    r.owed -= 1
+    let key = read_cbor(p, mut a, mut m, mut r)?
+    r.owed -= 1
+    (key, read_cbor(p, mut a, mut m, mut r)?)
+}
+
+priv fn simple_cbor(a: value.Arena, mut m: Machine, r: CborReader, start: u64) -> value.Value fails { value.Error } {
+    match r.bytes[start] & 31 {
+        20 => a.bool(false)
+        21 => a.bool(true)
+        22 => fail r.broken(mut m, start, "null has no TLA+ counterpart")
+        23 => fail r.broken(mut m, start, "undefined has no TLA+ counterpart")
+        25 | 26 | 27 => fail r.broken(mut m, start, "TLC cannot represent a floating-point number")
+        28 | 29 | 30 | 31 => fail r.bad_first(mut m, start)
+        _ => fail r.broken(mut m, start, "a CBOR simple value has no TLA+ counterpart")
+    }
+}
+
+fn CborReader.text(mut r: CborReader, mut m: Machine, start: u64, number: u64) -> str fails { value.Error } {
+    let length = r.count(mut m, start, number, 1)?
+    let text = std.text.from_utf8_slice(r.bytes[r.at..r.at + length]) catch {
+        _ => fail r.broken(mut m, start, "a text string is not valid UTF-8")
+    }
+    r.at += length
+    text
+}
+
+priv fn tagged_cbor(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut r: CborReader
+    start: u64
+    tag: u64
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    match tag {
+        MODEL_TAG => {
+            let at = r.at
+            if r.first(mut m)? / 32 != TEXT_STRING { fail r.broken(mut m, start, "tag 39 must enclose a text string") }
+            let length = r.argument(mut m, at, TEXT_STRING)?
+            let name = r.text(mut m, at, length)?
+            for model in r.models {
+                if a.view(model) is .Model { name: known } && a.text(known, p.strings) == name { return model }
+            }
+            let text = "${r.prefix}: the model value $name is not defined in the model at byte $start. Declare it in the .cfg or create it with TLCExt!TLCModelValue(\"$name\")."
+            fail m.refuse(.OperatorRefused { operator: r.operator.clone(), text })
+        }
+        SET_TAG => {
+            let count = r.array_length(mut m, start, "tag 258 must enclose an array")?
+            let items = cbor_items(p, mut a, mut m, mut r, count)?
+            let order = distinct_order(p, mut a, mut m, r, start, items, "element")?
+            a.sorted_set([items[i] for i in order])
+        }
+        FUNCTION_TAG => {
+            let complaint = "tag 33000 must enclose an array of [key, value] arrays"
+            let count = r.array_length(mut m, start, complaint)?
+            let pairs: Vec<(value.Value, value.Value)> = []
+            r.owed += count
+            for _ in 0..count {
+                r.owed -= 1
+                if r.array_length(mut m, start, complaint)? != 2 { fail r.broken(mut m, start, complaint) }
+                r.owed += 2
+                pairs.push(cbor_pair(p, mut a, mut m, mut r)?)
+            }
+            cbor_function(p, mut a, mut m, r, start, pairs)?
+        }
+        _ => fail r.broken(mut m, start, "tag $tag has no TLA+ counterpart")
+    }
+}
+
+/// The length of the array that has to follow the tag at `start`.
+fn CborReader.array_length(mut r: CborReader, mut m: Machine, start: u64, complaint: str) -> u64 fails { value.Error } {
+    let at = r.at
+    if r.first(mut m)? / 32 != ARRAY { fail r.broken(mut m, start, complaint) }
+    let length = r.argument(mut m, at, ARRAY)?
+    r.count(mut m, at, length, 1)?
+}
+
+priv fn cbor_function(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    r: CborReader
+    start: u64
+    pairs: [(value.Value, value.Value)]
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let order = distinct_order(p, mut a, mut m, r, start, [key for (key, _) in pairs], "key")?
+    let function = a.sorted_function([pairs[i] for i in order])
+    cbor_form(mut a, function)?
+}
+
+/// The order of `items`, which must all be different and comparable.
+priv fn distinct_order(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    r: CborReader
+    start: u64
+    items: [value.Value]
+    what: str
+) -> Vec<u64> needs { value.Predicates } fails { value.Error } {
+    let order = [i for i in 0..items.len()]
+    let wrong: Option<(u64, u64)> = .None
+    order.sort_by { l, r =>
+        match try value.compare_open(mut a, items[l], items[r]) {
+            .Ok(found) => found
+            .Err(_) => {
+                if wrong.is_none() { wrong = .Some((std.num.min(l, r), std.num.max(l, r))) }
+                .Equal
+            }
+        }
+    }
+    if wrong is .Some((low, high)) {
+        let shown = shown_value(p, mut a, items[low])?
+        let other = shown_value(p, mut a, items[high])?
+        fail r.broken(mut m, start, "TLC cannot compare the ${what}s $shown and $other")
+    }
+    for i in 1..order.len() {
+        if value.compare_open(mut a, items[order[i - 1]], items[order[i]])? == .Equal {
+            let shown = shown_value(p, mut a, items[order[i]])?
+            fail r.broken(mut m, start, "the $what $shown occurs twice")
+        }
+    }
+    order
+}
+
+/// The bytes that `FromCBOR` gets as numbers.
+priv fn cbor_bytes(mut a: value.Arena, mut m: Machine, v: value.Value) -> Vec<u8> needs { value.Predicates } fails { value.Error } {
+    let wanted = "a sequence of integers in 0..255"
+    let items = value.tuple_items(mut a, v)? ?? fail wrong_operand(mut m, "FromCBOR", 1, wanted, v, .OnlyArgument)
+    let bytes: Vec<u8> = []
+    for item in items {
+        let number = integer(a, item) ?? -1
+        if number < 0 || number > 255 { fail wrong_operand(mut m, "FromCBOR", 1, wanted, v, .OnlyArgument) }
+        bytes.push(number.to_u8())
+    }
+    bytes
+}
+
+/// Encodes the whole value before it touches the file.
+priv fn cbor_serialize(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let .Str { name } = a.view(values[0]) else { fail wrong_operand(mut m, "CBORSerialize", 1, "a string", values[0], .Argument) }
+    let path = a.text(name, p.strings).to_owned()
+    let out = std.bytes.Bytes.new()
+    write_cbor(p, mut a, mut m, "CBORSerialize", values[1], mut out)?
+    World.write_file(path, std.bytes.Bytes.into_vec(move out), Writing { makes_folders: true }) catch {
+        e => {
+            let text = "CBORSerialize could not write $path: ${file_words(e, path, false, .Exception)}."
+            fail m.refuse(.OperatorRefused { operator: "CBORSerialize", text })
+        }
+    }
+    a.bool(true)
+}
+
+priv fn cbor_deserialize(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    given: value.Value
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let .Str { name } = a.view(given) else { fail wrong_operand(mut m, "CBORDeserialize", 1, "a string", given, .OnlyArgument) }
+    let path = a.text(name, p.strings).to_owned()
+    let prefix = "CBORDeserialize could not read $path"
+    let bytes = World.read_file(path) catch {
+        e => {
+            let reason = if e.kind == .NotFound { "the file does not exist" } else { file_words(e, path, true, .Exception) }
+            fail m.refuse(.OperatorRefused { operator: "CBORDeserialize", text: "$prefix: $reason." })
+        }
+    }
+    value_of_cbor(p, mut a, mut m, "CBORDeserialize", prefix, move bytes)?
+}

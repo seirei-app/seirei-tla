@@ -75,17 +75,13 @@ priv enum Library {
 /// The definitions that TLC replaces with Java code and that are missing here: a module, and names between
 /// spaces. `Sequences` itself does not define the ones listed for it, only a module of the user with that name can.
 /// An operator that is neither here nor in another table is evaluated from its text, so none may be left out.
-priv const MISSING: [(str, str); 11] = [
+priv const MISSING: [(str, str); 7] = [
     ("Sequences", " Cons SelectInSeq Insert ")
     ("TLCExt", " AssertError PickSuccessor ToTrace CounterExample Trace TLCModelValue TLCCache TLCFP TLCEvalDefinition TLCGetOrDefault ")
-    ("Json", " ToJson ToJsonArray ToJsonObject ndJsonDeserialize JsonDeserialize ndJsonSerialize JsonSerialize ")
     ("Randomization", " RandomSubset RandomSetOfSubsets RandomSubsetSet ")
-    ("_TLCTrace", " _TLCTraceSerialize _TLCTraceDeserialize _TLCState ")
+    ("_TLCTrace", " _TLCState ")
     ("_JsonTrace", " _TLCState ")
     ("_Possible", " _Counts ")
-    ("IOUtils", " Serialize Deserialize IODeserialize IOSerialize IOEnv IOEnvExec IOExecTemplate IOEnvExecTemplate ")
-    ("CBOR", " ToCBOR FromCBOR CBORSerialize CBORDeserialize ")
-    ("CSV", " CSVWriteRecord CSVWrite CSVRead CSVRecords ")
     ("SVG", " NodesOfDirectedMultiGraph ")
 ]
 

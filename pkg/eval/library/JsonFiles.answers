@@ -1,0 +1,58 @@
+EA1	value	"�x � �� � �"
+EA2	value	<<<<1>>, 2, "a", 3>>
+EA3	error	assert	files/none.json (No such file or directory)
+EA4	error	assert	files (Is a directory)
+EA5	cast	JsonDeserialize
+EA6	error	assert	 (No such file or directory)
+EA7	error	assert	files/none (No such file or directory)
+EA8	cast	ndJsonDeserialize
+EB1	error	assert	Attempted to select field "stdout" from a non-record value "[1,\"a\"]"%0Aline 17, col 59 to line 17, col 95 of module JsonFiles
+EB2	error	eval	The second argument of JsonSerialize should be a sequence or record, but instead it is:%0A{1}
+EB3	error	eval	The second argument of JsonSerialize should be a sequence or record, but instead it is:%0A1
+EB4	value	<<TRUE, "{\"a\":1}">>
+EB5	value	<<TRUE, "[1,2]">>
+EB6	value	<<TRUE, "{\"p\":\"p\",\"q\":\"q\"}">>
+EB7	error	eval	The second argument of JsonSerialize should be a sequence or record, but instead it is:%0A(0 :> 0 @@ 1 :> 1 @@ 2 :> 2)
+EB8	value	<<TRUE, "[]">>
+EB9	error	eval	The second argument of JsonSerialize should be a sequence or record, but instead it is:%0A"a"
+EB10	error	assert	files (Is a directory)
+EB11	cast	JsonSerialize
+EB12	error	assert	Cannot convert value: unsupported value type tlc2.value.impl.UserValue
+EC1	value	<<TRUE, "1\n[2]\n\"a\\nb\"\n">>
+EC2	value	<<TRUE, "">>
+EC3	error	eval	The second argument of ndJsonSerialize should be a sequence, but instead it is:%0A[a |-> 1]
+EC4	error	eval	The second argument of ndJsonSerialize should be a sequence, but instead it is:%0A{1}
+EC5	value	<<TRUE, "1\n2\n">>
+EC6	error	assert	Cannot convert value: unsupported value type tlc2.value.impl.UserValue
+EC7	error	assert	files/x.json/y (Not a directory)
+EC8	error	assert	files/x.json/y (Not a directory)
+EC9	error	assert	files/x.json/y/z (Not a directory)
+EJ1	value	FALSE
+EJ2	error	assert	com.google.gson.stream.MalformedJsonException: Nesting limit 255 reached at line 1 column 257 path $[0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0]
+EJ3	value	FALSE
+EJ4	error	assert	com.google.gson.stream.MalformedJsonException: Nesting limit 255 reached at line 1 column 1277 path $.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a
+EK1	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111
+EK2	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111
+EK3	value	1024
+EK4	value	1025
+EK5	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e9999
+EK6	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e10000
+EK7	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e10001
+EK8	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e99999999999
+EK9	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e-10000
+EK10	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e-9999
+EK11	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1.5e10000
+EK12	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e-99999999999
+EK13	error	assert	Cannot convert value: expected a 32-bit integer JSON number, but found 1e2147483648
+EM1	value	[name |-> "é😀", list |-> <<1, -20, [x |-> TRUE]>>, empty |-> [], none |-> <<>>]
+EM2	value	<<<<1>>, 2, "a", 3>>
+EM3	value	TRUE
+EM4	value	TRUE
+EM5	error	assert	Cannot convert value: unsupported value type tlc2.value.impl.UserValue
+EM6	value	""
+EM7	error	assert	Cannot convert value: unsupported value type tlc2.value.impl.UserValue
+EM8	value	"1\n"
+EM9	value	TRUE
+EM10	value	TRUE
+EM11	error	eval	The second argument of ndJsonSerialize should be a sequence, but instead it is:%0A3
+EM12	cast	ndJsonSerialize

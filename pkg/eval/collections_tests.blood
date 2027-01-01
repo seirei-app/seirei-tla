@@ -28,7 +28,7 @@ const LIBRARY_ENDLESS: [str; 19] = [
 fn library_answer(expression: str) -> str {
     let source = "EXTENDS Integers, FiniteSets, Sequences, SequencesExt, BagsExt\n$LIBRARY_DEFINITIONS\nE == $expression"
     let lab = lab([("M", source)]) catch { Refused { message } => return message }
-    provide { World.Recording(Map.new()) } {
+    provide { World.Recording } {
         prepare(lab.program, mut lab.arena, lab.strings)
         lab.answer_in_world("E") catch { Refused { message } => message }
     }

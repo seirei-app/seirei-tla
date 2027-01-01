@@ -1,0 +1,110 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/IOUtils.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13, the operators that start a program only.
+// Copyright (c) 2020 Microsoft Research. All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// `IOExec(command)` and the operators like it. The environment comes first, then the command, then the parameters.
+priv fn start_program(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    values: [value.Value]
+    has_environment: bool
+    has_parameters: bool
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let at: u64 = if has_environment { 1 } else { 0 }
+    let record: Option<value.Value> = .None
+    if has_environment {
+        record = .Some(as_record(mut a, values[0])? ?? fail wrong_operand(mut m, operator, 1, "a record", values[0], .OnlyArgument))
+    }
+    for v in values[at..values.len()] {
+        // A function that is a sequence does not do here.
+        if !(a.view(v) is .Tuple { .. }) { fail wrong_operand(mut m, operator, 1, "a sequence", v, .OnlyArgument) }
+    }
+    let command = words_of(p, mut a, mut m, values[at])?
+    if has_parameters {
+        let parameters = words_of(p, mut a, mut m, values[at + 1])?
+        command = [formatted(mut m, operator, word, parameters)? for word in command]
+    }
+    let variables = if record is .Some(known) { variables_of(p, mut a, mut m, operator, known)? } else { [] }
+    run_command(p, mut a, mut m, operator, command, variables)?
+}
+
+priv fn words_of(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    list: value.Value
+) -> Vec<str> needs { value.Predicates } fails { value.Error } {
+    let words: Vec<str> = []
+    for item in value.tuple_items(mut a, list)? ?? [] {
+        // TLC names this operator for all of them.
+        let .Str { name } = a.view(item) else { fail wrong_operand(mut m, "IOExec", 1, "a sequence", item, .OnlyArgument) }
+        words.push(a.text(name, p.strings).to_owned())
+    }
+    words
+}
+
+priv fn variables_of(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    record: value.Value
+) -> Vec<(str, str)> needs { value.Predicates } fails { value.Error } {
+    let .Record { len } = a.view(record) else { return [] }
+    let variables: Vec<(str, str)> = []
+    for i in 0..len {
+        let name = a.text(a.field(record, i), p.strings).to_owned()
+        if name.contains("=") || name.contains("\0") {
+            fail m.refuse(.OperatorFailed { operator: operator.clone(), text: "Invalid environment variable name: \"$name\"" })
+        }
+        // Java passes it on, where nearly no program can see it.
+        if name.is_empty() { fail m.refuse(.Unsupported { construct: "$operator with an environment variable without a name" }) }
+        let held = a.item(record, i)
+        let text = if a.view(held) is .Str { name: known } {
+            a.text(known, p.strings).to_owned()
+        } else {
+            value.print_open(mut a, held, p.strings)?
+        }
+        variables.push((name, text))
+    }
+    variables
+}
+
+/// Runs a program if the specification may, and gives the record with its status and output.
+priv fn run_command(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    command: [str]
+    variables: [(str, str)]
+) -> value.Value needs { World } fails { value.Error } {
+    if command.is_empty() { fail m.refuse(.Broken { operator: operator.clone(), crash: .Other, text: "The command of $operator is empty." }) }
+    let started = World.run_program(command.to_vec(), variables.to_vec()) catch {
+        std.sys.IoError { path, kind } => {
+            let reason = std.sys.IoKind.message(kind)
+            let number: u32 = match kind {
+                .NotFound => 2
+                .Denied => 13
+                _ => fail m.refuse(.FileFailed { operator: operator.clone(), path, reason })
+            }
+            let text = "Cannot run program \"${command[0]}\": Exec failed, error: $number ($reason) "
+            fail m.refuse(.OperatorFailed { operator: operator.clone(), text })
+        }
+    }
+    let .Some(ended) = started else { fail m.refuse(.ProgramNotAllowed { operator: operator.clone() }) }
+    outcome_record(p, mut a, ended.status, decode_utf8(ended.output.clone()).text, decode_utf8(ended.errors.clone()).text)
+}
+
+/// `[exitValue |-> .., stdout |-> .., stderr |-> ..]`
+priv fn outcome_record(p: Program, mut a: value.Arena, status: i32, output: str, errors: str) -> value.Value needs { World } {
+    let fields: Vec<(value.Name, value.Value)> = []
+    fields.push((text_name(p, mut a, "exitValue"), a.int(status)))
+    fields.push((text_name(p, mut a, "stdout"), string_value(p, mut a, output)))
+    fields.push((text_name(p, mut a, "stderr"), string_value(p, mut a, errors)))
+    a.record(fields)
+}

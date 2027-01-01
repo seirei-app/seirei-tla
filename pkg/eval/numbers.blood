@@ -77,7 +77,7 @@ priv fn choose(
     for i in 0..std.num.min(k, n - k) {
         // It only grows, and the product is below 2^62.
         result = result * (n - i) / (i + 1)
-        if result > limit { fail m.refuse(.OperandRefused { operator: "choose", text: "Overflow when computing ${n}choose$k" }) }
+        if result > limit { fail m.refuse(.OperatorRefused { operator: "choose", text: "Overflow when computing ${n}choose$k" }) }
     }
     a.int(result.to_i32())
 }

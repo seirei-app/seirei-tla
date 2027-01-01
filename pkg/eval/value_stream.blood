@@ -1,0 +1,446 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/ValueInputStream.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/ValueOutputStream.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnRcdValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetEnumValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/TupleValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/util/UniqueString.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, write and createFromExternal only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+//
+// The format in which TLC writes values to a file, for `IOSerialize` and `_TLCTraceSerialize`.
+//
+// A value starts with a byte for its kind. Numbers have their highest byte first. Strings, sets, tuples, records and
+// functions get numbers from 0 on, in the order in which they start, and so do the names of fields. Where one comes
+// again, its number stands for it.
+namespace eval
+
+priv const BOOLEAN_KIND: u8 = 0
+priv const INTEGER_KIND: u8 = 1
+priv const STRING_KIND: u8 = 3
+priv const RECORD_KIND: u8 = 4
+priv const SET_KIND: u8 = 5
+priv const TUPLE_KIND: u8 = 7
+priv const FUNCTION_KIND: u8 = 9
+priv const MODEL_KIND: u8 = 21
+priv const INTERVAL_KIND: u8 = 23
+priv const AGAIN_KIND: u8 = 26
+
+/// What a call of `write_value` or `read_value` inside another one costs, in the terms of `value.STACK_BUDGET`.
+priv const STREAM_COST: u32 = 7000
+
+priv struct ValueWriter {
+    priv operator: str
+    priv bytes: std.bytes.Bytes
+    priv values: Map<value.Value, u32>
+    priv names: Map<value.Name, u32>
+}
+
+fn ValueWriter.new(operator: str) -> ValueWriter {
+    ValueWriter { operator: operator.clone(), bytes: std.bytes.Bytes.new(), values: Map.new(), names: Map.new() }
+}
+
+fn ValueWriter.count(w: ValueWriter) -> u32 { (w.values.len() + w.names.len()).to_u32() }
+
+/// A length or a number of a value: two bytes, or four for the negative one of a number that needs them.
+fn ValueWriter.push_natural(mut w: ValueWriter, number: u32) {
+    if number > 0x7FFF { w.push_integer(-number.to_i32()) } else { w.bytes.push_u16_be(number.to_u16()) }
+}
+
+fn ValueWriter.push_integer(mut w: ValueWriter, number: i32) { w.bytes.push_u32_be((number.to_i64() & 0xFFFFFFFF).to_u32()) }
+
+/// Whether `v` comes again. Then only its number is written.
+fn ValueWriter.is_known(mut w: ValueWriter, v: value.Value) -> bool {
+    if w.values.lookup(v) is .Some(number) {
+        w.bytes.push_byte(AGAIN_KIND)
+        w.push_natural(number)
+        return true
+    }
+    w.values.insert(v, w.count())
+    false
+}
+
+/// Adds `v` to the bytes. After an error they hold what came before it, which TLC leaves in the file.
+priv fn write_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut w: ValueWriter
+    given: value.Value
+) needs { value.Predicates } fails { value.Error } {
+    a.enter(STREAM_COST)?
+    defer a.leave(STREAM_COST)
+    let v = given
+    if a.view(v) is .Lazy { .. } {
+        v = value.as_explicit_set(mut a, v)? ?? v
+        value.sort_deeply(mut a, v)?
+    } else if a.is_applicable(v) {
+        v = value.built(mut a, v)?
+    }
+    match a.view(v) {
+        .Bool { value: answer } => {
+            w.bytes.push_byte(BOOLEAN_KIND)
+            w.bytes.push_byte(if answer { 1 } else { 0 })
+        }
+        .Int { value: number } => {
+            w.bytes.push_byte(INTEGER_KIND)
+            w.push_integer(number)
+        }
+        .Str { name } => if !w.is_known(v) { write_text(p, a, mut m, mut w, name)? }
+        .Model { name } => {
+            let models = configured_models(p, a)
+            let .Some(number) = index_of_model(a, models, name) else {
+                fail m.refuse(.Unsupported { construct: "${w.operator} of a model value that the configuration does not have" })
+            }
+            w.bytes.push_byte(MODEL_KIND)
+            w.bytes.push_u16_be(number.to_u16())
+        }
+        .Interval { low, high } => {
+            w.bytes.push_byte(INTERVAL_KIND)
+            w.push_integer(low)
+            w.push_integer(high)
+        }
+        .Set { len } => if !w.is_known(v) {
+            w.bytes.push_byte(SET_KIND)
+            w.push_integer(if a.is_in_order(v) { len.to_i32() } else { -len.to_i32() })
+            for i in 0..len { write_value(p, mut a, mut m, mut w, a.item(v, i))? }
+        }
+        .Tuple { len } => if !w.is_known(v) {
+            w.bytes.push_byte(TUPLE_KIND)
+            w.push_natural(len)
+            for i in 0..len { write_value(p, mut a, mut m, mut w, a.item(v, i))? }
+        }
+        .Record { len } => if !w.is_known(v) {
+            w.bytes.push_byte(RECORD_KIND)
+            w.push_integer(if a.is_in_order(v) { len.to_i32() } else { -len.to_i32() })
+            for i in 0..len {
+                let name = a.field(v, i)
+                if w.names.lookup(name) is .Some(number) {
+                    w.bytes.push_byte(AGAIN_KIND)
+                    w.push_natural(number)
+                } else {
+                    w.names.insert(name, w.count())
+                    write_text(p, a, mut m, mut w, name)?
+                }
+                write_value(p, mut a, mut m, mut w, a.item(v, i))?
+            }
+        }
+        .Range { low, len } => if !w.is_known(v) {
+            w.bytes.push_byte(FUNCTION_KIND)
+            w.push_natural(len)
+            w.bytes.push_byte(0)
+            w.push_integer(low)
+            // Without values the domain can be below the smallest integer, and any empty one does.
+            w.push_integer(if len == 0 { std.num.max(low, std.i32.MIN + 1) - 1 } else { low + (len.to_i32() - 1) })
+            for i in 0..len { write_value(p, mut a, mut m, mut w, a.item(v, i))? }
+        }
+        .Function { len } => if !w.is_known(v) {
+            w.bytes.push_byte(FUNCTION_KIND)
+            w.push_natural(len)
+            w.bytes.push_byte(if a.is_in_order(v) { 1 } else { 2 })
+            for i in 0..len {
+                write_value(p, mut a, mut m, mut w, a.key(v, i))?
+                write_value(p, mut a, mut m, mut w, a.item(v, i))?
+            }
+        }
+        _ => {
+            let shown = value.print_open(mut a, v, p.strings)?
+            let text = if w.operator == "_TLCTraceSerialize" {
+                "TLC has found a state in which the value of a variable contains $shown"
+            } else {
+                "ValueOutputStream: Can not pickle the value\n$shown"
+            }
+            fail m.refuse(.OperatorFailed { operator: w.operator.clone(), text })
+        }
+    }
+}
+
+/// A string has its number in the table of TLC, and its place among the variables. Both mean something only to the TLC
+/// that wrote it, and nobody uses them for a file. So both are fixed here. TLC keeps the lower half of each UTF-16
+/// unit only, so it cannot read what it wrote for other texts than these.
+priv fn write_text(p: Program, a: value.Arena, mut m: Machine, mut w: ValueWriter, name: value.Name) fails { value.Error } {
+    let text = a.text(name, p.strings).to_owned()
+    for i in 0..text.len() {
+        if text.byte(i) >= 128 {
+            fail m.refuse(.Unsupported { construct: "${w.operator} of a string with characters beyond ASCII, which the format has no room for" })
+        }
+    }
+    w.bytes.push_byte(STRING_KIND)
+    w.push_integer(0)
+    w.push_integer(-1)
+    w.push_integer(text.len().to_i32())
+    w.bytes.push_str(text)
+}
+
+/// The model values of the configuration, in the order in which the file has them. That is the order of their numbers.
+/// The constants can be in another order here, but `intern_names` got the names from the file first.
+priv fn configured_models(p: Program, a: value.Arena) -> Vec<value.Value> {
+    let waiting: Vec<value.Value> = []
+    for given in p.given.values_view() {
+        match given {
+            .Value(v) => waiting.push(v)
+            .Table(index) => for row in p.tables[index.to_u64()] {
+                waiting.push(row.result)
+                for argument in row.arguments { waiting.push(argument) }
+            }
+            .Definition(_) => {}
+        }
+    }
+    let found: Map<value.Name, value.Value> = Map.new()
+    while waiting.try_pop() is .Some(v) {
+        match a.view(v) {
+            .Model { name } => found.insert(name, v)
+            .Set { len } => for i in 0..len { waiting.push(a.item(v, i)) }
+            _ => {}
+        }
+    }
+    let names = found.keys()
+    names.sort()
+    [found.lookup(name) ?? a.bool(false) for name in names]
+}
+
+priv fn index_of_model(a: value.Arena, models: [value.Value], wanted: value.Name) -> Option<u64> {
+    for i in 0..models.len() {
+        if a.view(models[i]) is .Model { name } && name == wanted { return .Some(i) }
+    }
+    .None
+}
+
+@derive(Copy)
+priv enum Handle {
+    /// It started and has not ended, so nothing inside of it may refer to it.
+    Open
+    Value(value.Value)
+    Name(value.Name)
+}
+
+priv struct ValueReader {
+    priv operator: str
+    priv bytes: Vec<u8>
+    priv at: u64
+    priv handles: Vec<Handle>
+    priv models: Vec<value.Value>
+}
+
+/// The value that `bytes` start with. As in TLC, nobody looks at what comes after it.
+priv fn value_of_stream(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    move bytes: Vec<u8>
+) -> value.Value needs { World } fails { value.Error } {
+    let r = ValueReader { operator: operator.clone(), bytes, at: 0, handles: [], models: configured_models(p, a) }
+    read_value(p, mut a, mut m, mut r)?
+}
+
+fn ValueReader.broken(r: ValueReader, mut m: Machine, reason: str) -> value.Error {
+    m.refuse(.OperatorFailed { operator: r.operator.clone(), text: "${r.operator}: $reason at byte ${r.at}" })
+}
+
+fn ValueReader.byte(mut r: ValueReader, mut m: Machine) -> u8 fails { value.Error } {
+    if r.at >= r.bytes.len() { fail r.broken(mut m, "the file ends inside of a value") }
+    r.at += 1
+    r.bytes[r.at - 1]
+}
+
+/// A number of `width` bytes with a sign.
+fn ValueReader.integer(mut r: ValueReader, mut m: Machine, width: u32) -> i64 fails { value.Error } {
+    let number: i64 = 0
+    for _ in 0..width { number = number * 256 + r.byte(mut m)?.to_i64() }
+    let range: i64 = 1 << (8 * width.to_i64())
+    if number >= range / 2 { number - range } else { number }
+}
+
+/// See `ValueWriter.push_natural`.
+fn ValueReader.natural(mut r: ValueReader, mut m: Machine) -> i64 fails { value.Error } {
+    let high = r.integer(mut m, 2)?
+    if high >= 0 { return high }
+    let low = r.integer(mut m, 2)? & 0xFFFF
+    -(high * 65536 + low)
+}
+
+/// A number of items that take `least` bytes each. More than the file has room for is an error, before anything is made.
+fn ValueReader.length(r: ValueReader, mut m: Machine, count: i64, least: u64) -> u64 fails { value.Error } {
+    let room = (r.bytes.len() - r.at) / least
+    if count < 0 || count.to_u64() > room { fail r.broken(mut m, "the length $count is more than the file holds") }
+    count.to_u64()
+}
+
+fn ValueReader.start(mut r: ValueReader) -> u64 {
+    r.handles.push(.Open)
+    r.handles.len() - 1
+}
+
+fn ValueReader.handle(mut r: ValueReader, mut m: Machine) -> Handle fails { value.Error } {
+    let number = r.natural(mut m)?
+    if number < 0 || number.to_u64() >= r.handles.len() { fail r.broken(mut m, "there is no value with the number $number") }
+    r.handles[number.to_u64()]
+}
+
+priv fn read_text(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut r: ValueReader
+) -> value.Name needs { World } fails { value.Error } {
+    let _ = r.integer(mut m, 4)?
+    let _ = r.integer(mut m, 4)?
+    let count = r.integer(mut m, 4)?
+    let length = r.length(mut m, count, 1)?
+    for i in r.at..r.at + length {
+        if r.bytes[i] >= 128 {
+            fail m.refuse(.Unsupported { construct: "${r.operator} of a string with characters beyond ASCII, which the format has lost" })
+        }
+    }
+    let text = std.text.from_utf8_lossy(r.bytes[r.at..r.at + length])
+    r.at += length
+    text_name(p, mut a, text)
+}
+
+priv fn read_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut r: ValueReader
+) -> value.Value needs { World } fails { value.Error } {
+    a.enter(STREAM_COST)?
+    defer a.leave(STREAM_COST)
+    let kind = r.byte(mut m)?
+    match kind {
+        BOOLEAN_KIND => a.bool(r.byte(mut m)? != 0)
+        INTEGER_KIND => a.int(r.integer(mut m, 4)?.to_i32())
+        STRING_KIND => {
+            let text = a.string(read_text(p, mut a, mut m, mut r)?)
+            r.handles.push(.Value(text))
+            text
+        }
+        MODEL_KIND => {
+            let number = r.integer(mut m, 2)?
+            if number < 0 || number.to_u64() >= r.models.len() {
+                fail r.broken(mut m, "the configuration has no model value with the number $number")
+            }
+            r.models[number.to_u64()]
+        }
+        INTERVAL_KIND => {
+            let low = r.integer(mut m, 4)?.to_i32()
+            a.interval(low, r.integer(mut m, 4)?.to_i32())
+        }
+        AGAIN_KIND => {
+            let .Value(known) = r.handle(mut m)? else { fail r.broken(mut m, "a number stands for no value") }
+            known
+        }
+        SET_KIND | TUPLE_KIND | RECORD_KIND | FUNCTION_KIND => {
+            let place = r.start()
+            let result = match kind {
+                SET_KIND => read_set(p, mut a, mut m, mut r)?
+                TUPLE_KIND => {
+                    let count = r.natural(mut m)?
+                    a.tuple(read_items(p, mut a, mut m, mut r, count)?)
+                }
+                RECORD_KIND => read_record(p, mut a, mut m, mut r)?
+                _ => read_function(p, mut a, mut m, mut r)?
+            }
+            r.handles[place] = .Value(result)
+            result
+        }
+        _ => {
+            let shown = if kind < 128 { kind.to_i64() } else { kind.to_i64() - 256 }
+            fail m.refuse(.OperatorFailed { operator: r.operator.clone(), text: "ValueInputStream: Can not unpickle a value of kind $shown" })
+        }
+    }
+}
+
+/// Each value takes two bytes at least.
+priv fn read_items(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut r: ValueReader
+    count: i64
+) -> Vec<value.Value> needs { World } fails { value.Error } {
+    let length = r.length(mut m, count, 2)?
+    let items: Vec<value.Value> = []
+    for _ in 0..length { items.push(read_value(p, mut a, mut m, mut r)?) }
+    items
+}
+
+/// A negative length marks a set that is not sorted. TLC believes the others. But strings have another order in each
+/// run, so here nothing that comes from a file counts as sorted.
+priv fn read_set(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut r: ValueReader
+) -> value.Value needs { World } fails { value.Error } {
+    let count = r.integer(mut m, 4)?
+    a.set(read_items(p, mut a, mut m, mut r, if count < 0 { -count } else { count })?)
+}
+
+priv fn read_record(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut r: ValueReader
+) -> value.Value needs { World } fails { value.Error } {
+    let count = r.integer(mut m, 4)?
+    let length = r.length(mut m, if count < 0 { -count } else { count }, 5)?
+    let fields: Vec<(value.Name, value.Value)> = []
+    for _ in 0..length {
+        let kind = r.byte(mut m)?
+        let name = if kind == AGAIN_KIND {
+            let .Name(known) = r.handle(mut m)? else { fail r.broken(mut m, "a number stands for no name of a field") }
+            known
+        } else {
+            let place = r.start()
+            let new = read_text(p, mut a, mut m, mut r)?
+            r.handles[place] = .Name(new)
+            new
+        }
+        if std.slice.any(fields, { one => one.0 == name }) { fail r.broken(mut m, "a record has one field twice") }
+        fields.push((name, read_value(p, mut a, mut m, mut r)?))
+    }
+    a.record(fields)
+}
+
+priv fn read_function(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut r: ValueReader
+) -> value.Value needs { World } fails { value.Error } {
+    let count = r.natural(mut m)?
+    if r.byte(mut m)? == 0 {
+        let low = r.integer(mut m, 4)?
+        let high = r.integer(mut m, 4)?
+        if count != std.num.max(high - low + 1, 0) { fail r.broken(mut m, "a function has $count values for $low..$high") }
+        return a.function_from(low.to_i32(), read_items(p, mut a, mut m, mut r, count)?)
+    }
+    let length = r.length(mut m, count, 4)?
+    let pairs: Vec<(value.Value, value.Value)> = []
+    for _ in 0..length {
+        let key = read_value(p, mut a, mut m, mut r)?
+        pairs.push((key, read_value(p, mut a, mut m, mut r)?))
+    }
+    a.function(pairs)
+}
+
+/// The most bytes that a file may unpack to.
+priv const MOST_UNPACKED: u64 = 1 << 30
+
+priv fn unpacked(mut m: Machine, operator: str, bytes: [u8]) -> Vec<u8> fails { value.Error } {
+    if bytes.len() >= 2 && (bytes[0] != 0x1F || bytes[1] != 0x8B) {
+        fail m.refuse(.OperatorFailed { operator: operator.clone(), text: "Not in GZIP format" })
+    }
+    let decoder = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: MOST_UNPACKED })
+    let out: Vec<u8> = []
+    try {
+        let _ = decoder.push_bounded(bytes, 0, mut out)?
+        let _ = decoder.finish(mut out)?
+    } catch {
+        e => fail m.refuse(.OperatorFailed { operator: operator.clone(), text: "$operator: the file is no gzip file that can be unpacked ($e)" })
+    }
+    out
+}

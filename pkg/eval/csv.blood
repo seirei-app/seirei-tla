@@ -1,0 +1,150 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/CSV.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13.
+// Copyright (c) 2019 Microsoft Research. All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+priv const AT_END: Writing = Writing { appends: true, truncates: false }
+
+/// `CSVWrite(template, values, file)`
+priv fn csv_write(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let template = string_operand(p, a, mut m, "CSVWrite", values, 0)?
+    let path = string_operand(p, a, mut m, "CSVWrite", values, 2)?
+    let items = value.tuple_items(mut a, values[1])? ?? fail wrong_operand(mut m, "CSVWrite", 1, "a sequence", values[1], .OnlyArgument)
+    let texts = sorted_texts(p, mut a, items)?
+    let line = formatted(mut m, "CSVWrite", template, texts)?
+    write_path(mut m, "CSVWrite", path, std.bytes.of_str("$line\n"), AT_END, .Path)?
+    a.bool(true)
+}
+
+/// Each value as TLC prints it after it sorted it, which shows in the operand later.
+priv fn sorted_texts(
+    p: Program
+    mut a: value.Arena
+    items: [value.Value]
+) -> Vec<str> needs { value.Predicates } fails { value.Error } {
+    for item in items { value.sort_deeply(mut a, item)? }
+    [value.print_open(mut a, item, p.strings)? for item in items]
+}
+
+/// `CSVWriteRecord(record, delimiter, headers, file)`
+priv fn csv_write_record(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let operator = "CSVWriteRecord"
+    let delimiter = string_operand(p, a, mut m, operator, values, 1)?
+    let has_headers = boolean_operand(a, mut m, operator, values, 2)?
+    let path = string_operand(p, a, mut m, operator, values, 3)?
+    let record = as_record(mut a, values[0])? ?? fail wrong_operand(mut m, operator, 1, "a record", values[0], .OnlyArgument)
+    value.sort_deeply(mut a, record)?
+    let .Record { len } = a.view(record) else { fail m.refuse(.NotAnExpression) }
+    if has_headers {
+        let names = [a.text(a.field(record, i), p.strings).to_owned() for i in 0..len]
+        write_path(mut m, operator, path, std.bytes.of_str("${std.text.join(names, delimiter)}\n"), AT_END, .Path)?
+    }
+    let texts = sorted_texts(p, mut a, [a.item(record, i) for i in 0..len])?
+    write_path(mut m, operator, path, std.bytes.of_str("${std.text.join(texts, delimiter)}\n"), AT_END, .Path)?
+    a.bool(true)
+}
+
+/// The lines of the file, or none if there is no such file.
+priv fn csv_lines(mut m: Machine, operator: str, path: str) -> Option<Vec<str>> needs { World } fails { value.Error } {
+    let exists = World.has_file(path) catch { e => fail file_failed(mut m, operator, e, path, true, .Path) }
+    if !exists { return .None }
+    // `CSVRecords` reads through a stream, which wraps each exception in one more.
+    let words: FileWords = if operator == "CSVRecords" { .Exception } else { .Path }
+    let decoded = decode_utf8(read_path(mut m, operator, path, words)?)
+    if decoded.malformed is .Some(length) {
+        let name = if words == .Exception { "java.nio.charset.MalformedInputException: " } else { "" }
+        fail m.refuse(.OperatorFailed { operator: operator.clone(), text: "${name}Input length = $length" })
+    }
+    .Some(java_lines(decoded.text))
+}
+
+/// `CSVRecords(file)`, the number of lines.
+priv fn csv_records(p: Program, mut a: value.Arena, mut m: Machine, values: [value.Value]) -> value.Value needs { World } fails { value.Error } {
+    let path = string_operand(p, a, mut m, "CSVRecords", values, 0)?
+    let lines = csv_lines(mut m, "CSVRecords", path)? ?? []
+    if lines.len() > std.i32.MAX.to_u64() { fail m.refuse(.CountTooBig { count: lines.len() }) }
+    a.int(lines.len().to_i32())
+}
+
+/// `CSVRead(columns, delimiter, file)`
+priv fn csv_read(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let pattern = string_operand(p, a, mut m, "CSVRead", values, 1)?
+    let path = string_operand(p, a, mut m, "CSVRead", values, 2)?
+    let columns = value.tuple_items(mut a, values[0])? ?? fail wrong_operand(mut m, "CSVRead", 1, "a sequence", values[0], .OnlyArgument)
+    let .Some(lines) = csv_lines(mut m, "CSVRead", path)? else { return a.tuple([]) }
+    let names: Vec<value.Name> = []
+    for column in columns {
+        let .Str { name } = a.view(column) else { fail m.refuse(.Unchecked { operator: "CSVRead", operand: 1, wanted: "a sequence of strings", found: values[0], crash: .Cast }) }
+        names.push(name)
+    }
+    // Java looks at the pattern only when it has a line to split.
+    let delimiter = if lines.is_empty() { "" } else { plain_delimiter(mut m, pattern)? }
+    let records: Vec<value.Value> = []
+    for i in 0..lines.len() {
+        let parts = split_line(mut m, lines[i], delimiter)?
+        if parts.len() < names.len() {
+            let text = "CSVRead: line ${i + 1} of $path has ${parts.len()} columns, and ${names.len()} are needed. Empty columns at the end of a line do not count."
+            fail m.refuse(.OperatorFailed { operator: "CSVRead", text })
+        }
+        let texts = [string_value(p, mut a, part) for part in parts]
+        records.push(a.record([(names[k], texts[k]) for k in 0..names.len()]))
+    }
+    a.tuple(records)
+}
+
+/// Java takes the delimiter for a regular expression. This gives the text that it stands for, if it is one.
+priv fn plain_delimiter(mut m: Machine, pattern: str) -> str fails { value.Error } {
+    let plain = ""
+    let at: u64 = 0
+    while at < pattern.len() {
+        let byte = pattern.byte(at)
+        if byte == '\\' && at + 1 < pattern.len() && is_escapable(pattern.byte(at + 1)) {
+            at += 1
+        } else if std.slice.any(std.bytes.of_str("\\[(){.*+?^$$|"), { special => special == byte }) {
+            fail m.refuse(.Unsupported { construct: "CSVRead with the regular expression `$pattern` as the delimiter" })
+        }
+        let end = at + 1
+        while end < pattern.len() && !pattern.is_char_boundary(end) { end += 1 }
+        plain.push(pattern[at..end])
+        at = end
+    }
+    plain
+}
+
+/// A `\` before one of these only takes away its meaning. Before a letter or a digit it gives one.
+priv fn is_escapable(byte: u8) -> bool { byte < 128 && !is_letter(byte) && !(byte >= '0' && byte <= '9') }
+
+/// `String.split`: empty parts at the end go away, unless the delimiter is not there at all.
+priv fn split_line(mut m: Machine, line: str, delimiter: str) -> Vec<str> fails { value.Error } {
+    if line.is_empty() { return [""] }
+    let parts: Vec<str> = []
+    if delimiter.is_empty() {
+        // Java cuts between two UTF-16 units.
+        for unit in std.utf16.utf8_to_utf16(line) {
+            parts.push(std.utf16.utf16_to_utf8_strict([unit]) catch {
+                _ => fail m.refuse(.Unsupported { construct: "CSVRead where it cuts a character in half" })
+            })
+        }
+        return parts
+    }
+    parts = line.split(delimiter)
+    if parts.len() == 1 { return parts }
+    while parts.len() > 0 && parts[parts.len() - 1].is_empty() { let _ = parts.try_pop() }
+    parts
+}

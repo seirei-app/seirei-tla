@@ -116,7 +116,7 @@ fn replay_actions(folder: str) -> Replay
             if !entry.name.ends_with(ending) { continue }
             let module = entry.name[0..entry.name.len() - ending.len()].clone()
             let allowed = composes && module.starts_with("Cdot")
-            provide { World.Recording(Map.new()) } { replay_states(folder, module, ending, allowed, mut replay)? }
+            provide { World.Recording } { replay_states(folder, module, ending, allowed, mut replay)? }
         }
     }
     replay

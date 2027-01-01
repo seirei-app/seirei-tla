@@ -100,7 +100,7 @@ test "each mistake with a standard operator has its own kind" {
 
 test "operators that TLC has in Java and that are missing here are refused by name" {
     let cases: Vec<(str, str, str)> = [
-        ("TLCExt", "TLCModelValue(\"m\")", "TLCExt!TLCModelValue"), ("Json", "ToJson(1)", "Json!ToJson"),
+        ("TLCExt", "TLCModelValue(\"m\")", "TLCExt!TLCModelValue"),
         ("Randomization", "RandomSubset(1, {1})", "Randomization!RandomSubset"),
         ("TLC", "TLCGet(\"distinct\")", "TLCGet(\"distinct\")"), ("TLC", "TLCGet(\"-Dx\")", "TLCGet(\"-Dx\")"),
         ("TLC", "TLCSet(\"-Dx\", 1)", "TLCSet(\"-Dx\", ..)"), ("TLC", "TLCSet(\"pause\", TRUE)", "TLCSet(\"pause\", ..)"),

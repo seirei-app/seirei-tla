@@ -59,7 +59,7 @@ fn operators_of(module: str) -> Vec<Listed> fails { Refused } {
             if !is_at_top(spec, definition) || !seen.insert(name.clone()) { continue }
             let implementation = match native(module, name, true) {
                 .Some(.Missing) => "refused"
-                .Some(.Attempt(_)) => "native for strings, else pure TLA+"
+                .Some(.Attempt(_)) => "native for some operands, else pure TLA+"
                 .Some(_) => "native"
                 .None => "pure TLA+"
             }

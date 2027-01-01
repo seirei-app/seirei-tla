@@ -1,0 +1,38 @@
+------------------------------- MODULE HtmlText -------------------------------
+EXTENDS Sequences, HTML
+E1 == HTMLFill("test %num%", <<<<"%num%", "12">>>>)
+E2 == HTMLFill("%a%%a%", <<<<"%a%", "x">>, <<"%a%", "%b%">>, <<"%b%", "y">>>>)
+E3 == HTMLFill("none", <<>>)
+E4 == HTMLFill("", <<<<"a", "b">>>>)
+E5 == HTMLDocument("<head></head>", "<body></body>", <<"<script>1</script>", "<script>2</script>">>)
+E6 == HTMLDocument("h", "b", <<>>)
+E7 == HTMLClass(".c", <<"a: b;", "c: d;">>)
+E8 == HTMLClass(".%classname%x", <<>>)
+E9 == HTMLAttribute("width", "1px")
+E10 == HTMLDefaultStyle
+E11 == HTMLStyleSheet(<<HTMLClass(".c", <<HTMLAttribute("color", "red")>>)>>)
+E12 == HTMLStyleSheet(<<>>)
+E13 == HTMLScriptFile("a.js")
+E14 == HTMLScript(<<"let a = 1;", "let b = \"2\";">>)
+E15 == HTMLLink("a.css", "stylesheet")
+E16 == HTMLHeader("Title", <<HTMLLink("a.css", "stylesheet")>>, <<>>)
+E17 == HTMLBody("text")
+E18 == HTMLFrame("f", <<"a", "", "b">>)
+E19 == HTMLGridContainer("g", <<"c1", "c2">>, <<"x">>)
+E20 == HTMLBox("b", <<"c">>, HTMLSize("1px", "2px"), <<"x">>)
+E21 == HTMLCircle("c", <<"k">>, "s", <<"x", "y">>)
+E22 == HTMLText("t", "some text")
+E23 == HTMLSVG("s", "0 0 1 1", "size", "<rect/>")
+E24 == HTMLSize("10px", "20px")
+E25 == HTMLNewLine
+E26 == HTMLFlexCenterAttributes
+E27 == HTMLJSLineElems("a", "b")
+E28 == HTMLJSLine("a", "b", "red", "4")
+E29 == HTMLJSLineDash("a", "b", "red", "4")
+E30 == HTMLJSKeyListener(<<HTMLJSNavigationKey("N", "next.html"), HTMLJSNavigationKey("P", "last.html")>>)
+E31 == HTMLJSNavigationKey("N", "next.html")
+E32 == HTMLFill(1, <<<<"a", "b">>>>)
+E33 == HTMLAttribute(1, "b")
+E34 == HTMLBody(1)
+E35 == HTMLScript({1})
+=============================================================================
