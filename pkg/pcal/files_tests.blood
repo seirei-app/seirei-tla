@@ -1,0 +1,222 @@
+namespace pcal
+
+priv const SOURCE: str = "---- MODULE M ----\n(* --algorithm A { variables x = 0; { a: x := 1 } } *)\n====\n"
+
+priv const SPEC: str = "SPECIFICATION Spec\n\\* Add statements after this line.\n"
+
+priv fn flags(list: [str]) -> Settings fails { OptionError } { parse_flags(list)? }
+
+/// The files that stand in `folder`, with their text, so that a file too many shows.
+priv fn files_in(folder: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(folder)?
+    entries.sort_by({ a, b => a.name.cmp(b.name) })
+    let out = ""
+    for entry in entries {
+        out.push("== ${entry.name}\n${std.text.from_utf8_lossy(std.sys.Fs.read("$folder/${entry.name}")?)}")
+    }
+    out
+}
+
+/// Runs a translation that must fail, and gives the message.
+priv fn failure_of(path: str, settings: Settings) -> str needs { std.sys.Fs, std.test.Asserts } {
+    let _ = translate_file(path, settings) catch {
+        Error { place, kind } => return "${Error { place, kind }}",
+        FileError.WrongExtension(at) => return "${FileError.WrongExtension(at)}",
+        FileError.InvalidConfig(at) => return "${FileError.InvalidConfig(at)}",
+        std.sys.IoError { path: at, kind } => return "$at: ${kind.message()}",
+    }
+    std.test.fail_msg("translated $path")
+    ""
+}
+
+test "a translation writes three files, and a second one changes only the old one" {
+    let translated = translate_source(SOURCE, Settings {})?.module_text
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/M.tla", SOURCE)?
+        let report = translate_file("/M.tla", Settings {})?
+        assert report.module_path == "/M.tla" && report.old_path == .Some("/M.old")
+        assert report.config == .Written { path: "/M.cfg", has_own_specification: false }
+        assert report.warnings.is_empty() && report.added_labels.is_empty() && !report.renamed
+        std.test.assert_eq_str("first", files_in("/")?, "== M.cfg\n$SPEC== M.old\n$SOURCE== M.tla\n$translated")
+        let _ = translate_file("/M", Settings {})?
+        std.test.assert_eq_str("second", files_in("/")?, "== M.cfg\n$SPEC== M.old\n$translated== M.tla\n$translated")
+    }
+}
+
+test "the flags choose the files" {
+    let translated = translate_source(SOURCE, Settings {})?.module_text
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/M.tla", SOURCE)?
+        let report = translate_file("/M.tla", flags(["-nocfg", "-noold"])?)?
+        assert report.old_path.is_none() && report.config == .Off
+        std.test.assert_eq_str("one file", files_in("/")?, "== M.tla\n$translated")
+    }
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/M.tla", SOURCE.replace("algorithm A", "algorithm A \\* PlusCal options (-nocfg -noold)\n"))?
+        let report = translate_file("/M.tla", Settings {})?
+        assert report.old_path.is_none() && report.config == .Off
+        assert std.sys.Fs.list("/")?.len() == 1
+    }
+}
+
+test "the report has the added labels only for -reportLabels" {
+    for (flag, count) in [("-reportLabels", 1u64), ("-label", 0)] {
+        provide { std.sys.MemFs } {
+            std.sys.write_text("/M.tla", SOURCE.replace("x := 1", "x := 1; x := 2"))?
+            std.test.assert_eq(flag, translate_file("/M.tla", flags([flag.clone()])?)?.added_labels.len(), count)
+        }
+    }
+}
+
+test "the path can leave out the extension" {
+    for (path, want) in [("M", "M"), ("M.tla", "M"), ("M.TLA", "M"), ("a.b/M", "a.b/M"), ("/a.b/M.c.tla", "/a.b/M.c"), ("../M", "../M")] {
+        std.test.assert_eq_str(path, stem_of(path)?, want)
+    }
+    provide { std.sys.MemFs } {
+        for path in ["M.cfg", "a/M.c", "M."] { std.test.assert_eq_str(path, failure_of(path, Settings {}), "$path does not end in `.tla`") }
+        std.test.assert_eq_str("missing", failure_of("/M", Settings {}), "/M.tla: No such file or directory")
+        assert std.sys.Fs.list("/")?.is_empty()
+    }
+}
+
+priv fn expect_untouched(module: [u8], config: [u8], settings: Settings, want: str) needs { std.test.Asserts } fails { std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/M.tla", module.to_vec())?
+        std.sys.Fs.write("/M.cfg", config.to_vec())?
+        std.sys.write_text("/M.old", "older\n")?
+        let message = failure_of("/M.tla", settings)
+        if !message.contains(want) { std.test.fail_msg(message) }
+        assert std.sys.Fs.read("/M.tla")? == module.to_vec()
+        assert std.sys.Fs.read("/M.cfg")? == config.to_vec()
+        std.test.assert_eq_str(want, std.text.from_utf8_lossy(std.sys.Fs.read("/M.old")?), "older\n")
+        assert std.sys.Fs.list("/")?.len() == 3
+    }
+}
+
+test "a file that is refused changes nothing" {
+    expect_untouched("x == 1", "", Settings {}, "no `--algorithm`")?
+    expect_untouched(SOURCE.replace(":=", "="), "", Settings {}, "expected")?
+    expect_untouched(SOURCE.replace("a: x := 1", "a: goto b"), "", Settings {}, "no label `b`")?
+    expect_untouched(SOURCE.replace("} *)", "} *) y"), "", Settings {}, "no text can follow")?
+    expect_untouched(b"(* --algorithm A \xff", "", Settings {}, "not valid UTF-8")?
+    expect_untouched(SOURCE, b"INVARIANT \xff", Settings {}, "/M.cfg is not valid UTF-8")?
+}
+
+@derive(Copy, Eq)
+priv enum Target { Config, Old, Module }
+
+/// A file system where one of the three files cannot be written.
+priv layer BrokenFs(broken: Target): std.sys.Fs needs { std.sys.Fs } {
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+        let is_broken = (broken == .Config && path.ends_with(".cfg")) || (broken == .Module && path.ends_with(".tla"))
+        if is_broken { fail std.sys.io_of(std.os.ENOSPC, path) }
+        std.sys.Fs.write(path, bytes)?
+    }
+    fn copy_file_with(from: str, to: str, options: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
+        if broken == .Old { fail std.sys.io_of(std.os.ENOSPC, to) }
+        std.sys.Fs.copy_file_with(from, to, options)?
+    }
+    ..
+}
+
+test "a write that fails leaves the module as it was" {
+    for (broken, want) in [(Target.Config, "/M.cfg"), (.Old, "/M.old"), (.Module, "/M.tla")] {
+        provide { std.sys.MemFs } {
+            std.sys.write_text("/M.tla", SOURCE)?
+            std.sys.write_text("/M.cfg", "INVARIANT I\n")?
+            let message = provide { BrokenFs(broken) } { failure_of("/M.tla", Settings {}) }
+            std.test.assert_eq_str(want, message, "$want: No space left on device")
+            std.test.assert_eq_str(want, std.sys.Fs.read_text("/M.tla")?, SOURCE)
+        }
+    }
+}
+
+priv fn set_mode(path: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    let changed = try std.sys.set_file_mode(fd, mode)
+    std.sys.Fs.close(move fd)?
+    changed?
+}
+
+priv fn mode_of(path: str) -> u16 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.lstat(path)?.mode & 0o777 }
+
+test "the files keep their permissions" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("pcal")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stem = dir.join("M")?
+        std.sys.write_text("$stem.tla", SOURCE)?
+        std.sys.write_text("$stem.cfg", "")?
+        set_mode("$stem.tla", 0o754)?
+        set_mode("$stem.cfg", 0o664)?
+        let _ = translate_file(stem, Settings {})?
+        assert mode_of("$stem.tla")? == 0o754 && mode_of("$stem.old")? == 0o754 && mode_of("$stem.cfg")? == 0o664
+        assert std.sys.Fs.list(dir.path())?.len() == 3
+    }
+}
+
+test "a configuration without write permission stays, and the report says so" {
+    provide { std.sys.Host } {
+        for mode in [0o444u32, 0o000] {
+            let dir = std.r#test.TempDir.with_prefix("pcal")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let stem = dir.join("M")?
+            std.sys.write_text("$stem.tla", SOURCE)?
+            std.sys.write_text("$stem.cfg", "INVARIANT I\n")?
+            set_mode("$stem.cfg", mode)?
+            assert translate_file(stem, Settings {})?.config == .ReadOnly("$stem.cfg")
+            assert mode_of("$stem.cfg")?.to_u64() == mode.to_u64()
+            assert std.sys.Fs.read_text("$stem.tla")?.contains("BEGIN TRANSLATION")
+        }
+    }
+}
+
+test "a module without write permission needs its old file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("pcal")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let stem = dir.join("M")?
+        std.sys.write_text("$stem.tla", SOURCE)?
+        set_mode("$stem.tla", 0o444)?
+        assert failure_of(stem, flags(["-noold"])?).contains("Permission denied")
+        std.test.assert_eq_str("untouched", files_in(dir.path())?, "== M.tla\n$SOURCE")
+        let _ = translate_file(stem, Settings {})?
+        std.test.assert_eq_str("old", std.sys.Fs.read_text("$stem.old")?, SOURCE)
+    }
+}
+
+test "a folder without write permission stays as it was" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("pcal")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text(dir.join("M.tla")?, SOURCE)?
+        for list in [Vec.new<str>(), ["-nocfg"], ["-nocfg", "-noold"]] {
+            set_mode(dir.path(), 0o555)?
+            let message = failure_of(dir.join("M")?, flags(list)?)
+            set_mode(dir.path(), 0o755)?
+            if !message.contains("Permission denied") { std.test.fail_msg(message) }
+            std.test.assert_eq_str("untouched", files_in(dir.path())?, "== M.tla\n$SOURCE")
+        }
+    }
+}
+
+test "a symbolic link stays, and the file behind it changes" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("pcal")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.Fs.make_dir_all(dir.join("real")?)?
+        std.sys.Fs.make_dir_all(dir.join("links")?)?
+        for name in ["M.tla", "M.cfg"] {
+            std.sys.write_text(dir.join("real/$name")?, if name == "M.tla" { SOURCE } else { "INVARIANT I\n" })?
+            std.sys.Fs.symlink("../real/$name", dir.join("links/$name")?)?
+        }
+        let _ = translate_file(dir.join("links/M.tla")?, Settings {})?
+        for name in ["M.tla", "M.cfg"] {
+            std.test.assert_eq_str(name, std.sys.Fs.read_link(dir.join("links/$name")?)?, "../real/$name")
+        }
+        assert std.sys.Fs.read_text(dir.join("real/M.tla")?)?.contains("BEGIN TRANSLATION")
+        std.test.assert_eq_str("config", std.sys.Fs.read_text(dir.join("real/M.cfg")?)?, "${SPEC}INVARIANT I\n")
+        std.test.assert_eq_str("old", std.sys.Fs.read_text(dir.join("links/M.old")?)?, SOURCE)
+        assert std.sys.Fs.list(dir.join("real")?)?.len() == 2
+    }
+}
