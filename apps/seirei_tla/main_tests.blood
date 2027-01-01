@@ -198,9 +198,19 @@ test "evaluate prints each value, and what PrintT shows" {
 test "evaluate runs the constant definitions first, once and in their order" {
     provide { std.sys.MemFs } {
         let body = "EXTENDS Sequences, TLC\nFirst == \"pp\" \\o \"1\"\nSecond == \"qq\" \\o \"2\"\nStart == TLCSet(7, 70)\nShown == PrintT(\"once\")"
-        let ran = evaluate_root("$body\nA == {Second, First}\nB == TLCGet(7)", ["A", "B", "Shown"])?
+        let ran = evaluate_root("$body\nA == {Second, First}\nB == TLCGet(7)", ["A", "Start", "B", "Shown"])?
         assert ran.status == 0
-        assert ran.out == "\"once\"\n{\"pp1\", \"qq2\"}\n70\nTRUE\n"
+        assert ran.out == "\"once\"\n{\"pp1\", \"qq2\"}\nTRUE\n70\nTRUE\n"
+    }
+}
+
+// `pkg/eval/oracle/registers.sh` records what TLC prints when each assumption prints one of the definitions.
+test "evaluate prints what TLC does for registers that constant definitions set" {
+    provide { std.sys.Host } {
+        let folder = checkout.file("apps/seirei_tla/evaluate")?
+        let ran = run_captured(["evaluate", "$folder/Registers.tla", "Used", "Used", "Stored", "Missing"])?
+        assert "${ran.out}${ran.err}" == std.sys.Fs.read_text("$folder/Registers.printed")?
+        assert ran.status == 75
     }
 }
 
@@ -226,7 +236,7 @@ test "the division of real numbers fails because Real cannot be enumerated" {
 
 test "evaluate stops at an error, at TLCSet exit, and at a name that is no definition" {
     provide { std.sys.MemFs } {
-        let body = "EXTENDS TLC\nA == 1\nBad == Assert(FALSE, \"no\")\nQuit == TLCGet(\"s:x\") /\\ TLCSet(\"exit\", TRUE)\nStart == TLCSet(\"s:x\", TRUE) /\\ TLCSet(\"exit\", TRUE)"
+        let body = "EXTENDS TLC\nA == 1\nBad == Assert(FALSE, \"no\")\nQuit == TLCSet(\"s:x\", TRUE) /\\ TLCSet(\"exit\", TRUE)\nStart == TLCSet(\"exit\", TRUE)"
         let failed = evaluate_root(body, ["A", "Bad", "A"])?
         assert failed.status == 75
         assert failed.out == "1\n"
