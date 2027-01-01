@@ -244,7 +244,7 @@ priv fn apply_options_in_file(lines: [str], mut settings: Settings, mut warnings
     let start = cursor.position(lines)
     cursor.offset += "options".len()
     cursor.skip_spaces(lines)
-    if !cursor.rest(lines).starts_with("(") {
+    if !cursor.is_at(lines, "(") {
         warnings.push(Warning { position: start, text: "no option is read, because `PlusCal options` has no `(` after it" })
         return
     }
@@ -254,20 +254,20 @@ priv fn apply_options_in_file(lines: [str], mut settings: Settings, mut warnings
     let positions: Vec<syntax.Position> = []
     loop {
         cursor.skip_spaces(lines)
-        let rest = cursor.rest(lines)
-        if rest.is_empty() {
+        if cursor.line == lines.len() {
             warnings.push(Warning { position: open, text: "no option is read, because nothing closes this `(`" })
             return
         }
-        if rest.starts_with(")") { break }
-        let length = rest.skip_bytes(0) { byte => byte != ' ' && byte != ',' && byte != ')' }
-        if length == 0 {
+        if cursor.is_at(lines, ")") { break }
+        let line = lines[cursor.line]
+        let end = line.skip_bytes(cursor.offset) { byte => byte != ' ' && byte != ',' && byte != ')' }
+        if end == cursor.offset {
             cursor.offset += 1
             continue
         }
-        words.push(rest[..length].clone())
+        words.push(line[cursor.offset..end].clone())
         positions.push(cursor.position(lines))
-        cursor.offset += length
+        cursor.offset = end
     }
     apply_options(words, .File, mut settings) catch {
         Mistake { index, error } => {
@@ -279,16 +279,15 @@ priv fn apply_options_in_file(lines: [str], mut settings: Settings, mut warnings
     }
 }
 
-/// A place in the prepared lines.
+/// A place in the prepared lines, or behind the last one.
 @derive(Copy)
 priv struct Cursor {
     priv line: u64
     priv offset: u64
 }
 
-/// Empty only after the last line.
-priv fn Cursor.rest(cursor: Cursor, lines: [str]) -> str {
-    if cursor.line < lines.len() { lines[cursor.line][cursor.offset..].clone() } else { "" }
+priv fn Cursor.is_at(cursor: Cursor, lines: [str], text: str) -> bool {
+    cursor.line < lines.len() && lines[cursor.line].matches_at(cursor.offset, text)
 }
 
 priv fn Cursor.skip_spaces(mut cursor: Cursor, lines: [str]) {
@@ -310,14 +309,12 @@ priv fn find_options(lines: [str]) -> Option<Cursor> {
     let cursor = Cursor { line: 0, offset: 0 }
     cursor.skip_spaces(lines)
     while cursor.line < lines.len() {
-        let rest = cursor.rest(lines)
-        let is_product = rest.starts_with("PlusCal") && !continues_word(rest, "PlusCal".len(), false)
-        cursor.offset += rest.skip_bytes(0) { byte => byte != ' ' }
+        let line = lines[cursor.line]
+        let is_product = cursor.is_at(lines, "PlusCal") && !continues_word(line, cursor.offset + "PlusCal".len(), false)
+        cursor.offset = line.skip_bytes(cursor.offset) { byte => byte != ' ' }
         cursor.skip_spaces(lines)
-        if is_product {
-            let next = cursor.rest(lines)
-            if next.starts_with("options") && !continues_word(next, "options".len(), true) { return .Some(cursor) }
-        }
+        if !is_product || !cursor.is_at(lines, "options") { continue }
+        if !continues_word(lines[cursor.line], cursor.offset + "options".len(), true) { return .Some(cursor) }
     }
     .None
 }
