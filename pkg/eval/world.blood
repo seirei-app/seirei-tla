@@ -33,6 +33,11 @@ pub shareable service World {
     /// The states from an initial one to the one before the state that the expression looks at, as `search` gives them.
     /// It is `.None` where no search knows them.
     fn behavior(mut a: value.Arena, at: Viewpoint) -> Option<Vec<value.Value>> { .None }
+    /// The graph of the last violation for `CounterExample`, a record with the fields `action` and `state` in this order.
+    /// It is `.None` if there is no violation.
+    fn counterexample(mut a: value.Arena) -> Option<value.Value> { .None }
+    /// Whether the search has the next state that the expression looks at already, for `PickSuccessor`.
+    fn knows_next_state() -> bool { false }
 }
 
 /// How `World.write_file` treats a file that is there already, and one that is not.
@@ -121,6 +126,8 @@ pub layer World.Files(move variables: Vec<(str, str)>): World needs { World, std
         World.run_program(command, added)?
     }
     fn behavior(mut a: value.Arena, at: Viewpoint) -> Option<Vec<value.Value>> { World.behavior(mut a, at) }
+    fn counterexample(mut a: value.Arena) -> Option<value.Value> { World.counterexample(mut a) }
+    fn knows_next_state() -> bool { World.knows_next_state() }
 }
 
 priv fn write_as(path: str, bytes: [u8], how: Writing) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -162,6 +169,8 @@ pub layer World.Programs(move variables: Vec<(str, str)>, allowed: bool): World 
         .Some(run_to_end(command, variables, added)?)
     }
     fn behavior(mut a: value.Arena, at: Viewpoint) -> Option<Vec<value.Value>> { World.behavior(mut a, at) }
+    fn counterexample(mut a: value.Arena) -> Option<value.Value> { World.counterexample(mut a) }
+    fn knows_next_state() -> bool { World.knows_next_state() }
 }
 
 /// A specification can print more than this only to a file.

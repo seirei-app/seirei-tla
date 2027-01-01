@@ -15,11 +15,11 @@ priv const TAG: u8 = 6
 priv const SIMPLE: u8 = 7
 
 /// Around the name of a model value.
-priv const MODEL_TAG: u64 = 39
+priv const CBOR_MODEL_TAG: u64 = 39
 /// Around the array of the elements of a set.
-priv const SET_TAG: u64 = 258
+priv const CBOR_SET_TAG: u64 = 258
 /// Around an array with a pair for each argument of a function that is neither a sequence nor a record.
-priv const FUNCTION_TAG: u64 = 33000
+priv const CBOR_FUNCTION_TAG: u64 = 33000
 
 /// What a call of `write_cbor` or `read_cbor` inside another one costs, in the terms of `value.STACK_BUDGET`.
 priv const CBOR_COST: u32 = 7000
@@ -55,7 +55,7 @@ priv fn write_cbor(
         .Bool { value: answer } => out.push_byte(if answer { 0xF5 } else { 0xF4 })
         .Str { name } => push_cbor_text(mut out, a.text(name, p.strings))
         .Model { name } => {
-            push_head(mut out, TAG, MODEL_TAG)
+            push_head(mut out, TAG, CBOR_MODEL_TAG)
             push_cbor_text(mut out, a.text(name, p.strings))
         }
         .Tuple { len } => {
@@ -72,7 +72,7 @@ priv fn write_cbor(
             items.sort_by { l, r => compare_bytes(l, r) }
             // A set that nothing sorted yet can hold an element twice.
             items.dedup()
-            push_head(mut out, TAG, SET_TAG)
+            push_head(mut out, TAG, CBOR_SET_TAG)
             push_head(mut out, ARRAY, items.len())
             for item in items { out.push_bytes(item) }
         }
@@ -100,7 +100,7 @@ priv fn write_cbor_function(
     let keys = cbor_each(p, mut a, mut m, operator, [key for (key, _) in pairs])?
     let order = [i for i in 0..pairs.len()]
     order.sort_by { l, r => compare_bytes(keys[l], keys[r]) }
-    if !is_record { push_head(mut out, TAG, FUNCTION_TAG) }
+    if !is_record { push_head(mut out, TAG, CBOR_FUNCTION_TAG) }
     push_head(mut out, if is_record { MAP } else { ARRAY }, pairs.len())
     for i in order {
         if !is_record { push_head(mut out, ARRAY, 2) }
@@ -334,7 +334,7 @@ priv fn tagged_cbor(
     tag: u64
 ) -> value.Value needs { value.Predicates, World } fails { value.Error } {
     match tag {
-        MODEL_TAG => {
+        CBOR_MODEL_TAG => {
             let at = r.at
             if r.first(mut m)? / 32 != TEXT_STRING { fail r.broken(mut m, start, "tag 39 must enclose a text string") }
             let length = r.argument(mut m, at, TEXT_STRING)?
@@ -345,13 +345,13 @@ priv fn tagged_cbor(
             let text = "${r.prefix}: the model value $name is not defined in the model at byte $start. Declare it in the .cfg or create it with TLCExt!TLCModelValue(\"$name\")."
             fail m.refuse(.OperatorRefused { operator: r.operator.clone(), text })
         }
-        SET_TAG => {
+        CBOR_SET_TAG => {
             let count = r.array_length(mut m, start, "tag 258 must enclose an array")?
             let items = cbor_items(p, mut a, mut m, mut r, count)?
             let order = distinct_order(p, mut a, mut m, r, start, items, "element")?
             a.sorted_set([items[i] for i in order])
         }
-        FUNCTION_TAG => {
+        CBOR_FUNCTION_TAG => {
             let complaint = "tag 33000 must enclose an array of [key, value] arrays"
             let count = r.array_length(mut m, start, complaint)?
             let pairs: Vec<(value.Value, value.Value)> = []

@@ -15,6 +15,10 @@ import sys
 import tempfile
 
 JAR_SHA256 = "31fe0a81bb10c68f42b1a3fbfb9b3134122e866bfe6191869291b4d41a55191c"
+COMMUNITY_SHA256 = "60d010f11a2711cd9848d52add7cee0493e235e6b67f00b078c594626cf48eb8"
+# `IOUtils` puts every variable of the environment into the table of strings, and a model can print them. So neither TLC
+# nor a checker sees anything of the computer, such as a secret.
+ENVIRONMENT = {"SEIREI_TEST": "a b", "EMPTY": ""}
 ARGUMENTS = ["-tool", "-workers", "1", "-noGenerateSpecTE", "-seed", "1", "-fp", "0"]
 # The suffix of a recorded answer, and the option that it was recorded with.
 RUNS = [("out", []), ("continue", ["-continue"])]
@@ -312,12 +316,15 @@ class Case:
         self.module = config.stem
         self.options = []
         self.has_alias = False
+        self.needs_community = False
         for line in config.read_text().splitlines():
             self.has_alias |= line.startswith("ALIAS")
             if line.startswith("\\* MODULE "):
                 self.module = line.split()[2]
             elif line.startswith("\\* OPTIONS "):
                 self.options = line.split()[2:]
+            elif line.strip() == "\\* COMMUNITY":
+                self.needs_community = True
 
 
     def sorted_variables(self, folder):
@@ -356,7 +363,7 @@ class Runner:
         words = [*command, *ARGUMENTS, "-metadir", f"{states}/run", *options, *case.options,
                  "-config", str(self.models / f"{case.name}.cfg"), str(self.models / f"{case.module}.tla")]
         try:
-            run = subprocess.run(words, cwd=states, stdin=subprocess.DEVNULL, capture_output=True, timeout=self.timeout)
+            run = subprocess.run(words, cwd=states, env=ENVIRONMENT, stdin=subprocess.DEVNULL, capture_output=True, timeout=self.timeout)
         except subprocess.TimeoutExpired:
             return f"status timeout after {self.timeout} s\n"
         except OSError as error:
@@ -367,15 +374,20 @@ class Runner:
         return reduced(run.stdout.decode(errors="replace"), self.models) + f"status {status}\n"
 
 
+def checked_jar(path, digest):
+    jar = pathlib.Path(path).resolve()
+    if not jar.is_file() or hashlib.sha256(jar.read_bytes()).hexdigest() != digest:
+        raise Refused(f"{jar} is not the jar that made the recorded answers")
+    return jar
+
+
 def tlc_command(jar, scratch):
     """TLC with a JVM for each case, because it keeps its state in static fields.
 
     Two options save half a second for each run and change no answer. A class archive makes the JVM start faster.
     The file esc.txt turns off the execution statistics, whose DNS query delays the end of the JVM.
     """
-    jar = pathlib.Path(jar).resolve()
-    if not jar.is_file() or hashlib.sha256(jar.read_bytes()).hexdigest() != JAR_SHA256:
-        raise Refused(f"{jar} is not the jar that made the recorded answers")
+    jar = checked_jar(jar, JAR_SHA256)
     java = os.environ.get("JAVA", "java")
     asked = subprocess.run([java, "-XshowSettings:properties", "-version"], capture_output=True, text=True)
     home = re.search(r"java\.home = (.*)", asked.stderr)
@@ -412,9 +424,19 @@ def runs_of(cases):
     return [(case, suffix, options) for case in cases for suffix, options in RUNS]
 
 
-def asked_tlc(runner, tlc, runs, jobs):
+def with_community(command, jar):
+    """The command of TLC with the community modules."""
+    at = command.index("-cp") + 1
+    return [*command[:at], f"{command[at]}{os.pathsep}{checked_jar(jar, COMMUNITY_SHA256)}", *command[at + 1:]]
+
+
+def asked_tlc(runner, tlc, runs, jobs, community):
     """What TLC answers for each run. A case that does not parse, crashes or has no end is a mistake in the case."""
-    answers = each(jobs, lambda run: runner.answer(tlc, run[0], run[2]), runs)
+    needing = [case.name for case, _, _ in runs if case.needs_community]
+    if needing and not community:
+        raise Refused(f"{needing[0]} needs the community modules, give their jar with --community")
+    extended = with_community(tlc, community) if needing else tlc
+    answers = each(jobs, lambda run: runner.answer(extended if run[0].needs_community else tlc, run[0], run[2]), runs)
     for (case, suffix, _), answer in zip(runs, answers):
         status, messages = parts(answer)
         # TLC also ends with 1 when it cannot print a trace, and then says so.
@@ -438,7 +460,7 @@ def record(arguments):
     cases = cases_of(folder, arguments.only)
     with tempfile.TemporaryDirectory(prefix="check-oracle.") as scratch:
         runs = runs_of(cases)
-        answers = asked_tlc(Runner(folder, scratch, arguments.timeout), tlc_command(arguments.jar, scratch), runs, arguments.jobs)
+        answers = asked_tlc(Runner(folder, scratch, arguments.timeout), tlc_command(arguments.jar, scratch), runs, arguments.jobs, arguments.community)
     files = {}
     for (case, suffix, _), answer in zip(runs, answers):
         if suffix == "out" or answer != files[f"{case.name}.out"]:
@@ -473,7 +495,7 @@ def compare(arguments):
         if arguments.self or missing:
             tlc = tlc_command(arguments.jar, scratch)
             command = command or tlc
-        for i, answer in zip(missing, asked_tlc(runner, tlc, [runs[i] for i in missing], arguments.jobs) if missing else []):
+        for i, answer in zip(missing, asked_tlc(runner, tlc, [runs[i] for i in missing], arguments.jobs, arguments.community) if missing else []):
             oracle[i] = answer
         # The command runs in another folder.
         command = [str(pathlib.Path(word).resolve()) if os.sep in word and os.path.exists(word) else word for word in command]
@@ -519,6 +541,7 @@ def main():
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--jobs", type=int, default=3, help="runs at once (3)")
     shared.add_argument("--only", default="", metavar="TEXT", help="only the cases with TEXT in their name")
+    shared.add_argument("--community", metavar="JAR", help="the jar with the community modules, for the cases that need it")
     shared.add_argument("--timeout", type=int, default=60, metavar="SECONDS", help="time limit of a run (60)")
     command = commands.add_parser("record", parents=[shared], prog="record.sh", description="Writes what TLC answers.")
     command.add_argument("--check", action="store_true", help="compare with the recorded answers and change nothing")

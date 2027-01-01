@@ -1,0 +1,77 @@
+// What the operators of `Randomization` promise for every seed. `library/RandomSets.tla` has the sets of TLC for one seed.
+namespace eval
+
+const RANDOM_SETS: str = "EXTENDS Integers, FiniteSets, Randomization\nLong == 1..30\nOdd == {2 * i + 1 : i \\in 0..9}\nWide == [1..40 -> 1..3]\nPairs == (1..4) \\X {\"a\", \"b\", \"c\"}\nRecords == [f : 1..3, g : SUBSET {1, 2}]\n"
+
+/// The answers for `expressions` with this seed.
+fn seeded(expressions: [str], seed: i64) -> Vec<str> fails { Refused } {
+    let body = RANDOM_SETS.clone()
+    for i in 0..expressions.len() { body.push("E$i == ${expressions[i]}\n") }
+    let lab = lab([("M", body)])?
+    lab.arena.seed_random(seed)
+    let answers: Vec<str> = []
+    for i in 0..expressions.len() { answers.push(lab.answer("E$i")?) }
+    answers
+}
+
+test "a random subset has the size that was asked for, and only elements of the set" (seed: u64) {
+    let checks: Vec<str> = []
+    let sets: Vec<(str, u64)> = [("Long", 30), ("Odd", 10), ("Pairs", 12), ("Records", 12), ("SUBSET (1..4)", 16)]
+    for (set, size) in sets {
+        let counts: Vec<u64> = [0, 1, 5, size - 1, size, size + 3]
+        for wanted in counts {
+            checks.push("LET T == RandomSubset($wanted, $set) IN T \\subseteq ($set) /\\ Cardinality(T) = ${std.num.min(wanted, size)}")
+        }
+    }
+    checks.push("LET T == RandomSubset(20, Wide) IN Cardinality(T) = 20 /\\ \\A f \\in T : f \\in Wide")
+    for answer in seeded(checks, seed.to_i64())? { assert answer == "TRUE" }
+}
+
+test "a random set of subsets has no more subsets than were asked for" (seed: u64) {
+    let checks: Vec<str> = []
+    let sizes: Vec<(u64, u64)> = [(0, 2), (1, 0), (8, 3), (40, 10), (300, 29)]
+    for (count, size) in sizes {
+        checks.push("LET T == RandomSetOfSubsets($count, $size, Long) IN Cardinality(T) \\leq $count /\\ T \\subseteq SUBSET Long /\\ ($count = 0) = (T = {})")
+    }
+    checks.push("RandomSetOfSubsets(9, 0, Long) = {{}}")
+    checks.push("RandomSetOfSubsets(9, 30, Long) = {Long}")
+    checks.push("\\A i \\in 1..5 : TestRandomSetOfSubsets(20, 4, Long)[i] \\in 1..20")
+    for answer in seeded(checks, seed.to_i64())? { assert answer == "TRUE" }
+}
+
+test "the same seed gives the same sets, and another one gives others" {
+    let wanted = ["RandomSubset(5, Long)", "RandomSetOfSubsets(5, 3, Long)", "RandomSubset(3, Wide)"]
+    let first = seeded(wanted, 7)?
+    assert seeded(wanted, 7)? == first
+    let other = seeded(wanted, 8)?
+    for i in 0..wanted.len() { assert other[i] != first[i] }
+}
+
+test "every element gets its share" {
+    // With 2000 draws each count has a standard deviation of about 18, so a fair one stays far inside of these bounds.
+    let count = "[i \\in 1..10 |-> Cardinality({n \\in 1..2000 : i \\in Sets[n]})]"
+    let body = "${RANDOM_SETS}Sets == [n \\in 1..2000 |-> RandomSubset(2, 1..10)]\nE == LET C == $count IN \\A i \\in 1..10 : C[i] \\in 300..500\nPicks == [n \\in 1..2000 |-> RandomSetOfSubsets(1, 2, 1..10)]\nTaken(i) == Cardinality({n \\in 1..2000 : i \\in UNION Picks[n]})\nF == \\A i \\in 1..10 : Taken(i) \\in 300..500\n"
+    let lab = lab([("M", body)])?
+    lab.arena.seed_random(1)
+    lab.prepare()
+    assert lab.answer("E")? == "TRUE"
+    assert lab.answer("F")? == "TRUE"
+}
+
+test "a probability is read as Java reads a number" {
+    let m = new_machine(BLANK, BLANK, 0, sema.Place { file: sema.File.Id { index: 0 }, start: 0, end: 0, line: 1, column: 1 })
+    let numbers: Vec<(str, f64)> = [("0.1", 0.1), (" 5e-1\t", 0.5), (".25", 0.25), ("1.", 1.0), ("+1E0f", 1.0), ("-2D", -2.0)]
+    for (text, wanted) in numbers {
+        assert java_double(mut m, text)? == .Some(wanted)
+    }
+    for text in ["", " ", ".", "e1", "1e", "1e+", "0.1.2", "1_0", "inf", "nan", "+-1", "1 2", "d", "0,5"] {
+        assert java_double(mut m, text)? == .None
+    }
+    let refused = try java_double(mut m, "0x1p-1")
+    assert refused is .Err(_)
+}
+
+test "a hash set is listed in the order of Java" {
+    // `for (int i : new HashSet<>(List.of(33, 16, 1, 0, 17, 100000)))` gives 16, 0, 33, 1, 17, 100000 with 16 buckets.
+    assert hash_order([33, 16, 1, 0, 17, 100000], 16) == [1, 3, 0, 2, 4, 5]
+}

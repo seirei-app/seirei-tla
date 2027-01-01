@@ -509,7 +509,7 @@ test "a lazy set has the bytes of the set that lists its elements" (seed: u64) {
 
 test "bytes and fingerprints are the same exactly for equal states" (seed: u64) {
     let t = std.tape.fresh(seed)
-    let fp = fpset.Fp64.new(0)?
+    let fp = fingerprint.Fp64.new(0)?
     let equals: u64 = 0
     let differs: u64 = 0
     provide { value.Predicates.None } {

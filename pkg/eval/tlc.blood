@@ -252,8 +252,9 @@ priv fn store(
     if !World.has_registers() { fail m.refuse(.EmptyRegister { register: name.clone() }) }
     if a.register(register).is_none() {
         let (list, key) = match register {
-            .Number { index } => (NUMBERS_IN_USE, a.int(index.to_i32()))
             .Named { name: key } => (NAMES_IN_USE, a.string(key))
+            .Number { index } => (NUMBERS_IN_USE, a.int(index.to_i32()))
+            .Cached { .. } => return
         }
         let keys = registers_in(a, list)
         keys.push(key)

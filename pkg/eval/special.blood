@@ -1,10 +1,27 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/TLCExt.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, assertError, pickSuccessor, tlcDefer, tlcEval2 and tlcDefByName only.
+// Copyright (c) 2019 Microsoft Research. All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
 namespace eval
 
-/// The operators of `TLCExt` that decide themselves which operands they evaluate, and where. All of them have effects.
+/// The operators of `TLCExt` that decide themselves which operands they evaluate, and where.
 @derive(Copy, Eq)
-priv enum Special { Defer }
+priv enum Special {
+    Defer
+    AssertError
+    /// `TLCCache`, with the level of its first operand.
+    Cache(sema.Level)
+    EvalDefinition
+    PickSuccessor
+}
 
-priv const SPECIALS: [(str, str, Special); 1] = [("TLCExt", "TLCDefer", .Defer)]
+priv const SPECIALS: [(str, str, Special); 5] = [
+    ("TLCExt", "TLCDefer", .Defer), ("TLCExt", "AssertError", .AssertError), ("TLCExt", "TLCCache", .Cache(.Constant))
+    ("TLCExt", "TLCEvalDefinition", .EvalDefinition), ("TLCExt", "PickSuccessor", .PickSuccessor)
+]
+
+/// What the definition that a `TLCEvalDefinition` names does is not known before it runs.
+fn Special.has_effect(operator: Special) -> bool { operator == .EvalDefinition }
 
 /// Starts the operator with the operands `items`. It goes on in `resume_special` after each `Frame.Special` it pushes.
 priv fn start_special(
@@ -14,12 +31,36 @@ priv fn start_special(
     task: Task
     operator: Special
     items: syntax.List<CodeId>
-) -> Focus needs { Log, value.Predicates, World } fails { value.Error } {
+) -> Focus needs { World } fails { value.Error } {
+    let first = item_at(p, items, 0)
     match operator {
         // Only a simulation evaluates the operand, once it has chosen the state.
         .Defer => .Return(a.bool(true))
+        .AssertError => {
+            if literal_text(p, a, first) is .None {
+                let shown = location(p, place_at(p, first))
+                let text = "In computing AssertError, a non-string expression ($shown) was used as the err of an AssertError(err, exp)."
+                fail m.refuse(.OperatorFailed { operator: "AssertError", text })
+            }
+            m.look_here(true)
+            m.mark_heights()
+            m.descend(.Special { task, operator, stage: 0 }, task, item_at(p, items, 1))?
+        }
+        .Cache(level) => {
+            // Nothing is kept for an action.
+            if level > .State { return m.descend(.Special { task, operator, stage: LAST_STAGE }, task, first)? }
+            m.descend(.Special { task, operator, stage: 0 }, task, item_at(p, items, 1))?
+        }
+        .EvalDefinition => m.descend(.Special { task, operator, stage: 0 }, task, first)?
+        .PickSuccessor => {
+            if is_known_step(p, a, m) { return .Return(a.bool(true)) }
+            m.descend(.Special { task, operator, stage: 0 }, task, first)?
+        }
     }
 }
+
+/// The value of the operand is that of the operator.
+priv const LAST_STAGE: u32 = 9
 
 /// Uses the value of the operand that `Frame.Special { stage }` waited for.
 priv fn resume_special(
@@ -31,5 +72,144 @@ priv fn resume_special(
     stage: u32
     result: value.Value
 ) -> Focus needs { value.Predicates, World } fails { value.Error } {
-    match operator { .Defer => .Return(result) }
+    if stage == LAST_STAGE { return .Return(result) }
+    m.place = place_at(p, task.code)
+    let .Special { operands: items, .. } = code_at(p, task.code) else { fail m.refuse(.NotAnExpression) }
+    match operator {
+        .Defer => .Return(result)
+        .AssertError => {
+            // There was no error. `recover` has the other case.
+            let _ = m.heights.try_pop()
+            m.read(m.look_back())
+            .Return(a.bool(false))
+        }
+        .Cache(level) => resume_cache(p, mut a, mut m, task, item_at(p, items, 0), level, stage, result)?
+        .EvalDefinition => {
+            let .Str { name } = a.view(result) else {
+                fail wrong_operand(mut m, "TLCEvalDefinition", 1, "a string", result, .OnlyArgument)
+            }
+            let .Some(index) = p.reachable.lookup(a.text(name, p.strings).to_owned()) else {
+                fail wrong_operand(mut m, "TLCEvalDefinition", 1, "a name of a definition reachable from the root module", result, .OnlyArgument)
+            }
+            let found = p.operators[index.to_u64()]
+            if found.parameters > 0 {
+                let text = "The argument of TLCEvalDefinition should be a a zero-arity definition, but instead it is:\n${p.signatures.lookup(index) ?? ""}"
+                fail m.refuse(.OperatorFailed { operator: "TLCEvalDefinition", text })
+            }
+            let .Body(body) = found.kind else {
+                let called = a.text(name, p.strings)
+                fail m.refuse(.Unsupported { construct: "TLCEvalDefinition(\"$called\")" })
+            }
+            m.push(.Special { task, operator, stage: LAST_STAGE })?
+            m.push(.Call { operator: index, place: task.code, bindings: a.binding_count() })?
+            .Evaluate(Task { code: body, env: global_scope(p, a, index, task.env), lazy: false })
+        }
+        .PickSuccessor => {
+            let .Bool { value: answer } = a.view(result) else {
+                let text = "In evaluating TLCExt!PickSuccessor, a non-boolean expression (${a.kind_text(result)}) was used as the condition of an IF.\n${location(p, place_at(p, item_at(p, items, 0)))}"
+                fail m.refuse(.OperatorFailed { operator: "PickSuccessor", text })
+            }
+            if answer || !is_complete(p, a, m, m.look.next) { return .Return(a.bool(true)) }
+            fail m.refuse(.Unsupported { construct: "a PickSuccessor that has to ask a person" })
+        }
+    }
+}
+
+/// The text of a string that is written at `code`.
+priv fn literal_text(p: Program, a: value.Arena, code: CodeId) -> Option<str> {
+    let .Literal(given) = code_at(p, code) else { return .None }
+    let .Str { name } = a.view(given) else { return .None }
+    .Some(a.text(name, p.strings).to_owned())
+}
+
+/// What TLC puts before the message of an error inside of its Java code, with the signature of the method after it.
+priv const JAVA_ERROR: str = "Attempted to apply the operator overridden by the Java method\n"
+
+/// Whether the message of `error` is the text that the `AssertError` of `task` wants.
+priv fn asserted_error(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    error: Error
+) -> bool needs { World } fails { value.Error } {
+    let .Special { operands: items, .. } = code_at(p, task.code) else { fail m.refuse(.NotAnExpression) }
+    let wanted = literal_text(p, a, item_at(p, items, 0)) ?? ""
+    if error.wrapped || error.in_java && !error.undecided(a) {
+        if wanted.starts_with(JAVA_ERROR) {
+            fail m.refuse(.Unsupported { construct: "an AssertError with the signature of a Java method" })
+        }
+        return false
+    }
+    message(p, mut a, error, p.strings) == wanted
+}
+
+/// Whether this package gives up where TLC goes on, so that `AssertError` must not take it for an error of TLC.
+priv fn is_refusal(error: Error) -> bool {
+    match error.kind {
+        .Unsupported { .. } | .ProgramNotAllowed { .. } | .NotPrinted { .. } | .NoComposition | .NotAnExpression | .TooDeep => true
+        .Value(.SetTooLarge { limit }) => limit == value.MAX_FUNCTION_SIZE
+        _ => false
+    }
+}
+
+/// `TLCCache(e, c)`, where `first` is `e`. For an `e` of the constant level TLC keeps a value for each value of `c`. For
+/// one that reads a variable it evaluates `e` twice, because the states of a search by breadth keep nothing.
+priv fn resume_cache(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    first: CodeId
+    level: sema.Level
+    stage: u32
+    result: value.Value
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
+    let operator = Special.Cache(level)
+    if level == .State {
+        // Nobody can tell how often it is evaluated if nothing has an effect.
+        if stage == 1 || !p.has_effects { return m.descend(.Special { task, operator, stage: LAST_STAGE }, task, first)? }
+        return m.descend(.Special { task, operator, stage: 1 }, task, first)?
+    }
+    if stage == 0 {
+        let print = tlc_fingerprint(p, mut a, result, empty_fingerprint(p))?
+        if a.register(.Cached { code: first.index, print }) is .Some(entry) { return .Return(entry) }
+        m.operands.push(result)
+        return m.descend(.Special { task, operator, stage: 1 }, task, first)?
+    }
+    let key = m.take_operands(1)[0]
+    value.sort_deeply(mut a, result)?
+    // TLC refuses to keep a set without end.
+    let _ = tlc_fingerprint(p, mut a, result, 0)?
+    a.set_register(.Cached { code: first.index, print: tlc_fingerprint(p, mut a, key, empty_fingerprint(p))? }, result)
+    .Return(result)
+}
+
+/// Lets `TLCEvalDefinition` find what the root module sees.
+fn Program.add_reachable(mut p: Program, spec: sema.Spec) {
+    if !p.reachable.is_empty() { return }
+    for i in 0..spec.definitions.len() {
+        let id = sema.Definition.Id { index: i.to_u32() }
+        let name = spec.name(.Definition(id))
+        if spec.find(spec.root, name) != .Some(.Definition(id)) { continue }
+        let operator = operator_of(p, id)
+        let shown: Vec<str> = []
+        for local in spec.local_lists.items(spec.definitions[i].parameters) {
+            let blanks: Vec<str> = Vec.filled(spec.arity(.Local(local)).to_u64(), "_")
+            shown.push(if blanks.is_empty() { spec.name(.Local(local)) } else { "${spec.name(.Local(local))}(${std.text.join(blanks, ",")})" })
+        }
+        p.signatures.insert(operator, "$name(${std.text.join(shown, ", ")})")
+        p.reachable.insert(name, operator)
+    }
+}
+
+/// Whether the search has the next state already.
+priv fn is_known_step(p: Program, a: value.Arena, m: Machine) -> bool needs { World } {
+    is_complete(p, a, m, m.look.next) && World.knows_next_state()
+}
+
+/// Whether every variable of the root module has a value in `state`.
+priv fn is_complete(p: Program, a: value.Arena, m: Machine, state: State) -> bool {
+    for slot in 0..p.variable_count { if !is_value(p, content(p, a, m, state, slot)) { return false } }
+    p.variable_count > 0
 }

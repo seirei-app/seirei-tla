@@ -9,7 +9,7 @@ This file lists the projects whose code is ported or copied into this repository
 - PlusCal translation: the generator in `pkg/pcal` is ported from `AST.java`, `Changed.java`, `ParseAlgorithm.java`, `PCalTLAGenerator.java`, `PcalCharReader.java`, `PcalFixIDs.java`, `PcalParams.java`, `PcalSymTab.java`, `PcalTLAGen.java`, `PcalTranslate.java`, `TLAExpr.java` and `Validator.java` in `tlatools/org.lamport.tlatools/src/pcal`. The expected translations in `pkg/pcal/generate_tests.blood` are output of that translator.
 - PlusCal files: the code in `pkg/pcal` that puts a translation into its module, writes the files and compares the checksums is ported from `trans.java` and `Validator.java` in the same folder. The expected modules and configurations in `pkg/pcal/translate_tests.blood` and `pkg/pcal/config_tests.blood` are output of that translator.
 - Values and evaluation: `pkg/value` and `pkg/eval` port its values, its evaluator, its Java versions of the standard modules and their messages. `pkg/eval/corpus` holds what it answers for modules of this repository. `pkg/eval/actions` holds the states that it generates for others, some of them changed from its models in `test-model/cdot`.
-- Search: `pkg/check` ports how `ModelChecker.java`, `Worker.java`, `AbstractChecker.java`, `TLCTrace.java`, `ConcurrentTLCTrace.java`, `impl/Tool.java`, `module/TLCGetSet.java`, `output/EC.java`, `util/statistics/AbstractBucketStatistics.java` and others in `tlatools/org.lamport.tlatools/src/tlc2` explore states, end a run and build a behavior. `apps/seirei_tla/report.blood` has the message texts of `output/MP.java`. `pkg/check/corpus` holds what it answers for models of this repository.
+- Search: `pkg/check` ports how `ModelChecker.java`, `Worker.java`, `AbstractChecker.java`, `TLCTrace.java`, `ConcurrentTLCTrace.java`, `impl/Tool.java`, `module/TLCGetSet.java`, `output/EC.java`, `value/impl/CounterExample.java`, `util/statistics/AbstractBucketStatistics.java` and others in `tlatools/org.lamport.tlatools/src/tlc2` explore states, end a run and build a behavior. `apps/seirei_tla/report.blood` has the message texts of `output/MP.java`. `pkg/check/corpus` holds what it answers for models of this repository.
 - Configurations: `pkg/model` ports how `SpecProcessor.java`, `Spec.java` and `SymbolNodeValueLookupProvider.java` in `tlatools/org.lamport.tlatools/src/tlc2/tool/impl` bind a configuration to a specification. `pkg/model/corpus` holds what they bind for modules of this repository.
 
 ```text
@@ -18,6 +18,7 @@ MIT License
 Copyright (c) 199? HP Corporation
 Copyright (c) 2003 Microsoft Corporation
 Copyright (c) 2023 Linux Foundation
+Copyright (c) 2026 NVIDIA Corp. (`_Possible` and `_JsonTrace`)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

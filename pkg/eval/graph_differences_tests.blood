@@ -33,7 +33,7 @@ test "the distance of two points does not wrap around" {
 
 test "a significance level is a decimal number" {
     let module = "LOCAL INSTANCE Statistics"
-    assert answer(module, "ChiSquare(<<1, 2>>, <<1, 2>>, \"0x1p-3\")")? == "! For input string: \"0x1p-3\""
+    assert answer(module, "ChiSquare(<<1, 2>>, <<1, 2>>, \"0x1p-3\")")?.starts_with("! seirei-tla does not evaluate the hexadecimal number 0x1p-3 yet.")
 }
 
 test "the layout of a graph is refused by name" {

@@ -14,6 +14,9 @@ pub struct Error {
     /// It came up in a `TLCEval`, a `TLCGet`, or an operator of `ATTEMPTED`. TLC turns every error there into one of
     /// another class, so a membership test does not report it as undecided.
     pub wrapped: bool
+    /// It came up inside an operator that TLC has in Java. Unless it is undecided, TLC puts a text with the signature of
+    /// the Java method around its message, which only `AssertError` can see.
+    pub in_java: bool
     /// The text, if making it was part of the evaluation. Making it again could print again.
     priv text: Option<Box<str>>
 }
@@ -255,5 +258,5 @@ priv fn refuse(kind: Error.Kind, place: sema.Place) -> Error {
 
 /// An error that is about no expression.
 pub fn placeless(kind: Error.Kind) -> Error {
-    Error { kind: kind.clone(), place: .None, calls: [], omitted: 0, phase: .None, wrapped: false, text: .None }
+    Error { kind: kind.clone(), place: .None, calls: [], omitted: 0, phase: .None, wrapped: false, in_java: false, text: .None }
 }

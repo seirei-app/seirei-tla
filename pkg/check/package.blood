@@ -2,7 +2,7 @@ Package {
     name: "check"
     src: "."
     deps: [
-        Dep { name: "config" }, Dep { name: "eval" }, Dep { name: "fpset", caps: [.Fs], allow_ffi: true }, Dep { name: "model" }
+        Dep { name: "config" }, Dep { name: "eval" }, Dep { name: "fingerprint" }, Dep { name: "fpset", caps: [.Fs], allow_ffi: true }, Dep { name: "model" }
         Dep { name: "sema" }, Dep { name: "store", caps: [.Fs] }, Dep { name: "syntax" }, Dep { name: "value" }
     ]
     test_deps: [Dep { name: "checkout", caps: [] }]

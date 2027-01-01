@@ -1,7 +1,7 @@
 Package {
     name: "eval"
     src: "."
-    deps: [Dep { name: "syntax" }, Dep { name: "sema" }, Dep { name: "value" }]
+    deps: [Dep { name: "fingerprint" }, Dep { name: "syntax" }, Dep { name: "sema" }, Dep { name: "value" }]
     test_deps: [Dep { name: "checkout", caps: [] }, Dep { name: "config" }]
     caps: []
     test_caps: [.Clock, .Env, .Fs, .Stdio, .Scheduler, .Process]

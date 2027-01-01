@@ -150,7 +150,7 @@ priv fn chi_square(
     let expected = count_numbers(p, mut a, mut m, counts[0])?
     let actual = count_numbers(p, mut a, mut m, counts[1])?
     let text = a.text(name, p.strings).to_owned()
-    let alpha = java_double(text) ?? fail failed(mut m, if java_trimmed(text).is_empty() { "empty String" } else { "For input string: \"$text\"" })
+    let alpha = java_double(mut m, text)? ?? fail failed(mut m, if java_trimmed(text).is_empty() { "empty String" } else { "For input string: \"$text\"" })
     if alpha <= 0.0 || alpha > 0.5 {
         fail failed(mut m, "out of bounds significance level ${java_number(alpha)}, must be between 0 and 0.5")
     }
@@ -269,46 +269,6 @@ priv fn java_trimmed(text: str) -> str {
     while low < high && text.byte(low) <= ' ' { low += 1 }
     while high > low && text.byte(high - 1) <= ' ' { high -= 1 }
     text[low..high].clone()
-}
-
-/// The number that `Double.valueOf` reads, or none if it refuses the text. It reads hexadecimal numbers too, and this
-/// does not.
-priv fn java_double(text: str) -> Option<f64> {
-    let given = java_trimmed(text)
-    let is_negative = given.starts_with("-")
-    let digits = if is_negative || given.starts_with("+") { given[1..given.len()].clone() } else { given }
-    if digits == "NaN" { return .Some(std.f64.NAN) }
-    if digits == "Infinity" { return .Some(if is_negative { std.f64.NEG_INFINITY } else { std.f64.INFINITY }) }
-    if digits.ends_with("d") || digits.ends_with("D") || digits.ends_with("f") || digits.ends_with("F") {
-        digits = digits[0..digits.len() - 1].clone()
-    }
-    let whole = leading_digits(digits, 0)
-    let end = whole
-    let part: u64 = 0
-    if end < digits.len() && digits.byte(end) == '.' {
-        part = leading_digits(digits, end + 1)
-        end += part + 1
-    }
-    if whole + part == 0 { return .None }
-    let plain = "0${digits[0..whole]}.${if part > 0 { digits[end - part..end].clone() } else { "0" }}"
-    if end < digits.len() {
-        if digits.byte(end) != 'e' && digits.byte(end) != 'E' { return .None }
-        let start = end + 1
-        if start < digits.len() && (digits.byte(start) == '+' || digits.byte(start) == '-') { start += 1 }
-        let count = leading_digits(digits, start)
-        if count == 0 || start + count != digits.len() { return .None }
-        plain.push("e${digits[end + 1..digits.len()]}")
-    }
-    let found: Option<f64> = try std.num.parse_f64(plain)
-    let .Some(number) = found else { return .None }
-    .Some(if is_negative { -number } else { number })
-}
-
-/// How many decimal digits follow from `start` on.
-priv fn leading_digits(text: str, start: u64) -> u64 {
-    let at = start
-    while at < text.len() && text.byte(at) >= '0' && text.byte(at) <= '9' { at += 1 }
-    at - std.num.min(start, at)
 }
 
 /// A number as Java's `NumberFormat` shows it: in groups of three digits, with three decimal places at most.

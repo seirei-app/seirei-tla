@@ -65,7 +65,7 @@ priv fn compile_given(
         }
         .Definition(id) => {
             // For SANY the level is that of the name, but `TLCEval` must not keep a value that depends on the state.
-            if spec.levels_of(id).level != .Constant { c.is_above_constant = true }
+            c.raise(spec.levels_of(id).level)
             compile_use(spec, mut c, mut a, strings, id, own, false)?
         }
         .Table(index) => {

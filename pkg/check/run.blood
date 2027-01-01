@@ -15,7 +15,7 @@ priv linear struct Run {
     /// `<Move(1) line 3, col 7 to line 3, col 11 of module M>` for each action.
     priv labels: Vec<str>
     priv formulas: Formulas
-    priv fingerprints: fpset.Fp64
+    priv fingerprints: fingerprint.Fp64
     priv seen: fpset.Set
     priv states: store.Store
     /// What the arena held before the first state, and how much came after that and had to stay at the last rewind.
@@ -80,6 +80,9 @@ priv struct Found {
     priv print: u64
     /// Where the trace has it. A state outside of a constraint is not there, and neither is one that came before.
     priv at: Option<store.Position>
+    /// Its number and that of the state before it, see `Board.keep`. Only a model that uses `Trace` has them.
+    priv number: Option<u32>
+    priv before: Option<u32>
     /// Every variable has a value.
     priv complete: bool
 }
@@ -145,11 +148,26 @@ fn Run.set_error(mut run: Run, code: u32, from: Found, replays: bool) -> bool {
     true
 }
 
-/// Tells what an expression that is about to be evaluated can learn with `TLCGet`.
-fn Run.look(mut run: Run, level: u64, next_level: u64) needs { Board } {
-    run.tally.level = level
-    run.tally.next_level = next_level
-    Board.post(run.tally)
+/// Tells what an expression that is about to be evaluated can learn with `TLCGet` and `Trace`. It looks at no state.
+priv fn look_nowhere(run: Run) needs { Board } { Board.post(run.tally, NO_SIGHT) }
+
+/// The same for an expression about `now`, and about the step to `next` if it is known already.
+priv fn look_at(run: Run, now: Found, next: Option<Found>, knows_next: bool) needs { Board } {
+    let sight = Sight { level: now.level, next_level: now.level + 1, before: now.before, before_next: now.number, knows_next }
+    if next is .Some(after) {
+        sight.next_level = after.level
+        sight.before_next = after.before
+    }
+    Board.post(run.tally, sight)
+}
+
+/// Keeps the state for `Trace`, if something uses that, and gives its number. Every new record of the trace has to come
+/// here.
+priv fn keep_state(mut bound: model.Model, found: Found) -> Option<u32> needs { Board, eval.World } fails { Failure } {
+    if !eval.needs_behavior(bound.program) { return .None }
+    let bytes = std.bytes.Bytes.new()
+    write_state(mut bound, found.state, mut bytes)?
+    .Some(Board.keep(std.bytes.Bytes.into_vec(move bytes), found.before))
 }
 
 /// The least growth of the arena, in bytes, that is worth a rewind.
@@ -177,14 +195,30 @@ priv fn holds(
     now: Found
     next: Option<Found>
 ) -> bool needs { Board, eval.World } fails { Failure } {
-    run.look(now.level, if next is .Some(after) { after.level } else { now.level + 1 })
+    let found = value_in(mut run, mut bound, formula.root, now, next)?
+    truth_of(bound, formula, found)?
+}
+
+/// The value of a formula in a state, or in the step to `next`.
+priv fn value_in(
+    mut run: Run
+    mut bound: model.Model
+    root: eval.Root
+    now: Found
+    next: Option<Found>
+) -> value.Value needs { Board, eval.World } fails { Failure } {
+    let knows_next = false
+    if next is .Some(after) && after.complete && eval.needs_known_states(bound.program) {
+        knows_next = run.seen.contains(0, fingerprint(mut run, mut bound, after.state)?)
+    }
+    look_at(run, now, next, knows_next)
     let result = if next is .Some(after) {
-        try eval.evaluate_step(bound.program, mut bound.arena, formula.root, now.state, after.state)
+        try eval.evaluate_step(bound.program, mut bound.arena, root, now.state, after.state)
     } else {
-        try eval.evaluate(bound.program, mut bound.arena, formula.root, .Some(now.state))
+        try eval.evaluate(bound.program, mut bound.arena, root, .Some(now.state))
     }
     match result {
-        .Ok(found) => truth_of(bound, formula, found)?
+        .Ok(found) => found
         .Err(error) => fail failure_of(mut bound, error)
     }
 }
@@ -251,7 +285,7 @@ fn Run.enqueue(mut run: Run, mut bound: model.Model, found: Found) needs { eval.
 }
 
 /// Takes the state that has waited longest.
-fn Run.dequeue(mut run: Run, mut bound: model.Model) -> Option<Found> needs { eval.World, std.sys.Fs } fails { std.sys.IoError } {
+fn Run.dequeue(mut run: Run, mut bound: model.Model) -> Option<Found> needs { Board, eval.World, std.sys.Fs } fails { std.sys.IoError } {
     let taken = run.states.pop(mut run.bytes) catch {
         store.Damaged { path } => fail std.sys.io(.Invalid, path)
         std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
@@ -261,7 +295,12 @@ fn Run.dequeue(mut run: Run, mut bound: model.Model) -> Option<Found> needs { ev
     let level = std.bytes.load_u64_le(run.bytes.view_of(), 0)
     let print = std.bytes.load_u64_le(run.bytes.view_of(), 8)
     let state = read_state(mut bound, run.bytes.view_of()[16..]) catch { _ => fail std.sys.io(.Invalid, run.options.folder) }
-    .Some(Found { state, level, print, at: .Some(at), complete: true })
+    let found = Found { state, level, print, at: .Some(at), number: .None, before: .None, complete: true }
+    if eval.needs_behavior(bound.program) {
+        found.number = .Some(at.number().to_u32())
+        found.before = Board.before(at.number().to_u32())
+    }
+    .Some(found)
 }
 
 /// The bytes of a state in the queue and in `Trace`. They keep how its values are written, which a `Print` can show.

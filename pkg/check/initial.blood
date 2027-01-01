@@ -9,8 +9,8 @@ namespace check
 /// How the initial states came to an end.
 priv enum InitialEnd {
     Done
-    /// A violation was reported.
-    Violated(u32)
+    /// A violation was reported. `at` is the state that `CounterExample` shows, if there is one.
+    Violated { code: u32, at: Option<Found> }
     /// `at` is the state at hand, if messages name it.
     Failed { failure: Failure, at: Option<Found> }
 }
@@ -29,10 +29,10 @@ priv fn compute_initial(
     // After some errors TLC still counts the other states.
     let failed: Option<InitialEnd> = .None
     while true {
-        run.look(0, 0)
+        look_nowhere(run)
         let found = match try search.next(bound.program, mut bound.arena) {
             .Ok(.None) => break
-            .Ok(.Some(state)) => Found { state, level: 1, print: 0, at: .None, complete: true }
+            .Ok(.Some(state)) => Found { state, level: 1, print: 0, at: .None, number: .None, before: .None, complete: true }
             .Err(error) => {
                 let eval.Error.Kind.Incomplete { state, .. } = error.kind else {
                     return .Failed { failure: failure_of(mut bound, error), at: .None }
@@ -40,9 +40,9 @@ priv fn compute_initial(
                 if failed.is_none() {
                     report_problem(INITIAL_STATE, failure_of(mut bound, error).text)?
                     run.tally.initial += 1
-                    return .Violated(INITIAL_STATE)
+                    return .Violated { code: INITIAL_STATE, at: .None }
                 }
-                Found { state, level: 1, print: 0, at: .None, complete: false }
+                Found { state, level: 1, print: 0, at: .None, number: .None, before: .None, complete: false }
             }
         }
         let count = run.tally.initial
@@ -62,7 +62,7 @@ priv fn compute_initial(
             }
             std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
         }
-        if violated is .Some(code) { return .Violated(code) }
+        if violated is .Some(code) { return .Violated { code, at: .Some(found) } }
     }
     failed ?? .Done
 }
@@ -80,6 +80,7 @@ priv fn admit_initial(
         if is_new {
             run.tally.distinct += 1
             let at = run.states.record(.None, print)?
+            let _ = keep_state(mut bound, found)?
             run.enqueue(mut bound, Found { at: .Some(at), print, ..found })?
         }
     }
@@ -110,9 +111,34 @@ priv fn is_inside(
     for i in 0..run.formulas.constraints.len() {
         if !holds(mut run, mut bound, run.formulas.constraints[i], found, .None)? { return false }
     }
+    note_possible(mut run, mut bound, found, .None)?
     let .Some(before) = from else { return true }
     for i in 0..run.formulas.action_constraints.len() {
         if !holds(mut run, mut bound, run.formulas.action_constraints[i], before, .Some(found))? { return false }
     }
+    note_possible(mut run, mut bound, before, .Some(found))?
     true
+}
+
+/// The place of the condition of the `IF` in `_Possible!_Track`, which messages about a predicate name.
+priv const TRACK_PLACE: str = "line 12, col 9 to line 17, col 31 of module _Possible"
+
+/// Counts which predicates of `_POSSIBLE` hold: those about a step if there is one, and else those about a state. For
+/// TLC they are the last constraints, which always let the state pass.
+priv fn note_possible(
+    mut run: Run
+    mut bound: model.Model
+    now: Found
+    next: Option<Found>
+) needs { Board, eval.World } fails { Failure } {
+    for i in 0..bound.possible.len() {
+        let id = bound.possible[i].formula
+        if (bound.spec.levels_of(id).level > .State) != next.is_some() { continue }
+        let name = bound.possible[i].name.clone()
+        let held = value_in(mut run, mut bound, .Definition(id), now, next)?
+        let .Bool { value: answer } = bound.arena.view(held) else {
+            fail plain_failure("A non-boolean expression (${bound.arena.kind_text(held)}) was used as the condition of an IF.\n$TRACK_PLACE")
+        }
+        eval.track_possible(bound.program, mut bound.arena, name, answer) catch { error => fail failure_of(mut bound, error) }
+    }
 }

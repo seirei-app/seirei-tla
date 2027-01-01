@@ -76,7 +76,7 @@ pub fn remembered(program: Program, a: value.Arena, id: sema.Definition.Id) -> O
 pub fn native_level(spec: sema.Spec, id: sema.Definition.Id) -> Option<sema.Level> {
     let source = original(spec, spec.definitions[id.index.to_u64()])
     let name = spec.text(source.name)
-    if native(spec.modules[source.module.index.to_u64()].name, name, false).is_none() { return .None }
+    if native_of(spec, source, false).is_none() { return .None }
     .Some(lowest_level(name))
 }
 

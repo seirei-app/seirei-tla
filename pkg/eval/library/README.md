@@ -16,7 +16,7 @@ The cases leave these differences out. `graph_differences_tests.blood` checks wh
 | `CausalOrder` of a log whose events depend on each other in a circle | A shorter log without these events | An error |
 | `choose(n, k)` for a large `n`, such as `choose(65536, 2)` | The index into a table wraps around. That is an index out of bounds, or the number of another place. | The number, or an overflow error |
 | `PointOnLine` where the distance of the ends does not fit into 32 bits | The distance wraps around | An overflow error |
-| `ChiSquare` with a hexadecimal number as the level, such as `"0x1p-3"` | It reads the number | An error that shows the text |
+| `ChiSquare` with a hexadecimal number as the level, such as `"0x1p-3"` | It reads the number | `Unsupported`, which names the number |
 | `ChiSquare` with a level of 10^15 or more | The message groups the digits | The message shows the number without groups |
 | `NodesOfDirectedMultiGraph` | It uses the layout algorithms of a Java library | Refused |
 | `DotDiGraph(G, LAMBDA v : "a", LAMBDA e : "b")`, where the text of an operator is only a number or a string | It says that this is no operator | An answer |
@@ -78,3 +78,20 @@ Where we differ on purpose:
 A model value in a file of `IOSerialize` is only its number in the configuration file. Read the file with the same model values in the same order. Otherwise it stands for another model value, here and in TLC.
 
 `_TLCTraceSerialize` and `_TLCTraceDeserialize` are local to `_TLCTrace`, so no case can name them. `transfer_tests.blood` replays what TLC wrote with them.
+
+## TLCExt, Randomization and _Possible
+
+`Ext*`, `Random*` and `Possible*` are the cases for these. What needs a search is in the [corpus of the checker](../../check/corpus/README.md).
+
+The same seed gives the same random sets as in TLC. So `RandomSets.tla` compares them one by one, and `random_tests.blood` checks for every seed what the module promises.
+
+| Case | TLC | Here |
+|---|---|---|
+| `TLCCache(e, Nat)`, where the second operand is a set without end | A Java class cast | The error that `TLCCache(Nat, 1)` has too, which names the set |
+| `AssertError` with a text that starts like a message about a Java method | Compares it with the signature of the method | An error that says so, because there is no such method here |
+| `AssertError("..", e)`, where this tool refuses `e` or reaches one of its own limits | `e` has a value, or another error | The error of `e` |
+| `TLCEvalDefinition("Nat")`, and the other definitions without parameters that TLC replaces with Java code | The value of the text, which is only there for the parser: `{}` | The value that the name has: `Nat` |
+| `TLCFP` of a model value that `TLCModelValue` made | A number that depends on everything that TLC read before | Another number |
+| A `TLCCache`, `AssertError`, `TLCDefer`, `TLCEvalDefinition` or `PickSuccessor` that is passed on as an operator, as in `Apply(TLCCache, 1, 2)` | Applied, or an error that TLC calls its own bug if Java code applies it | An error that names it |
+| A probability such as `"0x1p-1"` for `RandomSubsetSet` | Java reads hexadecimal numbers | An error that names it |
+| `RandomSubset(k, S)`, where `k` is larger than the set | Draws `k` times, and the set drops the duplicates | The same set, without the extra draws |

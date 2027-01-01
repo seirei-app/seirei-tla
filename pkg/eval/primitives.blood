@@ -141,8 +141,12 @@ priv fn primitive_value(
     operator: Primitive
     values: [value.Value]
 ) -> value.Value needs { value.Predicates, World } fails { value.Error } {
-    if operator is .Standard(standard) { return standard_value(p, mut a, mut m, standard, values)? }
-    if operator is .Library(library) { return library_value(p, mut a, mut m, library, values)? }
+    if operator.is_java() {
+        m.is_in_java = true
+        let result = java_value(p, mut a, mut m, operator, values)?
+        m.is_in_java = false
+        return result
+    }
     let x = values[0]
     match operator {
         .Not => a.bool(!truth(a, mut m, x, .Not)?)
@@ -168,6 +172,29 @@ priv fn primitive_value(
             if !a.is_applicable(x) { fail m.refuse(.NoDomain { found: x }) }
             value.domain(mut a, x)?
         }
+        _ => fail m.refuse(.NotAnExpression)
+    }
+}
+
+/// Whether TLC has it in the Java code of a module. It has the operators of the language itself in its evaluator.
+fn Primitive.is_java(primitive: Primitive) -> bool {
+    match primitive {
+        .Standard(_) | .Library(_) | .Less | .LessEq | .Greater | .GreaterEq { .. } => true
+        .Plus | .Minus | .Multiply | .Divide | .Modulo | .Power | .Negate | .Range => true
+        _ => false
+    }
+}
+
+priv fn java_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: Primitive
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    match operator {
+        .Standard(standard) => standard_value(p, mut a, mut m, standard, values)?
+        .Library(library) => library_value(p, mut a, mut m, library, values)?
         .Less | .LessEq | .Greater | .GreaterEq { .. } => compare_integers(a, mut m, operator, values)?
         _ => compute(mut a, mut m, operator, values)?
     }

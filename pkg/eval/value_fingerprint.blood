@@ -1,12 +1,149 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/BoolValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnRcdValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/IntValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/IntervalValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/ModelValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetEnumValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/StringValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/TupleValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/ValueConstants.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, fingerPrint and the constants that it uses only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
 namespace eval
 
-/// The 64-bit fingerprint that TLC has for `v`, on top of `start`.
+priv const BOOL_TAG: u8 = 0
+priv const INT_TAG: u8 = 1
+priv const STRING_TAG: u8 = 3
+priv const SET_TAG: u8 = 5
+/// Tuples and records have it too, because they are functions.
+priv const FUNCTION_TAG: u8 = 9
+priv const MODEL_TAG: u8 = 21
+
+/// What a fingerprint still has to take in.
+@derive(Copy)
+priv enum PrintPart {
+    Whole(value.Value)
+    /// A key of a function on integers.
+    Number(i32)
+    /// A field of a record.
+    Field(value.Name)
+}
+
+priv fn first_fingerprints() -> fingerprint.Fp64 {
+    fingerprint.Fp64.new(0) catch { fingerprint.Fp64.OutOfRange { .. } => assert false }
+}
+
+/// The fingerprint of nothing, where that of a value starts.
+priv fn empty_fingerprint(p: Program) -> u64 { p.fingerprints.of([]) }
+
+/// `Value.fingerPrint` of TLC with its first polynomial: `start`, extended by `v`. Equal values have the same one,
+/// however they are written. It sorts what is in `v`, and builds what is lazy.
+///
+/// A model value counts by its number in TLC's table of strings. Ours has the same numbers for those of the
+/// configuration. Any other has a number of its own here, see `value.Name.number`.
 priv fn tlc_fingerprint(
     p: Program
     mut a: value.Arena
     v: value.Value
     start: u64
 ) -> u64 needs { value.Predicates, World } fails { value.Error } {
-    // A stub until this is ported. Without a `Machine` there is no text of its own to fail with.
-    fail .Evaluator { number: 0, undecided: false }
+    let result = start
+    // The pieces that come first are at the end.
+    let pieces: Vec<PrintPart> = [.Whole(v)]
+    while pieces.try_pop() is .Some(piece) {
+        result = match piece {
+            .Whole(next) => with_value(p, mut a, mut pieces, next, result)?
+            .Number(key) => with_integer(p, result, key)
+            .Field(name) => with_text(p, result, a.text(name, p.strings))
+        }
+    }
+    result
+}
+
+/// Takes in what comes before the parts of `v`, and leaves these for later.
+priv fn with_value(
+    p: Program
+    mut a: value.Arena
+    mut pieces: Vec<PrintPart>
+    v: value.Value
+    start: u64
+) -> u64 needs { value.Predicates } fails { value.Error } {
+    let known = value.built(mut a, v)?
+    value.sort(mut a, known)?
+    let fp = p.fingerprints
+    match a.view(known) {
+        .Bool { value: answer } => fp.extend(start, [BOOL_TAG, if answer { 't' } else { 'f' }])
+        .Int { value: number } => with_integer(p, start, number)
+        .Str { name } => with_text(p, start, a.text(name, p.strings))
+        .Model { name } => with_number(p, fp.extend(start, [MODEL_TAG]), name.number())
+        .Interval { .. } => {
+            let count = value.size(mut a, known)?
+            let .Interval { low, .. } = a.view(known) else { return start }
+            let result = with_number(p, fp.extend(start, [SET_TAG]), count)
+            for i in 0..count { result = with_integer(p, result, low + i.to_i32()) }
+            result
+        }
+        .Set { len } => {
+            for i in 0..len { pieces.push(.Whole(a.item(known, len - 1 - i))) }
+            with_number(p, fp.extend(start, [SET_TAG]), len)
+        }
+        .Tuple { len } | .Range { len, .. } => {
+            let low = if a.view(known) is .Range { low: first, .. } { first } else { 1 }
+            for i in 0..len {
+                pieces.push(.Whole(a.item(known, len - 1 - i)))
+                pieces.push(.Number(low + (len - 1 - i).to_i32()))
+            }
+            with_number(p, fp.extend(start, [FUNCTION_TAG]), len)
+        }
+        .Record { len } => {
+            for i in 0..len {
+                pieces.push(.Whole(a.item(known, len - 1 - i)))
+                pieces.push(.Field(a.field(known, len - 1 - i)))
+            }
+            with_number(p, fp.extend(start, [FUNCTION_TAG]), len)
+        }
+        .Function { len } => {
+            for i in 0..len {
+                pieces.push(.Whole(a.item(known, len - 1 - i)))
+                pieces.push(.Whole(a.key(known, len - 1 - i)))
+            }
+            with_number(p, fp.extend(start, [FUNCTION_TAG]), len)
+        }
+        .Endless { .. } | .Lazy { .. } => fail .NoNormalForm { set: known }
+    }
+}
+
+priv fn with_number(p: Program, start: u64, number: u32) -> u64 {
+    p.fingerprints.extend(start, [number.to_u8(), (number >> 8).to_u8(), (number >> 16).to_u8(), (number >> 24).to_u8()])
+}
+
+priv fn with_integer(p: Program, start: u64, number: i32) -> u64 {
+    with_number(p, p.fingerprints.extend(start, [INT_TAG]), number.to_u32())
+}
+
+/// Only the low byte of each UTF-16 unit counts.
+priv fn with_text(p: Program, start: u64, text: str) -> u64 {
+    let units = std.utf16.utf8_to_utf16(text)
+    let result = with_number(p, p.fingerprints.extend(start, [STRING_TAG]), units.len().to_u32())
+    p.fingerprints.extend(result, [(unit & 0xFF).to_u8() for unit in units])
+}
+
+/// `Value.hashCode` of TLC, for a value with this fingerprint.
+priv fn print_hash(print: u64) -> u32 { (print >> 32).to_u32() ^ print.to_u32() }
+
+/// The order in which a Java `HashSet` or `HashMap` lists what was put into it with these hashes, as indexes into them.
+/// `capacity` is the number that it was made with. Java moves the entries of a bucket around once there are more than
+/// 8, which hashes of values do not lead to.
+priv fn hash_order(hashes: [u32], capacity: u64) -> Vec<u64> {
+    let buckets: u64 = 1
+    while buckets < capacity { buckets *= 2 }
+    // It grows when more than three quarters are in use.
+    while hashes.len() > buckets * 3 / 4 { buckets *= 2 }
+    let order: Vec<(u64, u64)> = [((hashes[i] ^ (hashes[i] >> 16)).to_u64() & (buckets - 1), i) for i in 0..hashes.len()]
+    order.sort()
+    [entry.1 for entry in order]
 }

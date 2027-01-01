@@ -1,14 +1,36 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/TLCExt.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/_JsonTrace.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/_Possible.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/StandardModules/_Possible.tla
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/_TLCTrace.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/CounterExample.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd.
+// Copyright (c) 2019, 2022, 2023 Microsoft Research. All rights reserved.
+// Copyright (c) 2026 NVIDIA Corp. All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
 namespace eval
 
 /// The operators of `TLCExt`, `Randomization`, `_Possible`, `_TLCTrace` and `_JsonTrace` that take values and that Java
 /// code replaces.
 @derive(Copy, Eq)
-priv enum Checking { NoOp }
+priv enum Checking {
+    NoOp, Fingerprint, ModelValue, GetOrDefault, RandomSubset, RandomSetOfSubsets, RandomSubsetSet
+    Trace, CounterExample, ToTrace, State, Counts
+}
 
-priv const CHECKINGS: [(str, str, Checking); 1] = [("TLCExt", "TLCNoOp", .NoOp)]
+priv const CHECKINGS: [(str, str, Checking); 13] = [
+    ("TLCExt", "TLCNoOp", .NoOp), ("TLCExt", "TLCFP", .Fingerprint), ("TLCExt", "TLCModelValue", .ModelValue)
+    ("TLCExt", "TLCGetOrDefault", .GetOrDefault)
+    ("Randomization", "RandomSubset", .RandomSubset), ("Randomization", "RandomSetOfSubsets", .RandomSetOfSubsets)
+    ("Randomization", "RandomSubsetSet", .RandomSubsetSet)
+    ("TLCExt", "Trace", .Trace), ("TLCExt", "CounterExample", .CounterExample), ("TLCExt", "ToTrace", .ToTrace)
+    ("_TLCTrace", "_TLCState", .State), ("_JsonTrace", "_TLCState", .State), ("_Possible", "_Counts", .Counts)
+]
 
 /// Whether it depends on a register, a random number or the search.
-fn Checking.has_effect(operator: Checking) -> bool { false }
+fn Checking.has_effect(operator: Checking) -> bool {
+    operator is .GetOrDefault | .RandomSubset | .RandomSetOfSubsets | .RandomSubsetSet | .Counts
+}
 
 priv fn checking_value(
     p: Program
@@ -17,5 +39,189 @@ priv fn checking_value(
     operator: Checking
     values: [value.Value]
 ) -> value.Value needs { value.Predicates, World } fails { value.Error } {
-    match operator { .NoOp => values[0] }
+    match operator {
+        .NoOp => values[0]
+        // The language has no number with 64 bits, so this is the lower half.
+        .Fingerprint => a.int(tlc_fingerprint(p, mut a, values[0], empty_fingerprint(p))?.to_i32())
+        .ModelValue => {
+            let .Str { name } = a.view(values[0]) else {
+                fail wrong_operand(mut m, "ModelValue", 1, "a string", values[0], .OnlyArgument)
+            }
+            a.model(name, p.strings)
+        }
+        .GetOrDefault => register_or(p, a, values[0], values[1])
+        .Trace => {
+            let now = state_record(p, mut a, mut m, "Trace")?
+            let .Some(states) = World.behavior(mut a, m.look.now.viewpoint) else {
+                fail m.refuse(.Unsupported { construct: "TLCExt!Trace outside of a search" })
+            }
+            let records = [record_of_state(p, mut a, state) for state in states]
+            records.push(now)
+            a.tuple(records)
+        }
+        .CounterExample => counterexample(p, mut a)
+        .ToTrace => trace_of(p, mut a, mut m, values[0])?
+        .State => state_record(p, mut a, mut m, "_TLCState")?
+        .Counts => possible_counts(p, mut a)?
+        .RandomSubset => random_subset(mut a, mut m, values)?
+        .RandomSetOfSubsets => random_subsets(p, mut a, mut m, values)?
+        .RandomSubsetSet => random_subsets_by_text(p, mut a, mut m, values)?
+    }
+}
+
+/// Every key that is no register has the default, also one that `TLCGet` refuses.
+priv fn register_or(p: Program, a: value.Arena, key: value.Value, default: value.Value) -> value.Value needs { World } {
+    let register = match a.view(key) {
+        .Int { value: number } if number >= 0 => value.Register.Number { index: number.to_u32() }
+        .Str { name } if a.text(name, p.strings).starts_with(NAMED_REGISTER) => value.Register.Named { name }
+        _ => return default
+    }
+    stored(a, register) ?? default
+}
+
+/// The record with the values of the current state, where every variable needs one.
+priv fn state_record(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+) -> value.Value needs { World } fails { value.Error } {
+    m.look.reads.now = true
+    let values: Vec<value.Value> = []
+    let missing: Vec<str> = []
+    for slot in 0..p.variable_count {
+        let held = content(p, a, m, m.look.now, slot)
+        if is_value(p, held) { values.push(held) } else { missing.push(slot_name(p, slot.to_u64())) }
+    }
+    if !missing.is_empty() {
+        missing.sort()
+        let plural = if missing.len() > 1 { "s" } else { "" }
+        let text = "In evaluating TLCExt!Trace, the state is not completely specified yet (variable$plural ${std.text.join(missing, ", ")} undefined)."
+        // TLC makes a record with null pointers for `_TLCState`.
+        if operator != "Trace" { text = "$operator needs a state, and the variable$plural ${std.text.join(missing, ", ")} have no value here." }
+        fail m.refuse(.OperatorFailed { operator: operator.clone(), text })
+    }
+    named_state(p, mut a, values)
+}
+
+priv fn record_of_state(p: Program, mut a: value.Arena, state: value.Value) -> value.Value needs { World } {
+    let values = [a.item(state, slot) for slot in 0..p.variable_count]
+    named_state(p, mut a, values)
+}
+
+priv fn named_state(p: Program, mut a: value.Arena, values: [value.Value]) -> value.Value needs { World } {
+    a.record([(text_name(p, mut a, slot_name(p, slot)), values[slot]) for slot in 0..values.len()])
+}
+
+/// Where an arena keeps the counterexample that `CounterExample` gave last. `ToTrace` takes no other record, whatever
+/// is in it.
+priv const LAST_COUNTEREXAMPLE: value.Register = value.Register.Number { index: std.u32.MAX - 2 }
+
+/// The violation that the search found, or a graph without states. It is another value only after another violation.
+priv fn counterexample(p: Program, mut a: value.Arena) -> value.Value needs { World } {
+    let found = World.counterexample(mut a)
+    if found is .None && a.register(LAST_COUNTEREXAMPLE) is .Some(known) && is_empty_graph(a, known) { return known }
+    let result = found ?? a.record([
+        (text_name(p, mut a, "action"), a.set([])), (text_name(p, mut a, "state"), a.set([]))
+    ])
+    a.set_register(LAST_COUNTEREXAMPLE, result)
+    result
+}
+
+priv fn is_empty_graph(a: value.Arena, graph: value.Value) -> bool {
+    a.view(a.item(graph, 1)) is .Set { len: 0 }
+}
+
+/// The states of a counterexample as a sequence. Each of them comes with its number, which starts at 1.
+priv fn trace_of(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    given: value.Value
+) -> value.Value fails { value.Error } {
+    if a.register(LAST_COUNTEREXAMPLE) != .Some(given) {
+        fail wrong_operand(mut m, "ToTrace", 1, "a CounterExample", given, .OnlyArgument)
+    }
+    // Sorting the record leaves `action` before `state`.
+    let states = a.item(given, 1)
+    for i: u32 in 0..2 { if a.text(a.field(given, i), p.strings) == "state" { states = a.item(given, i) } }
+    let .Set { len } = a.view(states) else { return a.tuple([]) }
+    let found: Vec<value.Value> = Vec.filled(len.to_u64(), states)
+    for i in 0..len {
+        let pair = a.item(states, i)
+        if integer(a, a.item(pair, 0)) is .Some(number) { found[(number - 1).to_u64()] = a.item(pair, 1) }
+    }
+    a.tuple(found)
+}
+
+/// The name of the register with the counts of `_POSSIBLE`.
+priv const POSSIBLE: str = "s:_possible"
+
+/// `_Counts`: how often each predicate of `_POSSIBLE` held. There is one worker, so this adds nothing up.
+priv fn possible_counts(
+    p: Program
+    mut a: value.Arena
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let name = text_name(p, mut a, POSSIBLE)
+    let .Some(stored_counts) = stored(a, .Named { name }) else { return a.function([]) }
+    if !(a.view(stored_counts) is .Function { .. }) { return a.function([]) }
+    let pairs = value.function_pairs(mut a, stored_counts)? ?? []
+    let hashes = [print_hash(tlc_fingerprint(p, mut a, pair.0, empty_fingerprint(p))?) for pair in pairs]
+    a.function([pairs[i] for i in hash_order(hashes, 16)])
+}
+
+/// Notes in the register of `_POSSIBLE` whether the predicate `name` holds, as `_Possible!_Track` does.
+pub fn track_possible(
+    program: Program
+    mut a: value.Arena
+    name: str
+    holds: bool
+) needs { World } fails { Error } {
+    provide { Log.Live, Live(program, 0) } {
+        let m = new_machine(NOWHERE, NOWHERE, 0, program.places[0])
+        add_witness(program, mut a, mut m, name, holds) catch { e => fail failure_of(mut m, e) }
+    }
+}
+
+priv fn add_witness(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    name: str
+    holds: bool
+) needs { value.Predicates, World } fails { value.Error } {
+    let key = a.string(text_name(p, mut a, name))
+    let register = value.Register.Named { name: text_name(p, mut a, POSSIBLE) }
+    let old = stored(a, register) ?? a.tuple([])
+    if !a.is_applicable(old) { fail m.refuse(.NoDomain { found: old }) }
+    // These are the steps of the text, because some of them sort the function, and that shows in a `ToString`.
+    let domain = value.domain(mut a, old)?
+    let new = old
+    if value.member(mut a, domain, key)? {
+        if holds {
+            let count = integer(a, value.select(mut a, old, key)? ?? a.int(0)) ?? 0
+            new = value.except(mut a, old, [key], a.int(value.add(count, 1) ?? std.i32.MAX))?
+        }
+    } else {
+        let added = a.sorted_function([(key, a.int(if holds { 1 } else { 0 }))])
+        new = combine(mut a, mut m, [old, added])?
+    }
+    store(mut a, mut m, register, new, POSSIBLE)?
+}
+
+/// How often the predicate `name` of `_POSSIBLE` held, and all counts as `Print` shows them.
+pub fn possible_count(
+    program: Program
+    mut a: value.Arena
+    name: str
+) -> (i32, str) needs { World } fails { Error } {
+    provide { Log.Live, Live(program, 0) } {
+        try {
+            let all = possible_counts(program, mut a)?
+            value.sort_deeply(mut a, all)?
+            let count = value.select(mut a, all, a.string(text_name(program, mut a, name)))?
+            let shown = value.wrap(value.print_strictly(mut a, all, program.strings)?, value.DEFAULT_WIDTH)
+            (if count is .Some(found) { integer(a, found) ?? 0 } else { 0 }, shown)
+        } catch { e => fail error_of(e) }
+    }
 }

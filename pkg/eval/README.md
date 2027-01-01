@@ -69,11 +69,10 @@ An evaluation reaches outside through the service `World`. All workers share one
 | `stop`, `is_stopped` | `TLCSet("exit", TRUE)`. Whoever evaluates has to ask. In `prepare` it stops nothing, as in TLC. |
 | `has_registers` | Whether `TLCSet` has registers to store in. Only `prepare_search` and `actions` go without. |
 | `fact` | `TLCGet("level")`, `TLCGet("distinct")` and the other names that TLC knows itself. Most are about a search for states, and [`check`](../check/README.md) has a layer that knows them. `World.Live` knows the duration, and the level where there is no state. A state carries what it is for `TLCGet`, a `Viewpoint`, into a `'`, an `ENABLED` and every value that captures it. |
-
 | `read_file`, `has_file`, `write_file` | The operators that use files, such as `JsonDeserialize` and `CSVWrite` |
 | `environment` | `IOEnv` |
 | `run_program` | `IOExec` and the operators like it |
-| `behavior` | `Trace`: the states before the one that the expression looks at |
+| `behavior`, `counterexample`, `knows_next_state` | `Trace`, `CounterExample` and `PickSuccessor` of `TLCExt`. Without a search there is no behavior, and a `CounterExample` has no states. |
 
 `World.Live` prints to the standard output and reads the clock. It refuses everything from `read_file` on, and so does every layer that says nothing about them. Two layers on top of it add the rest:
 
@@ -133,7 +132,7 @@ Nothing is skipped. Each of these fails with `Error.Kind.Unsupported` when somet
 
 | Construct | Issue |
 |---|---|
-| Operators of other modules that TLC runs in Java, such as `TLCExt` and `Randomization`. `MISSING` in `native.blood` lists them. | None yet |
+| Operators of other modules that TLC runs in Java, such as `NodesOfDirectedMultiGraph` of `SVG`. `MISSING` in `native.blood` lists them. | None yet |
 | `TLCGet("revision")`, which describes a build of TLC, and every other name that `World.fact` does not support | None |
 | `TLCSet("pause", TRUE)`, and `TLCGet` and `TLCSet` of a Java property, such as `"-Dname"` | None |
 | `Tail`, `SubSeq`, `ReplaceAllSubSeqs` or `LongestCommonPrefix` of strings where it cuts a character beyond `U+FFFF` in half | None |

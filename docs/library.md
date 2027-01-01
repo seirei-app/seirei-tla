@@ -33,13 +33,13 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `_CBORTrace` | 0 | pure TLA+ | MISSING |
+| `_CBORTrace` | 0 | pure TLA+ | Recorded |
 
 ### `_DotTrace`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `_DotTrace` | 0 | pure TLA+ | MISSING |
+| `_DotTrace` | 0 | pure TLA+ | Recorded |
 
 ### `FiniteSets`
 
@@ -76,8 +76,8 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `_JsonTrace` | 0 | pure TLA+ | MISSING |
-| `_TLCState` (local) | 0 | refused | Through the operators that use it |
+| `_JsonTrace` | 0 | pure TLA+ | Recorded |
+| `_TLCState` (local) | 0 | native | Recorded |
 | `_JsonTraceDump` (local) | 0 | pure TLA+ | Through the operators that use it |
 | `_JsonTraceLassoTarget` (local) | 0 | pure TLA+ | Through the operators that use it |
 | `_JsonTraceConstraint` (local) | 0 | pure TLA+ | Through the operators that use it |
@@ -105,19 +105,19 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
 | `_Update` (local) | 2 | pure TLA+ | Through the operators that use it |
-| `_Track` | 2 | pure TLA+ | MISSING |
-| `_Merge` (local) | 2 | pure TLA+ | Through the operators that use it |
-| `_Counts` | 0 | refused | MISSING |
-| `_CheckName` | 1 | pure TLA+ | MISSING |
-| `_PrintCounts` | 0 | pure TLA+ | MISSING |
+| `_Track` | 2 | pure TLA+ | Recorded |
+| `_Merge` (local) | 2 | pure TLA+ | Recorded |
+| `_Counts` | 0 | native | Recorded |
+| `_CheckName` | 1 | pure TLA+ | Recorded |
+| `_PrintCounts` | 0 | pure TLA+ | Recorded |
 
 ### `Randomization`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `RandomSubset` | 2 | refused | MISSING |
-| `RandomSetOfSubsets` | 3 | refused | MISSING |
-| `TestRandomSetOfSubsets` | 3 | pure TLA+ | MISSING |
+| `RandomSubset` | 2 | native | Recorded |
+| `RandomSetOfSubsets` | 3 | native | Recorded |
+| `TestRandomSetOfSubsets` | 3 | pure TLA+ | Recorded |
 
 ### `Reals`
 
@@ -152,7 +152,7 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
 | `_TLAPlusCounterExampleModule` (local) | 0 | pure TLA+ | Through the operators that use it |
-| `_TLAPlusCounterExample` | 0 | pure TLA+ | MISSING |
+| `_TLAPlusCounterExample` | 0 | pure TLA+ | Recorded |
 
 ### `_TLCActionTrace`
 
@@ -161,25 +161,25 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 | `_extends` (local) | 0 | pure TLA+ | Through the operators that use it |
 | `_next` (local) | 0 | pure TLA+ | Through the operators that use it |
 | `_TLCTraceModule` (local) | 0 | pure TLA+ | Through the operators that use it |
-| `_TLCTrace` | 0 | pure TLA+ | MISSING |
+| `_TLCTrace` | 0 | pure TLA+ | Recorded |
 
 ### `TLCExt`
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `AssertEq` | 2 | pure TLA+ | MISSING |
-| `AssertError` | 2 | refused | MISSING |
-| `TLCGetOrDefault` | 2 | refused | MISSING |
-| `TLCGetAndSet` | 4 | pure TLA+ | MISSING |
-| `CounterExample` | 0 | refused | MISSING |
-| `ToTrace` | 1 | refused | MISSING |
-| `TLCModelValue` | 1 | refused | MISSING |
+| `AssertEq` | 2 | pure TLA+ | Recorded |
+| `AssertError` | 2 | native | Recorded |
+| `TLCGetOrDefault` | 2 | native | Recorded |
+| `TLCGetAndSet` | 4 | pure TLA+ | Recorded |
+| `CounterExample` | 0 | native | Recorded |
+| `ToTrace` | 1 | native | Recorded |
+| `TLCModelValue` | 1 | native | Recorded |
 | `TLCDefer` | 1 | native | Recorded |
 | `TLCNoOp` | 1 | native | Recorded |
-| `PickSuccessor` | 1 | refused | It asks a person. |
-| `TLCCache` | 2 | refused | MISSING |
-| `TLCFP` | 1 | refused | MISSING |
-| `TLCEvalDefinition` | 1 | refused | MISSING |
+| `PickSuccessor` | 1 | native | Recorded |
+| `TLCCache` | 2 | native | Recorded |
+| `TLCFP` | 1 | native | Recorded |
+| `TLCEvalDefinition` | 1 | native | Recorded |
 
 ### `_TLCTESpec`
 
@@ -191,7 +191,7 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 | `_conjunct` (local) | 2 | pure TLA+ | Through the operators that use it |
 | `_subVars` (local) | 0 | pure TLA+ | Through the operators that use it |
 | `_TLCTraceModule` (local) | 0 | pure TLA+ | Through the operators that use it |
-| `_TLCTrace` | 0 | pure TLA+ | MISSING |
+| `_TLCTrace` | 0 | pure TLA+ | Recorded |
 
 ### `TLC`
 
@@ -217,7 +217,7 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
 | `_TLCTraceModule` (local) | 0 | pure TLA+ | Through the operators that use it |
-| `_TLCTrace` | 0 | pure TLA+ | MISSING |
+| `_TLCTrace` | 0 | pure TLA+ | Recorded |
 
 ### `_TLCTrace`
 
@@ -227,9 +227,9 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 | `_TLCTraceSerialize` (local) | 2 | native | Through the operators that use it |
 | `_TLCTrace0` (local) | 1 | pure TLA+ | Through the operators that use it |
 | `_TLCTraceSilent` (local) | 0 | pure TLA+ | Through the operators that use it |
-| `_TLCTrace` | 0 | pure TLA+ | MISSING |
+| `_TLCTrace` | 0 | pure TLA+ | Recorded |
 | `_TLCTraceFileDeserialized` (local) | 0 | pure TLA+ | Through the operators that use it |
-| `_TLCState` (local) | 0 | refused | Through the operators that use it |
+| `_TLCState` (local) | 0 | native | Recorded |
 | `_TLCTraceLassoTarget` (local) | 0 | pure TLA+ | Through the operators that use it |
 | `_TLCTraceConstraint` (local) | 0 | pure TLA+ | Through the operators that use it |
 | `_TLCTraceView` (local) | 0 | pure TLA+ | Through the operators that use it |
@@ -238,9 +238,9 @@ These modules need no file. "Native" operators are code of `pkg/eval`, where TLC
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `_TETrace` | 0 | pure TLA+ | Recorded |
+| `_TETrace` | 0 | pure TLA+ | TLC chooses from a set that cannot be enumerated. |
 | `_TETraceLength` (local) | 0 | pure TLA+ | Through the operators that use it |
-| `_TEPosition` | 0 | pure TLA+ | Recorded |
+| `_TEPosition` | 0 | pure TLA+ | It needs `_TETrace`. |
 
 ## CommunityModules
 
@@ -438,7 +438,7 @@ No operators, only theorems or declarations.
 
 | Operator | Parameters | Implementation | Value test |
 |---|---|---|---|
-| `DotDiGraph` | 3 | native | MISSING |
+| `DotDiGraph` | 3 | native | Recorded |
 
 ### `HTML`
 

@@ -1,0 +1,432 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Randomization.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/util/RandomGenerator.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/EnumerableValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/IntervalValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetEnumValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfFcnsOrRcdsValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SubsetValue.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, getRandomSubset, getRandomSetOfSubsets, nextPrime and what they
+// use only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2018, 2019 Microsoft Research. All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+// The operators of `Randomization`. The same seed gives the same sets as in TLC.
+namespace eval
+
+/// Goes through the numbers below `size` in a random order: a linear congruential generator, whose period has all of
+/// them.
+@derive(Copy)
+priv struct Shuffle {
+    priv size: u64
+    priv modulus: u64
+    priv multiplier: u64
+    priv increment: u64
+    priv last: u64
+}
+
+priv fn new_shuffle(mut a: value.Arena, size: u32) -> Shuffle
+requires size > 0
+{
+    let (modulus, multiplier) = modulus_for(size)
+    let last = a.random_index(size).to_u64()
+    Shuffle { size: size.to_u64(), modulus, multiplier, increment: random_prime(mut a), last }
+}
+
+fn Shuffle.next(mut s: Shuffle) -> u64 {
+    while true {
+        s.last = (s.multiplier * s.last + s.increment) % s.modulus
+        if s.last < s.size { return s.last }
+    }
+    0
+}
+
+/// The modulus is the first number from `size` and 9 on that has a square factor and is no multiple of 4. The
+/// multiplier is one more than the product of its prime factors.
+priv fn modulus_for(size: u32) -> (u64, u64) {
+    let modulus = std.num.max(size.to_u64(), 9)
+    while true {
+        let product = product_of_primes(modulus)
+        if modulus % 4 != 0 && product != modulus { return (modulus, product + 1) }
+        modulus += 1
+    }
+    (9, 4)
+}
+
+/// The product of the different prime factors of `number`.
+priv fn product_of_primes(number: u64) -> u64 {
+    let rest = number
+    let product: u64 = 1
+    let factor: u64 = 2
+    while factor * factor <= rest {
+        if rest % factor == 0 {
+            product *= factor
+            while rest % factor == 0 { rest /= factor }
+        }
+        factor += 1
+    }
+    product * rest
+}
+
+/// TLC has a table of 1341 prime numbers. They are all those from the first to the last one.
+priv const PRIME_COUNT: u32 = 1341
+
+priv const FIRST_PRIME: u64 = 1277011
+
+priv const LAST_PRIME: u64 = 1295953
+
+priv fn random_prime(mut a: value.Arena) -> u64 {
+    let left = a.random_below(PRIME_COUNT)
+    let is_composite: Vec<bool> = Vec.filled(LAST_PRIME - FIRST_PRIME + 1, false)
+    let factor: u64 = 2
+    while factor * factor <= LAST_PRIME {
+        let multiple = (FIRST_PRIME + factor - 1) / factor * factor
+        while multiple <= LAST_PRIME {
+            is_composite[multiple - FIRST_PRIME] = true
+            multiple += factor
+        }
+        factor += 1
+    }
+    for i in 0..is_composite.len() {
+        if is_composite[i] { continue }
+        if left == 0 { return FIRST_PRIME + i }
+        left -= 1
+    }
+    LAST_PRIME
+}
+
+/// `RandomSubset(k, S)`
+priv fn random_subset(
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let .Some(wanted) = integer(a, values[0]) else {
+        fail wrong_operand(mut m, "RandomSubset", 1, "a nonnegative integer", values[0], .Argument)
+    }
+    let set = values[1]
+    if !a.is_enumerable(set) || !value.is_finite(mut a, set)? {
+        fail wrong_operand(mut m, "RandomSubset", 2, "a a finite set", set, .Argument)
+    }
+    // Java fails to make room for so many elements, and its message is only the number.
+    if wanted < 0 { fail m.refuse(.OperatorFailed { operator: "RandomSubset", text: "$wanted" }) }
+    if a.view(set) is .Interval { low, .. } {
+        return pick(mut a, wanted, value.size(mut a, set)?) { mut arena, i => arena.int((low.to_i64() + i.to_i64()).to_i32()) }?
+    }
+    if a.view(set) is .Lazy { form: .Functions | .Records | .Product, .. } { return random_part(mut a, wanted, set)? }
+    let elements = value.sorted_elements(mut a, set)? ?? []
+    pick(mut a, wanted, elements.len().to_u32()) { _, i => elements[i] }?
+}
+
+/// A set of `wanted` elements out of `size`, where `element` gives the one with a number. If there are not as many, TLC
+/// starts over and takes some several times.
+priv fn pick(
+    mut a: value.Arena
+    wanted: i32
+    size: u32
+    element: |mut value.Arena, u64| -> value.Value
+) -> value.Value fails { value.Error } {
+    if size == 0 { return a.set([]) }
+    let order = new_shuffle(mut a, size)
+    let count = std.num.min(wanted.to_u64(), size.to_u64())
+    a.check_growth(count)?
+    let picked: Vec<value.Value> = []
+    // After `size` numbers it has all of them, and more would only be the same again.
+    for _ in 0..count { picked.push(element(mut a, order.next())) }
+    a.set(picked)
+}
+
+/// Some elements of a set of functions, records or tuples, without a list of all. Each of them has a number, whose
+/// digits say which value each argument, field or item has.
+priv fn random_part(
+    mut a: value.Arena
+    wanted: i32
+    set: value.Value
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let count = part_choices(mut a, set)?
+    let .Some(size) = count else {
+        let parts = choices_of(mut a, set)?
+        // Java leaves the lowest number negative, which nothing here ever gets.
+        let start = a.random_long()
+        let picked: Vec<value.Value> = []
+        a.check_growth(wanted.to_u64())?
+        for i in 0..wanted.to_u64() {
+            let number = wide_sum(WIDE_STEP, i, if start == std.i64.MIN { 0 } else { std.num.max(start, -start).to_u64() })
+            let chosen: Vec<value.Value> = []
+            for at in 0..parts.len() {
+                let part = parts[parts.len() - 1 - at]
+                chosen.push(part[take_digit(mut number, part.len().to_u32())])
+            }
+            chosen.reverse()
+            picked.push(assembled(mut a, set, chosen)?)
+        }
+        return a.set(picked)
+    }
+    if size == 0 { return a.set([]) }
+    let parts = choices_of(mut a, set)?
+    let order = new_shuffle(mut a, size)
+    let picked: Vec<value.Value> = []
+    let taken = std.num.min(wanted.to_u64(), size.to_u64())
+    a.check_growth(taken)?
+    for _ in 0..taken {
+        let rest = order.next()
+        let chosen: Vec<value.Value> = []
+        for at in 0..parts.len() {
+            let part = parts[parts.len() - 1 - at]
+            chosen.push(part[rest % part.len()])
+            rest /= part.len()
+        }
+        chosen.reverse()
+        picked.push(assembled(mut a, set, chosen)?)
+    }
+    a.set(picked)
+}
+
+/// The step between two numbers for a set with more than 2147483647 elements: 2^63 - 25.
+priv const WIDE_STEP: u64 = 9223372036854775783
+
+/// `step * count + start`, as digits with 32 bits. The lowest one comes first.
+priv fn wide_sum(step: u64, count: u64, start: u64) -> Vec<u64>
+requires count <= std.u32.MAX.to_u64()
+{
+    let low = (step & 0xFFFFFFFF) * count
+    let high = (step >> 32) * count + (low >> 32)
+    let first = (low & 0xFFFFFFFF) + (start & 0xFFFFFFFF)
+    let second = (high & 0xFFFFFFFF) + (start >> 32) + (first >> 32)
+    [first & 0xFFFFFFFF, second & 0xFFFFFFFF, (high >> 32) + (second >> 32)]
+}
+
+/// Divides `number` by `base`, and gives the rest.
+priv fn take_digit(mut number: Vec<u64>, base: u32) -> u64
+requires base > 0
+{
+    let rest: u64 = 0
+    for i in 0..number.len() {
+        let at = number.len() - 1 - i
+        let part = (rest << 32) + number[at]
+        number[at] = part / base.to_u64()
+        rest = part % base.to_u64()
+    }
+    rest
+}
+
+/// How many elements the set has, or none if that is no number of the language. Like in TLC this sorts its parts.
+priv fn part_choices(
+    mut a: value.Arena
+    set: value.Value
+) -> Option<u32> needs { value.Predicates } fails { value.Error } {
+    let .Lazy { form, len } = a.view(set) else { return .Some(0) }
+    let sizes: Vec<u32> = []
+    if form == .Functions {
+        let keys = value.size(mut a, a.item(set, 0))?
+        let range = value.size(mut a, a.item(set, 1))?
+        if keys == 0 { return .Some(1) }
+        if range <= 1 { return .Some(range) }
+        // More factors than this are too many anyway.
+        sizes = Vec.filled(std.num.min(keys, 32).to_u64(), range)
+    } else {
+        // An empty part decides, also when another one has no end.
+        for i in 0..len { if is_without_elements(mut a, a.item(set, i))? { return .Some(0) } }
+        for i in 0..len { sizes.push(value.size(mut a, a.item(set, i))?) }
+    }
+    let product: u64 = 1
+    for size in sizes {
+        product *= size.to_u64()
+        if product > std.i32.MAX.to_u64() { return .None }
+    }
+    .Some(product.to_u32())
+}
+
+priv fn is_without_elements(mut a: value.Arena, set: value.Value) -> bool needs { value.Predicates } fails { value.Error } {
+    value.is_finite(mut a, set)? && value.size(mut a, set)? == 0
+}
+
+/// The values that each argument, field or item can have, in the order of TLC.
+priv fn choices_of(
+    mut a: value.Arena
+    set: value.Value
+) -> Vec<Vec<value.Value>> needs { value.Predicates } fails { value.Error } {
+    let .Lazy { form, len } = a.view(set) else { return [] }
+    if form == .Functions {
+        let range = listed_elements(mut a, a.item(set, 1))?
+        return [range.clone() for _ in 0..value.size(mut a, a.item(set, 0))?]
+    }
+    [listed_elements(mut a, a.item(set, i))? for i in 0..len]
+}
+
+/// The elements in the order in which the list of them has them, which can be unsorted for a set that was lazy.
+priv fn listed_elements(
+    mut a: value.Arena
+    set: value.Value
+) -> Vec<value.Value> needs { value.Predicates } fails { value.Error } {
+    let .Some(list) = value.as_explicit_set(mut a, set)? else { return [] }
+    let .Set { len } = a.view(list) else { return [] }
+    [a.item(list, i) for i in 0..len]
+}
+
+/// The element of `set` with these values.
+priv fn assembled(
+    mut a: value.Arena
+    set: value.Value
+    values: [value.Value]
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let .Lazy { form, .. } = a.view(set) else { return set }
+    match form {
+        .Functions => {
+            let keys = value.sorted_elements(mut a, a.item(set, 0))? ?? []
+            a.sorted_function([(keys[i], values[i]) for i in 0..keys.len()])
+        }
+        .Records => a.record([(a.field(set, i.to_u32()), values[i]) for i in 0..values.len()])
+        _ => a.tuple(values)
+    }
+}
+
+/// `RandomSetOfSubsets(k, n, S)`
+priv fn random_subsets(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let name = "RandomSetOfSubsets"
+    let numbers: Vec<i32> = []
+    for i in 0..2 {
+        let found = integer(a, values[i])
+        if !(found is .Some(number) && number >= 0) {
+            fail wrong_operand(mut m, name, i.to_u32() + 1, "a nonnegative integer", values[i], .Argument)
+        }
+        numbers.push(found ?? 0)
+    }
+    let size = base_size(mut a, mut m, name, values[2])?
+    refuse_too_many(mut a, mut m, name, values[0], numbers[0], size)?
+    if numbers[1].to_u32() > size {
+        fail wrong_operand(mut m, name, 2, "a nonnegative integer in range 0..Cardinality(S)", values[1], .Argument)
+    }
+    // Without elements every choice is the empty set.
+    let probability = if size == 0 { 0.0 } else { numbers[1].to_f64() / size.to_f64() }
+    toss_subsets(p, mut a, numbers[0], probability, values[2])?
+}
+
+/// `RandomSubsetSet(k, p, S)`, whose messages call it by another name.
+priv fn random_subsets_by_text(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let name = "RandomSubsetSetProbability"
+    let count = integer(a, values[0])
+    if !(count is .Some(number) && number >= 0) {
+        fail wrong_operand(mut m, name, 1, "a nonnegative integer", values[0], .Argument)
+    }
+    let .Str { name: text } = a.view(values[1]) else {
+        fail wrong_operand(mut m, name, 2, "a string literal representing a probability", values[1], .Argument)
+    }
+    let parsed = java_double(mut m, a.text(text, p.strings).to_owned())?
+    let probability = parsed ?? -1.0
+    if probability < 0.0 || 1.0 < probability {
+        fail wrong_operand(mut m, name, 2, "a string literal does not represent a parsable probability", values[1], .Argument)
+    }
+    let size = base_size(mut a, mut m, name, values[2])?
+    refuse_too_many(mut a, mut m, name, values[0], count ?? 0, size)?
+    toss_subsets(p, mut a, count ?? 0, probability, values[2])?
+}
+
+priv fn base_size(
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    set: value.Value
+) -> u32 needs { value.Predicates } fails { value.Error } {
+    if !a.is_enumerable(set) || !value.is_finite(mut a, set)? {
+        fail wrong_operand(mut m, operator, 3, "a finite set", set, .Argument)
+    }
+    value.size(mut a, set)?
+}
+
+/// A set with `size` elements has only so many subsets.
+priv fn refuse_too_many(
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    given: value.Value
+    count: i32
+    size: u32
+) fails { value.Error } {
+    if size < 31 && count.to_u32() > (1 << size) {
+        fail wrong_operand(mut m, operator, 1, "a nonnegative integer that is smaller than the subset's size of 2^$size", given, .Argument)
+    }
+}
+
+/// Makes `count` subsets, where each element is in with this probability, and drops the duplicates.
+priv fn toss_subsets(
+    p: Program
+    mut a: value.Arena
+    count: i32
+    probability: f64
+    set: value.Value
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let elements = value.sorted_elements(mut a, set)? ?? []
+    let found: Vec<value.Value> = []
+    let hashes: Vec<u32> = []
+    let known: Set<value.Value> = Set.new()
+    for _ in 0..count {
+        let chosen: Vec<value.Value> = []
+        for element in elements { if a.random_fraction() < probability { chosen.push(element) } }
+        let subset = a.sorted_set(chosen)
+        if !known.insert(value.normalize_open(mut a, subset)?) { continue }
+        found.push(subset)
+        hashes.push(print_hash(tlc_fingerprint(p, mut a, subset, empty_fingerprint(p))?))
+    }
+    let order = hash_order(hashes, (count.to_f64() * probability).to_u64())
+    a.set([found[i] for i in order])
+}
+
+/// The number that a text stands for in Java, or none. A hexadecimal one is refused.
+priv fn java_double(mut m: Machine, text: str) -> Option<f64> fails { value.Error } {
+    let first: u64 = 0
+    let end = text.len()
+    while first < end && text.byte(first) <= ' ' { first += 1 }
+    while end > first && text.byte(end - 1) <= ' ' { end -= 1 }
+    let digits = text[first..end].clone()
+    let at: u64 = if digits.starts_with("-") || digits.starts_with("+") { 1 } else { 0 }
+    let sign = if digits.starts_with("-") { -1.0 } else { 1.0 }
+    let rest = digits[at..].clone()
+    if rest == "NaN" { return .Some(std.f64.NAN) }
+    if rest == "Infinity" { return .Some(sign * std.f64.INFINITY) }
+    if rest.starts_with("0x") || rest.starts_with("0X") {
+        fail m.refuse(.Unsupported { construct: "the hexadecimal number $digits" })
+    }
+    if rest.len() > 1 && std.slice.any([rest.ends_with("d"), rest.ends_with("D"), rest.ends_with("f"), rest.ends_with("F")], { it => it }) {
+        rest = rest[0..rest.len() - 1].clone()
+    }
+    if !is_decimal(rest) { return .None }
+    let found: Option<f64> = try std.num.parse_f64(rest)
+    let .Some(number) = found else { return .None }
+    .Some(sign * number)
+}
+
+/// Whether the text has the form `1.5e-3`, where the digits on one side of the point, and the exponent, can be missing.
+priv fn is_decimal(text: str) -> bool {
+    let at: u64 = 0
+    let count: u64 = 0
+    while at < text.len() && is_digit(text.byte(at)) { at += 1 }
+    count = at
+    if at < text.len() && text.byte(at) == '.' {
+        at += 1
+        let start = at
+        while at < text.len() && is_digit(text.byte(at)) { at += 1 }
+        count += at - start
+    }
+    if count == 0 { return false }
+    if at == text.len() { return true }
+    if text.byte(at) != 'e' && text.byte(at) != 'E' { return false }
+    at += 1
+    if at < text.len() && (text.byte(at) == '+' || text.byte(at) == '-') { at += 1 }
+    let start = at
+    while at < text.len() && is_digit(text.byte(at)) { at += 1 }
+    at > start && at == text.len()
+}
+
+priv fn is_digit(byte: u8) -> bool { byte >= '0' && byte <= '9' }

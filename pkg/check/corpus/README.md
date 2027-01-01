@@ -7,7 +7,7 @@ oracle/record.sh path/to/tla2tools.jar           # records again
 oracle/record.sh --check path/to/tla2tools.jar   # fails if TLC says something else
 ```
 
-Each takes about three minutes. `--only TEXT` takes only the cases with `TEXT` in their name.
+Each takes about four minutes. `--only TEXT` takes only the cases with `TEXT` in their name.
 
 ## Cases
 
@@ -25,7 +25,15 @@ A case is a `.cfg`. A line `\* MODULE Other` names its module. Without it, the m
 | `Levels*` | 32 | `TLCGet("level")` in `ENABLED`, under a prime, in values that are built later, where the next-state relation is split, and in constants |
 | `Registers*` | 8 | Registers that `ASSUME`, `Init` and `Next` write. Printing a trace writes them again. |
 | `Exit*` | 17 | `TLCSet("exit", TRUE)` in each place |
+| `Graph*` | 23 | `CounterExample` and `ToTrace` in postconditions, after each kind of violation and after `ALIAS` |
+| `Possible*` | 21 | `_POSSIBLE` with states and steps, its counts, and what it does when a constraint cuts or a predicate fails |
+| `Ext*`, `Random*`, `Pick*` | 24 | The operators of `TLCExt` and `Randomization` in a search |
+| `Export*` | 9 | The modules that write a counterexample to a file. Each one reads its file again and prints it. |
 | `Values*` | 71 | How a value is written after it went through the queue of states |
+
+A line `\* COMMUNITY` is for a model that needs the community modules. To record it, give their jar with `--community path/to/CommunityModules-deps.jar`.
+
+The folder [`own`](own) has modules with the names of some of TLC, as a user can have them, and 41 cases that use them. TLC goes by the names, and has Java code for operators that its own modules lack or hide: `TLCExt!Trace`, `Randomization!RandomSubsetSet`, and `_TLCState`. Record and compare it like the other one, with its path as the last argument.
 
 In `Errors*` the configuration replaces the operator `Bad`, and the error comes when `x` is 2. The last part of the name is the class, and the part before it is the place. Recursion without end is not a case, because its message depends on the size of the Java stack.
 

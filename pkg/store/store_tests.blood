@@ -216,7 +216,7 @@ priv fn pour(big: i32, small: i32) -> Vec<(i32, i32)> {
 priv fn seen_as(
     mut a: value.Arena,
     strings: value.Strings,
-    fp: fpset.Fp64,
+    fp: fingerprint.Fp64,
     jugs: (i32, i32),
     mut out: std.bytes.Bytes,
 ) -> u64 fails { value.Error } {
@@ -227,7 +227,7 @@ priv fn seen_as(
 }
 
 test "running the model again along the fingerprints gives the shortest way back" {
-    let fp = fpset.Fp64.new(0)?
+    let fp = fingerprint.Fp64.new(0)?
     let a = value.Arena.new()
     let strings = value.Strings.new()
     let bytes = std.bytes.Bytes.new()

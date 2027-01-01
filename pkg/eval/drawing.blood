@@ -222,9 +222,6 @@ priv fn java_class(a: value.Arena, v: value.Value) -> str {
     "tlc2.value.impl.$name"
 }
 
-/// The fingerprint that `FP64.New()` starts with for the first polynomial of TLC.
-priv const EMPTY_FINGERPRINT: u64 = 0x911498AE0E66BAD6
-
 /// Starts `DotDiGraph(G, VL(_), EL(_))`. The course goes through the nodes first, then through the edges.
 priv fn start_dot(
     p: Program
@@ -296,7 +293,7 @@ priv fn dot_name(
     mut a: value.Arena
     node: value.Value
 ) -> str needs { value.Predicates, World } fails { value.Error } {
-    "${tlc_fingerprint(p, mut a, node, EMPTY_FINGERPRINT)?.to_i64()}"
+    "${tlc_fingerprint(p, mut a, node, empty_fingerprint(p))?.to_i64()}"
 }
 
 priv fn dot_items(
