@@ -244,8 +244,13 @@ priv fn reported_failure(
     for _ in 0..value.MAX_FAILED_MESSAGES {
         if !error.undecided(a) { break }
         provide { Live(p, m.frames_below + m.frames.len().to_u32()) } {
-            let .Err(next) = try describe(p, mut a, error, p.strings) else { return error }
-            error = failure_of(mut m, next)
+            match try describe(p, mut a, error, p.strings) {
+                .Ok(text) => {
+                    error.text = .Some(Box.new(text))
+                    return error
+                }
+                .Err(next) => error = failure_of(mut m, next)
+            }
         }
     }
     error

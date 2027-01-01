@@ -675,6 +675,15 @@ ETLCSet10
 "s:"
 "joined"
 "s:joined"
+First
+"pp"
+"1"
+Second
+"qq"
+"2"
+EStartOrder
+CHOOSE
+EMessageOnce
 ====
 --unknown--
 -------------------------------- MODULE
@@ -689,7 +698,6 @@ INSTANCE
 Seq
 S
 Len
-CHOOSE
 t
 \leq.
 Append
@@ -749,6 +757,8 @@ pause
 s:
 joined
 s:joined
+pp
+qq
 SelectInSeq
 Insert
 Cons
@@ -815,4 +825,6 @@ ab
 <<[n \in {{}, {1}} |-> <expression line 58, col 49 to line 58, col 56 of module TlcOperators>]>>
 SUBSET (1..9)
 expected 1
+pp1
+qq2
 UnnamedAction

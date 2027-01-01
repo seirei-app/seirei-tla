@@ -19,8 +19,8 @@ provide { eval.World.Live } {
 
 1. `intern_names` numbers the strings in TLC's order, which decides what `CHOOSE` takes from a set of strings. Its second argument holds the model values and strings of the configuration file.
 2. `compile` takes the values of the constants and gives a `Program`. It refuses a number above 2147483647 and a decimal number anywhere in the modules outside of the proofs, as TLC does before it starts. Any other mistake shows only when something evaluates it.
-3. `prepare` evaluates every constant definition once. It is optional. Without it each arena does so when it first needs one.
-4. `evaluate` gives the value of a definition or an assumption. The state is a tuple with a value for every entry of `spec.variables`.
+3. `prepare` evaluates every constant definition once, in TLC's order. Skip it only if TLC's exact answers do not matter: without it each arena evaluates a definition when it first needs one. Then strings that are new order differently, which `CHOOSE` can show, and a `TLCSet` or a `PrintT` in a definition that nothing uses does not run.
+4. `evaluate` gives the value of a definition or an assumption. `Root.Definition` evaluates the body again, and `Root.Use` takes the value that `prepare` found. The state is a tuple with a value for every entry of `spec.variables`.
 
 Workers share the `Program`, which never changes, and the table of strings must not change after `compile` either. Each worker needs a clone of the arena that `compile` got.
 
@@ -35,7 +35,7 @@ An evaluation reaches outside through the service `World`. All workers share one
 | `print` | `Print` and `PrintT`. If it fails, so does the evaluation. |
 | `seconds` | `JavaTime` |
 | `number` | Strings that no source contains, such as the value of `"a" \o "b"`. Each new text gets a number, the same one for every worker. Strings order by it, after those of the sources. |
-| `stop`, `is_stopped` | `TLCSet("exit", TRUE)`. Whoever evaluates has to ask. |
+| `stop`, `is_stopped` | `TLCSet("exit", TRUE)`. Whoever evaluates has to ask. In `prepare` it stops nothing, as in TLC. |
 | `fact` | `TLCGet("level")`, `TLCGet("distinct")` and the other names that TLC knows itself. They are about a search for states, so `World.Live` knows none. Without an answer the evaluation fails with `Unsupported`. |
 
 `World.Live` prints to the standard output and reads the clock.
@@ -97,7 +97,7 @@ The other operators of those modules are evaluated from their text. Temporal for
 | An operator argument that recursion passes on, as in `R(Op(_), n) == IF n = 0 THEN Op(0) ELSE R(LAMBDA z : z + n, n - 1)` | `n` in the `LAMBDA` is the `n` of the place where `Op` is applied. `R(Id, 3)` is 0. | `n` is the one where the `LAMBDA` is written, as TLA+ defines it. `R(Id, 3)` is 1. |
 | A warning, for example for an `EXCEPT` outside the domain | Printed | Nothing |
 
-Without `prepare`, one message can differ. An argument outside of the domain of a constant function reads `In applying the function` while that function is not built, and `Attempted to apply function` once it is. TLC builds such functions before it starts, and here that depends on what the arena evaluated before.
+Without `prepare`, a message can differ too. An argument outside of the domain of a constant function reads `In applying the function` while that function is not built, and `Attempted to apply function` once it is. TLC builds such functions before it starts, and here that depends on what the arena evaluated before.
 
 ## Limits
 

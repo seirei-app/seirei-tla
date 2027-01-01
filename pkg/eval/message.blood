@@ -21,6 +21,7 @@ namespace eval
 /// Printing a value can fail, for example because a set in it has no order. Then the text is that of the
 /// new failure, as in TLC, up to `value.MAX_FAILED_MESSAGES` in a row.
 pub fn message(program: Program, mut a: value.Arena, error: Error, strings: value.Strings) -> str needs { World } {
+    if error.text is .Some(known) { return known.get() }
     provide { Log.Live, Live(program, 0) } {
         let current = error.clone()
         for _ in 0..value.MAX_FAILED_MESSAGES {

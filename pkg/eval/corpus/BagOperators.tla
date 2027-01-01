@@ -140,4 +140,7 @@ EBagCardinality5 == BagCardinality(<<"a">>)
 EBagCardinality6 == BagCardinality(<<1, 0>>)
 EBagCardinality7 == BagCardinality(<<2147483647, 1>>)
 EBagCardinality8 == BagCardinality(Named)
+EOrderCup == <<0>> (+) 2
+EOrderCardinality == BagCardinality(<<2147483647, 1, "a">>)
+EOrderCardinalityFirst == BagCardinality(<<"a", 2147483647, 1>>)
 ====

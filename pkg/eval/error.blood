@@ -12,6 +12,8 @@ pub struct Error {
     /// It came up in a `TLCEval` or a `TLCGet`. TLC turns every error there into one of another class, so a
     /// membership test does not report it as undecided.
     pub wrapped: bool
+    /// The text, if making it was part of the evaluation. Making it again could print again.
+    priv text: Option<Box<str>>
 }
 
 /// The most entries of `Error.calls`.
@@ -161,5 +163,5 @@ priv fn refuse(kind: Error.Kind, place: sema.Place) -> Error {
 }
 
 priv fn placeless(kind: Error.Kind) -> Error {
-    Error { kind: kind.clone(), place: .None, calls: [], omitted: 0, wrapped: false }
+    Error { kind: kind.clone(), place: .None, calls: [], omitted: 0, wrapped: false, text: .None }
 }

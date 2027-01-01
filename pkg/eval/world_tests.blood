@@ -31,6 +31,30 @@ test "output that cannot be written is an error" {
     }
 }
 
+test "the message of an error prints what it evaluates once" {
+    let lab = lab([("M", "$STANDARD_MODULES\nE == Assert(FALSE, {n \\in SUBSET {1} : PrintT(n)})")])?
+    provide { World.Live, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+        assert lab.answer_in_world("E")?.contains("{{}, {1}}")
+        assert std.sys.Stdio.Capture.stdout_text()? == "{}\n{1}\n"
+    }
+}
+
+test "a used definition has the value that prepare found" {
+    let lab = lab([("M", "$STANDARD_MODULES\nE == PrintT(1)")])?
+    provide { World.Live, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+        prepare(lab.program, mut lab.arena, lab.strings)
+        let .Definition(id) = root_named(lab, "E")? else { fail Refused { message: "no definition" } }
+        assert evaluate(lab.program, mut lab.arena, .Use(id), .None)? == lab.arena.bool(true)
+        assert std.sys.Stdio.Capture.stdout_text()? == "1\n"
+    }
+}
+
+// A constant definition that fails is given up in the middle of the selections around it.
+test "a selection goes on after a constant definition failed inside another one" {
+    let definitions = "Partial == [k \\in 1..2 |-> SelectSeq(<<k, 5>>, LAMBDA y : IF k = 2 THEN 1 \\div 0 = 1 ELSE y > 1)]"
+    assert still_answers("$definitions\nE == SelectSeq(<<7, 8>>, LAMBDA i : Partial[1] = <<5>>)", ["E"])? == ["<<7, 8>>"]
+}
+
 test "TLCSet exit is passed on, and only TRUE counts" {
     let lab = lab([("M", "$STANDARD_MODULES\nNo == TLCSet(\"exit\", FALSE)\nYes == TLCSet(\"exit\", TRUE)")])?
     provide { World.Live, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {

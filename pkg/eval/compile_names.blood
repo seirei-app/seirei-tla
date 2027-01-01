@@ -100,9 +100,13 @@ priv fn compile_evaluated(
     let is_constant = !c.is_above_constant
     c.is_above_constant = was_above || !is_constant
     if !is_constant { return .Primitive { operator: .Standard(.TlcEval), operands } }
+    let .Expr(operand) = spec.arguments[arguments.start.to_u64()] else { return .Refused(.NotAnExpression) }
+    if c.once.lookup(operand.index) is .Some(memo) { return .EvaluatedOnce { operands, memo } }
     let code = c.program.code_lists[operands.start.to_u64()].index
     let empty = value.Env.empty()
-    .EvaluatedOnce { operands, memo: a.bind(empty, .Delayed { code, env: empty }) }
+    let memo = a.bind(empty, .Delayed { code, env: empty })
+    c.once.insert(operand.index, memo)
+    .EvaluatedOnce { operands, memo }
 }
 
 priv fn callee_of(c: Compiler, id: sema.Definition.Id) -> Callee {

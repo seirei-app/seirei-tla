@@ -212,4 +212,8 @@ ETLCSet7 == TLCSet("exit", TRUE)
 ETLCSet8 == TLCSet("pause", FALSE)
 ETLCSet9 == TLCSet(2, 1 \div 0)
 ETLCSet10 == TLCSet("s:" \o "joined", 3) /\ TLCGet("s:joined") = 3
+First == "pp" \o "1"
+Second == "qq" \o "2"
+EStartOrder == CHOOSE s \in {Second, First} : TRUE
+EMessageOnce == Assert(FALSE, {n \in SUBSET {1} : PrintT(n)})
 ====

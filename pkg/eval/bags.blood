@@ -23,9 +23,11 @@ priv fn bag_value(
         .BagCardinality => {
             let counts = value.function_pairs(mut a, x)?
                 ?? fail wrong_operand(mut m, operator.symbol(), 1, FINITE_FUNCTION, x, .Applying)
-            if !is_bag(a, counts) { fail wrong_operand(mut m, operator.symbol(), 1, "a bag", x, .Applying) }
             let sum = a.int(0)
-            for entry in counts { sum = add_counts(mut a, mut m, "BagCardinality", sum, 1, entry.1, x)? }
+            for entry in counts {
+                if !is_bag(a, [entry]) { fail wrong_operand(mut m, operator.symbol(), 1, "a bag", x, .Applying) }
+                sum = add_counts(mut a, mut m, "BagCardinality", sum, 1, entry.1, x)?
+            }
             sum
         }
         .BagIn => {
@@ -40,8 +42,12 @@ priv fn bag_value(
             counts[at].1
         }
         .BagCup => {
-            let (counts, others) = both(mut a, mut m, operator, values)?
+            let left = value.function_pairs(mut a, x)?
+            let right = value.function_pairs(mut a, values[1])?
+            // A null pointer comes up in TLC for what is no function at all.
+            let counts = left ?? fail not_a_bag(mut m, operator.symbol(), 1, x)
             if !is_bag(a, counts) { fail wrong_operand(mut m, operator.symbol(), 1, "a bag", x, .Argument) }
+            let others = right ?? fail not_a_bag(mut m, operator.symbol(), 2, values[1])
             if !is_bag(a, others) { fail wrong_operand(mut m, operator.symbol(), 2, "a bag", values[1], .Argument) }
             merge(mut a, mut m, operator.symbol(), mut counts, others, counts.len(), values[1])?
             a.function(counts)
@@ -83,8 +89,7 @@ priv fn not_a_bag(mut m: Machine, operator: str, operand: u32, found: value.Valu
     m.refuse(.NotABag { operator: operator.clone(), operand, found })
 }
 
-/// The entries of both operands. Only `\oplus` needs a check for bags first, and there a null pointer comes up for
-/// what is not even a function.
+/// The entries of both operands of `\ominus` or `\sqsubseteq`.
 priv fn both(
     mut a: value.Arena
     mut m: Machine
@@ -99,7 +104,6 @@ priv fn both(
         let given = values[found.len()]
         let .Some(entries) = counts else {
             fail match operator {
-                .BagCup => not_a_bag(mut m, operator.symbol(), operand, given)
                 .BagDiff => wrong_operand(mut m, operator.symbol(), operand, "a bag", given, .Argument)
                 _ => wrong_operand(mut m, operator.symbol(), operand, FINITE_FUNCTION, given, .Applying)
             }
@@ -109,7 +113,7 @@ priv fn both(
     (found[0].clone(), found[1].clone())
 }
 
-priv fn is_bag(a: value.Arena, counts: Vec<(value.Value, value.Value)>) -> bool {
+priv fn is_bag(a: value.Arena, counts: [(value.Value, value.Value)]) -> bool {
     for entry in counts {
         let .Some(count) = integer(a, entry.1) else { return false }
         if count <= 0 { return false }

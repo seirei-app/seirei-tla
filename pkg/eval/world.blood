@@ -29,4 +29,14 @@ pub layer World.Live: World needs { std.sys.Clock, std.sys.Stdio } {
     fn fact(mut a: value.Arena, name: str) -> Option<value.Value> { .None }
 }
 
+/// The world while `prepare` runs. TLC has nothing to stop then, so `TLCSet("exit", TRUE)` only has its value.
+layer World.Startup: World needs { World } {
+    fn print(text: str) fails { std.sys.IoError } { World.print(text)? }
+    fn seconds() -> i64 { World.seconds() }
+    fn number(text: str) -> u32 { World.number(text) }
+    fn stop() {}
+    fn is_stopped() -> bool { World.is_stopped() }
+    fn fact(mut a: value.Arena, name: str) -> Option<value.Value> { World.fact(mut a, name) }
+}
+
 priv fn no_texts() -> Map<str, ()> { Map.new() }
