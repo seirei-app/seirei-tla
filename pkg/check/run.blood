@@ -1,0 +1,231 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/AbstractChecker.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, setErrState and isValid only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// What a search knows and owns. The model has the arena.
+priv linear struct Run {
+    priv options: Options
+    priv checks_deadlock: bool
+    priv actions: Vec<eval.Action>
+    /// `<Move(1) line 3, col 7 to line 3, col 11 of module M>` for each action.
+    priv labels: Vec<str>
+    priv formulas: Formulas
+    priv fingerprints: fpset.Fp64
+    priv seen: fpset.Set
+    priv states: store.Store
+    priv tally: Tally
+    /// The error that ended the search, or the last one if it goes on after errors.
+    priv stop: Option<Stop>
+    /// The code of the first violation after which the search went on.
+    priv passed: Option<u32>
+    /// No other state gets explored.
+    priv finished: bool
+    /// The states are generated another time after an error.
+    priv replaying: bool
+    priv traces: Vec<Trace>
+    /// The bytes of the state at hand. It is a field only to use its memory again.
+    priv bytes: std.bytes.Bytes
+}
+
+/// What gets evaluated in each state, in the order of the model.
+priv struct Formulas {
+    priv invariants: Vec<Formula>
+    priv initial_properties: Vec<Formula>
+    priv action_properties: Vec<Formula>
+    priv constraints: Vec<Formula>
+    priv action_constraints: Vec<Formula>
+}
+
+@derive(Copy)
+priv struct Formula {
+    priv root: eval.Root
+    priv place: sema.Place
+}
+
+priv fn formula_of(part: model.Part) -> Formula { Formula { root: .Definition(part.formula), place: part.place } }
+
+priv fn formulas_of(bound: model.Model) -> Formulas {
+    Formulas {
+        invariants: [formula_of(one.part) for one in bound.invariants]
+        initial_properties: [formula_of(one.part) for one in bound.implied_inits]
+        action_properties: [formula_of(one.part) for one in bound.implied_actions]
+        constraints: [formula_of(part) for part in bound.constraints]
+        action_constraints: [formula_of(part) for part in bound.action_constraints]
+    }
+}
+
+/// `setErrState`
+@derive(Copy)
+priv struct Stop {
+    priv code: u32
+    /// TLC generates the next states of `from` another time, to learn which expressions were around the error.
+    priv replays: bool
+    priv from: Found
+}
+
+@derive(Copy)
+priv struct Found {
+    priv state: value.Value
+    priv level: u64
+    /// Where the trace has it. A state outside of a constraint is not there, and neither is one that came before.
+    priv at: Option<store.Position>
+    /// Every variable has a value.
+    priv complete: bool
+}
+
+/// An evaluation that failed.
+priv struct Failure {
+    priv kind: Failure.Kind
+    priv text: str
+    /// The places around the error, from the outside in.
+    priv calls: Vec<str>
+}
+
+/// TLC goes on in different ways after these.
+@derive(Copy, Eq)
+priv enum Failure.Kind {
+    /// Its `EvalException`, which has a code of its own.
+    Module(u32)
+    Other
+    NoFingerprint
+    /// Its stack is exhausted.
+    TooDeep
+}
+
+fn Failure.code(f: Failure) -> u32 {
+    match f.kind {
+        .Module(code) => code
+        .TooDeep => STACK_OVERFLOW
+        .Other | .NoFingerprint => GENERAL
+    }
+}
+
+priv fn failure_of(mut bound: model.Model, error: eval.Error) -> Failure needs { eval.World } {
+    let text = eval.message(bound.program, mut bound.arena, error, bound.strings)
+    let kind = if error.kind is .TooDeep {
+        Failure.Kind.TooDeep
+    } else if error.undecided(bound.arena) {
+        Failure.Kind.Module(module_code(error))
+    } else {
+        Failure.Kind.Other
+    }
+    let calls = [eval.place_text(bound.program, use.place) for use in error.calls]
+    calls.reverse()
+    if error.place is .Some(place) { calls.push(eval.place_text(bound.program, place)) }
+    Failure { kind, text, calls }
+}
+
+priv fn plain_failure(text: str) -> Failure { Failure { kind: .Other, text: text.clone(), calls: [] } }
+
+priv fn report_problem(code: u32, text: str) needs { Listener } fails { std.sys.IoError } {
+    Listener.report(.Problem { code, text: text.clone() })?
+}
+
+/// Notes the error, and says whether to report it. Only the first one counts, unless the search goes on after errors.
+fn Run.set_error(mut run: Run, code: u32, from: Found, replays: bool) -> bool {
+    if run.stop.is_some() && !run.options.goes_on { return false }
+    run.stop = .Some(Stop { code, replays, from })
+    true
+}
+
+/// Tells what an expression that is about to be evaluated can learn with `TLCGet`.
+fn Run.look(mut run: Run, level: u64, next_level: u64) needs { Board } {
+    run.tally.level = level
+    run.tally.next_level = next_level
+    Board.post(run.tally)
+}
+
+/// Whether a formula holds in a state, or in the step to `next`.
+priv fn holds(
+    mut run: Run
+    mut bound: model.Model
+    formula: Formula
+    now: Found
+    next: Option<Found>
+) -> bool needs { Board, eval.World } fails { Failure } {
+    run.look(now.level, if next is .Some(after) { after.level } else { now.level + 1 })
+    let result = if next is .Some(after) {
+        try eval.evaluate_step(bound.program, mut bound.arena, formula.root, now.state, after.state)
+    } else {
+        try eval.evaluate(bound.program, mut bound.arena, formula.root, .Some(now.state))
+    }
+    match result {
+        .Ok(found) => truth_of(bound, formula, found)?
+        .Err(error) => fail failure_of(mut bound, error)
+    }
+}
+
+priv fn truth_of(bound: model.Model, formula: Formula, found: value.Value) -> bool fails { Failure } {
+    if bound.arena.view(found) is .Bool { value: answer } { return answer }
+    let place = eval.place_text(bound.program, formula.place)
+    fail plain_failure("TLC expected a boolean value, but did not find one. $place")
+}
+
+/// The fingerprint of a state. Like TLC this sorts the values of the state for good.
+priv fn fingerprint(
+    mut run: Run
+    mut bound: model.Model
+    state: value.Value
+) -> u64 needs { eval.World } fails { Failure } {
+    let normal = eval.normalize(bound.program, mut bound.arena, state) catch {
+        error => fail Failure { kind: .NoFingerprint, ..failure_of(mut bound, error) }
+    }
+    run.bytes.clear()
+    provide { value.Predicates.None } {
+        store.encode(mut bound.arena, items_of(bound, normal), bound.strings, mut run.bytes) catch {
+            _ => fail Failure { kind: .NoFingerprint, text: "A state has no normal form.", calls: [] }
+        }
+    }
+    run.fingerprints.of(run.bytes.view_of())
+}
+
+priv fn items_of(bound: model.Model, state: value.Value) -> Vec<value.Value> {
+    if bound.arena.view(state) is .Tuple { len } { [bound.arena.item(state, i) for i in 0..len] } else { [] }
+}
+
+/// Puts a state at the end of the queue.
+fn Run.enqueue(mut run: Run, mut bound: model.Model, found: Found) needs { eval.World, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    let .Some(at) = found.at else { return }
+    run.bytes.clear()
+    run.bytes.push_u64_le(found.level)
+    write_state(mut bound, found.state, mut run.bytes)?
+    run.states.push(at, run.bytes.view_of())?
+    run.tally.queued += 1
+}
+
+/// Takes the state that has waited longest.
+fn Run.dequeue(mut run: Run, mut bound: model.Model) -> Option<Found> needs { eval.World, std.sys.Fs } fails { std.sys.IoError } {
+    let taken = run.states.pop(mut run.bytes) catch {
+        store.Damaged { path } => fail std.sys.io(.Invalid, path)
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+    let .Some(at) = taken else { return .None }
+    run.tally.queued -= 1
+    let level = std.bytes.load_u64_le(run.bytes.view_of(), 0)
+    let state = read_state(mut bound, run.bytes.view_of()[8..]) catch { _ => fail std.sys.io(.Invalid, run.options.folder) }
+    .Some(Found { state, level, at: .Some(at), complete: true })
+}
+
+/// The bytes of a state in the queue and in `Trace`.
+priv fn write_state(
+    mut bound: model.Model
+    state: value.Value
+    mut out: std.bytes.Bytes
+) needs { eval.World } fails { Failure } {
+    let normal = eval.normalize(bound.program, mut bound.arena, state) catch { error => fail failure_of(mut bound, error) }
+    provide { value.Predicates.None } {
+        store.encode(mut bound.arena, items_of(bound, normal), bound.strings, mut out) catch {
+            _ => fail plain_failure("A state has no normal form.")
+        }
+    }
+}
+
+priv fn read_state(mut bound: model.Model, bytes: [u8]) -> value.Value needs { eval.World } fails { std.Malformed } {
+    let items = store.decode(mut bound.arena, bound.strings, bytes) { text => eval.World.number(text) }?
+    bound.arena.tuple(items)
+}

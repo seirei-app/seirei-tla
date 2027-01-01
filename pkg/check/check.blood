@@ -1,0 +1,232 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/ModelChecker.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, modelCheckImpl only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+pub struct Options {
+    /// False turns the check for deadlocks off. Otherwise the model decides.
+    pub check_deadlock: bool = true
+    /// Goes on after a violation of an invariant or an action property.
+    pub goes_on: bool = false
+    /// Where `RandomElement` starts.
+    pub seed: i64 = 0
+    /// Which polynomial the fingerprints use, below `fpset.POLYNOMIALS`.
+    pub polynomial: u64 = 0
+    /// A folder for what does not fit in memory. The run creates it, fails if it is there already, and removes it at the
+    /// end.
+    pub folder: str
+    /// The bytes of memory for the fingerprints, and for the queue.
+    pub fingerprint_memory: u64 = 268435456
+    pub queue_memory: u64 = 67108864
+    /// Leaves out the variables that did not change in each state of a behavior but the first and the last.
+    pub only_changes: bool = false
+}
+
+pub struct Summary {
+    /// What a shell sees.
+    pub status: u8
+    /// The code of `code.blood` behind the status.
+    pub code: u32
+    pub counts: Counts
+    /// The behavior of each problem that has one, in the order of the events.
+    pub traces: Vec<Trace>
+}
+
+/// A behavior from an initial state on.
+@derive(Eq)
+pub struct Trace {
+    /// The bytes of each state, see `read_state`.
+    priv states: Vec<Vec<u8>>
+    /// The last state had no value for some variable, and is not in `states`.
+    priv last_is_incomplete: bool
+}
+
+pub fn Trace.len(t: Trace) -> u64 { t.states.len() + (if t.last_is_incomplete { 1 } else { 0 }) }
+
+/// Explores the states of a model breadth-first, and checks its assumptions, invariants, action properties and
+/// postconditions, and that there is no deadlock. `Listener` hears each event as it comes.
+///
+/// It refuses a model with a part that it does not check, before anything else.
+pub fn run(
+    mut bound: model.Model
+    options: Options
+) -> Summary needs { eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    if unsupported(bound) is .Some(construct) {
+        return refuse(UNSUPPORTED, "seirei-tla does not check $construct yet.")?
+    }
+    let fingerprints = fpset.Fp64.new(options.polynomial) catch {
+        fpset.Fp64.OutOfRange { index } => return refuse(GENERAL, "There is no fingerprint polynomial $index.")?
+    }
+    bound.arena.seed_random(options.seed)
+    let split = match try split_next(mut bound) {
+        .Ok(actions) => actions
+        .Err(error) => {
+            let failure = failure_of(mut bound, error)
+            let summary = refuse(failure.code(), failure.text)?
+            return Summary { status: error.exit_status(bound.arena), ..summary }
+        }
+    }
+    let about = about_of(bound, split, options, fingerprints.of([]))
+    let strings = bound.strings.clone()
+    provide { Board.Live, Facts(move about, move strings) } { run_in(mut bound, options, split, fingerprints)? }
+}
+
+priv fn refuse(code: u32, text: str) -> Summary needs { Listener } fails { std.sys.IoError } {
+    report_problem(code, text)?
+    Summary { status: exit_status(code), code, counts: Counts { generated: 0, distinct: 0, queued: 0, depth: 0 }, traces: [] }
+}
+
+/// The first part of the model that no search here takes into account.
+priv fn unsupported(bound: model.Model) -> Option<str> {
+    if !bound.implied_temporals.is_empty() {
+        return .Some("the temporal property ${bound.implied_temporals[0].name}")
+    }
+    if bound.view is .Some(part) { return .Some("VIEW ${part.name}") }
+    if bound.symmetry is .Some(part) { return .Some("SYMMETRY ${part.name}") }
+    if bound.periodic is .Some(part) { return .Some("_PERIODIC ${part.name}") }
+    if !bound.possible.is_empty() { return .Some("_POSSIBLE ${bound.possible[0].name}") }
+    .None
+}
+
+priv fn split_next(mut bound: model.Model) -> Vec<eval.Action> needs { eval.World } fails { eval.Error } {
+    let .Some(next) = bound.next else { return [] }
+    eval.actions(bound.program, mut bound.arena, .Definition(next.formula))?
+}
+
+priv fn run_in(
+    mut bound: model.Model
+    options: Options
+    actions: [eval.Action]
+    fingerprints: fpset.Fp64
+) -> Summary needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    let labels: Vec<str> = []
+    for action in actions { labels.push(label_of(mut bound, action)) }
+    std.sys.Fs.make_dir_all(std.path.parent(options.folder) ?? ".")?
+    std.sys.Fs.create_dir(options.folder)?
+    errdefer remove_quietly(options.folder)
+    let states = store.Store.open(std.path.join(options.folder, "states"), options.queue_memory) catch {
+        store.Damaged { path } => fail std.sys.io(.Invalid, path)
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+    let run = Run {
+        options: options.clone(), checks_deadlock: options.check_deadlock && bound.check_deadlock
+        actions: actions.to_vec(), labels, formulas: formulas_of(bound), fingerprints: fingerprints.clone()
+        seen: fpset.Set.new(options.folder, options.fingerprint_memory, 1), states, tally: EMPTY_TALLY
+        stop: .None, passed: .None, finished: false, replaying: false, traces: [], bytes: std.bytes.Bytes.new()
+    }
+    let result = try search(mut run, mut bound)
+    let counts = run.counts()
+    let traces = std.mem.take(mut run.traces)
+    let closed = try close(move run)
+    let code = result?
+    closed?
+    std.sys.Fs.remove_tree(options.folder)?
+    Summary { status: exit_status(code), code, counts, traces }
+}
+
+priv fn remove_quietly(folder: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove_tree(folder) }
+
+priv fn close(move run: Run) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let Run { seen, states, .. } = move run
+    let closed = try seen.close()
+    states.close()?
+    closed?
+}
+
+priv fn label_of(mut bound: model.Model, action: eval.Action) -> str needs { eval.World } {
+    let name = eval.print_action(bound.program, mut bound.arena, action, bound.strings) catch { _ => eval.UNNAMED_ACTION.clone() }
+    let shown = if name == eval.UNNAMED_ACTION { "Action" } else { name }
+    "<$shown ${eval.place_text(bound.program, action.place)}>"
+}
+
+fn Run.counts(run: Run) -> Counts {
+    let generated = run.tally.generated()
+    Counts {
+        generated, distinct: run.tally.distinct, queued: run.tally.queued
+        depth: if generated == 0 { 0 } else { run.tally.depth }
+    }
+}
+
+/// Runs everything and gives the code that decides the exit status.
+priv fn search(
+    mut run: Run
+    mut bound: model.Model
+) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    run.look(0, 0)
+    if (try model.check_assumptions(mut bound)) is .Err(error) {
+        let code = error.kind.tlc_code() ?? GENERAL
+        report_problem(code, "$error")?
+        return code
+    }
+    Listener.report(.ComputingInitial)?
+    match compute_initial(mut run, mut bound)? {
+        .Done => {}
+        .Violated(code) => {
+            let _ = check_postconditions(mut run, mut bound)?
+            return code
+        }
+        .Failed { failure, at } => return fail_initial(mut run, mut bound, failure, at)?
+    }
+    Listener.report(.InitialDone { generated: run.tally.initial, distinct: run.tally.distinct })?
+    let code = search_from_initial(mut run, mut bound)?
+    Listener.report(.Finished(run.counts()))?
+    if code != NO_ERROR { return code }
+    if run.stop is .Some(stop) { stop.code } else { run.passed ?? NO_ERROR }
+}
+
+/// An error ended the initial states. TLC generates them another time, and the error decides the status only if it
+/// does not come up again.
+priv fn fail_initial(
+    mut run: Run
+    mut bound: model.Model
+    failure: Failure
+    at: Option<Found>
+) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    if at is .Some(found) {
+        let shown = print_fields(mut bound, plain_fields(bound, found), .None) catch {
+            e => {
+                // The state itself cannot be shown, which ends TLC at once.
+                report_problem(GENERAL, e.text)?
+                return GENERAL
+            }
+        }
+        report_problem(INITIAL_STATE, "${failure.text}\nWhile working on the initial state:\n$shown")?
+    } else {
+        report_problem(GENERAL, failure.text)?
+    }
+    run.replaying = true
+    let end = compute_initial(mut run, mut bound)?
+    let code = if end is .Failed { failure: again, .. } {
+        let _ = report_replay(again)?
+        if again.kind == .NoFingerprint { NO_FINGERPRINT } else { NESTED_EXPRESSION }
+    } else {
+        GENERAL
+    }
+    Listener.report(.Finished(run.counts()))?
+    code
+}
+
+priv fn search_from_initial(
+    mut run: Run
+    mut bound: model.Model
+) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    if run.actions.is_empty() {
+        if run.tally.queued > 0 {
+            report_problem(NO_NEXT_ACTION, "The model has states, but no next-state action that leads on from them.")?
+            return NO_NEXT_ACTION
+        }
+        report_success(run)?
+        return NO_ERROR
+    }
+    explore(mut run, mut bound)?
+    if run.stop is .Some(stop) { return if stop.replays { replay(mut run, mut bound, stop.from)? } else { stop.code } }
+    let code = check_postconditions(mut run, mut bound)?
+    if code == NO_ERROR && run.passed.is_none() { report_success(run)? }
+    code
+}
+
+priv fn report_success(run: Run) needs { Listener, std.sys.Fs } fails { std.sys.IoError } {
+    Listener.report(.Success(fpset.collisions(run.seen, run.tally.generated())?))?
+}

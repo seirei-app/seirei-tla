@@ -1,0 +1,87 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/output/EC.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the codes and errorConstantToExitStatus only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+pub const NO_ERROR: u32 = 0
+
+/// Everything without a code of its own.
+pub const GENERAL: u32 = 1000
+
+pub const STACK_OVERFLOW: u32 = 1005
+
+pub const INITIAL_STATE: u32 = 2102
+
+/// An error came up again when the states were generated another time, to find the expressions around it.
+pub const NESTED_EXPRESSION: u32 = 2103
+
+pub const ASSUMPTION_FALSE: u32 = 2104
+
+pub const ASSUMPTION_FAILED: u32 = 2105
+
+pub const INVARIANT_VIOLATED_INITIALLY: u32 = 2107
+
+pub const PROPERTY_VIOLATED_INITIALLY: u32 = 2108
+
+pub const INCOMPLETE_NEXT: u32 = 2109
+
+pub const INVARIANT_VIOLATED: u32 = 2110
+
+pub const INVARIANT_FAILED: u32 = 2111
+
+pub const ACTION_PROPERTY_VIOLATED: u32 = 2112
+
+pub const ACTION_PROPERTY_FAILED: u32 = 2113
+
+pub const DEADLOCK: u32 = 2114
+
+pub const NO_NEXT_ACTION: u32 = 2115
+
+pub const ASSERT_FAILED: u32 = 2132
+
+pub const NO_FINGERPRINT: u32 = 2147
+
+pub const UNSUPPORTED: u32 = 2156
+
+pub const POSTCONDITION_FALSE: u32 = 2404
+
+pub const POSTCONDITION_FAILED: u32 = 2405
+
+/// The exit status of a run that ends with this code.
+pub fn exit_status(code: u32) -> u8 {
+    match code {
+        NO_ERROR => 0
+        ASSUMPTION_FALSE | ASSUMPTION_FAILED | POSTCONDITION_FALSE | POSTCONDITION_FAILED => 10
+        DEADLOCK => 11
+        INVARIANT_VIOLATED_INITIALLY | INVARIANT_VIOLATED => 12
+        PROPERTY_VIOLATED_INITIALLY | ACTION_PROPERTY_VIOLATED | ACTION_PROPERTY_FAILED => 13
+        ASSERT_FAILED => 14
+        INCOMPLETE_NEXT | NO_NEXT_ACTION | NESTED_EXPRESSION | NO_FINGERPRINT => 75
+        INVARIANT_FAILED => 76
+        _ => 255
+    }
+}
+
+/// The code of an error that `eval.Error.undecided` tells, which TLC throws with a code of its own.
+priv fn module_code(error: eval.Error) -> u32 {
+    match error.kind {
+        .AssertionFailed { .. } => ASSERT_FAILED
+        .WrongOperand { wording: .OnlyArgument, .. } => 2283
+        .WrongOperand { wording: .Argument, wanted, .. } => if wanted.starts_with("an ") { 2266 } else { 2169 }
+        .WrongOperand { wording: .Applying, .. } => 2176
+        .WrongOperand { wording: .Form, .. } => 2182
+        .NotComparable { .. } => 2266
+        .NotAPredicate { .. } => 2169
+        .UnionOfOthers { .. } => 2177
+        .Arithmetic(.DivisionByZero) => 2179
+        .Arithmetic(.ZeroToTheZero) => 2180
+        .Arithmetic(.NotPositive { .. } | .NegativeExponent { .. }) => 2169
+        .Arithmetic(_) => 2178
+        .NoCardinality { .. } => 2181
+        .NotAnIndex { .. } => 2183
+        .EmptySequence { .. } => 2184
+        _ => 2158
+    }
+}

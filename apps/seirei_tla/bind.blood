@@ -1,7 +1,12 @@
 namespace seirei_tla
 
-/// Why a configuration file cannot be read as one.
-priv struct Unconfigured { priv message: str }
+/// A configuration that cannot be read, or that does not fit the specification.
+priv struct Unfit {
+    priv message: str
+    /// The code of TLC for the same mistake, if it has one.
+    priv code: Option<u32>
+    priv status: u8
+}
 
 /// Binds the configuration in `config` to the specification in `file`, evaluates the assumptions and prints what a
 /// checker would get. Warnings go to the error output.
@@ -9,28 +14,40 @@ priv fn bind(config_path: Option<str>, include: [str], file: str) -> u8
     needs { eval.World, std.sys.Fs, std.sys.Stdio }
     fails { sema.Error, std.sys.IoError }
 {
-    let path = if config_path is .Some(given) { given.clone() } else { default_config(file) }
-    let settings = read_config(path) catch {
-        Unconfigured { message } => {
-            std.sys.Stdio.eprintln(message)
-            return CONFIG_MISTAKE
-        }
-    }
-    let spec = sema.load(file, include)?
-    let bound = try {
-        let made = model.bind(move spec, settings)?
-        for warning in made.warnings { std.sys.Stdio.eprintln("$path: warning: $warning") }
-        model.check_assumptions(mut made)?
-        made
+    let path = config_path_of(config_path, file)
+    try {
+        let bound = bound_model(path, include, file)?
+        for warning in bound.warnings { std.sys.Stdio.eprintln("$path: warning: $warning") }
+        model.check_assumptions(mut bound) catch { error => fail unfit(path, error) }
+        std.sys.Stdio.write_out(describe(bound))?
+        0
     } catch {
-        error => {
-            let separator = if error.position.is_some() { ":" } else { ": " }
-            std.sys.Stdio.eprintln("$path$separator$error")
-            return error.exit_status()
+        Unfit { message, status, .. } => {
+            std.sys.Stdio.eprintln(message)
+            status
         }
+        sema.Error { kind, path, location } => fail sema.Error { kind, path, location }
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
     }
-    std.sys.Stdio.write_out(describe(bound))?
-    0
+}
+
+priv fn bound_model(
+    config_path: str
+    include: [str]
+    file: str
+) -> model.Model needs { eval.World, std.sys.Fs } fails { Unfit, sema.Error } {
+    let settings = read_config(config_path)?
+    let spec = sema.load(file, include)?
+    model.bind(move spec, settings) catch { error => fail unfit(config_path, error) }
+}
+
+priv fn unfit(path: str, error: model.Error) -> Unfit {
+    let separator = if error.position.is_some() { ":" } else { ": " }
+    Unfit { message: "$path$separator$error", code: error.kind.tlc_code(), status: error.exit_status() }
+}
+
+priv fn config_path_of(given: Option<str>, file: str) -> str {
+    if given is .Some(path) { path.clone() } else { default_config(file) }
 }
 
 /// The status of TLC for a mistake in a configuration file, also when there is no such file.
@@ -41,11 +58,11 @@ priv fn default_config(file: str) -> str {
     if file.ends_with(".tla") { "${file[0..file.len() - 4]}.cfg" } else { "$file.cfg" }
 }
 
-priv fn read_config(path: str) -> config.Config needs { std.sys.Fs } fails { Unconfigured } {
+priv fn read_config(path: str) -> config.Config needs { std.sys.Fs } fails { Unfit } {
     let source = std.sys.Fs.read(path) catch {
-        e => fail Unconfigured { message: "$path: ${std.sys.IoKind.message(e.kind)}" }
+        e => fail Unfit { message: "$path: ${std.sys.IoKind.message(e.kind)}", code: .None, status: CONFIG_MISTAKE }
     }
-    config.parse(source) catch { e => fail Unconfigured { message: "$path:$e" } }
+    config.parse(source) catch { e => fail Unfit { message: "$path:$e", code: .None, status: CONFIG_MISTAKE } }
 }
 
 priv fn describe(bound: model.Model) -> str {

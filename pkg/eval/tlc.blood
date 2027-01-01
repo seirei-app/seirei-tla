@@ -258,7 +258,7 @@ priv fn store(
     if a.register(register).is_none() {
         let (list, key) = match register {
             .Number { index } => (NUMBERS_IN_USE, a.int(index.to_i32()))
-            .Named { name } => (NAMES_IN_USE, a.string(name))
+            .Named { name: key } => (NAMES_IN_USE, a.string(key))
         }
         let keys = registers_in(a, list)
         keys.push(key)

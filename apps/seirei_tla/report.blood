@@ -1,0 +1,101 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/output/MP.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the texts of the messages about a search only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace seirei_tla
+
+/// Writes the messages that TLC writes with `-tool`, for programs that read those.
+layer Messages(started: i64): check.Listener needs { std.sys.Clock, std.sys.Stdio } {
+    fn report(event: check.Event) fails { std.sys.IoError } {
+        match event {
+            .ComputingInitial => write_message(2189, 0, "Computing initial states...")?
+            .InitialProgress { count } => write_message(2269, 0, "Computed $count initial states...")?
+            .InitialDone { generated, distinct } => {
+                let code: u32 = if generated == distinct { 2190 } else { 2191 }
+                write_message(code, 0, "${initial_text(generated, distinct)} at ${now()}.")?
+            }
+            .Progress(counts) => write_message(2200, 0, progress_text(counts, started))?
+            .Problem { code, text } => write_message(code, 1, text)?
+            .BehaviorStarts => write_message(2121, 1, BEHAVIOR)?
+            .BehaviorState { number, action, state } => write_message(2217, 4, "$number: $action\n$state")?
+            .Success(collisions) => write_message(2193, 0, success_text(collisions))?
+            .Finished(counts) => {
+                write_message(2200, 0, progress_text(counts, started))?
+                write_message(2199, 0, counts_text(counts))?
+                write_message(2194, 0, depth_text(counts))?
+            }
+        }
+    }
+}
+
+/// Writes the same for people.
+layer Lines: check.Listener needs { std.sys.Stdio } {
+    fn report(event: check.Event) fails { std.sys.IoError } {
+        let text = match event {
+            .ComputingInitial => "Computing initial states..."
+            .InitialProgress { count } => "Computed $count initial states..."
+            .InitialDone { generated, distinct } => "${initial_text(generated, distinct)}."
+            .Progress(counts) => "Progress(${counts.depth}): ${counts_text(counts)}"
+            .Problem { text, .. } => "Error: $text"
+            .BehaviorStarts => BEHAVIOR.clone()
+            .BehaviorState { number, action, state } => "State $number: $action\n$state"
+            .Success(collisions) => success_text(collisions)
+            .Finished(counts) => "${counts_text(counts)}\n${depth_text(counts)}"
+        }
+        std.sys.Stdio.write_out("$text\n")?
+    }
+}
+
+priv const BEHAVIOR: str = "The behavior up to this point is:"
+
+priv fn initial_text(generated: u64, distinct: u64) -> str {
+    let plural = if generated == 1 { "" } else { "s" }
+    if generated == distinct { return "Finished computing initial states: $generated distinct state$plural generated" }
+    "Finished computing initial states: $generated state$plural generated, with $distinct of them distinct"
+}
+
+priv fn counts_text(counts: check.Counts) -> str {
+    "${counts.generated} states generated, ${counts.distinct} distinct states found, ${counts.queued} states left on queue."
+}
+
+priv fn depth_text(counts: check.Counts) -> str { "The depth of the complete state graph search is ${counts.depth}." }
+
+priv fn progress_text(counts: check.Counts, started: i64) -> str needs { std.sys.Clock } {
+    let elapsed = std.num.max(elapsed_ms(started), 1).to_u64()
+    let generated = "${with_commas(counts.generated)} states generated (${with_commas(counts.generated * 60000 / elapsed)} s/min)"
+    let distinct = "${with_commas(counts.distinct)} distinct states found (${with_commas(counts.distinct * 60000 / elapsed)} ds/min)"
+    "Progress(${counts.depth}) at ${now()}: $generated, $distinct, ${with_commas(counts.queued)} states left on queue."
+}
+
+priv fn success_text(collisions: fpset.Collisions) -> str {
+    let text = "Model checking completed. No error has been found.\n  Estimates of the probability that seirei-tla did not check all reachable states\n  because two distinct states had the same fingerprint:\n  calculated (optimistic):  val = ${probability(collisions.optimistic)}"
+    if collisions.observed is .Some(actual) { text.push("\n  based on the actual fingerprints:  val = ${probability(actual)}") }
+    text
+}
+
+priv fn probability(p: f64) -> str { if p == 0.0 { "0.0" } else { fpset.probability_text(p) } }
+
+/// `1,234,567`
+priv fn with_commas(number: u64) -> str {
+    let digits = "$number"
+    let result = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { result.push(",") }
+        result.push(digits[i..i + 1])
+    }
+    result
+}
+
+priv fn elapsed_ms(started: i64) -> i64 needs { std.sys.Clock } { (std.time.wall_ns() - started) / 1000000 }
+
+/// The local time, such as `2027-01-31 15:04:05`.
+priv fn now() -> str needs { std.sys.Clock } {
+    let moment = std.sys.Clock.wall()
+    let here = std.time.local(moment) catch { _ => std.time.utc(moment) }
+    "${std.time.format_date(here.date)} ${std.time.format_time(here.time)[0..8]}"
+}
+
+priv fn write_message(code: u32, class: u32, text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("@!@!@STARTMSG $code:$class @!@!@\n$text\n@!@!@ENDMSG $code @!@!@\n")?
+}

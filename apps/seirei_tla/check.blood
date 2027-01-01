@@ -1,0 +1,97 @@
+namespace seirei_tla
+
+@derive(cli.Command)
+pub struct CheckOptions {
+    /// Look for modules in this folder after the folder of FILE. Give it once for each folder. The folders of the
+    /// variable TLA_LIBRARY come after these.
+    @cli.Command(short: "I", long: "include")
+    include: Vec<str>,
+    /// The configuration file. Without it, the one next to FILE with the same name.
+    @cli.Command(long: "config")
+    config: Option<str>,
+    /// Go on after a violation of an invariant or an action property. The exit status still tells of the first one.
+    @cli.Command(long: "continue")
+    goes_on: bool,
+    /// Do not check for deadlocks.
+    @cli.Command(long: "deadlock")
+    deadlock: bool,
+    /// Write the messages of TLC's `-tool` mode.
+    @cli.Command(long: "tool")
+    tool: bool,
+    /// How many workers explore states. Only 1 is supported.
+    @cli.Command(long: "workers")
+    workers: str = "1",
+    /// Where RandomElement starts.
+    @cli.Command(long: "seed")
+    seed: i64 = 0,
+    /// The polynomial for the fingerprints, from 0 to 130.
+    @cli.Command(long: "fp")
+    fp: u64 = 0,
+    /// Where to make the folder for states that do not fit in memory. Without it, where the system has temporary files.
+    @cli.Command(long: "metadir")
+    metadir: Option<str>,
+    /// Show only the variables that changed in the states of a behavior.
+    @cli.Command(long: "difftrace")
+    difftrace: bool,
+    /// The file of the root module.
+    @cli.Command(positional: true)
+    file: str,
+}
+
+/// The options that `check` also takes with one dash.
+priv const TLC_OPTIONS: [str; 9] = [
+    "-config", "-continue", "-deadlock", "-difftrace", "-fp", "-metadir", "-seed", "-tool", "-workers",
+]
+
+/// This tool writes no specification for a behavior, so there is nothing to turn off.
+priv const NO_TRACE_SPEC: str = "-noGenerateSpecTE"
+
+priv fn with_two_dashes(args: [str]) -> Vec<str> {
+    if args.is_empty() || args[0] != "check" { return args.to_vec() }
+    [if std.slice.any(TLC_OPTIONS, { known => known == arg }) { "-$arg" } else { arg.clone() } for arg in args if arg != NO_TRACE_SPEC]
+}
+
+/// Runs the check and gives the exit status.
+priv fn check_model(
+    options: CheckOptions
+) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { sema.Error, std.sys.IoError } {
+    if options.workers != "1" {
+        std.sys.Stdio.eprintln("seirei-tla explores states with one worker, so --workers can only be 1")
+        return 1
+    }
+    let started = std.time.wall_ns()
+    provide { eval.World.Live } {
+        if options.tool {
+            write_message(2185, 0, "Starting... (${now()})")?
+            let status = provide { Messages(started) } { run_check(options)? }
+            write_message(2186, 0, "Finished in ${elapsed_ms(started)}ms at (${now()})")?
+            status
+        } else {
+            provide { Lines } { run_check(options)? }
+        }
+    }
+}
+
+priv fn run_check(
+    options: CheckOptions
+) -> u8 needs { check.Listener, eval.World, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { sema.Error, std.sys.IoError } {
+    let include = options.include.clone()
+    if std.sys.Env.var("TLA_LIBRARY") is .Some(folders) {
+        for folder in folders.split(":") { if !folder.is_empty() { include.push(folder.clone()) } }
+    }
+    let path = config_path_of(options.config, options.file)
+    let bound = bound_model(path, include, options.file) catch {
+        Unfit { message, code, status } => {
+            check.Listener.report(.Problem { code: code ?? check.GENERAL, text: message })?
+            return status
+        }
+        sema.Error { kind, path, location } => fail sema.Error { kind, path, location }
+    }
+    for warning in bound.warnings { std.sys.Stdio.eprintln("$path: warning: $warning") }
+    let parent = if options.metadir is .Some(given) { given.clone() } else { std.sys.temp_dir() }
+    let summary = check.run(mut bound, check.Options {
+        check_deadlock: !options.deadlock, goes_on: options.goes_on, seed: options.seed, polynomial: options.fp
+        folder: std.path.join(parent, "seirei-tla-${std.time.wall_ns()}"), only_changes: options.difftrace
+    })?
+    summary.status
+}

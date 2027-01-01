@@ -1,0 +1,144 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/TLCStateMut.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, evalAlias and the printing of states only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// What a state is shown as: the values of the variables, or the fields of the ALIAS.
+priv struct Fields {
+    /// A variable without a value has none.
+    priv items: Vec<(str, Option<value.Value>)>
+    /// Whether an ALIAS gave the items.
+    priv is_alias: bool
+}
+
+/// The field of an ALIAS that says how to print the others.
+priv const FORMAT_FIELD: str = "_format"
+
+/// The field that an ALIAS without a value leaves in a state.
+priv const ALIAS_ERROR_FIELD: str = "_ALIASEvalError"
+
+priv fn plain_fields(bound: model.Model, found: Found) -> Fields {
+    let variables = bound.spec.modules[bound.spec.root.index.to_u64()].variables
+    let items: Vec<(str, Option<value.Value>)> = []
+    for i in 0..variables.len() {
+        let held = bound.arena.item(found.state, i.to_u32())
+        let assigned: Option<value.Value> = if eval.is_assigned(bound.program, held) { .Some(held) } else { .None }
+        items.push((bound.spec.name(.Variable(variables[i])), assigned))
+    }
+    Fields { items, is_alias: false }
+}
+
+/// The ALIAS in the step from `now` to `next`, or the variables of `now` if there is none or if it is no record. An
+/// ALIAS that fails adds a field with the message to the variables, because the behavior matters more.
+priv fn alias(
+    mut run: Run
+    mut bound: model.Model
+    now: Found
+    next: Found
+) -> Fields needs { Board, eval.World } fails { Failure } {
+    let plain = plain_fields(bound, now)
+    let .Some(part) = bound.alias else { return plain }
+    run.look(now.level, next.level)
+    let root = eval.Root.Definition(part.formula)
+    let found = eval.evaluate_step(bound.program, mut bound.arena, root, now.state, next.state) catch {
+        error => {
+            let text = failure_of(mut bound, error).text
+            plain.items.push((ALIAS_ERROR_FIELD.clone(), .Some(text_value(mut bound.arena, bound.strings, text))))
+            return plain
+        }
+    }
+    if !bound.arena.is_record(found) { return plain }
+    eval.sort(bound.program, mut bound.arena, found) catch { error => fail failure_of(mut bound, error) }
+    let .Record { len } = bound.arena.view(found) else { return plain }
+    let items: Vec<(str, Option<value.Value>)> = []
+    for i in 0..len {
+        let name = bound.arena.text(bound.arena.field(found, i), bound.strings).to_owned()
+        items.push((name, .Some(bound.arena.item(found, i))))
+    }
+    Fields { items, is_alias: true }
+}
+
+/// One line or more for each field. With `previous` a field that has the same value there is left out.
+priv fn print_fields(
+    mut bound: model.Model
+    shown: Fields
+    previous: Option<Fields>
+) -> str needs { eval.World } fails { Failure } {
+    let format = if shown.items.len() == 1 { "%s = %s\n" } else { "/\\ %s = %s\n" }
+    for (name, held) in shown.items {
+        if shown.is_alias && name == FORMAT_FIELD && held is .Some(text) && bound.arena.view(text) is .Str { name: given } {
+            format = bound.arena.text(given, bound.strings).to_owned()
+        }
+    }
+    let result = ""
+    for (name, held) in shown.items {
+        if shown.is_alias && name == FORMAT_FIELD { continue }
+        if previous is .Some(earlier) && name != ALIAS_ERROR_FIELD && is_unchanged(mut bound, earlier, name, held) { continue }
+        let text = "null"
+        if held is .Some(known) {
+            // A state outside of a constraint was not sorted yet. One that cannot be sorted is printed as it is.
+            let _ = try eval.sort(bound.program, mut bound.arena, known)
+            let line = eval.print(bound.program, mut bound.arena, known, bound.strings) catch { error => fail failure_of(mut bound, error) }
+            text = value.wrap(line, value.DEFAULT_WIDTH)
+        }
+        result.push(formatted(format, name, text))
+    }
+    result
+}
+
+priv fn is_unchanged(
+    mut bound: model.Model
+    earlier: Fields
+    name: str
+    held: Option<value.Value>
+) -> bool needs { eval.World } {
+    for (known, before) in earlier.items {
+        if known != name { continue }
+        let .Some(old) = before else { return held.is_none() }
+        let .Some(new) = held else { return false }
+        return eval.equal(bound.program, mut bound.arena, old, new) catch { _ => false }
+    }
+    false
+}
+
+/// `format` with `name` for the first `%s` or `%1$s` and `text` for the second or `%2$s`, as Java's `String.format`
+/// has it. `%n` is a line break and `%%` a percent sign. Everything else stays.
+priv fn formatted(format: str, name: str, text: str) -> str {
+    let result = ""
+    let used: u64 = 0
+    let at: u64 = 0
+    while at < format.len() {
+        let rest = format[at..]
+        if rest.starts_with("%s") {
+            result.push(if used == 0 { name } else { text })
+            used += 1
+            at += 2
+        } else if rest.starts_with("%1$$s") || rest.starts_with("%2$$s") {
+            result.push(if rest.starts_with("%1") { name } else { text })
+            at += 4
+        } else if rest.starts_with("%n") || rest.starts_with("%%") {
+            result.push(if rest.starts_with("%n") { "\n" } else { "%" })
+            at += 2
+        } else {
+            let end = format.find_from("%", at + 1) catch { NotFound {} => format.len() }
+            result.push(format[at..end])
+            at = end
+        }
+    }
+    result
+}
+
+/// The state as messages show it.
+priv fn aliased_text(
+    mut run: Run
+    mut bound: model.Model
+    found: Found
+) -> str needs { Board, eval.World } fails { Failure } {
+    let shown = alias(mut run, mut bound, found, found)?
+    print_fields(mut bound, shown, .None)?
+}
