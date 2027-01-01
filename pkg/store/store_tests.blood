@@ -241,7 +241,7 @@ test "running the model again along the fingerprints gives the shortest way back
         s.push(root, bytes)?
         let goal: Option<Position> = .None
         while goal.is_none() && s.pop(mut bytes)? is .Some(at) {
-            let state = decode(mut a, mut strings, bytes)?
+            let state = decode(mut a, strings, bytes) { _ => 0 }?
             let .Int { value: big } = a.view(state[0]) else { break }
             let .Int { value: small } = a.view(state[1]) else { break }
             if big == 4 {

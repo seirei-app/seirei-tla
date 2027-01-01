@@ -197,7 +197,7 @@ pub fn Arena.string(mut a: Arena, name: Name) -> Value {
 /// A model value. One named `t_x` has type `t` and compares only with untyped
 /// model values and those of its own type.
 pub fn Arena.model(mut a: Arena, name: Name, strings: Strings) -> Value {
-    add_node(mut a, .Model { name, family: family_of(strings.text(name)) })
+    add_node(mut a, .Model { name, family: family_of(a.text(name, strings)) })
 }
 
 /// `low..high`, which is empty when `high < low`.

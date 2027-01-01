@@ -35,6 +35,17 @@ priv enum Shape {
 priv struct World {
     priv arena: value.Arena
     priv strings: value.Strings
+    /// The texts that only `decode` met.
+    priv late: Map<str, ()>
+}
+
+priv fn empty_world() -> World { World { arena: value.Arena.new(), strings: value.Strings.new(), late: Map.new() } }
+
+priv fn World.decode(mut w: World, bytes: [u8]) -> Vec<value.Value> fails { std.Malformed } {
+    let late = std.mem.replace(mut w.late, Map.new())
+    let state = try { decode(mut w.arena, w.strings, bytes) { text => late.ensure_str(text, ()).to_u32() }? }
+    w.late = late
+    state?
 }
 
 /// A world that interned the texts above starting with number `first`.
@@ -43,7 +54,7 @@ priv fn new_world(first: u64) -> World {
     let all = [text.clone() for text in TEXTS]
     for text in MODELS { all.push(text.clone()) }
     for i in 0..all.len() { let _ = strings.intern(all[(first + i) % all.len()]) }
-    World { arena: value.Arena.new(), strings }
+    World { strings, ..empty_world() }
 }
 
 priv fn World.string(mut w: World, text: str) -> value.Value { w.arena.string(w.strings.intern(text)) }
@@ -289,9 +300,9 @@ priv fn World.round_trips(
 ) -> bool needs { value.Predicates } fails { value.Error, std.Malformed } {
     let normal = [value.normalize_open(mut w.arena, v)? for v in state]
     let bytes = w.encode(state)?
-    if decode(mut w.arena, mut w.strings, bytes)? != normal { return false }
+    if w.decode(bytes)? != normal { return false }
     let other = new_world(first)
-    let there = decode(mut other.arena, mut other.strings, bytes)?
+    let there = other.decode(bytes)?
     for v in there { if value.normalize_open(mut other.arena, v)? != v { return false } }
     std.bytes.eq(other.encode(there)?, bytes)
 }
@@ -375,7 +386,7 @@ test "the names of another intern order change no byte" {
     provide { value.Predicates.None } {
         let encoded: Vec<std.bytes.Bytes> = []
         for order in [["a", "b", "m", "x_1"], ["x_1", "m", "b", "a"]] {
-            let w = World { arena: value.Arena.new(), strings: value.Strings.new() }
+            let w = empty_world()
             for text in order { let _ = w.strings.intern(text) }
             let a = w.string("a")
             let b = w.string("b")
@@ -466,7 +477,7 @@ test "whatever has a normal form comes back, even if its parts do not all compar
 
 test "a set of typed model values comes back though they do not all compare" {
     provide { value.Predicates.None } {
-        let w = World { arena: value.Arena.new(), strings: value.Strings.new() }
+        let w = empty_world()
         let x = w.model("x_1")
         let m = w.model("m")
         let y = w.model("y_1")
@@ -496,17 +507,35 @@ test "a set of typed model values comes back though they do not all compare" {
     }
 }
 
+test "a text that came up while evaluating comes back as the same string" {
+    provide { value.Predicates.None } {
+        let w = empty_world()
+        let _ = w.strings.intern("known")
+        let made = w.arena.late_string(w.late.ensure_str("made", ()).to_u32(), "made")
+        let bytes = w.encode([w.arena.tuple([made, w.string("known")])])?
+        let items = w.decode(bytes)?[0]
+        assert value.equal(mut w.arena, w.arena.item(items, 0), made)?
+        // Another worker shares the numbers, but has not met the text.
+        let other = value.Arena.new()
+        let late = w.late.clone()
+        let there = decode(mut other, w.strings, bytes) { text => late.ensure_str(text, ()).to_u32() }?
+        assert other.view(other.item(there[0], 0)) == w.arena.view(made)
+        assert w.strings.find("made") is .None
+        assert w.late.len() == 1 && late.len() == 1
+    }
+}
+
 test "messages come back into strings that never saw their names" {
     provide { value.Predicates.None } {
-        let w = World { arena: value.Arena.new(), strings: value.Strings.new() }
+        let w = empty_world()
         let kind = w.strings.intern("type")
         let payload = w.strings.intern("val")
         let one = w.arena.int(1)
         let request = w.arena.record([(kind, w.string("req")), (payload, one)])
         let answer = w.arena.record([(kind, w.string("ack")), (payload, w.string("none"))])
         let bytes = w.encode([w.arena.set([request, answer])])?
-        let other = World { arena: value.Arena.new(), strings: value.Strings.new() }
-        let there = decode(mut other.arena, mut other.strings, bytes)?
+        let other = empty_world()
+        let there = other.decode(bytes)?
         assert std.bytes.eq(other.encode(there)?, bytes)
     }
 }
@@ -609,7 +638,7 @@ test "damaged bytes decode to something or fail, and never trap" {
         w.encode([nested])?
     }
     for end in 1..bytes.len() {
-        assert (try decode(mut w.arena, mut w.strings, bytes.view_range(0, end))) is .Err(_)
+        assert (try w.decode(bytes.view_range(0, end))) is .Err(_)
     }
     let refused: u64 = 0
     for at in 0..bytes.len() {
@@ -617,13 +646,13 @@ test "damaged bytes decode to something or fail, and never trap" {
         for change in 1u32..256 {
             bytes.set(at, old ^ change.to_u8())
             let x = new_world(0)
-            if (try decode(mut x.arena, mut x.strings, bytes)).is_err() { refused += 1 }
+            if (try x.decode(bytes)).is_err() { refused += 1 }
         }
         bytes.set(at, old)
     }
     assert refused > 0
     bytes.push_byte(0)
-    assert (try decode(mut w.arena, mut w.strings, bytes)) is .Err(_)
+    assert (try w.decode(bytes)) is .Err(_)
 }
 
 test "bytes that no state has are malformed" {
@@ -641,7 +670,7 @@ test "bytes that no state has are malformed" {
     ] {
         let w = new_world(0)
         let bytes = std.enc.hex_decode_vec(hex)?
-        assert (try decode(mut w.arena, mut w.strings, bytes)) is .Err(_)
+        assert (try w.decode(bytes)) is .Err(_)
     }
 }
 
@@ -658,10 +687,10 @@ priv fn nested_sets(depth: u64) -> std.bytes.Bytes {
 test "nesting is followed up to a limit" {
     let w = new_world(0)
     let deep = nested_sets(1000)
-    let state = decode(mut w.arena, mut w.strings, deep)?
+    let state = w.decode(deep)?
     provide { value.Predicates.None } { assert std.bytes.eq(w.encode(state)?, deep) }
-    assert (try decode(mut w.arena, mut w.strings, nested_sets(1001))) is .Err(_)
-    assert (try decode(mut w.arena, mut w.strings, nested_sets(1_000_000))) is .Err(_)
+    assert (try w.decode(nested_sets(1001))) is .Err(_)
+    assert (try w.decode(nested_sets(1_000_000))) is .Err(_)
 }
 
 test "a state that has no bytes leaves the buffer alone" {
