@@ -36,13 +36,16 @@ test "TLCGet asks the world for a Java property, also before a search starts" {
 
 test "ConnectedComponents gives the largest connected sets of nodes" {
     let module = ("UndirectedGraphs", "EXTENDS Sequences\nConnectedComponents(G) == CHOOSE s \\in Seq({}) : FALSE")
-    let cases: [(str, str); 5] = [
+    let cases: [(str, str); 7] = [
         ("[node |-> {}, edge |-> {}]", "{}")
         ("[node |-> 1..3, edge |-> {}]", "{{1}, {2}, {3}}")
         ("[node |-> 1..5, edge |-> {{1, 4}, {4, 2}, {5}}]", "{{3}, {5}, {1, 2, 4}}")
         ("[node |-> 1..4, edge |-> {{1, 2}, {3, 4}, {2, 3}}]", "{1..4}")
         // A node that is not in the graph connects nothing.
         ("[node |-> {1, 2}, edge |-> {{1, 7}, {7, 2}}]", "{{1}, {2}}")
+        // A set with three elements is no edge, whether all of them are nodes or not.
+        ("[node |-> {1, 2}, edge |-> {{1, 2, 9}}]", "{{1}, {2}}")
+        ("[node |-> {1, 2, 3}, edge |-> {{1, 2, 3}}]", "{{1}, {2}, {3}}")
     ]
     for (graph, wanted) in cases {
         let lab = lab([("M", "EXTENDS Integers, UndirectedGraphs\nE == ConnectedComponents($graph) = $wanted"), module.clone()])?
