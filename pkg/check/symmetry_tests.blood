@@ -1,0 +1,105 @@
+// SYMMETRY must not change whether an invariant holds. The specifications here are random, and symmetric by the way they
+// are made: they never name a single model value, only the whole set `P` and what a quantifier takes from it. So the
+// search without SYMMETRY tells the right answer, and TLC is not needed.
+namespace check
+
+const SPECIFICATIONS: u64 = 24
+
+/// A random specification about the model values `P`, and some names for its bound variables.
+@derive(Copy)
+struct Writer { names: u64 }
+
+fn Writer.fresh(mut w: Writer) -> str {
+    w.names += 1
+    "v${w.names}"
+}
+
+fn choice(mut t: std.Tape, options: [str]) -> str { options[t.pick(options.len())].clone() }
+
+/// A number that may depend on the values that `names` stand for.
+fn number_text(mut t: std.Tape, names: [str]) -> str {
+    let name = choice(mut t, names)
+    choice(mut t, ["n", "Cardinality(x)", "f[$name]", "f[turn]", "0", "1", "2"])
+}
+
+fn formula_text(mut w: Writer, mut t: std.Tape, names: [str], depth: u64) -> str {
+    if names.is_empty() || depth > 0 && t.pick(3) == 0 {
+        let name = w.fresh()
+        let inner = names.to_vec()
+        inner.push(name.clone())
+        let quantifier = choice(mut t, ["\\E", "\\A"])
+        let domain = choice(mut t, ["P", "x"])
+        return "($quantifier $name \\in $domain : ${formula_text(mut w, mut t, inner, if depth > 0 { depth - 1 } else { 0 })})"
+    }
+    let (one, two) = (choice(mut t, names), choice(mut t, names))
+    let (left, right) = (number_text(mut t, names), number_text(mut t, names))
+    let simple = choice(mut t, [
+        "$one \\in x", "$one \\notin x", "$one = turn", "$one # $two", "$left < $right", "$left = $right", "x \\subseteq {$one, turn}"
+    ])
+    if depth == 0 || t.bool() { return "($simple)" }
+    let operator = choice(mut t, ["/\\", "\\/", "=>"])
+    "($simple $operator ${formula_text(mut w, mut t, names, depth - 1)})"
+}
+
+fn action_text(mut w: Writer, mut t: std.Tape) -> str {
+    let names = ["p", "q"]
+    let guard = formula_text(mut w, mut t, names, 1)
+    let x = choice(mut t, ["x", "x \\cup {p}", "x \\ {q}", "{p, q}"])
+    let f = choice(mut t, ["f", "[f EXCEPT ![p] = 1 - @]", "[f EXCEPT ![q] = 1]"])
+    let turn = choice(mut t, ["turn", "p", "q"])
+    "(\\E p, q \\in P : $guard /\\ x' = $x /\\ f' = $f /\\ turn' = $turn /\\ n' = ${choice(mut t, ["n", "(n + 1) % 3"])})"
+}
+
+fn symmetric_body(mut t: std.Tape) -> str {
+    let w = Writer { names: 0 }
+    let start = choice(mut t, ["x = {}", "x = P", "x \\in SUBSET P"])
+    let actions = [action_text(mut w, mut t) for _ in 0..2 + t.pick(2)]
+    let invariant = formula_text(mut w, mut t, [], 2)
+    let limit = choice(mut t, ["", " \\/ n # 2", " \\/ Cardinality(x) # 2"])
+    // The last part is never true. It makes a predicate on states of an invariant that would be constant.
+    "LOCAL INSTANCE FiniteSets\nCONSTANTS a, b, c\nVARIABLES x, f, turn, n\nP == {a, b, c}\nInit == $start /\\ f = [p \\in P |-> 0] /\\ turn \\in P /\\ n = 0\nNext == ${std.text.join(actions, " \\/ ")}\nInv == $invariant$limit \\/ turn \\notin P\nFull == Permutations(P)\nTwo == Permutations({a, b}) \\cup Permutations({b, c})"
+}
+
+/// Whether the invariant is true in the last state of the first behavior of `ran`. This evaluates the specification, and
+/// uses nothing of the search.
+fn holds_at_the_end(body: str, settings: str, ran: Ran) -> bool fails { Broken } {
+    provide { std.sys.MemFs, Notes.Live, Quiet } {
+        try {
+            let bound = bound_model(body, settings)?
+            let states = ran.summary.traces[0].states.clone()
+            let state = read_state(mut bound, states[states.len() - 1]) catch { _ => fail Broken { reason: "no state" } }
+            let root = eval.Root.Definition(bound.invariants[0].part.formula)
+            let answer = eval.evaluate(bound.program, mut bound.arena, root, .Some(state)) catch { _ => fail Broken { reason: "no value" } }
+            answer == bound.arena.bool(true)
+        } catch {
+            Broken { reason } => fail Broken { reason }
+            std.sys.IoError { path, .. } => fail Broken { reason: "file system: $path" }
+        }
+    }
+}
+
+test "SYMMETRY does not change whether an invariant holds, and its behaviors are those of the specification" (seed: u64, mut t: std.Tape) {
+    let (violated, reduced): (u64, u64) = (0, 0)
+    let options = Options { check_deadlock: false, verify_traces: true, fingerprint_memory: 1048576, ..DEFAULT }
+    for _ in 0..SPECIFICATIONS {
+        let body = symmetric_body(mut t)
+        let usual = "CONSTANTS a = a b = b c = c\nINVARIANT Inv"
+        let settings = "$usual\nSYMMETRY ${choice(mut t, ["Full", "Two"])}"
+        let whole = run_model(body, usual, options)?
+        let small = run_model(body, settings, options)?
+        assert whole.summary.status == 0 || whole.summary.status == 12
+        assert small.summary.status == whole.summary.status
+        if small.summary.status == 0 {
+            assert small.summary.counts.distinct <= whole.summary.counts.distinct
+            assert small.summary.counts.depth == whole.summary.counts.depth
+            if small.summary.counts.distinct < whole.summary.counts.distinct { reduced += 1 }
+            continue
+        }
+        violated += 1
+        // A violation in an initial state has no behavior.
+        if small.summary.traces.is_empty() { continue }
+        assert small.summary.traces[0].len() == whole.summary.traces[0].len()
+        assert !holds_at_the_end(body, settings, small)?
+    }
+    assert violated > 0 && reduced > 0
+}

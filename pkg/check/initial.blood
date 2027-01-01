@@ -75,7 +75,7 @@ priv fn admit_initial(
 ) -> Option<u32> needs { Board, eval.World, Listener, std.sys.Fs } fails { Failure, std.sys.IoError } {
     let is_new = true
     if is_inside(mut run, mut bound, .None, found)? {
-        let print = fingerprint(mut run, mut bound, found.state)?
+        let print = fingerprint(mut run, mut bound, found)?
         is_new = run.seen.insert(0, print)?
         if is_new {
             run.tally.distinct += 1

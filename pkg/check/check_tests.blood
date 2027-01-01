@@ -5,10 +5,17 @@ fn counter(definitions: str) -> str { "VARIABLE x\nInit == x = 0\nNext == x' = (
 
 test "what the search does not check is refused by its name, before anything runs" {
     for (definitions, settings, name) in [
-        ("P == <>(x = 3)", "PROPERTY P", "the temporal property P"), ("V == x", "VIEW V", "VIEW V")
-        ("CONSTANTS a, b\nS == Permutations({a, b})", "CONSTANTS a = a b = b\nSYMMETRY S", "SYMMETRY S"), ("W == x = 2", "_POSSIBLE W", "_POSSIBLE W")
+        ("P == <>(x = 3)", "PROPERTY P", "the temporal property P"), ("W == x = 2", "_POSSIBLE W", "_POSSIBLE W")
     ] {
         assert plain(counter(definitions), settings)? == "255\n2156 seirei-tla does not check $name yet.\n"
+    }
+}
+
+test "symmetry with a temporal property gives a warning first, also if the symmetry set is too small" {
+    for set in ["Permutations({a, b})", "Permutations({a})"] {
+        let found = plain(counter("CONSTANTS a, b\nS == $set\nP == <>(x = 3)"), "CONSTANTS a = a b = b\nSYMMETRY S\nPROPERTY P")?
+        assert found.starts_with("255\nwarning 2279 Declaring symmetry during liveness checking is dangerous.")
+        assert found.ends_with("\n2156 seirei-tla does not check the temporal property P yet.\n")
     }
 }
 

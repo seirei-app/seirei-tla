@@ -16,6 +16,8 @@ priv linear struct Run {
     priv labels: Vec<str>
     priv formulas: Formulas
     priv fingerprints: fpset.Fp64
+    /// The variables in the order in which TLC compares them.
+    priv variable_order: Vec<u32>
     priv seen: fpset.Set
     priv states: store.Store
     /// What the arena held before the first state, and how much came after that and had to stay at the last rewind.
@@ -32,6 +34,7 @@ priv linear struct Run {
     /// The states are generated another time after an error.
     priv replaying: bool
     priv traces: Vec<Trace>
+    priv attention: Attention
     /// The bytes of the state at hand. It is a field only to use its memory again.
     priv bytes: std.bytes.Bytes
 }
@@ -142,6 +145,7 @@ priv fn report_problem(code: u32, text: str) needs { Listener } fails { std.sys.
 fn Run.set_error(mut run: Run, code: u32, from: Found, replays: bool) -> bool {
     if run.stop.is_some() && !run.options.goes_on { return false }
     run.stop = .Some(Stop { code, replays, from })
+    run.attention.current = .None
     true
 }
 
@@ -160,6 +164,7 @@ priv const LEAST_GROWTH: u64 = 16777216
 fn Run.shrink_arena(mut run: Run, mut bound: model.Model) {
     if bound.arena.growth(run.mark) <= 2 * run.carried + LEAST_GROWTH { return }
     bound.arena.rewind(run.mark)
+    run.attention = NO_ATTENTION
     run.carried = bound.arena.growth(run.mark)
 }
 
@@ -203,36 +208,6 @@ priv fn is_unsorted(error: eval.Error) -> bool {
         .Value(.EndlessLeft { .. } | .EndlessMismatch { .. }) => true
         _ => false
     }
-}
-
-/// Whether a value has parts that do not compare, or too many. TLC reports only these as a state without a fingerprint.
-priv fn is_without_order(error: eval.Error) -> bool {
-    match error.kind {
-        .Value(.KindMismatch { .. } | .TypedModelLeft { .. } | .TypedModelRight { .. } | .ModelTypeMismatch { .. }) => true
-        .Value(.EndlessLeft { .. } | .EndlessMismatch { .. } | .SizeOverflow { .. } | .SetTooLarge { .. }) => true
-        _ => false
-    }
-}
-
-/// The fingerprint of a state. Like TLC this sorts the values of the state for good.
-priv fn fingerprint(
-    mut run: Run
-    mut bound: model.Model
-    state: value.Value
-) -> u64 needs { eval.World } fails { Failure } {
-    let normal = eval.normalize(bound.program, mut bound.arena, state) catch {
-        error => {
-            let failure = failure_of(mut bound, error)
-            fail if is_without_order(error) { Failure { kind: .NoFingerprint, ..failure } } else { failure }
-        }
-    }
-    run.bytes.clear()
-    provide { value.Predicates.None } {
-        store.encode(mut bound.arena, items_of(bound, normal), bound.strings, mut run.bytes) catch {
-            _ => fail Failure { kind: .NoFingerprint, text: "A state has no normal form.", calls: [] }
-        }
-    }
-    run.fingerprints.of(run.bytes.view_of())
 }
 
 priv fn items_of(bound: model.Model, state: value.Value) -> Vec<value.Value> {

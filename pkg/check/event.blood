@@ -13,6 +13,8 @@ pub enum Event {
     InitialDone { generated: u64, distinct: u64 }
     /// The search goes on for long.
     Progress(Counts)
+    /// Something about the model that can hide a violation, with the code that TLC has for it.
+    Warning { code: u32, text: str }
     /// A violation or an error, with the code that TLC has for it. See `code.blood`.
     Problem { code: u32, text: str }
     /// The states of a behavior follow, from an initial one to the one where the last problem came up.

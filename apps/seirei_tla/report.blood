@@ -15,6 +15,7 @@ layer Messages(started: i64): check.Listener needs { std.sys.Clock, std.sys.Stdi
                 write_message(code, 0, "${initial_text(generated, distinct)} at ${now()}.")?
             }
             .Progress(counts) => write_message(2200, 0, progress_text(counts, started))?
+            .Warning { code, text } => write_message(code, 3, text)?
             .Problem { code, text } => write_message(code, 1, text)?
             .BehaviorStarts => write_message(2121, 1, BEHAVIOR)?
             .BehaviorState { number, action, state } => write_message(2217, 4, "$number: $action\n$state")?
@@ -38,6 +39,7 @@ layer Lines: check.Listener needs { std.sys.Stdio } {
             .InitialProgress { count } => "Computed $count initial states..."
             .InitialDone { generated, distinct } => "${initial_text(generated, distinct)}."
             .Progress(counts) => "Progress(${counts.depth}): ${counts_text(counts)}"
+            .Warning { text, .. } => "Warning: $text"
             .Problem { text, .. } => "Error: $text"
             .BehaviorStarts => BEHAVIOR.clone()
             .BehaviorState { number, action, state } => "State $number: $action\n$state"
@@ -89,6 +91,10 @@ priv fn warning_text(warning: model.Warning) -> str {
         }
         .MissingInSubscript { variable } => {
             "The subscript of the next-state relation specified by the specification\ndoes not seem to contain the state variable $variable"
+        }
+        .SmallSymmetrySets { names } => {
+            let (plural, verb, ending) = if names.len() > 1 { ("s", "have", "") } else { ("", "has", "s") }
+            "The set$plural ${std.text.join(names, ", and ")} $verb been defined to be a symmetry set but contain$ending less than two elements."
         }
         _ => "$warning"
     }
