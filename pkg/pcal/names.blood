@@ -1,0 +1,223 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/PcalSymTab.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/PcalFixIDs.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// In the order in which the names change. A global variable keeps its name.
+@derive(Copy, Eq)
+priv enum Symbol.Kind { Global, Label, Procedure, Process, ProcessVariable, ProcedureVariable, Parameter }
+
+priv fn Symbol.Kind.is_variable(kind: Symbol.Kind) -> bool { !(kind is .Label | .Procedure | .Process) }
+
+priv struct Symbol {
+    priv kind: Symbol.Kind
+    /// In the file.
+    priv name: str
+    /// The process or procedure around it, or an empty text.
+    priv context: str
+    priv in_procedure: bool
+    /// `pc` and `stack` have none.
+    priv position: Option<syntax.Position>
+    /// In the translation.
+    priv new_name: str
+}
+
+/// Every name that the algorithm declares. In the translation all of them are different.
+priv struct Names { priv symbols: Vec<Symbol> }
+
+priv fn names_of(algorithm: Algorithm) -> Names fails { Error } {
+    let names = Names { symbols: [] }
+    let main = Context { name: "", in_procedure: false }
+    names.add_reserved("pc")
+    if !algorithm.procedures.is_empty() { names.add_reserved("stack") }
+    for variable in algorithm.variables { names.add(.Global, variable.name, main)? }
+    for procedure in algorithm.procedures {
+        names.add(.Procedure, Name { position: procedure.position, ..procedure.name.clone() }, main)?
+        let context = Context { name: procedure.name.text.clone(), in_procedure: true }
+        for variable in procedure.variables { names.add(.ProcedureVariable, variable.name, context)? }
+        for parameter in procedure.parameters { names.add(.Parameter, parameter.name, context)? }
+        names.add_labels(procedure.body, context)?
+    }
+    match algorithm.body {
+        .Uniprocess(statements) => names.add_labels(statements, main)?,
+        .Multiprocess(processes) => for process in processes {
+            names.add(.Process, Name { position: process.position, ..process.name.clone() }, main)?
+            let context = Context { name: process.name.text.clone(), in_procedure: false }
+            for variable in process.variables { names.add(.ProcessVariable, variable.name, context)? }
+            names.add_labels(process.body, context)?
+        },
+    }
+    names.disambiguate()
+    names
+}
+
+/// Where a name is declared.
+priv struct Context {
+    priv name: str
+    priv in_procedure: bool
+}
+
+priv fn Names.add_reserved(mut names: Names, name: str) {
+    names.symbols.push(Symbol {
+        kind: .Global
+        name: name.clone()
+        context: ""
+        in_procedure: false
+        position: .None
+        new_name: name.clone()
+    })
+}
+
+priv fn Names.add(mut names: Names, kind: Symbol.Kind, name: Name, context: Context) fails { Error } {
+    for other in names.symbols {
+        if other.name != name.text { continue }
+        let clashes = if kind is .ProcessVariable | .ProcedureVariable | .Parameter {
+            other.kind is .Global || other.context == context.name
+        } else {
+            other.kind == kind && other.context == context.name
+        }
+        if clashes {
+            fail error_at(name.position, if other.position.is_none() {
+                .ReservedVariable(name.text.clone())
+            } else {
+                .RepeatedName { construct: construct_of(kind), name: name.text.clone() }
+            })
+        }
+    }
+    names.symbols.push(Symbol {
+        kind
+        name: name.text.clone()
+        context: context.name.clone()
+        in_procedure: context.in_procedure
+        position: .Some(name.position)
+        new_name: name.text.clone()
+    })
+}
+
+priv fn construct_of(kind: Symbol.Kind) -> str {
+    match kind {
+        .Global | .ProcessVariable | .ProcedureVariable => "variable",
+        .Label => "label",
+        .Procedure => "procedure",
+        .Process => "process",
+        .Parameter => "parameter",
+    }
+}
+
+priv fn Names.add_labels(mut names: Names, statements: [Statement], context: Context) fails { Error } {
+    for statement in statements {
+        if statement.label is .Some(label) {
+            // The translator gives a label the place of its statement.
+            let position = statement.translator_position ?? statement.place.position
+            names.add(.Label, Name { text: label.name.text.clone(), position }, context)?
+        }
+        match statement.kind {
+            .If { then, otherwise, .. } => {
+                names.add_labels(then, context)?
+                names.add_labels(otherwise, context)?
+            },
+            .Either(clauses) => for clause in clauses { names.add_labels(clause, context)? },
+            .While { body, .. } | .With { body, .. } => names.add_labels(body, context)?,
+            _ => (),
+        }
+    }
+}
+
+/// Adds characters to every name that another symbol has too. They are an underscore, the letters of
+/// the process or procedure, and then the number of the kind.
+priv fn Names.disambiguate(mut names: Names) {
+    for (kind, number) in [
+        (Symbol.Kind.Label, "1"),
+        (Symbol.Kind.Procedure, "2"),
+        (Symbol.Kind.Process, "3"),
+        (Symbol.Kind.ProcessVariable, "4"),
+        (Symbol.Kind.ProcedureVariable, "5"),
+        (Symbol.Kind.Parameter, "6"),
+    ] {
+        for index in 0..names.symbols.len() {
+            if names.symbols[index].kind != kind { continue }
+            let context = names.symbols[index].context.clone()
+            let length: u64 = 0
+            while names.is_ambiguous(names.symbols[index].new_name) {
+                let suffix = if length == 0 {
+                    "_"
+                } else if length <= context.len() {
+                    context[length - 1..length].clone()
+                } else {
+                    number
+                }
+                names.symbols[index].new_name.push(suffix)
+                length += 1
+            }
+        }
+    }
+}
+
+priv fn Names.is_ambiguous(names: Names, name: str) -> bool {
+    let count: u64 = 0
+    for symbol in names.symbols {
+        if symbol.new_name == name { count += 1 }
+    }
+    count > 1
+}
+
+/// The new name of a process or procedure.
+priv fn new_name_of(names: Names, kind: Symbol.Kind, name: str) -> str {
+    new_names(names, kind, "").lookup(name) ?? name.clone()
+}
+
+/// The new names of everything of one kind in `context`, by the names in the file.
+priv fn new_names(names: Names, kind: Symbol.Kind, context: str) -> Map<str, str> {
+    let found: Map<str, str> = Map.new()
+    for symbol in names.symbols {
+        if symbol.kind == kind && symbol.context == context { found.insert(symbol.name.clone(), symbol.new_name.clone()) }
+    }
+    found
+}
+
+/// The variables that have another name in the translation of `context`.
+priv fn renamed_variables(names: Names, context: str) -> Map<str, str> {
+    let renamed: Map<str, str> = Map.new()
+    for symbol in names.symbols {
+        if symbol.context == context && symbol.kind.is_variable() && symbol.new_name != symbol.name {
+            renamed.insert(symbol.name.clone(), symbol.new_name.clone())
+        }
+    }
+    renamed
+}
+
+/// The comments that the translation starts with, one for each new name.
+priv fn rename_report(names: Names, markers: Option<Markers>) -> Vec<str> {
+    let lines: Vec<str> = []
+    for kind in [Symbol.Kind.Label, .Procedure, .Process, .ProcessVariable, .ProcedureVariable, .Parameter] {
+        for symbol in names.symbols {
+            if symbol.kind != kind || symbol.new_name == symbol.name { continue }
+            let .Some(position) = symbol.position else { continue }
+            let title = match kind {
+                .Global => "Global variable",
+                .Label => "Label",
+                .Procedure => "Procedure",
+                .Process => "Process",
+                .ProcessVariable => "Process variable",
+                .ProcedureVariable => "Procedure variable",
+                .Parameter => "Parameter",
+            }
+            let owner = if symbol.context == "" {
+                ""
+            } else {
+                " of ${if symbol.in_procedure { "procedure" } else { "process" }} ${symbol.context}"
+            }
+            let line = reported_line(position, markers)
+            lines.push("\\* $title ${symbol.name}$owner at line $line col ${position.column} changed to ${symbol.new_name}")
+        }
+    }
+    lines
+}
+
+/// The translator takes the old translation out before it counts lines.
+priv fn reported_line(position: syntax.Position, markers: Option<Markers>) -> u64 {
+    match markers {
+        .Some(old) if position.line > old.end => position.line - (old.end - old.begin - 1),
+        _ => position.line,
+    }
+}
