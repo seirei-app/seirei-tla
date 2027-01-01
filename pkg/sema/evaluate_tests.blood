@@ -67,6 +67,8 @@ fn evaluate(mut e: Evaluator, id: Expr.Id, links: u32, states: States) -> Value 
             let list = e.spec.arguments.items(arguments).to_vec()
             evaluate_call(mut e, operator, list, links, states)?
         }
+        // A definition in it that uses a local of its surroundings gets stuck at that local.
+        .Let { body, .. } => evaluate(mut e, body, links, states)?
         _ => fail Stuck { what: "an expression" }
     }
 }
@@ -121,7 +123,7 @@ fn evaluate_call(mut e: Evaluator, operator: Symbol, arguments: Vec<Argument>, l
             let inner: u32 = 0
             for i in 0..arguments.len() {
                 let from = e.spec.local_lists.items(definition.parameters)[i]
-                e.links.push(Link { parent: inner, binding: .Given { from, value: arguments[i], links } })
+                e.links.push(Link { parent: inner, binding: .Given { from, value: arguments[i], links, reads: NO_READS } })
                 inner = (e.links.len() - 1).to_u32()
             }
             let .Expr(body) = definition.body else { fail Stuck { what: "a sequent" } }

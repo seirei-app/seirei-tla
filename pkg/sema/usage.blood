@@ -87,6 +87,11 @@ priv fn Shifts.then(outer: Shifts, inner: Shifts) -> Shifts {
     both
 }
 
+/// Whether a part reads a state that `ENABLED` or `\cdot` binds.
+priv fn reads_bound_state(shifts: Shifts) -> bool {
+    std.slice.any(shifts_in(shifts), { shift => shift.now == .Bound || shift.next == .Bound })
+}
+
 priv fn Shifts.or(a: Shifts, b: Shifts) -> Shifts { Shifts { bits: a.bits | b.bits } }
 
 /// How an expression or a definition depends on what its surroundings give it.
@@ -221,6 +226,27 @@ priv fn builtin_shifts(builtin: Builtin, argument: u64) -> Shifts {
         .Cdot => NO_SHIFTS.with(if argument == 0 { SAME.enabled() } else { SAME.after_cdot() })
         _ => HERE
     }
+}
+
+/// Whether the text of an operator uses one of its parameters in another state than that of the call.
+priv fn moves_own_parameter(spec: Spec, known: Map<Definition.Id, Usage>, operator: Argument) -> bool {
+    match operator {
+        .Operator(.Builtin(builtin)) => builtin is .Prime | .Unchanged | .Enabled | .Cdot
+        .Operator(.Definition(id)) => {
+            let .Some(usage) = known.get_view(id) else { return false }
+            moves_any(usage, locals_in(spec, definition_of(spec, id).parameters))
+        }
+        .Lambda { parameters, body } => {
+            let usage = no_usage()
+            measure(spec, known, Map.new(), body, HERE, mut usage)
+            moves_any(usage, locals_in(spec, parameters))
+        }
+        .Expr(_) | .Operator(_) => false
+    }
+}
+
+priv fn moves_any(usage: Usage, parameters: Vec<Local.Id>) -> bool {
+    std.slice.any(parameters, { id => (usage.locals.lookup(id) ?? HERE) != HERE })
 }
 
 /// Measures every definition of `ids`. Definitions can refer to each other, so it repeats until

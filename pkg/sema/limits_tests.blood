@@ -122,6 +122,30 @@ test "a small specification that asks for too many copies is an error" {
     }
 }
 
+test "copies without expressions count too" {
+    provide { std.sys.MemFs } {
+        for last in ["Op == 1", ""] {
+            let modules: Vec<(str, str)> = []
+            for i in 0..40 { modules.push(("M$i", "I == INSTANCE M${i + 1}\nJ == INSTANCE M${i + 1}")) }
+            modules.push(("M40", last.clone()))
+            assert refusal(modules)?.ends_with("the specification is too large")
+        }
+    }
+}
+
+/// Following both arguments of each call again in the next one would take 2^200 steps.
+test "arguments that double in every call take no time" {
+    provide { std.sys.MemFs } {
+        let text = std.bytes.Bytes.new()
+        text.push_str("EXTENDS Naturals\nVARIABLE u\nP0(q, r, p) == p' = 1\n")
+        for i in 1..200 { text.push_str("P$i(q, r, p) == P${i - 1}(q + r, q + r, p)\n") }
+        text.push_str("Op == ENABLED P199(1, 2, u)")
+        let root = "EXTENDS Naturals\nVARIABLE x\nI == INSTANCE M WITH u <- x + 1"
+        let spec = resolve_modules([("Root", root), ("M", text.to_str()?)])?
+        assert printed(spec, "I!Op")? == r"I!Op == (ENABLED ((u$0') = 1))"
+    }
+}
+
 test "values that double in every definition are an error and not a crash" {
     provide { std.sys.MemFs } {
         let text = std.bytes.Bytes.new()

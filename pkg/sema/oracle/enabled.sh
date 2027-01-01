@@ -27,14 +27,20 @@ evaluate RootComposed &
 evaluate RootComposedExpanded &
 evaluate RootArgument &
 wait
+evaluate RootReach &
+evaluate RootReachExpanded &
+wait
 
-for name in RootInstance RootExpanded; do
-  [ ! -e "$out/$name/failed" ] && [ "$(wc -l < "$out/$name/values")" -eq 9 ] || {
-    echo "$name did not run" >&2; cat "$out/$name/output" >&2; exit 1; }
-done
-diff "$out/RootInstance/values" "$out/RootExpanded/values" || {
-  echo "the instance and the expanded module differ" >&2; exit 1; }
-cat "$out/RootInstance/values"
+compare() {
+  for name in "$1" "$2"; do
+    [ ! -e "$out/$name/failed" ] && [ "$(wc -l < "$out/$name/values")" -eq "$3" ] || {
+      echo "$name did not run" >&2; cat "$out/$name/output" >&2; exit 1; }
+  done
+  diff "$out/$1/values" "$out/$2/values" || { echo "$1 and $2 differ" >&2; exit 1; }
+  cat "$out/$1/values"
+}
+compare RootInstance RootExpanded 9
+compare RootReach RootReachExpanded 3
 echo "The instance and the expanded module have the same values."
 
 # These two record where the pinned checker itself does not follow the substitution.

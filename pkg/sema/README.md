@@ -48,7 +48,13 @@ Every definition that an `INSTANCE` makes has a body of its own, in which the su
 
 A copied binder gets a new id, so a bound variable cannot capture a substituted value.
 
-`ENABLED A` binds the primed variables of `A`, and `A \cdot B` binds the state between `A` and `B`. A value from the `WITH` clause must not get into such a place. With `u <- x` and `v <- x`, `ENABLED (u' # v')` is true, and `ENABLED (x' # x')` is not. There the copy has a *shadow* instead: a variable of its own, with a name such as `u$0` that no module can contain. A variable has a shadow when its value is not a variable, or when another variable has the same value.
+`ENABLED A` binds the primed variables of `A`, and `A \cdot B` binds the state between `A` and `B`. A value from the `WITH` clause must not get into such a place. With `u <- x` and `v <- x`, `ENABLED (u' # v')` is true, and `ENABLED (x' # x')` is not. There the copy has a *shadow* instead: a variable of its own, with a name such as `u$0` that no module can contain. A variable has a shadow when its value is not a variable. It also has one when the instantiated module can reach that value in another way:
+
+- Another variable has the same value.
+- The module can name the variable itself, because it extends the module that declares it or is an inner module.
+- An operator has a parameter under `ENABLED` or next to `\cdot`, so an argument can bring the variable in, as in `I!Op(x' = 2)`.
+
+In the copy:
 
 - Where the current and the next state need different variables, `UNCHANGED v`, `[A]_v` and `<<A>>_v` are written out with `=` and `'`.
 - `WF_v(A)` and `SF_v(A)` keep their parts. When a shadow is involved, `Expr.Fairness.enabled` holds the `ENABLED <<A>>_v` of their meaning.
@@ -69,7 +75,8 @@ A copied binder gets a new id, so a bound variable cannot capture a substituted 
 | `A(u(_)) == LET I == INSTANCE M IN ...` where `M` declares a variable `u` | Accepted, with `u` left without its argument | `ImplicitOperator` |
 | `F!:` inside the definition of a `RECURSIVE` function `F` | A tree that contains itself | `BadSelection` |
 | `INSTANCE Outer WITH x <- e`, where `Outer` has an `INSTANCE Inner` of its inner module, and only `Inner` mentions `x` | `x` stays | `x` becomes `e` |
-| A recursive operator whose argument `ENABLED` or `\cdot` binds only in its body | Accepted | `Unsupported` |
+| A recursive operator whose argument `ENABLED` or `\cdot` binds only in its body, in an instance that needs shadows | Accepted | `Unsupported` for the whole specification, also when only another part of it is checked |
+| `I!Op(LAMBDA a : a' = 1)`, where `Op(F(_))` uses `F` under `ENABLED` or next to `\cdot` and `I` needs shadows | Accepted | `Unsupported`. An operator that does not prime its parameter is accepted. |
 | A path into an operator of an `INSTANCE` in a `LET` that another path selected, when that instance needs shadows | Accepted | `Unsupported` |
 | Something above the [limits](#limits) | Accepted up to the memory of the JVM | `TooDeep` or `TooLarge` |
 
@@ -84,6 +91,7 @@ TLC 1.8.0 evaluates one kind of expression differently from the semantics of TLA
 | `MAX_HEIGHT` | 1000 | Nodes from the root of an expression to a leaf, also through the definitions of a `LET` |
 | `MAX_LET_DEPTH` | 99 | `LET`s inside each other's definitions. SANY has the same limit. |
 | `MAX_EXPRS` | 1,000,000 | Expression nodes of the whole `Spec`. An `INSTANCE` copies definitions, so a short text can ask for many. The largest specification in `tlaplus/Examples` has 8224. |
+| `MAX_EXPORTS` | 100,000 | Names that an `INSTANCE` brings in, counted again for every `INSTANCE` |
 
 Code that walks an expression can recurse. At the limits, `load` uses up to 5 MiB of stack in a dev build and up to 3 MiB in a release build. The default stack of 8 MiB is enough.
 

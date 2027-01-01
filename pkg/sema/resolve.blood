@@ -32,7 +32,9 @@ pub fn load(root: str, library: [str]) -> Spec needs { std.sys.Fs } fails { Erro
         finished.insert(file.name.clone(), id)
         if index == 0 { b.spec.root = id }
     }
-    if b.postponed is .Some(error) { fail error }
+    let postponed = std.mem.replace(mut b.postponed, .None)
+    if postponed is .Some(error) { fail error }
+    refuse_moved_operators(mut b)?
     b.spec.files = loaded.files
     b.spec
 }
@@ -503,6 +505,7 @@ priv fn resolve_open_instance(
     location: syntax.Location,
 ) -> Vec<Definition.Id> fails { Error } {
     let (id, module) = resolve_instance(ast, mut r, instance, .None, [], local, location)?
+    count_exports(mut r, module, location)?
     let has_values = has_parameters(r.b, module)
     let exports: Vec<(str, Definition.Id)> = []
     for (name, entry) in module_of(r.b, module).scope.names.entries() {
@@ -526,6 +529,12 @@ priv fn resolve_open_instance(
         export(mut r, name, copy, local, location)?
     }
     made.created
+}
+
+/// Two instances of a module that has two instances itself give four times its names, and so on.
+priv fn count_exports(mut r: Resolver, module: Module.Id, location: syntax.Location) fails { Error } {
+    r.b.exports += module_of(r.b, module).scope.names.len()
+    if r.b.exports > MAX_EXPORTS { fail refuse(r, .TooLarge, location) }
 }
 
 priv struct Made {
@@ -578,6 +587,7 @@ priv fn resolve_named_instance(
     let text = intern(mut r.b, prefix)
     let (id, module) = resolve_instance(ast, mut r, instance, .Some(text), parameters, local, location)?
     pop_scope(mut r)
+    count_exports(mut r, module, location)?
     let has_values = has_parameters(r.b, module)
     let exports: Vec<(str, Definition.Id)> = []
     let entries = module_of(r.b, module).scope.names.entries()
@@ -647,8 +657,9 @@ priv fn is_itself(spec: Spec, substitution: Substitution) -> bool {
     }
 }
 
-/// A variable needs a shadow when its value is not a variable, or when another variable has the same
-/// value. See `Mode`.
+/// A variable needs a shadow when its value is not a variable, or is a variable that the module can also
+/// reach in another way: as the value of another variable, by its own name, or through an argument. See
+/// `Mode`.
 priv fn make_shadows(mut b: Builder, instance: Instance.Id, substitutions: Vec<Substitution>)
     -> Map<Variable.Id, Variable.Id>
 {
@@ -656,10 +667,18 @@ priv fn make_shadows(mut b: Builder, instance: Instance.Id, substitutions: Vec<S
     for substitution in substitutions {
         if value_variable(b.spec, substitution) is .Some(id) { uses.insert(id, (uses.lookup(id) ?? 0) + 1) }
     }
+    let module = instance_of(b, instance).module
+    for id in outer_variables(b.spec, module) {
+        let is_replaced = std.slice.any(substitutions, { substitution => substitution.target == .Variable(id) })
+        if !is_replaced { uses.insert(id, (uses.lookup(id) ?? 0) + 1) }
+    }
+    let takes_actions = uses.len() > 0 && binds_a_parameter(b.spec, module)
     let shadows: Map<Variable.Id, Variable.Id> = Map.new()
     for substitution in substitutions {
         let .Variable(id) = substitution.target else { continue }
-        if value_variable(b.spec, substitution) is .Some(value) && (uses.lookup(value) ?? 0) == 1 { continue }
+        if value_variable(b.spec, substitution) is .Some(value) && (uses.lookup(value) ?? 0) == 1 {
+            if value == id || !takes_actions { continue }
+        }
         let variable = b.spec.variables[id.index.to_u64()]
         let name = "${b.spec.text(variable.name)}$$${instance.index}"
         let shadow = Variable.Id { index: b.spec.variables.len().to_u32() }
@@ -668,6 +687,66 @@ priv fn make_shadows(mut b: Builder, instance: Instance.Id, substitutions: Vec<S
         shadows.insert(id, shadow)
     }
     shadows
+}
+
+/// The variables that an inner module can name without declaring them.
+priv fn outer_variables(spec: Spec, module: Module.Id) -> Vec<Variable.Id> {
+    let found: Vec<Variable.Id> = []
+    let at = spec.modules[module.index.to_u64()].outer
+    while at is .Some(id) {
+        for variable in spec.modules[id.index.to_u64()].variables {
+            if !found.contains(variable) { found.push(variable) }
+        }
+        at = spec.modules[id.index.to_u64()].outer
+    }
+    found
+}
+
+/// Whether the module exports an operator with a parameter under `ENABLED` or next to `\cdot`. With
+/// `Op(p) == ENABLED (p /\ u' = 1)` and `u <- x`, the two primed variables in `I!Op(x' = 2)` differ.
+priv fn binds_a_parameter(spec: Spec, module: Module.Id) -> bool {
+    let exports: Vec<Definition.Id> = []
+    for entry in spec.modules[module.index.to_u64()].scope.names.values() {
+        if !entry.local && entry.named is .Symbol(.Definition(id)) { exports.push(id) }
+    }
+    let usages = measure_definitions(spec, find_needs(spec, exports, { _ => false }).definitions, Map.new())
+    std.slice.any(exports, { id =>
+        std.slice.any(locals_in(spec, definition_of(spec, id).parameters), { parameter =>
+            let .Some(usage) = usages.get_view(id) else { return false }
+            reads_bound_state(usage.locals.lookup(parameter) ?? NO_SHIFTS)
+        })
+    })
+}
+
+/// Refuses `I!Op(LAMBDA a : a' = 1)` for `Op(F(_)) == ENABLED F(u)`. The copy of `Op` has the value of
+/// `u` where it gives `u` to `F`, so an `F` that primes its parameter would prime the wrong variable.
+/// An operator parameter that is passed on gets the same restriction.
+priv fn refuse_moved_operators(mut b: Builder) fails { Error } {
+    if b.bound_operators.is_empty() { return }
+    let all = [Definition.Id { index: i.to_u32() } for i in 0..b.spec.definitions.len()]
+    let usages = measure_definitions(b.spec, all, Map.new())
+    loop {
+        let before = b.bound_operators.len()
+        for i in 0..b.spec.exprs.len() {
+            let .Apply { operator: .Definition(id), arguments } = b.spec.exprs[i] else { continue }
+            let parameters = locals_in(b.spec, definition_of(b.spec, id).parameters)
+            for at in 0..parameters.len() {
+                if !b.bound_operators.contains(parameters[at]) { continue }
+                let argument = b.spec.arguments.items(arguments)[at]
+                if moves_own_parameter(b.spec, usages, argument) {
+                    let name = b.spec.text(definition_of(b.spec, id).name)
+                    let construct = "an operator that primes its parameter, as an argument of `$name`"
+                    fail error_at(b, .Unsupported { construct }, b.spec.places[i])
+                }
+                let usage = no_usage()
+                measure_argument(b.spec, usages, Map.new(), argument, HERE, mut usage)
+                for local in usage.locals.keys() {
+                    if local_of(b, local).arity > 0 { b.bound_operators.insert(local) }
+                }
+            }
+        }
+        if b.bound_operators.len() == before { return }
+    }
 }
 
 /// The variable that is the whole value of a variable.

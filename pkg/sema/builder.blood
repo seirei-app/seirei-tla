@@ -9,6 +9,9 @@ pub const MAX_HEIGHT: u32 = 1000
 /// for more. The largest specification in `tlaplus/Examples` has 8224.
 pub const MAX_EXPRS: u64 = 1_000_000
 
+/// The most names that all `INSTANCE`s of a `Spec` can export, counted for each of them.
+pub const MAX_EXPORTS: u64 = 100_000
+
 /// A `Spec` under construction.
 priv struct Builder {
     priv spec: Spec
@@ -33,6 +36,10 @@ priv struct Builder {
     /// What stands for the body of a `RECURSIVE` function while that body is read. `F!1` can already
     /// select a domain of `F` there.
     priv holes: Set<u32>
+    /// The operator parameters whose argument must not prime its own parameter.
+    priv bound_operators: Set<Local.Id>
+    /// See `MAX_EXPORTS`.
+    priv exports: u64
     /// An error for the end, when nothing else is wrong.
     priv postponed: Option<Error>
 }
@@ -63,6 +70,8 @@ priv fn new_builder(files: Vec<File>) -> Builder {
         detached: Set.new()
         hidden: Set.new()
         holes: Set.new()
+        bound_operators: Set.new()
+        exports: 0
         postponed: .None
     }
 }
@@ -139,7 +148,11 @@ priv fn pass_all(mut b: Builder, ids: Vec<Local.Id>, place: Place) -> syntax.Lis
     store(mut b.spec.arguments, arguments)
 }
 
-priv fn fresh_local(mut b: Builder, id: Local.Id) -> Local.Id { add_local(mut b, local_of(b, id)) }
+priv fn fresh_local(mut b: Builder, id: Local.Id) -> Local.Id {
+    let fresh = add_local(mut b, local_of(b, id))
+    if b.bound_operators.contains(id) { b.bound_operators.insert(fresh) }
+    fresh
+}
 
 priv fn fresh_locals(mut b: Builder, ids: Vec<Local.Id>) -> Vec<Local.Id> {
     let fresh: Vec<Local.Id> = []

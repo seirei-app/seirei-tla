@@ -84,6 +84,23 @@ test "the state between two composed actions is not captured either" {
     }
 }
 
+/// `RootReach` names the ways. The values follow from the modules by hand.
+@timeout(ms: 120000)
+test "a variable that the instantiated module can reach in two ways is not captured" {
+    provide { std.sys.Host } {
+        let expanded = new_evaluator(load_fixture("RootReachExpanded")?, false)
+        let root = new_evaluator(load_fixture("RootReach")?, false)
+        let extends = [Value.Bool(false), .Bool(true), .Bool(false), .Bool(false), .Bool(false)].to_vec()
+        let nesting = [Value.Bool(true), .Bool(true), .Bool(false)].to_vec()
+        let arguments = [Value.Bool(true), .Bool(true), .Bool(false)].to_vec()
+        let expected: Value = .Tuple([Value.Tuple(extends), .Tuple(nesting), .Tuple(arguments)].to_vec())
+        for x in 0i64..3 {
+            assert value_of(mut root, "Reach", [("x", x)])? == expected
+            assert value_of(mut expanded, "Reach", [("x", x)])? == expected
+        }
+    }
+}
+
 const FAIR: str = r"EXTENDS Naturals
 VARIABLES u, v
 Step(p) == p' = p + 1 /\ UNCHANGED v
@@ -187,6 +204,49 @@ Op == ENABLED Some(u, Some(u, TRUE))"),
         assert printed(spec, "I!Op")?
             == "I!Op == (ENABLED (\\E y \\in {1} : (((u$$0') = y) /\\ $inner)))"
         assert defect(spec).is_none()
+    }
+}
+
+/// `p` stands after `\cdot` and is not primed, so only the state between the actions moves it.
+test "a parameter after an action composition gets the shadow too" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "VARIABLE x\nI == INSTANCE M WITH u <- {x}"),
+            ("M", r"VARIABLE u
+Mid(p) == (u' = 2) \cdot (p = 2)
+Op == Mid(u)"),
+        ])?
+        assert printed(spec, "I!Op")? == r"I!Op == (((u$0') = 2) \cdot (u$0 = 2))"
+    }
+}
+
+test "an operator that is written out keeps the parameters of the instance" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "VARIABLE x\nI(k) == INSTANCE M WITH u <- {x, k}"),
+            ("M", "VARIABLE u\nGo(q) == q' = u\nOp == ENABLED Go(u)"),
+        ])?
+        assert printed(spec, "I!Op")? == r"I!Op(k) == (ENABLED ((u$0') = {x, k}))"
+        assert defect(spec).is_none()
+    }
+}
+
+test "an operator from outside that would prime a replaced variable is refused by name" {
+    provide { std.sys.MemFs } {
+        let m = ("M", "VARIABLES u, v\nOp(F(_)) == ENABLED (F(u) /\\ v' = 2)\nPass(G(_)) == Op(G)")
+        let instance = "VARIABLE x\nI == INSTANCE M WITH u <- x, v <- x\n"
+        for (use, name) in [
+            ("A == I!Op(LAMBDA a : a' = 1)", "I!Op"),
+            ("A == I!Pass(LAMBDA a : a' = 1)", "I!Pass"),
+            ("Go(a) == a' = 1\nA == I!Op(Go)", "I!Op"),
+            ("Mine(H(_)) == I!Op(LAMBDA a : H(a))\nA == Mine(LAMBDA a : a' = 1)", "Mine"),
+        ] {
+            let text = refusal([("Root", "$instance$use"), m.clone()])?
+            assert text.ends_with("not supported: an operator that primes its parameter, as an argument of `$name`")
+        }
+        for use in ["A == I!Op(LAMBDA a : a = 1)", "Mine(H(_)) == I!Op(H)\nA == Mine(LAMBDA a : {a} = x')", ""] {
+            assert refusal([("Root", "$instance$use"), m.clone()])? == "accepted"
+        }
     }
 }
 

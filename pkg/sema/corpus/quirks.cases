@@ -1094,6 +1094,23 @@ RootLabelWithPath:2:29	local	n	RootLabelWithPath:2:3
 differences/RootOperatorParameterForVariable.tla	ok	oracle/quirks/differences/RootOperatorParameterForVariable.tla	oracle/quirks/differences	169
 RootOperatorParameterForVariable:4:7	variable	u	RootOperatorParameterForVariable:3:10
 RootOperatorParameterForVariable:6:39	local	u	RootOperatorParameterForVariable:6:3
+differences/RootOutsideOperatorUnderEnabled.tla	ok	oracle/quirks/differences/RootOutsideOperatorUnderEnabled.tla	oracle/quirks/differences	1102
+RootOutsideOperatorUnderEnabled:5:13	builtin	ENABLED
+RootOutsideOperatorUnderEnabled:5:22	local	F	RootOutsideOperatorUnderEnabled:5:4
+RootOutsideOperatorUnderEnabled:5:24	variable	u	RootOutsideOperatorUnderEnabled:4:11
+RootOutsideOperatorUnderEnabled:5:27	builtin	\land
+RootOutsideOperatorUnderEnabled:5:30	variable	v	RootOutsideOperatorUnderEnabled:4:14
+RootOutsideOperatorUnderEnabled:5:31	builtin	'
+RootOutsideOperatorUnderEnabled:5:33	builtin	=
+RootOutsideOperatorUnderEnabled:7:31	variable	x	RootOutsideOperatorUnderEnabled:2:10
+RootOutsideOperatorUnderEnabled:7:39	variable	x	RootOutsideOperatorUnderEnabled:2:10
+RootOutsideOperatorUnderEnabled:8:13	definition	I!Op	RootOutsideOperatorUnderEnabled:5:1
+RootOutsideOperatorUnderEnabled:8:29	local	a	RootOutsideOperatorUnderEnabled:8:25
+RootOutsideOperatorUnderEnabled:8:31	builtin	=
+RootOutsideOperatorUnderEnabled:9:11	definition	I!Op	RootOutsideOperatorUnderEnabled:5:1
+RootOutsideOperatorUnderEnabled:9:27	local	a	RootOutsideOperatorUnderEnabled:9:23
+RootOutsideOperatorUnderEnabled:9:28	builtin	'
+RootOutsideOperatorUnderEnabled:9:30	builtin	=
 differences/RootPathIntoSelectedLet.tla	ok	oracle/quirks/differences/RootPathIntoSelectedLet.tla	oracle/quirks/differences	555
 RootPathIntoSelectedLet:10:6	definition	B	RootPathIntoSelectedLet:9:1
 RootPathIntoSelectedLet:10:6	selection	B	RootPathIntoSelectedLet:5:9
@@ -2125,6 +2142,271 @@ RootInstance:9:38	variable	x	RootInstance:3:11
 RootInstance:9:41	definition	Apart!All	Inner:17:1
 RootInstance:9:52	definition	Apart!Argument	Inner:18:1
 RootInstance:9:68	definition	Apart!Composed	Inner:19:1
+enabled/RootReach.tla	ok	oracle/quirks/enabled/RootReach.tla	oracle/quirks/enabled	4488
+Reached:10:12	definition	SetShared	Shared:3:1
+Reached:10:22	builtin	\land
+Reached:10:25	variable	x	Shared:2:10
+Reached:10:26	builtin	'
+Reached:10:28	builtin	=
+Reached:10:3	builtin	ENABLED
+Reached:10:32	builtin	\land
+Reached:10:35	variable	u	Reached:4:10
+Reached:10:36	builtin	'
+Reached:10:38	builtin	=
+Reached:11:12	definition	SetShared	Shared:3:1
+Reached:11:22	builtin	\land
+Reached:11:25	variable	u	Reached:4:10
+Reached:11:26	builtin	'
+Reached:11:28	builtin	=
+Reached:11:3	builtin	ENABLED
+Reached:12:12	definition	Wrapped	Reached:6:1
+Reached:12:3	builtin	ENABLED
+Reached:12:31	local	w	Reached:12:27
+Reached:12:32	builtin	'
+Reached:12:34	builtin	=
+Reached:12:39	variable	u	Reached:4:10
+Reached:12:42	builtin	\land
+Reached:12:45	variable	x	Shared:2:10
+Reached:12:46	builtin	'
+Reached:12:48	builtin	=
+Reached:12:52	builtin	\land
+Reached:12:55	variable	u	Reached:4:10
+Reached:12:56	builtin	'
+Reached:12:58	builtin	=
+Reached:13:12	definition	InLet	Reached:7:1
+Reached:13:29	local	w	Reached:13:25
+Reached:13:3	builtin	ENABLED
+Reached:13:30	builtin	'
+Reached:13:32	builtin	=
+Reached:13:37	variable	u	Reached:4:10
+Reached:13:40	builtin	\land
+Reached:13:43	variable	x	Shared:2:10
+Reached:13:44	builtin	'
+Reached:13:46	builtin	=
+Reached:13:50	builtin	\land
+Reached:13:53	variable	u	Reached:4:10
+Reached:13:54	builtin	'
+Reached:13:56	builtin	=
+Reached:14:12	definition	Passed	Reached:8:1
+Reached:14:3	builtin	ENABLED
+Reached:14:30	local	w	Reached:14:26
+Reached:14:31	builtin	'
+Reached:14:33	builtin	=
+Reached:14:38	variable	u	Reached:4:10
+Reached:14:41	builtin	\land
+Reached:14:44	variable	x	Shared:2:10
+Reached:14:45	builtin	'
+Reached:14:47	builtin	=
+Reached:14:51	builtin	\land
+Reached:14:54	variable	u	Reached:4:10
+Reached:14:55	builtin	'
+Reached:14:57	builtin	=
+Reached:5:19	local	F	Reached:5:7
+Reached:5:21	local	a	Reached:5:13
+Reached:6:21	definition	Apply	Reached:5:1
+Reached:6:38	local	G	Reached:6:9
+Reached:6:40	local	z	Reached:6:34
+Reached:6:44	local	q	Reached:6:15
+Reached:7:31	local	G	Reached:7:7
+Reached:7:33	local	z	Reached:7:25
+Reached:7:39	definition	D	Reached:7:23
+Reached:7:41	local	q	Reached:7:13
+Reached:8:32	local	G	Reached:8:8
+Reached:8:34	local	z	Reached:8:26
+Reached:8:40	definition	Apply	Reached:5:1
+Reached:8:46	definition	D	Reached:8:24
+Reached:8:49	local	q	Reached:8:14
+RootReach:10:12	definition	SetShared	Shared:3:1
+RootReach:10:22	builtin	\land
+RootReach:10:25	variable	u	RootReach:6:10
+RootReach:10:26	builtin	'
+RootReach:10:28	builtin	=
+RootReach:10:3	builtin	ENABLED
+RootReach:10:32	builtin	\land
+RootReach:10:35	variable	x	Shared:2:10
+RootReach:10:36	builtin	'
+RootReach:10:38	builtin	=
+RootReach:12:41	variable	x	Shared:2:10
+RootReach:13:40	variable	x	Shared:2:10
+RootReach:14:40	variable	x	Shared:2:10
+RootReach:15:12	definition	ByExtends!All	Reached:9:1
+RootReach:15:27	definition	ByNesting!All	RootReach:7:1
+RootReach:16:22	variable	x	Shared:2:10
+RootReach:16:23	builtin	'
+RootReach:16:25	builtin	=
+RootReach:16:31	definition	ByArgument!Handed	Taker:5:1
+RootReach:16:49	variable	x	Shared:2:10
+RootReach:16:5	definition	ByArgument!Given	Taker:4:1
+RootReach:16:50	builtin	'
+RootReach:16:52	builtin	=
+RootReach:16:58	definition	ByArgument!Given	Taker:4:1
+RootReach:16:75	variable	x	Shared:2:10
+RootReach:16:76	builtin	'
+RootReach:16:78	builtin	=
+RootReach:16:82	builtin	\land
+RootReach:16:85	variable	x	Shared:2:10
+RootReach:16:86	builtin	'
+RootReach:16:88	builtin	=
+RootReach:17:11	builtin	\in
+RootReach:17:16	definition	..	Naturals:35:3
+RootReach:17:9	variable	x	Shared:2:10
+RootReach:18:19	variable	x	Shared:2:10
+RootReach:18:9	builtin	UNCHANGED
+RootReach:19:15	definition	ToString	TLC:126:1
+RootReach:19:35	variable	x	Shared:2:10
+RootReach:19:38	definition	Reach	RootReach:15:1
+RootReach:19:8	definition	PrintT	TLC:18:1
+RootReach:8:12	variable	x	Shared:2:10
+RootReach:8:13	builtin	'
+RootReach:8:15	builtin	=
+RootReach:8:19	builtin	\land
+RootReach:8:22	variable	u	RootReach:6:10
+RootReach:8:23	builtin	'
+RootReach:8:25	builtin	=
+RootReach:8:3	builtin	ENABLED
+RootReach:9:12	definition	SetShared	Shared:3:1
+RootReach:9:22	builtin	\land
+RootReach:9:25	variable	u	RootReach:6:10
+RootReach:9:26	builtin	'
+RootReach:9:28	builtin	=
+RootReach:9:3	builtin	ENABLED
+Shared:3:14	variable	x	Shared:2:10
+Shared:3:15	builtin	'
+Shared:3:17	builtin	=
+Taker:4:13	builtin	ENABLED
+Taker:4:22	local	p	Taker:4:7
+Taker:4:24	builtin	\land
+Taker:4:27	variable	u	Taker:3:10
+Taker:4:28	builtin	'
+Taker:4:30	builtin	=
+Taker:5:14	definition	Given	Taker:4:1
+Taker:5:20	local	p	Taker:5:8
+enabled/RootReachExpanded.tla	ok	oracle/quirks/enabled/RootReachExpanded.tla	oracle/quirks/enabled	5232
+RootReachExpanded:10:14	variable	su	RootReachExpanded:4:14
+RootReachExpanded:10:16	builtin	'
+RootReachExpanded:10:18	builtin	=
+RootReachExpanded:10:22	builtin	\land
+RootReachExpanded:10:25	variable	x	RootReachExpanded:4:11
+RootReachExpanded:10:26	builtin	'
+RootReachExpanded:10:28	builtin	=
+RootReachExpanded:10:32	builtin	\land
+RootReachExpanded:10:35	variable	su	RootReachExpanded:4:14
+RootReachExpanded:10:37	builtin	'
+RootReachExpanded:10:39	builtin	=
+RootReachExpanded:10:5	builtin	ENABLED
+RootReachExpanded:11:14	variable	x	RootReachExpanded:4:11
+RootReachExpanded:11:15	builtin	'
+RootReachExpanded:11:17	builtin	=
+RootReachExpanded:11:21	builtin	\land
+RootReachExpanded:11:24	variable	su	RootReachExpanded:4:14
+RootReachExpanded:11:26	builtin	'
+RootReachExpanded:11:28	builtin	=
+RootReachExpanded:11:5	builtin	ENABLED
+RootReachExpanded:12:14	variable	x	RootReachExpanded:4:11
+RootReachExpanded:12:15	builtin	'
+RootReachExpanded:12:17	builtin	=
+RootReachExpanded:12:21	builtin	\land
+RootReachExpanded:12:24	variable	su	RootReachExpanded:4:14
+RootReachExpanded:12:26	builtin	'
+RootReachExpanded:12:28	builtin	=
+RootReachExpanded:12:5	builtin	ENABLED
+RootReachExpanded:13:14	variable	x	RootReachExpanded:4:11
+RootReachExpanded:13:15	builtin	'
+RootReachExpanded:13:17	builtin	=
+RootReachExpanded:13:21	builtin	\land
+RootReachExpanded:13:24	variable	su	RootReachExpanded:4:14
+RootReachExpanded:13:26	builtin	'
+RootReachExpanded:13:28	builtin	=
+RootReachExpanded:13:32	builtin	\land
+RootReachExpanded:13:35	variable	x	RootReachExpanded:4:11
+RootReachExpanded:13:36	builtin	'
+RootReachExpanded:13:38	builtin	=
+RootReachExpanded:13:5	builtin	ENABLED
+RootReachExpanded:14:14	variable	x	RootReachExpanded:4:11
+RootReachExpanded:14:15	builtin	'
+RootReachExpanded:14:17	builtin	=
+RootReachExpanded:14:21	builtin	\land
+RootReachExpanded:14:24	variable	su	RootReachExpanded:4:14
+RootReachExpanded:14:26	builtin	'
+RootReachExpanded:14:28	builtin	=
+RootReachExpanded:14:5	builtin	ENABLED
+RootReachExpanded:15:14	variable	x	RootReachExpanded:4:11
+RootReachExpanded:15:15	builtin	'
+RootReachExpanded:15:17	builtin	=
+RootReachExpanded:15:21	builtin	\land
+RootReachExpanded:15:24	variable	su	RootReachExpanded:4:14
+RootReachExpanded:15:26	builtin	'
+RootReachExpanded:15:28	builtin	=
+RootReachExpanded:15:5	builtin	ENABLED
+RootReachExpanded:16:14	variable	x	RootReachExpanded:4:11
+RootReachExpanded:16:15	builtin	'
+RootReachExpanded:16:17	builtin	=
+RootReachExpanded:16:21	builtin	\land
+RootReachExpanded:16:24	variable	x	RootReachExpanded:4:11
+RootReachExpanded:16:25	builtin	'
+RootReachExpanded:16:27	builtin	=
+RootReachExpanded:16:31	builtin	\land
+RootReachExpanded:16:34	variable	su	RootReachExpanded:4:14
+RootReachExpanded:16:36	builtin	'
+RootReachExpanded:16:38	builtin	=
+RootReachExpanded:16:5	builtin	ENABLED
+RootReachExpanded:17:11	builtin	\in
+RootReachExpanded:17:16	definition	..	Naturals:35:3
+RootReachExpanded:17:20	builtin	\land
+RootReachExpanded:17:23	variable	su	RootReachExpanded:4:14
+RootReachExpanded:17:26	builtin	=
+RootReachExpanded:17:9	variable	x	RootReachExpanded:4:11
+RootReachExpanded:18:21	variable	x	RootReachExpanded:4:11
+RootReachExpanded:18:24	variable	su	RootReachExpanded:4:14
+RootReachExpanded:18:9	builtin	UNCHANGED
+RootReachExpanded:19:15	definition	ToString	TLC:126:1
+RootReachExpanded:19:35	variable	x	RootReachExpanded:4:11
+RootReachExpanded:19:38	definition	Reach	RootReachExpanded:5:1
+RootReachExpanded:19:8	definition	PrintT	TLC:18:1
+RootReachExpanded:6:14	variable	x	RootReachExpanded:4:11
+RootReachExpanded:6:15	builtin	'
+RootReachExpanded:6:17	builtin	=
+RootReachExpanded:6:21	builtin	\land
+RootReachExpanded:6:24	variable	x	RootReachExpanded:4:11
+RootReachExpanded:6:25	builtin	'
+RootReachExpanded:6:27	builtin	=
+RootReachExpanded:6:31	builtin	\land
+RootReachExpanded:6:34	variable	su	RootReachExpanded:4:14
+RootReachExpanded:6:36	builtin	'
+RootReachExpanded:6:38	builtin	=
+RootReachExpanded:6:5	builtin	ENABLED
+RootReachExpanded:7:14	variable	x	RootReachExpanded:4:11
+RootReachExpanded:7:15	builtin	'
+RootReachExpanded:7:17	builtin	=
+RootReachExpanded:7:21	builtin	\land
+RootReachExpanded:7:24	variable	su	RootReachExpanded:4:14
+RootReachExpanded:7:26	builtin	'
+RootReachExpanded:7:28	builtin	=
+RootReachExpanded:7:5	builtin	ENABLED
+RootReachExpanded:8:14	variable	su	RootReachExpanded:4:14
+RootReachExpanded:8:16	builtin	'
+RootReachExpanded:8:18	builtin	=
+RootReachExpanded:8:22	builtin	\land
+RootReachExpanded:8:25	variable	x	RootReachExpanded:4:11
+RootReachExpanded:8:26	builtin	'
+RootReachExpanded:8:28	builtin	=
+RootReachExpanded:8:32	builtin	\land
+RootReachExpanded:8:35	variable	su	RootReachExpanded:4:14
+RootReachExpanded:8:37	builtin	'
+RootReachExpanded:8:39	builtin	=
+RootReachExpanded:8:5	builtin	ENABLED
+RootReachExpanded:9:14	variable	su	RootReachExpanded:4:14
+RootReachExpanded:9:16	builtin	'
+RootReachExpanded:9:18	builtin	=
+RootReachExpanded:9:22	builtin	\land
+RootReachExpanded:9:25	variable	x	RootReachExpanded:4:11
+RootReachExpanded:9:26	builtin	'
+RootReachExpanded:9:28	builtin	=
+RootReachExpanded:9:32	builtin	\land
+RootReachExpanded:9:35	variable	su	RootReachExpanded:4:14
+RootReachExpanded:9:37	builtin	'
+RootReachExpanded:9:39	builtin	=
+RootReachExpanded:9:5	builtin	ENABLED
 inner/Root.tla	ok	oracle/quirks/inner/Root.tla	oracle/quirks/inner	321
 Root:10:6	definition	In	Root:6:1
 Root:11:31	definition	Before	Root:3:1
