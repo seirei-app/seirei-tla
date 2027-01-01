@@ -26,8 +26,8 @@ So `divergence` also translates the algorithm again, and it compares the result 
 
 A flag of the command line leaves no trace in the file, which has these effects:
 
-- A fairness that comes only from the command line, such as `-wf`, `-nof` or `-termination`, counts as a change. The translation looks as if the author had deleted an option or a `fair` since then. Put the option into the file to avoid the warning.
-- `-lineWidth` never counts. `-noDoneDisjunct` does not count either, and so nothing tells that a `noDoneDisjunct` was deleted from the file. TLC then reports a deadlock where the algorithm ends.
+- A fairness that comes only from the command line, such as `-wf`, `-nof` or `-termination`, counts as a change. So does `-noDoneDisjunct`, except in an algorithm that never ends, because its translation has no step `Terminating` anyway. The translation looks as if the author had deleted an option or a `fair` since then. Put the option into the file to avoid the warning.
+- `-lineWidth` never counts.
 - `-label` and `-labelRoot` do not count in a `--fair algorithm`. Another algorithm that needs `-label` counts as changed, as it does for TLC.
 
 An algorithm that this package refuses counts as changed, also when the translator accepts it.

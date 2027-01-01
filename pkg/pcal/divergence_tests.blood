@@ -183,7 +183,7 @@ test "a fair algorithm that was translated with flags has not changed" {
             expect_divergence(module, .UpToDate)
             expect_divergence(with_change(module, "x := 0;", "x := 1;"), .AlgorithmChanged)
         }
-        for flags in ["-lineWidth 60", "-lineWidth 200", "-noDoneDisjunct", "-noDoneDisjunct -lineWidth 64", "-wfNext"] {
+        for flags in ["-lineWidth 60", "-lineWidth 200", "-wfNext", "-wfNext -lineWidth 64"] {
             let module = translated(algorithm, flags)?
             expect_divergence(module, .UpToDate)
             expect_divergence(with_change(module, "x := 0;", "x := 1;"), .AlgorithmChanged)
@@ -276,6 +276,55 @@ test "the translation has another fairness than the file asks for" {
     expect_divergence(with_change(translated(several)?, "fair process", "process"), .AlgorithmChanged)
 }
 
+/// Without the option, `Next` has the step `Terminating`. With it, the algorithm ends in a deadlock.
+test "the option noDoneDisjunct has changed" {
+    let one = "--fair algorithm A\nvariable x = 0;\nbegin a: x := 1;\nend algorithm"
+    let one_in_braces = "--fair algorithm A { variable x = 0;\n{ a: x := 1 } }"
+    for fair in [FAIR[0].clone(), FAIR[1].clone(), one, one_in_braces] {
+        for algorithm in [fair.clone(), fair.replace("--fair ", "--")] {
+            let default = translated(algorithm)?
+            assert default.contains("\\/ Terminating")
+            expect_divergence(default, .UpToDate)
+            expect_divergence(with_change(default, "(* --", "(* PlusCal options (noDoneDisjunct)\n--"), .AlgorithmChanged)
+
+            let module = translated("PlusCal options (noDoneDisjunct)\n$algorithm")?
+            assert !module.contains("Terminating")
+            expect_divergence(module, .UpToDate)
+            expect_divergence(with_change(module, "PlusCal options (noDoneDisjunct)", ""), .AlgorithmChanged)
+            expect_divergence(with_change(module, "(noDoneDisjunct)", "()"), .AlgorithmChanged)
+            assert translate_source(module, Settings {})?.module_text == module
+
+            // In the file, a flag looks the same as an option that was deleted.
+            let by_flag = translated(algorithm, "-noDoneDisjunct")?
+            expect_divergence(by_flag, .AlgorithmChanged)
+            expect_divergence(with_change(by_flag, "(* --", "(* PlusCal options (noDoneDisjunct)\n--"), .UpToDate)
+        }
+    }
+}
+
+test "the option noDoneDisjunct does not count in an algorithm that never ends" {
+    for fair in [
+        "--fair algorithm A\nvariable x = 0;\nbegin a: while TRUE do x := 1 - x; end while;\nend algorithm",
+        "--fair algorithm A { variable x = 0;\n{ a: while (TRUE) { x := 1 - x } } }",
+        "--fair algorithm A\nvariable x = 0;\nprocess P = 1 begin a: while TRUE do x := 1; b: x := 0; end while; end process;\nend algorithm",
+        "--fair algorithm A { variable x = 0;\nprocess (P = 1) { a: while (TRUE) { x := 1; b: x := 0 } } }",
+    ] {
+        for algorithm in [fair.clone(), fair.replace("--fair ", "--")] {
+            let default = translated(algorithm)?
+            assert !default.contains("Terminating")
+            for module in [
+                default.clone(),
+                translated(algorithm, "-noDoneDisjunct")?,
+                with_change(default, "(* --", "(* PlusCal options (noDoneDisjunct)\n--"),
+                with_change(translated("PlusCal options (noDoneDisjunct)\n$algorithm")?, "PlusCal options (noDoneDisjunct)", ""),
+            ] {
+                expect_divergence(module, .UpToDate)
+            }
+            expect_divergence(with_change(default, "x = 0", "x = 1"), .AlgorithmChanged)
+        }
+    }
+}
+
 /// Until July 2021, a fair algorithm had the checksum of the same algorithm without `--fair`.
 test "the fair of an algorithm with an older translation was deleted" {
     let fair = "--fair algorithm A { variable x = 0; { a: x := 1; b: x := 2 } }"
@@ -352,7 +401,7 @@ test "nothing to compare" {
 
 test "only a change gives a warning" {
     for quiet in [Divergence.UpToDate, .NoAlgorithm, .NoTranslation, .NoChecksums] { assert quiet.warning().is_none() }
-    std.test.assert_eq_str("algorithm", Divergence.AlgorithmChanged.warning() ?? "", "the PlusCal algorithm or its options have changed since its last translation. An option that was only on the command line counts too")
+    std.test.assert_eq_str("algorithm", Divergence.AlgorithmChanged.warning() ?? "", "the PlusCal algorithm or its options have changed since its last translation. If an option was only on the command line, put it into the file")
     std.test.assert_eq_str("translation", Divergence.TranslationChanged.warning() ?? "", "the TLA+ translation of the PlusCal algorithm was changed by hand")
     std.test.assert_eq_str("both", Divergence.BothChanged.warning() ?? "", "both the PlusCal algorithm and its TLA+ translation have changed since the last translation")
 }

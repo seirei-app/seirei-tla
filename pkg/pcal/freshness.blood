@@ -2,21 +2,17 @@ namespace pcal
 
 /// Whether `old` is the translation of the algorithm in `source`, wherever the algorithm was in the file.
 ///
-/// A flag of the command line leaves no trace in the file. This allows for `-label`, `-labelRoot`,
-/// `-lineWidth` and `-noDoneDisjunct`, which keep the steps and the fairness of the algorithm.
+/// A flag of the command line leaves no trace in the file. This allows for `-label`, `-labelRoot` and
+/// `-lineWidth`, which leave the meaning of the translation alone. Any other one looks as if the author
+/// had deleted the option from the file, so it counts as a change.
 priv fn is_translation_of(source: [u8], old: [str]) -> bool {
-    for done_disjunct in [true, false] {
-        let options = Options { labels: .Added, done_disjunct }
-        let fresh = fresh_translation(source, options) catch { Error { .. } => return false }
-        let difference = first_difference_in(fresh.generated, old)
-        if difference is .None { return true }
-        if difference is .Some((new_word, old_word)) && other_root(fresh.added, new_word, old_word) is .Some(root) {
-            options.label_root = root
-            let renamed = fresh_translation(source, options) catch { Error { .. } => return false }
-            if first_difference_in(renamed.generated, old).is_none() { return true }
-        }
-    }
-    false
+    let options = Options { labels: .Added }
+    let fresh = fresh_translation(source, options) catch { Error { .. } => return false }
+    let .Some((new_word, old_word)) = first_difference_in(fresh.generated, old) else { return true }
+    let .Some(root) = other_root(fresh.added, new_word, old_word) else { return false }
+    options.label_root = root
+    let renamed = fresh_translation(source, options) catch { Error { .. } => return false }
+    first_difference_in(renamed.generated, old).is_none()
 }
 
 priv struct Fresh {

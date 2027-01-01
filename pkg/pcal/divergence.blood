@@ -28,8 +28,9 @@ pub enum Divergence {
 /// counts.
 ///
 /// Only the options in the file count here. So an algorithm also counts as changed when its translation
-/// used an option of the command line that changes its fairness or its steps, such as `-wf` or
-/// `-version`. In the file, that looks as if the author had deleted the option or a `fair`.
+/// used an option of the command line that changes its fairness or its steps, such as `-wf`,
+/// `-noDoneDisjunct` or `-version`. In the file, that looks as if the author had deleted the option or a
+/// `fair`.
 ///
 /// Unlike the translator, this also compares an algorithm that is outside the module, and one whose
 /// comment ends behind a `\*`.
@@ -80,7 +81,7 @@ priv fn checksum_now(source: [u8]) -> str fails { Error } {
 /// checksums gives nothing, because there is nothing to compare.
 pub fn Divergence.warning(divergence: Divergence) -> Option<str> {
     match divergence {
-        .AlgorithmChanged => .Some("the PlusCal algorithm or its options have changed since its last translation. An option that was only on the command line counts too"),
+        .AlgorithmChanged => .Some("the PlusCal algorithm or its options have changed since its last translation. If an option was only on the command line, put it into the file"),
         .TranslationChanged => .Some("the TLA+ translation of the PlusCal algorithm was changed by hand"),
         .BothChanged => .Some("both the PlusCal algorithm and its TLA+ translation have changed since the last translation"),
         .UpToDate | .NoAlgorithm | .NoTranslation | .NoChecksums => .None,

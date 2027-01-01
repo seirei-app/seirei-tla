@@ -350,7 +350,10 @@ fair stale-fair-process; edit '5s/fair process/process/'
 fair stale-more-fair; edit '6s/process/fair process/'
 fair stale-strong-process; edit '5s/fair process/fair+ process/'
 fair stale-strong-label; edit '5s/a:/a:+/'
+fair stale-no-done-disjunct; edit '3s/(\* --/(* PlusCal options (noDoneDisjunct)\n--/'
 nested nested-as-it-was
+nested stale-no-done-disjunct-plain; edit '2s/(\* --/(* PlusCal options (noDoneDisjunct)\n--/'
+new no-done-disjunct-flag '-noDoneDisjunct M.tla'
 nested stale-nested-step; edit '4s/x := 2/x := 4/'
 
 # We refuse these before the first write. The translator writes some files, and then it fails or the
@@ -427,9 +430,9 @@ for dir in "$out"/theirs/*; do
       sed -i 's/^divergence M.old Divergence.AlgorithmChanged$/stale/' "$ours/results"
       grep -q '^stale$' "$theirs/results" || echo 'the translator sees the change' >> "$theirs/results" ;;
   esac
-  # A flag leaves no trace in the file, so only we see a fairness that the file does not ask for.
+  # A flag leaves no trace in the file, so only we see what the file does not ask for.
   case $(cat "$dir/runs") in
-    *-termination* | *-wf* | *-sf* | *-nof*)
+    *-termination* | *-wf* | *-sf* | *-nof* | *-noDoneDisjunct*)
       for file in $(sed -n 's/^divergence \(.*\) Divergence.AlgorithmChanged$/\1/p' "$ours/results"); do
         grep -q "^divergence $file Divergence.UpToDate$" "$theirs/results" || continue
         flagged=$((flagged + 1))
@@ -444,7 +447,7 @@ for dir in "$out"/theirs/*; do
   fi
 done
 accepted=$(cat "$out"/theirs/*/results | grep -c accepted || :)
-echo "$cases cases, $accepted accepted runs, $different different, $unread files with checksums that the translator does not find, $stale changed algorithms that only we find, $flagged files with a fairness from a flag"
+echo "$cases cases, $accepted accepted runs, $different different, $unread files with checksums that the translator does not find, $stale changed algorithms that only we find, $flagged files with an option from a flag"
 # A run that compares little must not pass.
 [ "$accepted" -ge 340 ] || { echo "expected 340 accepted runs" >&2; exit 1; }
 [ "$unread" -le 21 ] || { echo "expected at most 21 such files" >&2; exit 1; }
