@@ -28,6 +28,32 @@ test "a different count or trace is each reported" {
     assert kinds(oracle, answer(unsafe_verdict("NotSolved"), 14, .Some(lasso))) == [DifferenceKind.Trace]
 }
 
+priv fn lasso(states: u64, end: TraceEnd) -> Trace { Trace { states, end, is_counterexample: true } }
+
+priv fn live_verdict(property: str) -> Verdict { .Failure { kind: .Liveness, properties: [property.clone()] } }
+
+test "another lasso for the same property is reported apart and does not fail the run" {
+    let oracle = answer(live_verdict("Live"), 14, .Some(lasso(7, .BackTo { state: 2 })))
+    let stutters = answer(live_verdict("Live"), 14, .Some(lasso(3, .Stuttering)))
+    assert kinds(oracle, stutters) == [DifferenceKind.Counterexample]
+    let listed = model("A.cfg", .None)
+    listed.expected.result = "liveness failure"
+    let report = report_of([listed], [Row { oracle: oracle.clone(), second: .Some(stutters) }])
+    assert report.clean
+    assert report.text.contains("another counterexample A.cfg: oracle 7 states then back to state 2, second command 3 states then stuttering\n")
+    assert report.text.contains("compare: 1 models, 0 agree, 0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 1 another counterexample, 0 known")
+}
+
+test "another lasso does not hide a wrong form, another property or another count" {
+    let oracle = answer(live_verdict("Live"), 14, .Some(lasso(7, .BackTo { state: 2 })))
+    let broken = Trace { states: 3, end: .BackTo { state: 4 }, is_counterexample: false }
+    assert kinds(oracle, answer(live_verdict("Live"), 14, .Some(broken))) == [DifferenceKind.Trace]
+    assert kinds(oracle, answer(live_verdict("Live"), 14, .Some(lasso(7, .Finite)))) == [DifferenceKind.Trace]
+    assert kinds(oracle, answer(live_verdict("Live"), 14, .None)) == [DifferenceKind.Trace]
+    assert kinds(oracle, answer(live_verdict("Other"), 14, .Some(lasso(3, .Stuttering)))) == [DifferenceKind.Verdict]
+    assert kinds(oracle, answer(live_verdict("Live"), 15, .Some(lasso(3, .Stuttering)))) == [DifferenceKind.Count, DifferenceKind.Counterexample]
+}
+
 test "counts that one side did not print are a count difference" {
     let oracle = answer(.Success, 14, .None)
     let silent = Outcome.Finished { verdict: .Success, counts: .None, trace: .None }
@@ -65,7 +91,7 @@ test "a known divergence is printed and does not fail the run" {
     let known = report_of([model(config, .None)], rows)
     assert known.clean
     assert known.text.contains("known divergence count $config: distinct: oracle 14, second command 15 (")
-    assert known.text.contains("0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 1 known, 0 unsupported")
+    assert known.text.contains("0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 0 another counterexample, 1 known, 0 unsupported")
     assert !report_of([model("specifications/Other/Other.cfg", .None)], rows).clean
     let wrong_verdict = [Row { oracle: answer(.Success, 14, .None), second: .Some(answer(unsafe_verdict("Inv"), 14, .None)) }]
     assert !report_of([model(config, .None)], wrong_verdict).clean
@@ -81,7 +107,7 @@ test "a refusal of the second command is counted apart and does not fail the run
     ])
     assert report.clean
     assert report.text.contains("unsupported B.cfg: SYMMETRY is not supported.\n")
-    assert report.text.contains("compare: 2 models, 1 agree, 0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 0 known, 1 unsupported\n")
+    assert report.text.contains("compare: 2 models, 1 agree, 0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 0 another counterexample, 0 known, 1 unsupported\n")
 }
 
 test "a refusal of the oracle fails the run, also when both sides refuse" {

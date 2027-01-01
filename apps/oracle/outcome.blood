@@ -40,6 +40,8 @@ pub struct Counts {
 pub struct Trace {
     pub states: u64
     pub end: TraceEnd
+    /// It is the counterexample to a temporal property, its states have the numbers from 1 on, and its end fits them.
+    pub is_counterexample: bool = false
 }
 
 @derive(Copy, Eq)
@@ -224,13 +226,24 @@ priv fn between(text: str, start: str, end: str) -> str {
 priv fn trace_of(messages: [Message]) -> Option<Trace> {
     let states: u64 = 0
     let end = TraceEnd.Finite
+    let starts: u64 = 0
+    let is_formed = true
     for message in messages {
+        let number = leading_number(message.text)
         match message.code {
-            2107 | 2108 | 2217 => states += 1,
-            2218 => end = .Stuttering,
-            2122 => end = .BackTo { state: leading_number(message.text) ?? 0 },
+            // A behavior that belongs to another message would make two of one.
+            2121 => is_formed = false,
+            2264 => starts += 1,
+            2107 | 2108 => states += 1,
+            2217 => { states += 1; is_formed = is_formed && end == .Finite && number == .Some(states) },
+            2218 => { is_formed = is_formed && end == .Finite && number == .Some(states + 1); end = .Stuttering },
+            2122 => {
+                let state = number ?? 0
+                is_formed = is_formed && end == .Finite && state >= 1 && state <= states
+                end = .BackTo { state }
+            },
             _ => {},
         }
     }
-    if states == 0 { .None } else { .Some(Trace { states, end }) }
+    if states == 0 { .None } else { .Some(Trace { states, end, is_counterexample: is_formed && starts == 1 }) }
 }

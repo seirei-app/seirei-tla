@@ -1,7 +1,15 @@
 namespace oracle
 
 @derive(Copy, Eq)
-pub enum DifferenceKind { Count, Verdict, Trace, Timeout, Crash }
+pub enum DifferenceKind {
+    Count
+    Verdict
+    Trace
+    /// The same temporal properties are violated, and each side has another behavior for that. Both can be right.
+    Counterexample
+    Timeout
+    Crash
+}
 
 impl std.Show for DifferenceKind {
     fn show(x: Self, mut s: str) {
@@ -9,6 +17,7 @@ impl std.Show for DifferenceKind {
             .Count => "count",
             .Verdict => "verdict",
             .Trace => "trace",
+            .Counterexample => "another counterexample",
             .Timeout => "timeout",
             .Crash => "crash",
         })
@@ -35,7 +44,8 @@ pub fn classify(oracle: Outcome, second: Outcome) -> Vec<Difference> {
         found.push(Difference { kind: .Count, detail: count_detail(counts, other_counts) })
     }
     if trace != other_trace {
-        found.push(Difference { kind: .Trace, detail: versus(trace_text(trace), trace_text(other_trace)) })
+        let kind: DifferenceKind = if are_counterexamples(trace, other_trace) { .Counterexample } else { .Trace }
+        found.push(Difference { kind, detail: versus(trace_text(trace), trace_text(other_trace)) })
     }
     found
 }
@@ -63,6 +73,14 @@ priv fn count_detail(oracle: Option<Counts>, second: Option<Counts>) -> str {
     if a.distinct != b.distinct { parts.push("distinct: ${versus(a.distinct, b.distinct)}") }
     if a.depth != b.depth { parts.push("depth: ${versus(shown(a.depth), shown(b.depth))}") }
     std.text.join(parts, "; ")
+}
+
+/// A temporal property has many counterexamples, and a checker may report any of them. But both have to be finite, or
+/// both have to go on forever.
+priv fn are_counterexamples(oracle: Option<Trace>, second: Option<Trace>) -> bool {
+    let .Some(ours) = oracle else { return false }
+    let .Some(theirs) = second else { return false }
+    ours.is_counterexample && theirs.is_counterexample && (ours.end == .Finite) == (theirs.end == .Finite)
 }
 
 priv fn trace_text(trace: Option<Trace>) -> str {
