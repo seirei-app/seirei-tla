@@ -235,6 +235,124 @@ end algorithm *)
 ====
 EOF
 
+# A module with the translation of a fair algorithm, and one with steps that the checksum leaves out.
+fair() {
+  new "$1" M.tla
+  cases_with <<'EOF'
+---- MODULE M ----
+EXTENDS Integers
+(* --fair algorithm A {
+  variable x = 0;
+  fair process (P = 1) { a: x := 1 }
+  process (Q = 2) { b: x := 2 }
+} *)
+\* BEGIN TRANSLATION (chksum(pcal) = "7c28162a" /\ chksum(tla) = "5ccc49cf")
+VARIABLES pc, x
+
+vars == << pc, x >>
+
+ProcSet == {1} \cup {2}
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ pc = [self \in ProcSet |-> CASE self = 1 -> "a"
+                                        [] self = 2 -> "b"]
+
+a == /\ pc[1] = "a"
+     /\ x' = 1
+     /\ pc' = [pc EXCEPT ![1] = "Done"]
+
+P == a
+
+b == /\ pc[2] = "b"
+     /\ x' = 2
+     /\ pc' = [pc EXCEPT ![2] = "Done"]
+
+Q == b
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == P \/ Q
+           \/ Terminating
+
+Spec == /\ Init /\ [][Next]_vars
+        /\ WF_vars(Next)
+        /\ WF_vars(P)
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+
+\* END TRANSLATION 
+====
+EOF
+}
+nested() {
+  new "$1" M.tla
+  cases_with <<'EOF'
+---- MODULE M ----
+(* --algorithm A {
+  variable x = 0;
+  { a: if (x = 0) { if (x = 1) { b: x := 2 } else { c: x := 3 } } else { skip };
+    d: skip }
+} *)
+\* BEGIN TRANSLATION (chksum(pcal) = "33320e7c" /\ chksum(tla) = "20f7778c")
+VARIABLES pc, x
+
+vars == << pc, x >>
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ pc = "a"
+
+a == /\ pc = "a"
+     /\ IF x = 0
+           THEN /\ IF x = 1
+                      THEN /\ pc' = "b"
+                      ELSE /\ pc' = "c"
+           ELSE /\ TRUE
+                /\ pc' = "d"
+     /\ x' = x
+
+b == /\ pc = "b"
+     /\ x' = 2
+     /\ pc' = "d"
+
+c == /\ pc = "c"
+     /\ x' = 3
+     /\ pc' = "d"
+
+d == /\ pc = "d"
+     /\ TRUE
+     /\ pc' = "Done"
+     /\ x' = x
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == a \/ b \/ c \/ d
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+
+\* END TRANSLATION 
+====
+EOF
+}
+# The author changed the algorithm in all of the stale ones. The translator does not see it.
+fair fair-as-it-was
+fair fair-moved; edit '1s/$/\n\n\\* A note./'
+fair fair-no-more; edit '3s/--fair //'
+fair stale-fair-step; edit '6s/x := 2/x := 3/'
+fair stale-fair-process; edit '5s/fair process/process/'
+fair stale-more-fair; edit '6s/process/fair process/'
+fair stale-strong-process; edit '5s/fair process/fair+ process/'
+fair stale-strong-label; edit '5s/a:/a:+/'
+nested nested-as-it-was
+nested stale-nested-step; edit '4s/x := 2/x := 4/'
+
 # We refuse these before the first write. The translator writes some files, and then it fails or the
 # module is not TLA+.
 new refused-config-not-utf8 M.tla; config 'A \377\n'
@@ -281,6 +399,7 @@ wait "$translator"
 cases=0
 different=0
 unread=0
+stale=0
 for dir in "$out"/theirs/*; do
   name=$(basename "$dir")
   cases=$((cases + 1))
@@ -299,6 +418,14 @@ for dir in "$out"/theirs/*; do
     unread=$((unread + 1))
     sed -i "/^divergence $file /d" "$theirs/results" "$ours/results"
   done
+  # Only we compare the translation with a new one. The lines of `divergence-1` were never one.
+  case $name in
+    stale-* | divergence-1)
+      stale=$((stale + 1))
+      sed -i 's/^divergence M.old Divergence.UpToDate$/stale/' "$theirs/results"
+      sed -i 's/^divergence M.old Divergence.AlgorithmChanged$/stale/' "$ours/results"
+      grep -q '^stale$' "$theirs/results" || echo 'the translator sees the change' >> "$theirs/results" ;;
+  esac
   if ! diff -r "$theirs" "$ours" > "$out/difference"; then
     different=$((different + 1))
     echo "$name differs, < is the translator:"
@@ -307,7 +434,7 @@ for dir in "$out"/theirs/*; do
   fi
 done
 accepted=$(cat "$out"/theirs/*/results | grep -c accepted || :)
-echo "$cases cases, $accepted accepted runs, $different different, $unread files with checksums that the translator does not find"
+echo "$cases cases, $accepted accepted runs, $different different, $unread files with checksums that the translator does not find, $stale changed algorithms that only we find"
 # A run that compares little must not pass.
 [ "$accepted" -ge 340 ] || { echo "expected 340 accepted runs" >&2; exit 1; }
 [ "$unread" -le 21 ] || { echo "expected at most 21 such files" >&2; exit 1; }

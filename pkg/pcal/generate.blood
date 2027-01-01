@@ -13,6 +13,9 @@ priv struct Generated {
     priv uses_default: bool
     /// Whether two things had the same name. The first lines say which ones have a new name.
     priv renamed: bool
+    /// The definitions that only join other ones. Their breaks, and with them some `/\\` and `\\/`,
+    /// depend on the line width.
+    priv joins: Vec<str>
 }
 
 /// Where the translator writes something that is not TLA+, this fails.
@@ -72,7 +75,19 @@ priv fn generate(algorithm: Algorithm) -> Generated fails { Error } {
         lines: lines.done
         uses_default
         renamed
+        joins: joins_of(program)
     }
+}
+
+priv fn joins_of(program: Program) -> Vec<str> {
+    let names: Vec<str> = ["Spec"]
+    // Without `pc`, the only action of a process has the name of the process, or `Next`.
+    if !program.omits_pc {
+        for procedure in program.procedures { names.push(procedure.name.clone()) }
+        if program.body is .Multiprocess(processes) { for process in processes { names.push(process.name.clone()) } }
+    }
+    if !program.omits_pc || program.body is .Multiprocess(_) { names.push("Next") }
+    names
 }
 
 /// The translator defines no action for a body without statements, but it still uses the name of one.

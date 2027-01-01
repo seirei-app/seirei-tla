@@ -11,9 +11,26 @@ for warning in report.warnings { dbg(warning.text) }
 
 - `translate_source` does the same for text and writes nothing.
 - `update_config` gives the text of the `.cfg` file. It keeps every line from `\* Add statements after this line.` on, and it adds no `SPECIFICATION Spec` when you have your own.
-- `divergence` tells whether the algorithm or its translation has changed since the last translation, and `Divergence.warning` has the text for it. To turn off a check, write `\in STRING` in place of `= "..."` in the `BEGIN TRANSLATION` line. It follows the check that TLC makes, with two limits. An algorithm counts as changed when its translation used an option of the command line that changes the tree, such as `-label`, `-wf` or `-version`. And a changed `--fair algorithm` gives no warning, because the translator gives all of them the same checksum.
+- `divergence` tells whether the algorithm or its translation has changed since the last translation, and `Divergence.warning` has the text for it. See below.
 
 A translation that you changed by hand is replaced, with a warning. A second translation changes nothing.
+
+### A translation that is out of date
+
+`divergence` compares the two checksums, as TLC does. The one of the algorithm has to be the one of the translator, and it does not see every change:
+
+- It is the same for every `--fair algorithm`.
+- It leaves out some steps inside an `if` or `either` that is inside another one.
+
+So `divergence` also translates the algorithm again, and it compares the result with the old translation. The place of the algorithm, the line width, comments and spaces do not count, and neither does the order of the variables, which changed in June 2024. It also knows the translations of older versions. TLC itself stays silent about such a change.
+
+A flag of the command line leaves no trace in the file, which has these effects:
+
+- `-label`, `-labelRoot`, `-noDoneDisjunct` and `-lineWidth` never count as a change of a `--fair algorithm`. Another algorithm that needs `-label` does count as changed, as it does for TLC.
+- In a `--fair algorithm`, `-wf`, `-sf`, `-termination` or `-nof` can count as a change, because the translation looks as if the author had added or deleted a `fair`. Put the option into the file to avoid that.
+- In an algorithm without processes and without `--fair`, a fairness option that was deleted from the file does not count, because the translation looks as if it was on the command line.
+
+To turn off a check, write `\in STRING` in place of `= "..."` in the `BEGIN TRANSLATION` line. After a translation was changed by hand, or when its check is off, only the checksum of the algorithm counts. So then a changed `--fair algorithm` gives no warning about the algorithm.
 
 ## The tree
 
@@ -144,7 +161,7 @@ Each number after the jar picks 1200 other random algorithms, so `0 100000 20000
 Three more scripts check the translation. The first two take the same arguments as `compare.sh`, and `translate.sh` takes only one number.
 
 - `oracle/translate.sh` compares every line and both checksums for the same models with 12 sets of flags each, and for 1200 random algorithms in both syntaxes.
-- `oracle/files.sh` compares every byte of the `.tla`, `.cfg` and `.old` files, and the result of `divergence`.
+- `oracle/files.sh` compares every byte of the `.tla`, `.cfg` and `.old` files, and the result of `divergence`. Its `stale-*` cases are the changes that only we find.
 - `oracle/states.sh` runs TLC on both translations of every algorithm in the Examples. The verdict, the number of states and the depth have to be equal. It takes the checkout of the Examples and the cache of `apps/oracle`, and then how many models run at once. It needs about 8 GB of memory for six.
 
 ```sh
