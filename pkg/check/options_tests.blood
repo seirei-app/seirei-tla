@@ -94,7 +94,7 @@ test "a file for a behavior that cannot be written fails a postcondition, and no
 }
 
 test "a silent file says nothing" {
-    let options = Options { trace_files: [TraceFile { path: "/out/a.bin", format: .Tlc, is_silent: true }], ..DEFAULT }
+    let options = Options { trace_files: [TraceFile { path: "/out/new/a.bin", format: .Tlc, is_silent: true }], ..DEFAULT }
     let answer = run_with_files("INIT Init\nNEXT Next\nINVARIANT Small\n", options, [])?
-    assert !answer.contains("CounterExample") && answer.ends_with("files: /out/a.bin")
+    assert !answer.contains("CounterExample") && answer.ends_with("files: /out/new")
 }

@@ -13,7 +13,8 @@ namespace check
 pub struct TraceFile {
     pub path: str
     pub format: TraceFile.Format
-    /// Says nothing when the file is written. TLC does that for the file beside a trace exploration specification.
+    /// Says nothing when the file is written, and makes its folder. That is for the file beside a trace exploration
+    /// specification.
     pub is_silent: bool = false
     /// How many postconditions of the model come before it. TLC writes the file as one of the postconditions, in the order
     /// of the command line, and the first one that fails ends them.
@@ -84,9 +85,9 @@ priv fn write_trace_file(
             }
         }
     }
-    // Only the operator for JSON makes the folder of its file.
+    // Only the operator for JSON makes the folder of its file. TLC makes the one of a silent file too late.
     let folder = std.path.parent(file.path) ?? ""
-    if file.format == .Json && folder != "" {
+    if (file.format == .Json || file.is_silent) && folder != "" {
         std.sys.Fs.make_dir_all(folder) catch { e => fail plain_failure(std.sys.IoKind.message(e.kind)) }
     }
     write_file(file.path, bytes) catch { e => fail plain_failure(std.sys.IoKind.message(e.kind)) }

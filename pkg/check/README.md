@@ -13,6 +13,7 @@ provide { std.sys.Host, eval.World.Live, MyListener } {
 - `run` evaluates the assumptions, generates the initial states, explores the rest and checks the postconditions. It returns a `Summary` with the exit status, the code behind it, the counts and the behaviors. It fails only with an `IoError`.
 - `Listener` is a service with one operation, `report`. It gets each `Event` when it happens. This package prints nothing. What the specification prints goes to `eval.World`, in the order that TLC has.
 - `Options.folder` must not exist yet. `run` creates it for the states that do not fit in memory, and removes it.
+- `Options.dump`, `trace_files` and `load_traces` write and read [files](#files-of-a-run).
 - `exit_status` gives the status for a code. `code.blood` names the codes.
 
 ## What is checked
@@ -54,6 +55,61 @@ An `ALIAS` is evaluated for each step that is shown. Its value can be a record, 
 
 `Options.verify_traces` evaluates the initial predicate and the next-state relation on each behavior that was reported. That uses neither the search nor its fingerprints. If the specification does not allow a behavior, the run ends with 255.
 
+`Trace.texts` gives the variables of each state of `Summary.traces` as TLA+ expressions.
+
+## Files of a run
+
+### States
+
+`Options.dump` writes the states while the search finds them, as `-dump` does:
+
+```blood
+check.Options { dump: .Some(check.Dump { path: "states.dot", format: .Dot(check.DotOptions { action_labels: true }) }), ..options }
+```
+
+| Format | Content |
+|---|---|
+| `.Plain` | `State 1:` and the variables, for each distinct state in the order in which the search finds it |
+| `.Dot(options)` | The graph for Graphviz, with a node for each distinct state and an edge for each step |
+
+| `DotOptions` | Word after `dot,` | Effect |
+|---|---|---|
+| `colorize` | `colorize` | A color for each action, and a legend if there are several |
+| `action_labels` | `actionlabels` | The name and the arguments of the action at each edge |
+| `snapshot` | `snapshot` | A whole graph in `NAME_snapshot.dot` after each step |
+| `constrained` | `constrained` | Also the steps that a constraint cuts, and those where a conjunct after the last assignment is false. The edge names the place of the formula, and the state is yellow. |
+| `strict` | `strict` | One edge for two states at most |
+| `stuttering` | `stuttering` | Nothing yet. TLC draws these edges only while it checks a temporal property. |
+
+A node shows the `ALIAS`, as far as that needs no next state, and its tooltip the variables. With `only_changes` a node shows what changed since the state before it. The plain format ignores both.
+
+`dump_path` adds the ending `.dump` or `.dot`. A path that starts with `METADIR`, which is `${metadir}`, is in `Options.folder`. A file that cannot be opened is an `IoError` before the search starts.
+
+### Behaviors
+
+Each `TraceFile` in `Options.trace_files` gets the behavior of a violation, as with `-dumpTrace`. The file holds the record `[counterexample |-> CounterExample, vars |-> ...]`, where `CounterExample` is that of `TLCExt`: numbered states, and the steps between them with the name, the place and the arguments of the action.
+
+| Format | Content |
+|---|---|
+| `.Json` | What the operator `JsonSerialize` writes. A set is an array, and a model value is a string. |
+| `.Tlc` | The binary format of TLC, compressed with gzip. TLC reads the file with `-loadTrace tlc`. |
+
+TLC writes these files with postconditions, and the same rules hold here:
+
+- There is a file for a violation of an invariant or a property and for a deadlock. There is none after an evaluation error or without a violation.
+- An `ALIAS` decides the fields, but not for a violation in an initial state.
+- With `goes_on` the violations of invariants and action properties give no file. The first deadlock does.
+- `after` says how many postconditions of the model come before the file. After one that is false nothing else is written.
+- A file that cannot be written is an error of a postcondition, 2405. It does not change the status of a violation.
+
+### Following a behavior
+
+With `Options.load_traces` the search explores only states that agree with a file, as with `-loadTrace`. In each state it compares the variables that `vars` lists and the specification has. The level belongs to the fingerprint, so a state can come up again at another level. After the end of the file every state agrees.
+
+- JSON has no sets and no model values. Comparing a set with the array that came from it is an error, with the status 75. The binary format has no such problem.
+- A file that is missing or broken is an error in the first state, with the status 75.
+- With several files a state has to agree with all of them.
+
 ## Random numbers
 
 The random numbers of the initial states start from the seed. Those for the next states of a state start from the seed and the fingerprint of that state, as in TLC. So the same states come up again for a behavior. The fingerprints are not those of TLC, so `RandomElement` in the next-state relation gives other values than there.
@@ -88,6 +144,22 @@ Before the search the counts are undefined, which a constant definition can noti
 | A mistake in the configuration, codes 2230, 2232 and 2233 | A text without a place | A text with its place |
 | The variables of a state, and the warnings about several variables | In the order of a Java hash table | In the order of the module |
 
+The files have these differences. [`files`](files/README.md) has the cases.
+
+| Case | TLC | Here |
+|---|---|---|
+| The names of the nodes in a graph | Its fingerprints | Ours. So two graphs are the same only up to the names of the nodes. |
+| The order of the states in `{rank = same; ...}` and of the actions in the legend | That of a Java hash table | That of the search |
+| The variables in a node, and the fields of a state in JSON | In the order of a Java hash table | In the order of the module |
+| `-dump` and a violation in an initial state | The file is cut off or empty | The file is whole |
+| `${metadir}` after a run without an error | The folder is deleted with the file | The file stays, alone in the folder |
+| `-dumpTrace json` and an initial state without a value for some variable | An empty file | No file |
+| A string outside of ASCII in `-dumpTrace tlc` | It keeps one byte of each character, and reads another string later | An error that names the string |
+| `-loadTrace` with a broken file, where `Init` has no state | It succeeds | An error, with 255 |
+| `-loadTrace` with a file that is broken only after the last state that is compared | It succeeds | An error |
+| `-loadTrace json` with single quotes, comments or other text that is not JSON | Accepted | An error |
+| The messages about a file | The text of a Java exception, and the expressions in its modules | The path, the reason, and the place in the file |
+
 These are not in the corpus:
 
 | Case | TLC | Here |
@@ -110,12 +182,15 @@ The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval
 | `run.blood` | The state of a search, and how an error is noted |
 | `facts.blood` | What `TLCGet` answers |
 | `verify.blood` | `Options.verify_traces` |
+| `dump.blood` | `Options.dump` |
+| `counterexample.blood`, `replay.blood` | `Options.trace_files` and `Options.load_traces`. [`formats`](../formats/README.md) has the encodings. |
+| `trace_text.blood` | What the specification for a behavior needs of it |
 | `degrees.blood` | How many new states the explored ones led to |
 | `event.blood`, `code.blood` | Events, codes and statuses |
 
 ## Tests
 
-`corpus_tests.blood` runs every model of the [corpus](corpus/README.md) twice, without and with `-continue`, and compares the status, the counts, the codes of the messages, the behaviors and the output with the recorded answer of TLC. It needs no Java. `check_tests.blood` has the cases that TLC cannot answer, such as what is refused.
+`corpus_tests.blood` runs every model of the [corpus](corpus/README.md) twice, without and with `-continue`, and compares the status, the counts, the codes of the messages, the behaviors and the output with the recorded answer of TLC. It needs no Java. `files_tests.blood` does the same for the [files](files/README.md), and `options_tests.blood` has the cases where we differ. `check_tests.blood` has the cases that TLC cannot answer, such as what is refused.
 
 To compare the texts of the messages too, or random models, use the command and a Java 21 runtime:
 

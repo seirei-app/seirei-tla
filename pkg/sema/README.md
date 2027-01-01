@@ -46,6 +46,25 @@ A proof changes nothing that an evaluator can reach. Its definitions and instanc
 
 `load` reads files through `std.sys.Fs`, so a test can keep its modules in `std.sys.MemFs`. `spec.files` lists the files in the order that SANY reads them. That order is part of the contract, because TLC numbers strings by their first use.
 
+## Formulas from outside
+
+`load_with` reads more than the files have:
+
+```blood
+let extra = sema.Extra { modules: ["Checks"], formulas: [sema.Extra.Formula { label: "-inv", text: "x < y" }] }
+let spec = sema.load_with("specs/Root.tla", [], extra)?
+let invariant = spec.extra[0]
+```
+
+`spec.extra[i]` is the definition for `formulas[i]`. TLC does the same for its option `-inv`:
+
+- A formula stands in a module of its own that extends the root. So it sees every name of the root that is not `LOCAL`, and the root does not see it. `spec.root` and every place in the files stay as they are.
+- A text that is exactly the name of a definition of the root, `LOCAL` or not, is that definition.
+- The modules that it instantiates are read. So are those in `modules`, as if the root extended them, but the root does not get their names.
+- Every other formula has to be at most an action.
+
+A mistake in a formula has its `label` as the path, and the line and the column in its own text: ``-inv:1:5: `y` is not defined``. `NotOneExpression` refuses a text that ends its definition or its module to add something, such as `TRUE Other == 1`. A mistake in the specification comes first.
+
 ## What a name becomes
 
 | `Symbol` | Stands for |
