@@ -113,7 +113,7 @@ test "variables come from the state and constants from the caller" {
         intern_names(spec, [], mut strings)
         let a = value.Arena.new()
         let ten = a.int(10)
-        let program = compile(spec, [(sema.Constant.Id { index: 0 }, ten)], mut a, strings)?
+        let program = compile(spec, [(.Constant(sema.Constant.Id { index: 0 }), .Value(ten))], mut a, strings)?
         let lab = Lab { spec, program, arena: a, strings }
         let root = root_named(lab, "E")?
         let first = lab.arena.tuple([lab.arena.int(1), lab.arena.int(2)])

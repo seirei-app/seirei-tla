@@ -1,0 +1,176 @@
+namespace model
+
+/// A specification and a configuration that fit together, ready for a checker.
+///
+/// Every formula is a definition without parameters in `spec`, so `eval.evaluate` takes it. `bind` adds a
+/// definition where the sources have none. Those have a `$` in their names, which no module can spell.
+pub struct Model {
+    pub spec: sema.Spec
+    pub program: eval.Program
+    /// Each worker needs a clone.
+    pub arena: value.Arena
+    pub strings: value.Strings
+    /// What the configuration gives the constants of the root module, in the order of their declaration. After
+    /// them come the constants that `bind` added for the elements of a quantifier in a PROPERTY.
+    pub constants: Vec<(sema.Constant.Id, eval.Meaning)>
+    /// The conjuncts of the initial predicate.
+    pub init: Vec<Part>
+    pub next: Option<Part>
+    /// The conjuncts of the SPECIFICATION that are made of `WF_v(A)` and `SF_v(A)` only.
+    pub fairness: Vec<Part>
+    /// Its other temporal conjuncts.
+    pub temporal: Vec<Part>
+    pub invariants: Vec<Property>
+    /// What has to hold in the initial states only.
+    pub implied_inits: Vec<Property>
+    /// `[A]_v`, for each step.
+    pub implied_actions: Vec<Property>
+    pub implied_temporals: Vec<Property>
+    pub constraints: Vec<Part>
+    pub action_constraints: Vec<Part>
+    pub postconditions: Vec<Part>
+    pub possible: Vec<Part>
+    pub view: Option<Part>
+    pub symmetry: Option<Part>
+    pub alias: Option<Part>
+    pub periodic: Option<Part>
+    pub rl_reward: Option<Part>
+    pub check_deadlock: bool
+    pub warnings: Vec<Warning>
+}
+
+/// One formula of the model.
+@derive(Eq, Show)
+pub struct Part {
+    /// The definition that the text names, or else the place of the formula.
+    pub name: str
+    pub formula: sema.Definition.Id
+    /// Where the text has the formula. For `Next` in `[][Next]_v` it is not the place of the definition.
+    pub place: sema.Place
+}
+
+@derive(Eq, Show)
+pub struct Property {
+    /// The innermost name that TLC reports for it, or the place of the formula.
+    pub name: str
+    /// The name in the configuration.
+    pub listed_as: str
+    pub part: Part
+}
+
+/// Something in the configuration that probably is a mistake.
+@derive(Eq)
+pub enum Warning {
+    /// `name = 1`, where the specification has no such name. TLC says nothing.
+    UnusedValue { name: str, position: config.Position }
+    /// The invariant is the constant `TRUE`, so nothing checks it.
+    ConstantInvariant { name: str }
+    /// The property is a predicate on states, so only the initial states are checked.
+    StateProperty { name: str }
+    /// It is unclear which variables the `v` of `[][Next]_v` holds.
+    UnknownSubscript
+    /// The `v` of `[][Next]_v` does not hold the variable.
+    MissingInSubscript { variable: str }
+    /// `eval` has no such operator yet, so nothing checked the symmetry set.
+    UncheckedSymmetry { name: str, construct: str }
+    /// The property is the fairness condition of the specification itself.
+    AssumedProperty { property: str, property_at: str, specification: str, specification_at: str }
+}
+
+/// The code of TLC's warning.
+pub fn Warning.tlc_code(warning: Warning) -> Option<u32> {
+    match warning {
+        .UnusedValue { .. } | .UncheckedSymmetry { .. } => .None
+        .UnknownSubscript => .Some(2139)
+        .MissingInSubscript { .. } => .Some(2140)
+        .ConstantInvariant { .. } => .Some(2149)
+        .StateProperty { .. } => .Some(2255)
+        .AssumedProperty { .. } => .Some(2258)
+    }
+}
+
+impl std.Show for Warning {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .UnusedValue { name, position } => {
+                s.push("${position.line}:${position.column}: the specification does not define `$name`, so its value is not used")
+            },
+            .ConstantInvariant { name } => {
+                s.push("the invariant `$name` is the constant TRUE, so nothing checks it. ASSUME is for constant formulas.")
+            },
+            .StateProperty { name } => {
+                s.push("the property `$name` is a predicate on states, so only the initial states are checked. INVARIANT checks it in every state.")
+            },
+            .UncheckedSymmetry { name, construct } => {
+                s.push("the symmetry set `$name` was not checked, because seirei-tla does not evaluate $construct yet")
+            },
+            .UnknownSubscript => s.push("cannot tell if the subscript of the next-state relation holds every variable"),
+            .MissingInSubscript { variable } => {
+                s.push("the subscript of the next-state relation does not seem to hold the variable `$variable`")
+            },
+            .AssumedProperty { property, property_at, specification, specification_at } => {
+                s.push("the property `$property` at $property_at is the fairness condition of `$specification` at $specification_at, so it always holds")
+            },
+        }
+    }
+}
+
+/// Binds `settings` to `spec`, as TLC does before it explores a model. It does not evaluate the assumptions, see
+/// `check_assumptions`.
+pub fn bind(move spec: sema.Spec, settings: config.Config) -> Model needs { eval.World } fails { Error } {
+    let b = new_binder(move spec, settings)
+    if (try bind_names(mut b)) is .Err(error) {
+        // TLC reads the numbers of all modules first.
+        let _ = eval.compile(b.spec, [], mut b.arena, b.strings) catch { e => fail compile_error(b, e) }
+        fail error
+    }
+    bind_copied_texts(mut b)
+    compile_spec(mut b)?
+    learn_bounds(mut b)
+    remember_values(mut b)?
+    bind_invariants(mut b)?
+    bind_behavior(mut b)?
+    bind_properties(mut b)?
+    refuse_missing_behavior(b)?
+    bind_other_sections(mut b)?
+    finish(move b)?
+}
+
+/// Evaluates the assumptions of the root module and of the modules that it extends, in their order. An `AXIOM`
+/// is taken for granted.
+pub fn check_assumptions(mut model: Model) needs { eval.World } fails { Error } {
+    for id in model.spec.modules[model.spec.root.index.to_u64()].assumptions.clone() {
+        let assumption = model.spec.assumptions[id.index.to_u64()]
+        if assumption.axiom { continue }
+        let result = evaluate_assumption(mut model, id, assumption)?
+        if !result { fail assumption_error(model, assumption, .AssumptionFalse) }
+    }
+}
+
+priv fn evaluate_assumption(
+    mut model: Model
+    id: sema.Assumption.Id
+    assumption: sema.Assumption
+) -> bool needs { eval.World } fails { Error } {
+    let result = eval.evaluate(model.program, mut model.arena, .Assumption(id), .None) catch {
+        e => {
+            let kind: Error.Kind = match e.kind {
+                .TooDeep => .TooDeep
+                .Unsupported { construct } => .Unsupported { construct: construct.clone() }
+                _ => .AssumptionFailed { reason: eval.message(model.program, mut model.arena, e, model.strings) }
+            }
+            fail assumption_error(model, assumption, kind)
+        }
+    }
+    let .Bool { value: answer } = model.arena.view(result) else {
+        let reason = "its value is ${model.arena.kind_text(result)}, not a boolean"
+        fail assumption_error(model, assumption, .AssumptionFailed { reason })
+    }
+    answer
+}
+
+priv fn assumption_error(model: Model, assumption: sema.Assumption, move kind: Error.Kind) -> Error {
+    let place = place_inside(model.spec, assumption.body, assumption.place)
+    let text = eval.place_text(model.program, place)
+    Error { kind, position: .None, place: .Some(Error.Place { place, text }) }
+}

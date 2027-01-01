@@ -40,6 +40,16 @@ pub struct Program {
     priv strings: value.Strings
     /// A scope with a name that nothing refers to. See `global_scope`.
     priv occupied: value.Env
+    /// Where the operand of each `TLCEval` is remembered. The copies of an `INSTANCE` share one.
+    priv once: Map<u32, value.Env>
+    /// Where the value of a constant definition is remembered.
+    priv memos: Map<u32, value.Env>
+    priv given: Map<sema.Symbol, Given>
+    priv tables: Vec<Vec<Row>>
+    /// The definitions that are not in a `LET`, as far as something outside of the proofs leads to them.
+    priv is_global: Vec<bool>
+    /// The operators of the definitions that `extend` added, which are not at the index of the definition.
+    priv added: Map<u32, u32>
     priv files: Vec<Source>
     /// What a state has: the variables of the root module, and then the shadows, see `sema.Variable.Owner`. After
     /// these comes one more slot for each of `shadowed`.
@@ -188,6 +198,10 @@ priv struct Operator {
     priv parameters: u32
     /// The `INSTANCE` that it comes from, if that replaces constants or variables.
     priv instance: Option<sema.Place>
+    /// The definition, if it is not the one with the index of the operator. See `extend`.
+    priv definition: Option<sema.Definition.Id>
+    /// See `Addition.is_bound`.
+    priv is_bound: bool
     priv kind: Implementation
 }
 
@@ -302,6 +316,8 @@ priv enum Primitive {
     GreaterEq { symbol_is_greater: bool }
     Range
     Standard(Standard)
+    /// An operator that the configuration lists, by its index in `Program.tables`.
+    Table(u32)
 }
 
 priv fn code_at(p: Program, id: CodeId) -> Code { p.codes[id.index.to_u64()] }

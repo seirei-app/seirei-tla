@@ -1,0 +1,96 @@
+namespace model
+
+/// What the evaluator gets from outside. Nobody sees what a specification prints.
+layer Quiet: eval.World {
+    let numbers: std.sync.Mutex<Map<str, ()>> = std.sync.Mutex.new(no_texts())
+    fn print(text: str) fails { std.sys.IoError } {}
+    fn seconds() -> i64 { 1800000000 }
+    fn number(text: str) -> u32 { numbers.with { mut texts => texts.ensure_str(text, ()).to_u32() } }
+    fn stop() {}
+    fn is_stopped() -> bool { false }
+    fn has_registers() -> bool { true }
+    fn fact(mut a: value.Arena, name: str) -> Option<value.Value> { .None }
+}
+
+fn no_texts() -> Map<str, ()> { Map.new() }
+
+/// Binds a configuration to modules, given as names and bodies, in a file system in memory. The first module is the
+/// root.
+fn bound(modules: [(str, str)], settings: str) -> Model fails { Error, Broken } {
+    provide { std.sys.MemFs } {
+        let spec = load_modules(modules)?
+        let parsed = config.parse(std.bytes.of_str(settings)) catch { e => fail Broken { reason: "config: $e" } }
+        provide { Quiet } { bind(move spec, parsed)? }
+    }
+}
+
+/// A test with a mistake of its own.
+struct Broken { reason: str }
+
+fn load_modules(modules: [(str, str)]) -> sema.Spec needs { std.sys.Fs } fails { Broken } {
+    std.sys.Fs.make_dir_all("/spec") catch { _ => fail Broken { reason: "no folder" } }
+    for (name, body) in modules {
+        std.sys.write_text("/spec/$name.tla", "---- MODULE $name ----\n$body\n====\n") catch {
+            _ => fail Broken { reason: "cannot write $name" }
+        }
+    }
+    sema.load("/spec/${modules[0].0}.tla", []) catch { e => fail Broken { reason: "$e" } }
+}
+
+/// A module with a variable, a behavior and some definitions.
+priv const COUNTER: str = "EXTENDS Integers\nVARIABLE x\nvars == <<x>>\nInit == x = 0\nNext == x' = (x + 1) % 3\nSpec == Init /\\ [][Next]_vars\nSmall == x < 5\n"
+
+fn bound_counter(definitions: str, settings: str) -> Model fails { Error, Broken } {
+    bound([("M", "$COUNTER$definitions")], settings)?
+}
+
+/// The error for the counter with more definitions, as `KIND STATUS CODE`, or `accepted`. Assumptions count too.
+fn refusal(definitions: str, settings: str) -> str fails { Broken } {
+    let result = try {
+        let model = bound_counter(definitions, settings)?
+        check_bound(mut model)?
+        "accepted"
+    } catch {
+        Broken { reason } => fail Broken { reason }
+        error => {
+            let code = if error.kind.tlc_code() is .Some(number) { "$number" } else { "-" }
+            "${error.exit_status()} $code $error"
+        }
+    }
+    result
+}
+
+fn check_bound(mut model: Model) fails { Error } {
+    provide { Quiet } { check_assumptions(mut model)? }
+}
+
+/// The value of a definition of the root module, outside of every state.
+fn value_in(mut model: Model, name: str) -> str fails { Broken } {
+    let .Some(.Definition(id)) = model.spec.find(model.spec.root, name) else { fail Broken { reason: "no $name" } }
+    value_of_formula(mut model, id, .None)?
+}
+
+fn value_of_formula(mut model: Model, id: sema.Definition.Id, state: Option<value.Value>) -> str fails { Broken } {
+    provide { Quiet } {
+        let found = eval.evaluate(model.program, mut model.arena, .Definition(id), state) catch {
+            e => fail Broken { reason: eval.message(model.program, mut model.arena, e, model.strings) }
+        }
+        eval.print(model.program, mut model.arena, found, model.strings) catch { _ => fail Broken { reason: "no text" } }
+    }
+}
+
+/// The value of a part in the state where `x` is this number and every other variable is 99.
+fn holds_in(mut model: Model, part: Part, x: i32) -> str fails { Broken } {
+    let values: Vec<value.Value> = []
+    for id in model.spec.modules[model.spec.root.index.to_u64()].variables.clone() {
+        values.push(model.arena.int(if model.spec.name(.Variable(id)) == "x" { x } else { 99 }))
+    }
+    let state = model.arena.tuple(values)
+    value_of_formula(mut model, part.formula, .Some(state))?
+}
+
+fn part_names(parts: [Part]) -> str { std.text.join([part.name.clone() for part in parts], " ") }
+
+fn property_names(properties: [Property]) -> str {
+    std.text.join(["${one.listed_as}:${one.name}" for one in properties], " ")
+}

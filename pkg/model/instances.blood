@@ -1,0 +1,73 @@
+namespace model
+
+/// Makes the copies that an `INSTANCE` made see the replacements that TLC sees there.
+///
+/// `I == INSTANCE M` copies the definitions `A == 1` and `B == A`. TLC does not copy the text of `B`, so its `A` is
+/// that of `M`. A replacement of `A` changes `I!B`, and a replacement of `I!A` does not. In `spec` the copy of `B`
+/// mentions the copy of `A`, and both replacements would be wrong there.
+priv fn bind_copied_texts(mut b: Binder) {
+    if !std.slice.any(b.given.keys_view(), { symbol => symbol is .Definition(_) }) { return }
+    let aliases: Map<sema.Definition.Id, sema.Definition.Id> = Map.new()
+    for i in 0..b.spec.definitions.len() {
+        let id = sema.Definition.Id { index: i.to_u32() }
+        if instances_of(b, id).is_empty() { continue }
+        if definition_of(b, id).body is .Expr(body) { bind_copied_text(mut b, body, instances_of(b, id), mut aliases) }
+    }
+}
+
+priv fn bind_copied_text(
+    mut b: Binder
+    start: sema.Expr.Id
+    instances: [sema.Instance.Id]
+    mut aliases: Map<sema.Definition.Id, sema.Definition.Id>
+) {
+    let pending: Vec<sema.Expr.Id> = [start]
+    while pending.try_pop() is .Some(id) {
+        let expr = expr_of(b, id)
+        pending.append_move(sema.children(b.spec, expr))
+        if expr is .Let { definitions, .. } {
+            for one in b.spec.definition_lists.items(definitions) {
+                if definition_of(b, one).body is .Expr(body) { pending.push(body) }
+            }
+        }
+        let .Apply { operator, arguments } = expr else { continue }
+        for i in arguments.start..arguments.start + arguments.count {
+            let .Operator(.Definition(passed)) = b.spec.arguments[i.to_u64()] else { continue }
+            b.spec.arguments[i.to_u64()] = .Operator(.Definition(seen_by_instances(mut b, passed, instances, mut aliases)))
+        }
+        let .Definition(used) = operator else { continue }
+        let seen = seen_by_instances(mut b, used, instances, mut aliases)
+        if seen == used { continue }
+        // The parameters of the instance come first, and the definition in the module does not have them.
+        let extra = arguments.count - b.spec.arity(.Definition(seen))
+        let own = syntax.List<sema.Argument> { start: arguments.start + extra, count: arguments.count - extra }
+        b.spec.exprs[id.index.to_u64()] = .Apply { operator: .Definition(seen), arguments: own }
+    }
+}
+
+/// The definition that stands for `used` in a text that `instances` copied.
+priv fn seen_by_instances(
+    mut b: Binder
+    used: sema.Definition.Id
+    instances: [sema.Instance.Id]
+    mut aliases: Map<sema.Definition.Id, sema.Definition.Id>
+) -> sema.Definition.Id {
+    let written = used
+    for instance in instances {
+        if definition_of(b, written).origin is .Some(origin) && origin.instance == instance { written = origin.source }
+    }
+    let given = b.given.lookup(.Definition(used))
+    let wanted = b.given.lookup(.Definition(written))
+    // A definition of a `LET` has its own text where the `LET` is evaluated, but the module does not mean that one.
+    let is_hidden = given.is_some() && b.in_let[used.index.to_u64()]
+    if given == wanted && !is_hidden { return used }
+    if wanted.is_some() { return written }
+    // Only the name `I!A` is replaced. The text needs the same copy without the replacement.
+    if aliases.lookup(used) is .Some(alias) { return alias }
+    let alias = sema.Definition.Id { index: b.spec.definitions.len().to_u32() }
+    b.spec.definitions.push(definition_of(b, used))
+    b.spec.levels.push(b.spec.levels_of(used))
+    b.in_let.push(false)
+    aliases.insert(used, alias)
+    alias
+}

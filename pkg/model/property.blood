@@ -1,0 +1,264 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/SpecProcessor.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/ContextEnumerator.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, processConfigProps, processConfigTheorem, isSpecImplication,
+// isSpecification and the order of the contexts only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace model
+
+priv fn bind_properties(mut b: Binder) needs { eval.World } fails { Error } {
+    for name in b.settings.properties.clone() { bind_property(mut b, name)? }
+    warn_assumed_property(mut b)
+}
+
+priv fn bind_property(mut b: Binder, name: config.Name) needs { eval.World } fails { Error } {
+    if theorem_named(b, name.text) is .Some(theorem) {
+        let .Some(task) = start_task(b, theorem, name.text) else {
+            fail blame(name, .TheoremNotCheckable { role: .Property, name: name.text.clone() })
+        }
+        divide_property(mut b, name.text, claim_of(b, without_enters(mut b, task), theorem)?)?
+        return
+    }
+    let .Some(id) = find_formula(mut b, .Property, name, .DropTrue)? else { return }
+    if b.spec.levels_of(id).level == .State { warn(mut b, .StateProperty { name: name.text.clone() }) }
+    if start_task(b, id, name.text) is .Some(task) { divide_property(mut b, name.text, task)? }
+}
+
+/// `P` of a theorem `Spec => P`, where `Spec` is the SPECIFICATION. `task` has the text of the theorem. A checker
+/// explores only the behaviors of the specification, so it can say nothing about another theorem.
+priv fn claim_of(b: Binder, task: Task, theorem: sema.Definition.Id) -> Task fails { Error } {
+    if implied_by_specification(b, task) is .Some(claim) { return claim }
+    let name = b.spec.name(.Definition(theorem))
+    fail blame_expr(b, task.text, .TheoremNotCheckable { role: .Property, name })
+}
+
+/// `P` if the formula is `Spec => P`.
+priv fn implied_by_specification(b: Binder, task: Task) -> Option<Task> {
+    let .Some(specification) = b.specification else { return .None }
+    let .Apply { operator: .Builtin(.Implies), .. } = expr_of(b, task.text) else { return .None }
+    let operands = conjuncts(b, task)
+    let .Apply { operator, arguments } = expr_of(b, operands[0].text) else { return .None }
+    if arguments.count > 0 { return .None }
+    let .Definition(id) = look_up(b, operator, task.scope) else { return .None }
+    let is_same = id == specification && task.instances.is_empty()
+    let is_same_text = instances_of(b, id).is_empty() && original(b, id) == original(b, specification)
+        && task.instances == instances_of(b, specification)
+    if is_same || is_same_text { .Some(operands[1].clone()) } else { .None }
+}
+
+/// Takes the conjuncts of a property apart, in the order of the text. `listed_as` is its name in the
+/// configuration.
+priv fn divide_property(mut b: Binder, listed_as: str, start: Task) needs { eval.World } fails { Error } {
+    let pending: Vec<Task> = [start.clone()]
+    while pending.try_pop() is .Some(next) {
+        let task = without_enters(mut b, next)
+        refuse_endless(b, task)?
+        match expr_of(b, task.text) {
+            .Let { .. } => pending.push(enter_let(mut b, task))
+            .Conjunction(_) | .Apply { operator: .Builtin(.And), .. } => {
+                let tasks: Vec<Task> = []
+                for conjunct in conjuncts(b, task) { tasks.push(named_by_place(b, conjunct, task.text)) }
+                push_reversed(mut pending, tasks)
+            }
+            .Apply { operator: .Builtin(.Always), .. } => add_always(mut b, listed_as, task)
+            .Apply { operator: .Builtin(.Implies), .. } => {
+                if implied_by_specification(b, task) is .Some(claim) {
+                    pending.push(claim)
+                } else {
+                    add_property(mut b, listed_as, task)?
+                }
+            }
+            .Quantified { quantifier: .ForAll, .. } => match unroll(mut b, listed_as, task)? {
+                .Some(tasks) => push_reversed(mut pending, tasks)
+                .None => add_property(mut b, listed_as, task)?
+            }
+            .Apply { operator, arguments } => {
+                let is_variable = operator is .Variable(_)
+                if arguments.count == 0 && !is_variable {
+                    if divide_property_name(mut b, task, operator)? is .Some(next) { pending.push(next) }
+                } else if enter_call(mut b, task, operator) is .Some(next) {
+                    pending.push(Task { name: b.spec.name(operator), ..next })
+                } else {
+                    add_property(mut b, listed_as, task)?
+                }
+            }
+            _ => add_property(mut b, listed_as, task)?
+        }
+    }
+}
+
+/// Names a part of the formula `whole` by its place.
+priv fn named_by_place(b: Binder, task: Task, whole: sema.Expr.Id) -> Task {
+    let (own, place) = (place_of(b, task.text), place_inside(b.spec, task.text, place_of(b, whole)))
+    Task { name: if own == place { text_name(b, task.text) } else { place_text(b, place) }, ..task.clone() }
+}
+
+priv fn divide_property_name(mut b: Binder, task: Task, operator: sema.Symbol) -> Option<Task> needs { eval.World } fails { Error } {
+    let name = b.spec.name(operator)
+    if operator is .Definition(theorem) && !is_operator(b, theorem) {
+        let .Some(inner) = enter_definition(mut b, task, theorem) else {
+            fail blame_expr(b, task.text, .TheoremNotCheckable { role: .Property, name })
+        }
+        return .Some(claim_of(b, without_enters(mut b, Task { name: name.clone(), ..inner }), theorem)?)
+    }
+    match look_up(b, operator, task.scope) {
+        .Definition(id) => {
+            if b.spec.arity(.Definition(id)) > 0 { fail blame_expr(b, task.text, .OperatorNeedsArguments { name }) }
+            let .Some(inner) = enter_definition(mut b, task, id) else { return .None }
+            .Some(Task { name: name.clone(), ..inner })
+        }
+        .Expr { expr, scope } => .Some(Task { scope, ..task.inner(b, expr, expr) })
+        found => {
+            refuse_value(mut b, task, .Property, name, found)?
+            .None
+        }
+    }
+}
+
+/// `\A x \in S : P` is one property for each element of `S`. `.None` when `S` has no value outside of the states.
+/// The formula then stays as it is. Inside of an instance, TLC does not know the constants that it replaces, so a
+/// set with one of them has no value.
+priv fn unroll(mut b: Binder, listed_as: str, task: Task) -> Option<Vec<Task>> needs { eval.World } fails { Error } {
+    let .Quantified { bounds, body, .. } = expr_of(b, task.expr) else { return .None }
+    let .Quantified { bounds: text_bounds, body: text, .. } = expr_of(b, task.text) else { return .None }
+    let wheels: Vec<Vec<value.Value>> = []
+    for bound in b.spec.bounds.items(text_bounds).to_vec() {
+        let .Some(elements) = elements_of(mut b, bound.domain, task.scope)? else { return .None }
+        match bound.binder {
+            .Names(names) => for _ in 0..names.count { wheels.push(elements.clone()) }
+            .Tuple(_) => wheels.push(elements)
+        }
+    }
+    if std.slice.any(wheels, { wheel => wheel.is_empty() }) {
+        fail blame_expr(b, task.text, .EmptyBound { name: listed_as.clone() })
+    }
+    // Both the formula and its text need the elements, and their names differ inside of an instance.
+    let names = bound_names(b, bounds)
+    let is_copy = bounds != text_bounds
+    if is_copy { names.append_move(bound_names(b, text_bounds)) }
+    let places: Vec<u64> = Vec.filled(wheels.len(), 0)
+    let tasks: Vec<Task> = []
+    while true {
+        let elements = [wheels[i][places[i]] for i in 0..wheels.len()]
+        let .Some(arguments) = bind_elements(mut b, bounds, elements) else { return .None }
+        if is_copy { arguments.append_copy(arguments.clone()) }
+        let depth = b.scopes[task.scope.to_u64()].depth + 1
+        b.scopes.push(Scope { outer: task.scope, depth, parameters: names.clone(), arguments, definitions: [], originals: [], use: .None })
+        let scope = (b.scopes.len() - 1).to_u32()
+        tasks.push(named_by_place(b, Task { scope, ..task.inner(b, body, text) }, task.text))
+        if !turn(mut places, wheels) { break }
+    }
+    .Some(tasks)
+}
+
+priv fn bound_names(b: Binder, bounds: syntax.List<sema.Bound>) -> Vec<sema.Local.Id> {
+    let names: Vec<sema.Local.Id> = []
+    for bound in b.spec.bounds.items(bounds) {
+        let .Names(list) | .Tuple(list) = bound.binder
+        names.append_copy(b.spec.local_lists.items(list).to_vec())
+    }
+    names
+}
+
+/// The next combination. The first bound turns fastest. Says whether there is one.
+priv fn turn(mut places: Vec<u64>, wheels: Vec<Vec<value.Value>>) -> bool {
+    for i in 0..wheels.len() {
+        places[i] += 1
+        if places[i] < wheels[i].len() { return true }
+        places[i] = 0
+    }
+    false
+}
+
+/// The elements of a set in the order in which TLC takes them, if the set has a value.
+priv fn elements_of(mut b: Binder, set: sema.Expr.Id, scope: u32) -> Option<Vec<value.Value>> needs { eval.World } fails { Error } {
+    let id = add_formula(mut b, "bound", set, scope, has_names(b, scope))
+    add_formulas(mut b)?
+    let found = match evaluate_constant(mut b, id) {
+        .Ok(known) => known
+        .Err(e) => {
+            if e.kind is .TooDeep { fail blame_expr(b, set, .TooDeep) }
+            return .None
+        }
+    }
+    let .Some(program) = b.program else { return .None }
+    let elements: Option<Vec<value.Value>> = try eval.elements(program, mut b.arena, found, .Written)
+    elements
+}
+
+/// One constant for each name that the bounds bind, or `.None` when an element is no tuple for its pattern.
+priv fn bind_elements(
+    mut b: Binder
+    bounds: syntax.List<sema.Bound>
+    elements: [value.Value]
+) -> Option<Vec<sema.Argument>> {
+    let arguments: Vec<sema.Argument> = []
+    let at: u64 = 0
+    for bound in b.spec.bounds.items(bounds).to_vec() {
+        let place = place_of(b, bound.domain)
+        let .Names(list) | .Tuple(list) = bound.binder
+        let names = b.spec.local_lists.items(list).to_vec()
+        let is_pattern = bound.binder is .Tuple(_)
+        if is_pattern && b.arena.view(elements[at]) != (.Tuple { len: list.count }) { return .None }
+        for i in 0..names.len() {
+            let element = if is_pattern { b.arena.item(elements[at], i.to_u32()) } else { elements[at + i] }
+            arguments.push(.Expr(add_constant(mut b, names[i], element, place)))
+        }
+        at += if is_pattern { 1 } else { names.len() }
+    }
+    .Some(arguments)
+}
+
+/// `[]P`
+priv fn add_always(mut b: Binder, listed_as: str, task: Task) {
+    let inner = without_enters(mut b, conjuncts(b, task)[0])
+    let text = expr_of(b, inner.text)
+    inner.place = place_inside(b.spec, inner.text, place_of(b, task.text))
+    if text is .BoxAction { .. } {
+        b.parts.implied_actions.push(property(mut b, listed_as, inner))
+        return
+    }
+    if bound_of(b, inner.text, inner.scope) >= .Action {
+        b.parts.implied_temporals.push(property(mut b, listed_as, task))
+        return
+    }
+    if text is .Apply { operator, arguments } && arguments.count == 0 { inner.name = b.spec.name(operator) }
+    b.parts.invariants.push(property(mut b, listed_as, inner))
+}
+
+priv fn property(mut b: Binder, listed_as: str, task: Task) -> Property {
+    Property { name: task.name.clone(), listed_as: listed_as.clone(), part: task_part(mut b, task) }
+}
+
+/// A formula that cannot be divided. Its level decides what it is.
+priv fn add_property(mut b: Binder, listed_as: str, task: Task) fails { Error } {
+    match bound_of(b, task.text, task.scope) {
+        .Constant | .State => b.parts.implied_inits.push(property(mut b, listed_as, task))
+        .Temporal => b.parts.implied_temporals.push(property(mut b, listed_as, task))
+        .Action => {
+            let form: ActionForm = match expr_of(b, task.text) {
+                .BoxAction { .. } => .Box
+                .AngleAction { .. } => .Angle
+                _ => .Other
+            }
+            fail blame_expr(b, task.text, .PropertyIsAction { name: task.name.clone(), form })
+        }
+    }
+}
+
+/// Warns about `Spec == Safety /\ Live` with `PROPERTY Live`. TLC sees only simple forms of this mistake.
+priv fn warn_assumed_property(mut b: Binder) {
+    let has_temporal = !(b.parts.fairness.is_empty() && b.parts.temporal.is_empty())
+    if b.settings.properties.len() != 1 || !has_temporal || !b.only_assumed_properties { return }
+    let .Some(specification) = b.specification else { return }
+    let .Specification(name) = b.settings.behavior.clone() else { return }
+    let property = b.settings.properties[0].text.clone()
+    let .Some(.Definition(id)) = b.names.lookup(property) else { return }
+    warn(mut b, .AssumedProperty {
+        property
+        property_at: place_text(b, whole_place(b, id))
+        specification: name.text
+        specification_at: place_text(b, whole_place(b, specification))
+    })
+}

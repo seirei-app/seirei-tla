@@ -110,6 +110,7 @@ priv fn operands(
     m.place = place_at(p, task.code)
     if primitive is .Some(operator) {
         let values = m.take_operands(items.count)
+        if operator is .Table(index) { return .Return(look_up_row(p, mut a, mut m, index, values)?) }
         m.is_wrapping = operator == .Standard(.TlcEval) || operator == .Standard(.TlcGet)
         let result = primitive_value(p, mut a, mut m, operator, values)?
         m.is_wrapping = false

@@ -1,0 +1,152 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/SymbolNodeValueLookupProvider.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, lookup, getVal and getOpContext only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace model
+
+/// Names around an expression that `bind` found inside an operator or a `LET`, and the scope outside of them.
+/// This is TLC's `Context`: an index into `Binder.scopes`.
+priv struct Scope {
+    priv outer: u32
+    /// How many scopes are around it.
+    priv depth: u32
+    /// The parameters of an operator and the arguments of the call, which belong to `outer`.
+    priv parameters: Vec<sema.Local.Id>
+    priv arguments: Vec<sema.Argument>
+    /// The definitions of a `LET`.
+    priv definitions: Vec<sema.Definition.Id>
+    /// The same `LET` in the text that an `INSTANCE` copied, if that is another one.
+    priv originals: Vec<sema.Definition.Id>
+    /// The use of an instance that an `Enters` binds. TLC has no name for it.
+    priv use: Option<sema.Local.Id>
+}
+
+/// The scope of a module, with no names of its own.
+priv const MODULE_SCOPE: u32 = 0
+
+/// What a symbol stands for in a scope.
+@derive(Copy, Eq)
+priv enum Found {
+    Value(value.Value)
+    /// A definition whose text is an integer or a string. TLC never takes it for a formula.
+    Literal(sema.Definition.Id)
+    Definition(sema.Definition.Id)
+    Native(sema.Definition.Id)
+    Table
+    /// An argument, which belongs to `scope`.
+    Expr { expr: sema.Expr.Id, scope: u32 }
+    Lambda { parameters: syntax.List<sema.Local.Id>, body: sema.Expr.Id }
+    /// A variable, a theorem, an operator of the language, or a name that has no meaning here.
+    Itself
+}
+
+priv fn open_call(
+    mut b: Binder
+    parameters: syntax.List<sema.Local.Id>
+    arguments: syntax.List<sema.Argument>
+    outer: u32
+) -> u32 {
+    let scope = Scope {
+        outer, depth: b.scopes[outer.to_u64()].depth + 1, parameters: b.spec.local_lists.items(parameters).to_vec(), definitions: [], originals: [], use: .None
+        arguments: b.spec.arguments.items(arguments).to_vec()
+    }
+    b.scopes.push(scope)
+    (b.scopes.len() - 1).to_u32()
+}
+
+priv fn open_let(
+    mut b: Binder
+    definitions: syntax.List<sema.Definition.Id>
+    originals: syntax.List<sema.Definition.Id>
+    outer: u32
+) -> u32 {
+    let own = b.spec.definition_lists.items(definitions).to_vec()
+    let copied = b.spec.definition_lists.items(originals).to_vec()
+    let scope = Scope {
+        outer, depth: b.scopes[outer.to_u64()].depth + 1, parameters: [], arguments: [], originals: if own == copied { [] } else { copied }
+        definitions: own, use: .None
+    }
+    b.scopes.push(scope)
+    (b.scopes.len() - 1).to_u32()
+}
+
+/// The scope of a formula in which `use` is a new use of an instance.
+priv fn open_use(mut b: Binder, use: sema.Local.Id, outer: u32) -> u32 {
+    let depth = b.scopes[outer.to_u64()].depth + 1
+    b.scopes.push(Scope { outer, depth, parameters: [], arguments: [], definitions: [], originals: [], use: .Some(use) })
+    (b.scopes.len() - 1).to_u32()
+}
+
+priv fn is_use(b: Binder, local: sema.Local.Id) -> bool { b.spec.locals[local.index.to_u64()].kind == .Use }
+
+/// Whether TLC has a name bound around the scope. It does not count the definitions of a `LET`.
+priv fn has_names(b: Binder, scope: u32) -> bool {
+    let at = scope
+    while at != MODULE_SCOPE {
+        if std.slice.any(b.scopes[at.to_u64()].parameters, { local => !is_use(b, local) }) { return true }
+        at = b.scopes[at.to_u64()].outer
+    }
+    false
+}
+
+/// Whether `id` is one of TLC's `OpDefNode`s, and not a theorem or an assumption.
+priv fn is_operator(b: Binder, id: sema.Definition.Id) -> bool { definition_of(b, id).kind == .Operator }
+
+priv fn look_up(b: Binder, symbol: sema.Symbol, scope: u32) -> Found {
+    match symbol {
+        .Builtin(.True) => .Value(b.arena.bool(true))
+        .Builtin(.False) => .Value(b.arena.bool(false))
+        .Builtin(_) | .Variable(_) => .Itself
+        .Constant(_) => found_entry(b, symbol) ?? .Itself
+        .Local(id) => look_up_local(b, id, scope)
+        .Definition(id) => {
+            if found_entry(b, symbol) is .Some(found) { return found }
+            if b.values.lookup(id) is .Some(known) { return .Value(known) }
+            if !is_operator(b, id) { return .Itself }
+            if eval.native_level(b.spec, id).is_some() { return .Native(id) }
+            if has_literal_text(b, id) { .Literal(id) } else { .Definition(id) }
+        }
+    }
+}
+
+priv fn found_entry(b: Binder, symbol: sema.Symbol) -> Option<Found> {
+    let .Some(entry) = b.given.lookup(symbol) else { return .None }
+    .Some(match entry {
+        .Value(v) => Found.Value(v)
+        .Definition(id) => .Definition(id)
+        .Native(id) => .Native(id)
+        .Table(_) => .Table
+    })
+}
+
+priv fn look_up_local(b: Binder, id: sema.Local.Id, scope: u32) -> Found {
+    let at = scope
+    while at != MODULE_SCOPE {
+        let one = b.scopes[at.to_u64()]
+        for i in 0..one.parameters.len() {
+            if one.parameters[i] != id { continue }
+            return match one.arguments[i] {
+                .Expr(expr) => .Expr { expr, scope: one.outer }
+                .Operator(symbol) => look_up(b, symbol, one.outer)
+                .Lambda { parameters, body } => .Lambda { parameters, body }
+            }
+        }
+        at = one.outer
+    }
+    .Itself
+}
+
+/// The definition in the sources that the instances copied.
+priv fn original(b: Binder, id: sema.Definition.Id) -> sema.Definition.Id {
+    let at = id
+    while source_of(b, at) is .Some(source) { at = source }
+    at
+}
+
+priv fn has_literal_text(b: Binder, id: sema.Definition.Id) -> bool {
+    let .Expr(body) = definition_of(b, original(b, id)).body else { return false }
+    match expr_of(b, body) {
+        .Integer { .. } | .String(_) => true
+        _ => false
+    }
+}

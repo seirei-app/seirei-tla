@@ -1,0 +1,49 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/SpecProcessor.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/SymbolNodeValueLookupProvider.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, SubscriptCollector and getVar only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace model
+
+/// Warns about every variable that the `v` of `[][Next]_v` does not hold. A step that changes only that variable
+/// would look like no step.
+priv fn check_subscript(mut b: Binder, subscript: sema.Expr.Id, scope: u32) {
+    let .Some(held) = variables_in(mut b, subscript, scope) else {
+        warn(mut b, .UnknownSubscript)
+        return
+    }
+    for id in root_module(b).variables.clone() {
+        if !held.contains(id) { warn(mut b, .MissingInSubscript { variable: b.spec.name(.Variable(id)) }) }
+    }
+}
+
+/// The variables that are in tuples only, also through definitions. Other expressions do not count. `.None` for a
+/// subscript with a number or a string in such a place, and for one that has no end.
+priv fn variables_in(mut b: Binder, start: sema.Expr.Id, start_scope: u32) -> Option<Set<sema.Variable.Id>> {
+    let held: Set<sema.Variable.Id> = Set.new()
+    let pending: Vec<(sema.Expr.Id, u32)> = [(start, start_scope)]
+    let steps: u32 = 0
+    while pending.try_pop() is .Some((id, scope)) {
+        steps += 1
+        if steps > MAX_STEPS { return .None }
+        match expr_of(b, id) {
+            .Apply { operator: .Variable(variable), .. } => { held.insert(variable) }
+            .Apply { operator, arguments } => match look_up(b, operator, scope) {
+                .Definition(found) => {
+                    let definition = definition_of(b, found)
+                    let .Expr(body) = definition.body else { continue }
+                    pending.push((body, open_call(mut b, definition.parameters, arguments, scope)))
+                }
+                .Expr { expr, scope: outer } => pending.push((expr, outer))
+                .Lambda { parameters, body } => pending.push((body, open_call(mut b, parameters, arguments, scope)))
+                _ => {}
+            }
+            .Tuple(items) => for item in b.spec.expr_lists.items(items) { pending.push((item, scope)) }
+            .Let { definitions, body } => pending.push((body, open_let(mut b, definitions, definitions, scope)))
+            .Label { body, .. } | .Enters { body, .. } | .Replaced { value: body, .. } => pending.push((body, scope))
+            .Integer { .. } | .Decimal(_) | .String(_) => return .None
+            _ => {}
+        }
+    }
+    .Some(held)
+}

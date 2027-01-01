@@ -1,6 +1,9 @@
 Package {
     name: "seirei_tla"
     entry: "seirei_tla.main"
-    deps: [Dep { name: "sema", caps: [] }, Dep { name: "value", caps: [] }, Dep { name: "eval", caps: [] }]
+    deps: [
+        Dep { name: "config", caps: [] }, Dep { name: "eval", caps: [] }, Dep { name: "model", caps: [] }
+        Dep { name: "sema", caps: [] }, Dep { name: "value", caps: [] }
+    ]
     caps: [.Clock, .Env, .Fs, .Stdio]
 }

@@ -37,6 +37,11 @@ pub fn message(program: Program, mut a: value.Arena, error: Error, strings: valu
 /// How messages name an expression: `line 3, col 7 to line 3, col 11 of module M`, or a number as written.
 pub fn location(program: Program, place: sema.Place) -> str {
     if program.numerals.lookup((place.file.index, place.start, place.end)) is .Some(number) { return number }
+    place_text(program, place)
+}
+
+/// `line 3, col 7 to line 3, col 11 of module M`
+pub fn place_text(program: Program, place: sema.Place) -> str {
     let source = program.files[place.file.index.to_u64()]
     let (line, column) = last_position(source.bytes, place)
     "line ${place.line}, col ${place.column} to line $line, col $column of module ${source.module}"
@@ -203,6 +208,12 @@ priv fn describe(
         }
         .Undefined { name } => {
             "In evaluation, the identifier $name is either undefined or not an operator.\n$place"
+        }
+        .NotInTable { rows, arguments } => {
+            let shown = value.wrap(print_rows(mut a, rows, strings)?, value.DEFAULT_WIDTH)
+            let values: Vec<str> = []
+            for argument in arguments { values.push(value.print_open(mut a, argument, strings)?) }
+            "Attempted to apply operator:\n$shown\nto arguments (${std.text.join(values, ", ")}), which is undefined."
         }
         .NotAnExpression => "Attempted to evaluate an expression that cannot be evaluated.\n$place"
         .TooDeep => value.describe_open(mut a, .TooDeep, strings)?

@@ -1,0 +1,204 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/SpecProcessor.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Spec.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the sections that name one definition each, and
+// getSymmetryPerms.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace model
+
+/// What becomes of a name that stands for the constant `TRUE`.
+@derive(Copy, Eq)
+priv enum Constants {
+    /// It holds everywhere, so the section does not need it. Every other constant is a mistake.
+    DropTrue
+    Refuse
+}
+
+priv fn bind_invariants(mut b: Binder) needs { eval.World } fails { Error } {
+    for name in b.settings.invariants.clone() {
+        if is_theorem_name(b, name.text) {
+            fail blame(name, .TheoremNotCheckable { role: .Invariant, name: name.text.clone() })
+        }
+        let .Some(id) = find_formula(mut b, .Invariant, name, .DropTrue)? else {
+            warn(mut b, .ConstantInvariant { name: name.text.clone() })
+            continue
+        }
+        let level = b.spec.levels_of(id).level
+        if level >= .Action { fail blame(name, .InvariantLevel { name: name.text.clone(), found: level }) }
+        let part = definition_part(mut b, id, MODULE_SCOPE, false)?
+        b.parts.invariants.push(Property { name: name.text.clone(), listed_as: name.text.clone(), part })
+    }
+}
+
+/// Whether the name is that of a theorem of the root module, and of nothing in the table.
+priv fn is_theorem_name(b: Binder, name: str) -> bool { theorem_named(b, name).is_some() }
+
+priv fn theorem_named(b: Binder, name: str) -> Option<sema.Definition.Id> {
+    if b.names.contains(name) { return .None }
+    let .Some(entry) = root_module(b).scope.names.lookup(name) else { return .None }
+    if entry.named is .Symbol(.Definition(id)) && definition_of(b, id).kind == .Theorem { .Some(id) } else { .None }
+}
+
+/// The definition without parameters that `name` stands for. `.None` for the constant `TRUE`, where that is
+/// allowed.
+priv fn find_formula(
+    mut b: Binder
+    role: Role
+    name: config.Name
+    constants: Constants
+) -> Option<sema.Definition.Id> needs { eval.World } fails { Error } {
+    let text = name.text.clone()
+    match b.names.lookup(text) {
+        .None => fail blame(name, .Undefined { role, name: text })
+        .Some(.Definition(id)) => {
+            if b.spec.arity(.Definition(id)) > 0 { fail blame(name, .NeedsArguments { role, name: text }) }
+            .Some(id)
+        }
+        .Some(_) if role == .Symmetry => fail blame(name, .NotPermutations { name: text })
+        .Some(entry) => {
+            if constants == .Refuse { fail blame(name, .IsConstant { role, name: text }) }
+            if entry == .Value(b.arena.bool(true)) { return .None }
+            fail blame(name, .HasValue { role, name: text, value: show_entry(mut b, entry) })
+        }
+    }
+}
+
+priv fn show_entry(mut b: Binder, entry: Entry) -> str needs { eval.World } {
+    match entry {
+        .Value(v) => print_value(mut b, v)
+        .Definition(id) | .Native(id) => "operator ${b.spec.name(.Definition(id))}"
+        .Table(_) => "operator that the configuration lists"
+    }
+}
+
+/// A definition of a level that the section cannot use fails here. TLC starts to explore and fails when it
+/// evaluates it.
+priv fn check_level(
+    b: Binder
+    role: Role
+    name: config.Name
+    id: sema.Definition.Id
+    maximum: sema.Level
+) fails { Error } {
+    let found = b.spec.levels_of(id).level
+    if found > maximum { fail blame(name, .LevelTooHigh { role, name: name.text.clone(), found, maximum }) }
+}
+
+priv fn bind_init_and_next(mut b: Binder, init: Option<config.Name>, next: Option<config.Name>) needs { eval.World } fails { Error } {
+    if init is .Some(name) {
+        if find_formula(mut b, .Init, name, .Refuse)? is .Some(id) {
+            check_level(b, .Init, name, id, .State)?
+            b.parts.init.push(definition_part(mut b, id, MODULE_SCOPE, false)?)
+        }
+    }
+    if next is .Some(name) {
+        if find_formula(mut b, .Next, name, .Refuse)? is .Some(id) {
+            check_level(b, .Next, name, id, .Action)?
+            if has_literal_text(b, id) { fail blame(name, .NotAnAction { name: name.text.clone() }) }
+            b.parts.next = .Some(definition_part(mut b, id, MODULE_SCOPE, false)?)
+        }
+    }
+}
+
+priv fn refuse_missing_behavior(b: Binder) fails { Error } {
+    let parts = b.parts
+    let has_steps = !(parts.implied_actions.is_empty() && parts.invariants.is_empty() && parts.implied_temporals.is_empty())
+    let has_states = has_steps || !parts.implied_inits.is_empty() || !root_module(b).variables.is_empty()
+    if parts.init.is_empty() && has_states { fail error_of(.MissingInit) }
+    if parts.next.is_none() && has_steps { fail error_of(.MissingNext) }
+}
+
+/// The sections that TLC reads after the properties, in its order. It looks at the last two only when it needs
+/// them, and here they are checked with the others.
+priv fn bind_other_sections(mut b: Binder) needs { eval.World } fails { Error } {
+    let settings = b.settings.clone()
+    for name in settings.constraints {
+        let .Some(part) = listed_part(mut b, .Constraint, name, .DropTrue, .State)? else { continue }
+        b.parts.constraints.push(part)
+    }
+    for name in settings.action_constraints {
+        let .Some(part) = listed_part(mut b, .ActionConstraint, name, .DropTrue, .Action)? else { continue }
+        b.parts.action_constraints.push(part)
+    }
+    b.parts.rl_reward = unprocessed_part(mut b, .Reward, settings.rl_reward, .Action)?
+    b.parts.periodic = unprocessed_part(mut b, .Periodic, settings.periodic, .Constant)?
+    for name in settings.possible {
+        if listed_part(mut b, .Possible, name, .Refuse, .Action)? is .Some(part) { b.parts.possible.push(part) }
+    }
+    b.parts.symmetry = unprocessed_part(mut b, .Symmetry, settings.symmetry, .Constant)?
+    if settings.symmetry is .Some(name) { check_permutations(mut b, name)? }
+    if settings.view is .Some(name) { b.parts.view = listed_part(mut b, .View, name, .Refuse, .State)? }
+    if settings.alias is .Some(name) { b.parts.alias = listed_part(mut b, .Alias, name, .Refuse, .Action)? }
+    for name in settings.postconditions {
+        if listed_part(mut b, .Postcondition, name, .Refuse, .Constant)? is .Some(part) {
+            b.parts.postconditions.push(part)
+        }
+    }
+}
+
+priv fn listed_part(
+    mut b: Binder
+    role: Role
+    name: config.Name
+    constants: Constants
+    maximum: sema.Level
+) -> Option<Part> needs { eval.World } fails { Error } {
+    let .Some(id) = find_formula(mut b, role, name, constants)? else { return .None }
+    check_level(b, role, name, id, maximum)?
+    .Some(definition_part(mut b, id, MODULE_SCOPE, false)?)
+}
+
+/// A section whose definition can be constant. TLC looks it up in the table from before it evaluated the constant
+/// definitions.
+priv fn unprocessed_part(
+    mut b: Binder
+    role: Role
+    section: Option<config.Name>
+    maximum: sema.Level
+) -> Option<Part> needs { eval.World } fails { Error } {
+    let .Some(name) = section else { return .None }
+    let names = std.mem.replace(mut b.names, Map.new())
+    b.names = b.unprocessed.clone()
+    let part = try listed_part(mut b, role, name, .Refuse, maximum)
+    b.names = names
+    match part {
+        .Ok(found) => found
+        .Err(e) => fail e
+    }
+}
+
+/// Refuses a symmetry set that is no set of functions on model values.
+priv fn check_permutations(mut b: Binder, name: config.Name) needs { eval.World } fails { Error } {
+    let .Some(part) = b.parts.symmetry else { return }
+    let set = match evaluate_constant(mut b, part.formula) {
+        .Ok(found) => found
+        .Err(e) => {
+            if e.kind is .TooDeep { fail blame(name, .TooDeep) }
+            if e.kind is .Unsupported { construct } {
+                warn(mut b, .UncheckedSymmetry { name: name.text.clone(), construct: construct.clone() })
+                return
+            }
+            fail blame(name, .SymmetryFailed { name: name.text.clone(), reason: eval_message(mut b, e) })
+        }
+    }
+    let refused = blame(name, .NotPermutations { name: name.text.clone() })
+    if !b.arena.is_explicit_set(set) { fail refused }
+    let .Some(program) = b.program else { return }
+    let elements = eval.elements(program, mut b.arena, set, .Written) catch { _ => fail refused }
+    let formula = definition_of(b, part.formula).body
+    // TLC does not use a set that is this small, and does not look into it either.
+    let is_ignored = formula is .Expr(body) && sema.children(b.spec, expr_of(b, body)).len() >= elements.len()
+    for element in elements {
+        match b.arena.view(element) {
+            .Function { .. } | .Range { .. } => {}
+            _ => fail refused
+        }
+        if is_ignored { continue }
+        let .Some(pairs) = eval.pairs(program, mut b.arena, element) catch { _ => fail refused } else { fail refused }
+        for (from, to) in pairs {
+            if !(b.arena.view(from) is .Model { .. } && b.arena.view(to) is .Model { .. }) { fail refused }
+        }
+    }
+}

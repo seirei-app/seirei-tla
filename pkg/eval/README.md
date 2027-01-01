@@ -18,13 +18,15 @@ provide { eval.World.Live } {
 ```
 
 1. `intern_names` numbers the strings in TLC's order, which decides what `CHOOSE` takes from a set of strings. Its second argument holds the model values and strings of the configuration file.
-2. `compile` takes the values of the constants and gives a `Program`. It refuses a number above 2147483647 and a decimal number anywhere in the modules outside of the proofs, as TLC does before it starts. Any other mistake shows only when something evaluates it.
+2. `compile` takes what the configuration gives the constants and the definitions, and gives a `Program`. A `Meaning` is a value, a definition, or a table for lines such as `f(1, 2) = 3`. A constant that a definition replaces is evaluated at every use, as in TLC. `compile` refuses a number above 2147483647 and a decimal number anywhere in the modules outside of the proofs, as TLC does before it starts. Any other mistake shows only when something evaluates it.
 3. `prepare` evaluates every constant definition once, in TLC's order. Skip it only if TLC's exact answers do not matter: without it each arena evaluates a definition when it first needs one. Then strings that are new order differently, which `CHOOSE` can show, and a `TLCSet` or a `PrintT` in a definition that nothing uses does not run. For a search for states, call `prepare_search` instead.
 4. `evaluate` gives the value of a definition or an assumption in a state. `Root.Definition` evaluates the body again, and `Root.Use` takes the value that `prepare` found. `evaluate_step` gives the value of an action in a step from one state to another.
 
 A state is a tuple with a value for each variable of the root module, in the order of `spec.modules[spec.root].variables`. That includes the variables of extended modules, and no others. In particular, the shadows that `sema` makes for an `INSTANCE` are never part of it, and neither is the use that they belong to.
 
-Workers share the `Program`, which never changes, and the table of strings must not change after `compile` either. Each worker needs a clone of the arena that `compile` got.
+`extend` adds definitions to a `Program` that were not there when it was compiled. `model` uses it for the parts of a formula.
+
+Workers share the `Program`, which does not change after that, and the table of strings must not change after `compile` either. Each worker needs a clone of the arena that `compile` got.
 
 A result can be a filtered set or a function that is not built yet. Use `eval.print`, `eval.normalize` and `eval.equal` for those, because the ones of `value` have no evaluator.
 
@@ -107,7 +109,7 @@ Nothing is skipped. Each of these fails with `Error.Kind.Unsupported` when somet
 | `TLCSet("pause", TRUE)`, and `TLCGet` and `TLCSet` of a Java property, such as `"-Dname"` | None |
 | `Tail` or `SubSeq` of a string where it cuts a character beyond `U+FFFF` in half | None |
 
-The other operators of those modules are evaluated from their text. Temporal formulas fail with TLC's own message. Configuration files are issue #20, so the caller gives the values of constants. An operator constant has no value yet and is `Undefined`.
+The other operators of those modules are evaluated from their text. Temporal formulas fail with TLC's own message. [`model`](../model/README.md) binds a configuration file. A constant that gets no `Meaning` is `Undefined`.
 
 ## Differences from TLC
 
@@ -166,6 +168,7 @@ Beyond the first two an evaluation fails with `TooDeep`, in every build and on e
 | `coverage_tests.blood` | Every operator of the nine standard modules has a value and an error in the corpus, or a reason why TLC has none |
 | `agreement_tests.blood` | The native operators against the text of the standard modules, on generated operands |
 | `world_tests.blood` | Output, strings made by several workers, registers, and operators of the language as arguments |
+| `given_tests.blood` | What a configuration gives the names, and definitions that are added later |
 | `recursion_tests.blood` | Recursion without end and deep values, on the main thread and on a worker |
 | `fuzz_tests.blood` | Random expressions end with a value or a message |
 | `steps_tests.blood` | Actions in a given step, and what is remembered from one state to the other |

@@ -24,8 +24,10 @@ priv fn compile_apply(
             builtin_code(mut c, mut a, builtin, operands)
         }
         .Constant(id) => {
+            if c.program.given.lookup(operator) is .Some(given) {
+                return compile_given(spec, mut c, mut a, strings, given, arguments)?
+            }
             let _ = compile_list(spec, mut c, mut a, strings, .None, arguments)?
-            if c.constants.lookup(id.index) is .Some(given) && arguments.count == 0 { return .Given(given) }
             .Refused(.Undefined(spec.constants[id.index.to_u64()].name))
         }
         .Variable(id) => {
@@ -53,9 +55,25 @@ priv fn compile_call(
 ) -> Code fails { Error } {
     if spec.levels_of(id).level != .Constant { c.is_above_constant = true }
     if hops_to(c, .Definition(id)) is .Some(hops) { return .Bound { hops } }
+    if c.program.given.lookup(.Definition(id)) is .Some(given) {
+        return compile_given(spec, mut c, mut a, strings, given, arguments)?
+    }
+    compile_use(spec, mut c, mut a, strings, id, arguments, true)?
+}
+
+/// A use of the definition itself. Its value is remembered only if `may_remember`.
+priv fn compile_use(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    id: sema.Definition.Id
+    arguments: syntax.List<sema.Argument>
+    may_remember: bool
+) -> Code fails { Error } {
     use_global(mut c, id)
     if native_of(spec, spec.definitions[id.index.to_u64()], c.has_integers) is .Some(native) {
-        let kind = c.program.operators[id.index.to_u64()].kind
+        let kind = c.program.operators[operator_of(c.program, id).to_u64()].kind
         if native is .Repeated(operator) && kind is .Refused(.NotAnExpression) {
             return compile_repeated(spec, mut c, mut a, strings, operator, arguments)?
         }
@@ -70,8 +88,8 @@ priv fn compile_call(
     let list = compile_list(spec, mut c, mut a, strings, .Some(id), arguments)?
     let callee = callee_of(c, id)
     let has_only_uses = !std.slice.any(c.program.arguments.items(list), { argument => !(argument is .Use { .. }) })
-    if has_only_uses && (arguments.count > 0 || callee.hops.is_none()) {
-        return .Definition { callee, uses: list, memo: .None }
+    if may_remember && has_only_uses && (arguments.count > 0 || callee.hops.is_none()) {
+        return .Definition { callee, uses: list, memo: c.program.memos.lookup(id.index) }
     }
     .Call { callee, arguments: list }
 }
@@ -105,17 +123,18 @@ priv fn compile_evaluated(
     c.is_above_constant = was_above || !is_constant
     if !is_constant { return .Primitive { operator: .Standard(.TlcEval), operands, binds: NO_BINDS } }
     let .Expr(operand) = spec.arguments[arguments.start.to_u64()] else { return .Refused(.NotAnExpression) }
-    if c.once.lookup(operand.index) is .Some(memo) { return .EvaluatedOnce { operands, memo } }
+    if c.program.once.lookup(operand.index) is .Some(memo) { return .EvaluatedOnce { operands, memo } }
     let code = c.program.code_lists[operands.start.to_u64()].index
     let empty = value.Env.empty()
     let memo = a.bind(empty, .Delayed { code, env: empty, shared: true })
-    c.once.insert(operand.index, memo)
+    c.program.once.insert(operand.index, memo)
     .EvaluatedOnce { operands, memo }
 }
 
 priv fn callee_of(c: Compiler, id: sema.Definition.Id) -> Callee {
-    let .Some(depth) = c.let_depths.lookup(id.index) else { return Callee { operator: id.index, hops: .None } }
-    Callee { operator: id.index, hops: .Some((c.scope.len() - depth).to_u32()) }
+    let operator = operator_of(c.program, id)
+    let .Some(depth) = c.let_depths.lookup(id.index) else { return Callee { operator, hops: .None } }
+    Callee { operator, hops: .Some((c.scope.len() - depth).to_u32()) }
 }
 
 /// Whether the level of an argument counts for the level of a call of `callee`. It does not if the definition never
@@ -205,6 +224,16 @@ priv fn compile_argument(
     strings: value.Strings
     argument: sema.Argument
 ) -> Argument fails { Error } {
+    if argument is .Operator(symbol) && c.program.given.lookup(symbol) is .Some(given) {
+        let is_nested = c.in_operator_argument
+        c.in_operator_argument = true
+        let callee = given_operator(spec, mut c, symbol, given)
+        for one in [symbol, if given is .Definition(id) { .Definition(id) } else { symbol }] {
+            if one is .Definition(id) && spec.levels_of(id).level != .Constant { c.is_above_constant = true }
+        }
+        c.in_operator_argument = is_nested
+        return .Operator(callee)
+    }
     match argument {
         .Expr(id) => {
             if use_in(spec, id) is .Some(use) { return .Use { hops: hops_to(c, .Local(use)) ?? 0 } }
@@ -253,7 +282,7 @@ priv fn missing_operator(mut c: Compiler, name: sema.Text) -> Argument {
 }
 
 priv fn add_operator(mut c: Compiler, name: sema.Text, parameters: u32, kind: Implementation) -> u32 {
-    c.program.operators.push(Operator { name, parameters, instance: .None, kind })
+    c.program.operators.push(Operator { name, parameters, instance: .None, definition: .None, is_bound: false, kind })
     (c.program.operators.len() - 1).to_u32()
 }
 

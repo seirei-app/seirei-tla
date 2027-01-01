@@ -147,6 +147,7 @@ priv fn apply_to_values(
             m.push(.Call { operator, place: task.code, bindings: a.binding_count() })?
             .Evaluate(Task { code: body, env: bind_all(mut a, env, values), lazy: false })
         }
+        .Primitive(.Table(index)) => .Return(look_up_row(p, mut a, mut m, index, values)?)
         .Primitive(primitive) => {
             if primitive != .And && primitive != .Or && primitive != .Implies {
                 return .Return(primitive_value(p, mut a, mut m, primitive, values)?)

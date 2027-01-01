@@ -1,0 +1,89 @@
+// What the CONSTANTS sections do to names. The expected values come from the rules in the README, which are TLC's.
+namespace model
+
+test "a constant has the value of the configuration, and its last line counts" {
+    let definitions = "CONSTANTS N, S, m\nAll == <<N, S, m>>"
+    let model = bound_counter(definitions, "SPECIFICATION Spec CONSTANTS N = 1 S = {b, \"a\", b} m = m N = 2")?
+    assert value_in(mut model, "All")? == "<<2, {b, \"a\"}, m>>"
+}
+
+test "an operator constant takes its values from the lines of the configuration" {
+    let definitions = "CONSTANT F(_, _)\nYes == F(1, 2) = 3 /\\ F(2, 2) = 4\nNo == F(3, 3)"
+    let settings = "SPECIFICATION Spec CONSTANTS F(1, 2) = 3 F(2, 2) = 4"
+    let model = bound_counter(definitions, settings)?
+    assert value_in(mut model, "Yes")? == "TRUE"
+    let reason = value_in(mut model, "No") catch { Broken { reason: text } => text }
+    assert reason == "Attempted to apply operator:\n{ <1, 2, 3>, <2, 2, 4>}\nto arguments (3, 3), which is undefined."
+}
+
+test "a definition replaces a constant, a definition and a native operator" {
+    let definitions = "CONSTANTS N, Op(_)\nFew == 0..3\nTwice(a) == 2 * a\nOne == 1\nTwo == 2\nAll == <<N, Op(4), One, Nat>>"
+    let settings = "SPECIFICATION Spec CONSTANTS N <- Two Op <- Twice One <- Two Nat <- Few"
+    let model = bound_counter(definitions, settings)?
+    assert value_in(mut model, "All")? == "<<2, 8, 2, 0..3>>"
+}
+
+test "a replacement of a standard operator reaches every module that extends it" {
+    let modules: [(str, str); 3] = [
+        ("M", "EXTENDS Left\nI == INSTANCE Right WITH K <- 1\nFew == 0..3\nAll == <<Nat, InLeft, I!InRight>>")
+        ("Left", "EXTENDS Naturals\nInLeft == 9 \\in Nat")
+        ("Right", "EXTENDS Naturals\nCONSTANT K\nInRight == <<9 \\in Nat, K>>")
+    ]
+    let replaced = bound(modules, "CONSTANT Nat <- Few")?
+    assert value_in(mut replaced, "All")? == "<<0..3, FALSE, <<FALSE, 1>>>>"
+    let given = bound(modules, "CONSTANT Nat = {0, 1, 2, 3}")?
+    assert value_in(mut given, "All")? == "<<{0, 1, 2, 3}, FALSE, <<FALSE, 1>>>>"
+}
+
+test "a replacement in the root module does not reach the copy of an instance, and one in a module does" {
+    let modules: [(str, str); 2] = [
+        ("M", "EXTENDS Other\nI == INSTANCE Other\nTwo == 2\nAll == <<One, UsesOne, I!One, I!UsesOne>>")
+        ("Other", "One == 1\nUsesOne == <<One>>")
+    ]
+    let root = bound(modules, "CONSTANT One <- Two")?
+    assert value_in(mut root, "All")? == "<<2, <<2>>, 1, <<2>>>>"
+    let module = bound(modules, "CONSTANT One <- [Other] Two")?
+    assert value_in(mut module, "All")? == "<<2, <<2>>, 2, <<2>>>>"
+}
+
+test "the text of a copied definition sees the module that it comes from" {
+    let modules: [(str, str); 2] = [
+        ("M", "EXTENDS Integers\nI == INSTANCE Other WITH K <- 7\nNine == 9\nAll == <<I!Kept, I!Used>>")
+        ("Other", "EXTENDS Integers\nCONSTANT K\nKept == K\nUsed == Kept + 1")
+    ]
+    let copy = bound(modules, "CONSTANT I!Kept <- Nine")?
+    assert value_in(mut copy, "All")? == "<<9, 8>>"
+    let text = bound(modules, "CONSTANT Kept <- [Other] Nine")?
+    assert value_in(mut text, "All")? == "<<9, 10>>"
+}
+
+test "a name that is not in the specification only gives a warning" {
+    let model = bound_counter("", "SPECIFICATION Spec CONSTANTS\n Foo = 3 Foo = [M] 4")?
+    assert ["$warning" for warning in model.warnings] == [
+        "2:2: the specification does not define `Foo`, so its value is not used"
+        "2:10: the specification does not define `Foo`, so its value is not used"
+    ]
+}
+
+test "each mistake in a CONSTANTS section fails with status 151" {
+    let definitions = "CONSTANTS N, Op(_)\nThree == 3\nTwice(a) == 2 * a\nDepends == x + 1"
+    let given = "SPECIFICATION Spec CONSTANTS N = 1 Op(1) = 1"
+    let cases: [(str, str); 15] = [
+        ("SPECIFICATION Spec CONSTANT Op <- Twice", "151 2222 the constant `N` has no value in the configuration")
+        ("SPECIFICATION Spec CONSTANTS N <- Foo Op <- Twice", "151 2224 1:35: `N` is replaced with `Foo`, which is not defined")
+        ("SPECIFICATION Spec CONSTANTS N <- x Op <- Twice", "151 2224 1:35: `N` is replaced with `x`, which is not defined")
+        ("SPECIFICATION Spec CONSTANTS N <- Twice Op <- Twice", "151 2225 1:35: `N` takes no arguments, and `Twice` takes 1 argument")
+        ("SPECIFICATION Spec CONSTANTS N = 1 Op <- Three", "151 2225 1:42: `Op` takes 1 argument, and `Three` takes no arguments")
+        ("SPECIFICATION Spec CONSTANTS N = 1 Op = 3", "151 2225 1:36: `Op` takes 1 argument, and its value takes no arguments")
+        ("SPECIFICATION Spec CONSTANTS N = 1 Op(1, 2) = 3", "151 2225 1:36: `Op` takes 1 argument, and its value takes 2 arguments")
+        ("SPECIFICATION Spec CONSTANTS N = 1 Op(1) = 3 Op(1, 2) = 3", "151 2242 1:46: `Op` has lines with different numbers of arguments")
+        ("$given Foo <- Three", "151 2226 1:46: the specification does not define `Foo`")
+        ("$given Foo <- [M] Three", "151 2226 1:46: the specification does not define `Foo`")
+        ("$given Three <- [Gone] Three", "151 2245 1:56: no module of the specification is called `Gone`")
+        ("SPECIFICATION Spec CONSTANTS N <- Three Three <- N Op <- Twice", "151 2223 1:35: `Three` replaces another name, so `Three <-` is not allowed")
+        ("SPECIFICATION Spec CONSTANTS N = {1, \"a\"} Op <- Twice", "151 - 1:30: the value of `N` holds a set whose elements cannot be compared: Attempted to compare string \"a\" with non-string:\n1")
+        ("SPECIFICATION Spec CONSTANTS N <- Depends Op <- Twice", "151 2281 1:30: the constant `N` is replaced with `Depends`, which is not constant: In evaluation, the identifier x is either undefined or not an operator.\nline 12, col 12 to line 12, col 12 of module M")
+        ("$given", "accepted")
+    ]
+    for (settings, wanted) in cases { assert refusal(definitions, settings)? == wanted }
+}

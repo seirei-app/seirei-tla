@@ -1,0 +1,199 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/SymbolNodeValueLookupProvider.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/BuiltInOPs.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, getLevelBound, getLevelBoundAppl, isTemporal and isAction only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace model
+
+// There are two levels here. `bound_of` is TLC's estimate. It follows the replacements of the configuration, and it
+// decides what becomes of a conjunct. `level_of` is SANY's level, which goes by the text.
+
+priv fn higher(one: sema.Level, other: sema.Level) -> sema.Level { if one > other { one } else { other } }
+
+/// Fills `bounds`. Each definition is read once, and the bounds then spread from a definition to its users.
+priv fn learn_bounds(mut b: Binder) {
+    let count = b.spec.definitions.len()
+    let nobody: Vec<u32> = []
+    let users: Vec<Vec<u32>> = [nobody.clone() for _ in 0..count]
+    let bounds: Vec<sema.Level> = Vec.filled(count, .Constant)
+    for i in 0..count {
+        let .Expr(body) = b.spec.definitions[i].body else { continue }
+        let used: Vec<sema.Definition.Id> = []
+        bounds[i] = scan_bound(b, body, MODULE_SCOPE, mut used)
+        if bounds[i] == .Constant && names_variable(b, sema.Definition.Id { index: i.to_u32() }) { bounds[i] = .State }
+        for id in used { users[id.index.to_u64()].push(i.to_u32()) }
+    }
+    let levels: [sema.Level; 3] = [.Temporal, .Action, .State]
+    for level in levels {
+        let waiting: Vec<u32> = [i.to_u32() for i in 0..count if bounds[i] == level]
+        while waiting.try_pop() is .Some(id) {
+            for user in users[id.to_u64()] {
+                if bounds[user.to_u64()] >= level { continue }
+                bounds[user.to_u64()] = level
+                waiting.push(user)
+            }
+        }
+    }
+    b.bounds = bounds
+}
+
+/// Whether the text that an `INSTANCE` copied has a name that is also a variable of the root module. TLC goes by
+/// the name before it looks at the substitutions, so `x` counts as a variable even after `WITH x <- 1`.
+priv fn names_variable(b: Binder, id: sema.Definition.Id) -> bool {
+    let at = id
+    while source_of(b, at) is .Some(source) {
+        at = source
+        let .Expr(body) = definition_of(b, at).body else { return false }
+        let unused: Vec<sema.Definition.Id> = []
+        if scan_bound(b, body, MODULE_SCOPE, mut unused) != .Constant { return true }
+    }
+    false
+}
+
+priv fn bound_of_definition(b: Binder, id: sema.Definition.Id) -> sema.Level { b.bounds[id.index.to_u64()] }
+
+/// The highest level that the expression can have. The real one can be lower.
+priv fn bound_of(b: Binder, expr: sema.Expr.Id, scope: u32) -> sema.Level {
+    let used: Vec<sema.Definition.Id> = []
+    let level = scan_bound(b, expr, scope, mut used)
+    for id in used { level = higher(level, bound_of_definition(b, id)) }
+    level
+}
+
+/// The bound without what the definitions in `used` add.
+priv fn scan_bound(
+    b: Binder
+    start: sema.Expr.Id
+    start_scope: u32
+    mut used: Vec<sema.Definition.Id>
+) -> sema.Level {
+    let level: sema.Level = .Constant
+    let pending: Vec<(sema.Expr.Id, u32)> = [(start, start_scope)]
+    let seen: Set<(u32, u32)> = Set.new()
+    let seen_lambdas: Set<(u32, u32)> = Set.new()
+    while pending.try_pop() is .Some((id, scope)) {
+        let expr = expr_of(b, id)
+        match expr {
+            .Apply { operator: .Builtin(builtin), arguments } => match builtin {
+                .Always | .Eventually | .LeadsTo | .PlusArrow => return .Temporal
+                .Prime | .Unchanged | .Cdot => level = higher(level, .Action)
+                .Enabled => level = higher(level, .State)
+                _ => push_arguments(b, arguments, scope, mut pending)
+            }
+            .Apply { operator, arguments } => {
+                // TLC goes by the name here, so a parameter or an operator with the name of a variable counts as one,
+                // whatever its arguments are.
+                if b.variable_names.contains(name_of(b, operator)) {
+                    level = higher(level, .State)
+                    continue
+                }
+                push_arguments(b, without_passed_on(b, operator, arguments), scope, mut pending)
+                match look_up(b, operator, scope) {
+                    .Definition(found) => {
+                        if !b.in_let[found.index.to_u64()] || scope == MODULE_SCOPE {
+                            used.push(found)
+                        } else if seen.insert((found.index, scope)) && definition_of(b, found).body is .Expr(body) {
+                            // It can use the names around its `LET`.
+                            pending.push((body, scope))
+                        }
+                    }
+                    .Native(found) => level = higher(level, eval.native_level(b.spec, found) ?? .Constant)
+                    .Expr { expr: argument, scope: outer } => pending.push((argument, outer))
+                    // It can lead back to the parameter that it stands for.
+                    .Lambda { body, .. } => if seen_lambdas.insert((body.index, scope)) { pending.push((body, scope)) }
+                    .Value(_) | .Literal(_) | .Table | .Itself => {}
+                }
+            }
+            .Fairness { .. } | .Temporal { .. } => return .Temporal
+            .BoxAction { .. } | .AngleAction { .. } => level = higher(level, .Action)
+            .Let { definitions, body } => {
+                for one in b.spec.definition_lists.items(definitions) {
+                    if definition_of(b, one).body is .Expr(text) { pending.push((text, scope)) }
+                }
+                pending.push((body, scope))
+            }
+            _ => for child in sema.children(b.spec, expr) { pending.push((child, scope)) }
+        }
+    }
+    level
+}
+
+/// The arguments without the parameters of an instance that one of its definitions passes on to another. They are
+/// in no text, so TLC does not see their names.
+priv fn without_passed_on(
+    b: Binder
+    operator: sema.Symbol
+    arguments: syntax.List<sema.Argument>
+) -> syntax.List<sema.Argument> {
+    let .Definition(id) = operator else { return arguments }
+    let count: u32 = 0
+    for local in b.spec.local_lists.items(definition_of(b, id).parameters) {
+        let place = b.spec.locals[local.index.to_u64()].place
+        if count == arguments.count || !b.instance_parameters.contains((place.file.index, place.start)) { break }
+        let .Expr(argument) = b.spec.arguments[(arguments.start + count).to_u64()] else { break }
+        let .Apply { operator: .Local(passed), .. } = expr_of(b, argument) else { break }
+        if b.spec.locals[passed.index.to_u64()].place != place { break }
+        count += 1
+    }
+    syntax.List<sema.Argument> { start: arguments.start + count, count: arguments.count - count }
+}
+
+/// TLC overlooks the level of an argument that is an operator.
+priv fn push_arguments(
+    b: Binder
+    arguments: syntax.List<sema.Argument>
+    scope: u32
+    mut pending: Vec<(sema.Expr.Id, u32)>
+) {
+    for argument in b.spec.arguments.items(arguments) {
+        if argument is .Expr(id) { pending.push((id, scope)) }
+    }
+}
+
+priv fn name_of(b: Binder, symbol: sema.Symbol) -> u32 {
+    match symbol {
+        .Constant(id) => b.spec.constants[id.index.to_u64()].name.index
+        .Variable(id) => b.spec.variables[id.index.to_u64()].name.index
+        .Definition(id) => b.spec.definitions[id.index.to_u64()].name.index
+        .Local(id) => b.spec.locals[id.index.to_u64()].name.index
+        .Builtin(_) => std.u32.MAX
+    }
+}
+
+/// SANY's level of an expression, as if every parameter were constant.
+priv fn level_of(spec: sema.Spec, start: sema.Expr.Id) -> sema.Level {
+    let level: sema.Level = .Constant
+    let pending: Vec<sema.Expr.Id> = [start]
+    while pending.try_pop() is .Some(id) {
+        let expr = spec.exprs[id.index.to_u64()]
+        match expr {
+            .Apply { operator: .Builtin(builtin), .. } => match builtin {
+                .Always | .Eventually | .LeadsTo | .PlusArrow => return .Temporal
+                .Prime | .Unchanged | .Cdot => level = higher(level, .Action)
+                .Enabled => level = higher(level, .State)
+                _ => pending.append_move(sema.children(spec, expr))
+            }
+            .Apply { operator: .Definition(used), arguments } => {
+                let levels = spec.levels_of(used)
+                level = higher(level, levels.level)
+                let limits = spec.parameter_levels.items(levels.parameters)
+                let list = spec.arguments.items(arguments)
+                for i in 0..list.len() {
+                    if !limits[i].counts { continue }
+                    match list[i] {
+                        .Expr(argument) => pending.push(argument)
+                        .Lambda { body, .. } => pending.push(body)
+                        .Operator(.Definition(passed)) => level = higher(level, spec.levels_of(passed).level)
+                        .Operator(_) => {}
+                    }
+                }
+            }
+            .Apply { operator: .Variable(_), .. } => level = higher(level, .State)
+            .Fairness { .. } | .Temporal { .. } => return .Temporal
+            .BoxAction { .. } | .AngleAction { .. } => level = higher(level, .Action)
+            _ => pending.append_move(sema.children(spec, expr))
+        }
+    }
+    level
+}

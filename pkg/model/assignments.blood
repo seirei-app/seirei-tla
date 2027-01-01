@@ -1,0 +1,135 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/SpecProcessor.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, makeConstantTable only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace model
+
+/// The CONSTANTS sections of a configuration, by the module that they are about.
+priv struct Assignments {
+    priv root: ModuleAssignments
+    priv modules: Map<str, ModuleAssignments>
+}
+
+/// By the name on the left side. The last line for a name counts.
+priv struct ModuleAssignments {
+    priv values: Map<str, Assigned>
+    priv replacements: Map<str, Replacement>
+}
+
+/// `name = 1`, or all lines `name(1) = 2`.
+priv struct Assigned {
+    priv name: config.Name
+    priv entry: Entry
+    /// Why a set in a value cannot be sorted. That is no mistake when nothing has the name.
+    priv incomparable: Option<str>
+}
+
+/// `name <- by`
+priv struct Replacement {
+    priv name: config.Name
+    priv by: config.Name
+    priv module: Option<config.Name>
+}
+
+priv fn no_assignments() -> ModuleAssignments { ModuleAssignments { values: Map.new(), replacements: Map.new() } }
+
+priv fn read_assignments(mut b: Binder) -> Assignments fails { Error } {
+    eval.intern_names(b.spec, configured_names(b.settings), mut b.strings)
+    let assigned = Assignments { root: no_assignments(), modules: Map.new() }
+    for definition in b.settings.constants.clone() {
+        let key = if definition.module is .Some(module) { module.text.clone() } else { "" }
+        let list = if definition.module.is_none() {
+            std.mem.replace(mut assigned.root, no_assignments())
+        } else {
+            assigned.modules.remove(key) ?? no_assignments()
+        }
+        let name = definition.name.clone()
+        match definition.meaning {
+            .Value { arguments, value: result } => add_value(mut b, mut list, name, arguments, result)?
+            .Replacement(by) => {
+                let replacement = Replacement { name: name.clone(), by: by.clone(), module: definition.module.clone() }
+                list.replacements.insert(name.text, replacement)
+            }
+        }
+        if definition.module.is_none() { assigned.root = list } else { assigned.modules.insert(key, list) }
+    }
+    assigned
+}
+
+priv fn add_value(
+    mut b: Binder
+    mut list: ModuleAssignments
+    name: config.Name
+    arguments: [config.Value]
+    result: config.Value
+) fails { Error } {
+    let incomparable: Option<str> = .None
+    let built = build(mut b, result, mut incomparable)
+    if arguments.is_empty() {
+        list.values.insert(name.text.clone(), Assigned { name: name.clone(), entry: .Value(built), incomparable })
+        return
+    }
+    let row = eval.Row { arguments: [], result: built }
+    for argument in arguments { row.arguments.push(build(mut b, argument, mut incomparable)) }
+    let .Some(known) = list.values.get_cloned(name.text) else {
+        b.tables.push([row])
+        let entry: Entry = .Table((b.tables.len() - 1).to_u32())
+        list.values.insert(name.text.clone(), Assigned { name: name.clone(), entry, incomparable })
+        return
+    }
+    if incomparable.is_some() {
+        list.values.insert(name.text.clone(), Assigned { name: known.name.clone(), entry: known.entry, incomparable })
+    }
+    // TLC crashes when a line without arguments comes first.
+    let .Table(index) = known.entry else { fail blame(name, .InconsistentArity { name: name.text.clone() }) }
+    if b.tables[index.to_u64()][0].arguments.len() != row.arguments.len() {
+        fail blame(name, .InconsistentArity { name: name.text.clone() })
+    }
+    b.tables[index.to_u64()].push(row)
+}
+
+/// A value of the configuration, sorted as TLC sorts the value of a constant.
+priv fn build(mut b: Binder, given: config.Value, mut incomparable: Option<str>) -> value.Value {
+    let built = value_of(mut b.arena, mut b.strings, given)
+    let sorted = provide { value.Predicates.None } { try value.sort_deeply(mut b.arena, built) }
+    if sorted is .Err(e) { incomparable = .Some(value.message(mut b.arena, e, b.strings)) }
+    built
+}
+
+priv fn value_of(mut a: value.Arena, mut strings: value.Strings, given: config.Value) -> value.Value {
+    match given {
+        .Number(number) => a.int(number)
+        .Boolean(answer) => a.bool(answer)
+        .String(text) => a.string(strings.intern(text))
+        .ModelValue(text) => {
+            let name = strings.intern(text)
+            a.model(name, strings)
+        }
+        .Set(items) => {
+            let values: Vec<value.Value> = []
+            for item in items { values.push(value_of(mut a, mut strings, item)) }
+            a.set(values)
+        }
+    }
+}
+
+/// The strings and the model values of the configuration, in their order, which decides how they compare.
+priv fn configured_names(settings: config.Config) -> Vec<str> {
+    let found: Vec<str> = []
+    for definition in settings.constants {
+        if definition.meaning is .Value { arguments, value: result } {
+            for argument in arguments { add_names(mut found, argument) }
+            add_names(mut found, result)
+        }
+    }
+    found
+}
+
+priv fn add_names(mut found: Vec<str>, given: config.Value) {
+    match given {
+        .String(text) | .ModelValue(text) => found.push(text.clone())
+        .Set(items) => for item in items { add_names(mut found, item) }
+        .Number(_) | .Boolean(_) => {}
+    }
+}

@@ -1,0 +1,91 @@
+namespace seirei_tla
+
+/// Why a configuration file cannot be read as one.
+priv struct Unconfigured { priv message: str }
+
+/// Binds the configuration in `config` to the specification in `file`, evaluates the assumptions and prints what a
+/// checker would get. Warnings go to the error output.
+priv fn bind(config_path: Option<str>, include: [str], file: str) -> u8
+    needs { eval.World, std.sys.Fs, std.sys.Stdio }
+    fails { sema.Error, std.sys.IoError }
+{
+    let path = if config_path is .Some(given) { given.clone() } else { default_config(file) }
+    let settings = read_config(path) catch {
+        Unconfigured { message } => {
+            std.sys.Stdio.eprintln(message)
+            return CONFIG_MISTAKE
+        }
+    }
+    let spec = sema.load(file, include)?
+    let bound = try {
+        let made = model.bind(move spec, settings)?
+        for warning in made.warnings { std.sys.Stdio.eprintln("$path: warning: $warning") }
+        model.check_assumptions(mut made)?
+        made
+    } catch {
+        error => {
+            let separator = if error.position.is_some() { ":" } else { ": " }
+            std.sys.Stdio.eprintln("$path$separator$error")
+            return error.exit_status()
+        }
+    }
+    std.sys.Stdio.write_out(describe(bound))?
+    0
+}
+
+/// The status of TLC for a mistake in a configuration file, also when there is no such file.
+priv const CONFIG_MISTAKE: u8 = 151
+
+/// The file next to the module, with the same name.
+priv fn default_config(file: str) -> str {
+    if file.ends_with(".tla") { "${file[0..file.len() - 4]}.cfg" } else { "$file.cfg" }
+}
+
+priv fn read_config(path: str) -> config.Config needs { std.sys.Fs } fails { Unconfigured } {
+    let source = std.sys.Fs.read(path) catch {
+        e => fail Unconfigured { message: "$path: ${std.sys.IoKind.message(e.kind)}" }
+    }
+    config.parse(source) catch { e => fail Unconfigured { message: "$path:$e" } }
+}
+
+priv fn describe(bound: model.Model) -> str {
+    let spec = bound.spec
+    let root = spec.modules[spec.root.index.to_u64()]
+    let text = "${root.name}: the configuration fits the specification\n"
+    add_line(mut text, "constants", [spec.name(.Constant(id)) for id in root.constants])
+    add_line(mut text, "init", names(bound.init))
+    add_line(mut text, "next", names(listed(bound.next)))
+    add_line(mut text, "fairness", names(bound.fairness))
+    add_line(mut text, "temporal conditions", names(bound.temporal))
+    add_line(mut text, "invariants", property_names(bound.invariants))
+    add_line(mut text, "properties of initial states", property_names(bound.implied_inits))
+    add_line(mut text, "properties of steps", property_names(bound.implied_actions))
+    add_line(mut text, "temporal properties", property_names(bound.implied_temporals))
+    add_line(mut text, "constraints", names(bound.constraints))
+    add_line(mut text, "action constraints", names(bound.action_constraints))
+    add_line(mut text, "postconditions", names(bound.postconditions))
+    add_line(mut text, "possible", names(bound.possible))
+    add_line(mut text, "view", names(listed(bound.view)))
+    add_line(mut text, "symmetry", names(listed(bound.symmetry)))
+    add_line(mut text, "alias", names(listed(bound.alias)))
+    add_line(mut text, "periodic", names(listed(bound.periodic)))
+    add_line(mut text, "reward", names(listed(bound.rl_reward)))
+    let axioms = [id for id in root.assumptions if spec.assumptions[id.index.to_u64()].axiom].len()
+    text.push("  assumptions that hold: ${root.assumptions.len() - axioms}\n")
+    if axioms > 0 { text.push("  axioms that were not evaluated: $axioms\n") }
+    text.push("No states were explored.\n")
+    text
+}
+
+priv fn add_line(mut text: str, title: str, items: [str]) {
+    if !items.is_empty() { text.push("  $title: ${std.text.join(items.to_vec(), "; ")}\n") }
+}
+
+priv fn listed(part: Option<model.Part>) -> Vec<model.Part> { if part is .Some(one) { [one.clone()] } else { [] } }
+
+priv fn names(parts: [model.Part]) -> Vec<str> { [part.name.clone() for part in parts] }
+
+/// The name that the configuration lists, with the part of it that is checked.
+priv fn property_names(properties: [model.Property]) -> Vec<str> {
+    [if one.name == one.listed_as { one.name.clone() } else { "${one.listed_as} (${one.name})" } for one in properties]
+}

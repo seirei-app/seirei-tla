@@ -64,10 +64,11 @@ pub fn actions(
     let (code, env) = start_of(program, a, next)?
     let s = Splitter { actions: [], scopes: [] }
     if next is .Definition(id) | .Use(id) {
-        if program.operators[id.index.to_u64()].instance is .Some(place) {
+        let operator = operator_of(program, id)
+        if program.operators[operator.to_u64()].instance is .Some(place) {
             return [Action { name: .Some(.Definition(id)), place, parameters: [], code, env, shown: .None }]
         }
-        s.scopes.push(Scope { operator: id.index, parameters: [] })
+        if !is_added(program, operator) { s.scopes.push(Scope { operator, parameters: [] }) }
     }
     let result = provide { Log.Live, World.Startup(false) } { try split(program, mut a, mut s, code, env) }
     if result is .Err(why) {
@@ -136,7 +137,7 @@ fn Splitter.add_call(mut s: Splitter, p: Program, code: CodeId, env: value.Env, 
     for i in 0..s.scopes.len() {
         if s.scopes[i].operator == operator { parameters = s.scopes[i].parameters.clone() }
     }
-    s.add_named(p, code, env, .Some(.Definition(sema.Definition.Id { index: operator })), parameters)
+    s.add_named(p, code, env, .Some(.Definition(definition_of(p, operator))), parameters)
 }
 
 fn Splitter.add_named(
@@ -183,6 +184,13 @@ priv fn split(
             split(p, mut a, mut s, body, inner)?
         }
         .Definition { callee, uses, memo } => split_definition(p, mut a, mut s, code, env, callee, uses, memo)
+        .Call { callee, arguments } | .Definition { callee, uses: arguments, .. } if is_added(p, callee.operator) => {
+            let .Body(body) = p.operators[callee.operator.to_u64()].kind else { fail .Failed }
+            // For TLC the arguments are bound already, whatever their level is.
+            let inner = callee_scope(p, a, env, callee)
+            inner = bind_arguments(p, mut a, inner, arguments, env, false)
+            split(p, mut a, mut s, body, inner)?
+        }
         .Call { callee, arguments } => {
             split_call(p, mut a, mut s, code, env, callee.operator, callee_scope(p, a, env, callee), arguments)
         }
@@ -278,7 +286,7 @@ priv fn split_body(
     move parameters: Vec<Action.Parameter>
 ) needs { Log, World } {
     if p.operators[operator.to_u64()].instance is .Some(place) {
-        let name = sema.Symbol.Definition(sema.Definition.Id { index: operator })
+        let name = sema.Symbol.Definition(definition_of(p, operator))
         s.actions.push(Action { name: .Some(name), place, parameters: move parameters, code, env, shown: .None })
         return
     }
@@ -292,7 +300,11 @@ priv fn split_body(
 /// The level of an argument, where the names of `env` stand for constants.
 priv fn argument_level(p: Program, mut a: value.Arena, argument: Argument, env: value.Env) -> sema.Level {
     match argument {
-        .Value { .. } | .Same { .. } | .Use { .. } => .Constant
+        .Same { hops } => {
+            let .Delayed { code, env: made, .. } = a.binding(a.outer(env, hops)) else { return .Constant }
+            level_of(p, mut a, CodeId { index: code }, made)
+        }
+        .Value { .. } | .Use { .. } => .Constant
         .Operator(callee) => operator_level(p, mut a, callee.operator, callee_scope(p, a, env, callee))
         .Delayed(code) => level_of(p, mut a, code, env)
     }
@@ -307,15 +319,30 @@ priv fn constant_argument(
 ) -> Option<value.Binding> needs { Log, World } {
     match argument {
         .Value { value: known, .. } => .Some(.Value { value: known })
-        .Same { hops } | .Use { hops } => .Some(a.binding(a.outer(env, hops)))
-        .Operator(callee) => .Some(.Operator { code: callee.operator, env: callee_scope(p, a, env, callee) })
-        .Delayed(code) => {
-            let m = new_machine(.Nowhere, .Nowhere, 0, place_at(p, code))
-            match try run(p, mut a, mut m, Task { code, env, lazy: false }) {
-                .Ok(found) => .Some(.Value { value: found })
-                .Err(_) => .None
+        .Same { hops } | .Use { hops } => {
+            let bound = a.binding(a.outer(env, hops))
+            // An argument of a definition that `extend` added has no value yet.
+            if bound is .Delayed { code, env: made, .. } {
+                return constant_value_of(p, mut a, CodeId { index: code }, made)
             }
+            .Some(bound)
         }
+        .Operator(callee) => .Some(.Operator { code: callee.operator, env: callee_scope(p, a, env, callee) })
+        .Delayed(code) => constant_value_of(p, mut a, code, env)
+    }
+}
+
+/// The value of an expression without a state, or nothing if evaluating it fails.
+priv fn constant_value_of(
+    p: Program
+    mut a: value.Arena
+    code: CodeId
+    env: value.Env
+) -> Option<value.Binding> needs { Log, World } {
+    let m = new_machine(.Nowhere, .Nowhere, 0, place_at(p, code))
+    match try run(p, mut a, mut m, Task { code, env, lazy: false }) {
+        .Ok(found) => .Some(.Value { value: found })
+        .Err(_) => .None
     }
 }
 
