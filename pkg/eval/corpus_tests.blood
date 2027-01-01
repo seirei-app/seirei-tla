@@ -117,13 +117,13 @@ fn configured_constants(
     settings: config.Config
     mut a: value.Arena
     mut strings: value.Strings
-) -> Vec<(sema.Constant.Id, value.Value)> {
-    let constants: Vec<(sema.Constant.Id, value.Value)> = []
+) -> Vec<(sema.Symbol, Meaning)> {
+    let constants: Vec<(sema.Symbol, Meaning)> = []
     for definition in settings.constants {
         if definition.meaning is .Value { value: given, .. }
             && spec.find(spec.root, definition.name.text) is .Some(.Constant(id))
         {
-            constants.push((id, build(mut a, mut strings, given)))
+            constants.push((.Constant(id), .Value(build(mut a, mut strings, given))))
         }
     }
     constants

@@ -477,8 +477,8 @@ priv fn callee_scope(p: Program, a: value.Arena, env: value.Env, callee: Callee)
 /// the names of `around`, where the definition is used, and those that an `INSTANCE` replaces. `TLCEval` shows that,
 /// because it remembers a value only where there are no names.
 priv fn global_scope(p: Program, a: value.Arena, operator: u32, around: value.Env) -> value.Env {
-    let is_substituted = p.operators[operator.to_u64()].instance.is_some()
-    if is_substituted || a.has_names(around) { p.occupied } else { value.Env.empty() }
+    let called = p.operators[operator.to_u64()]
+    if called.instance.is_some() || called.is_bound || a.has_names(around) { p.occupied } else { value.Env.empty() }
 }
 
 /// The scope in which the expression in the last binding of `env` starts when it is used in `around`, for the same

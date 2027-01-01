@@ -1,0 +1,112 @@
+namespace eval
+
+/// A definition that joined the specification after `compile`.
+@derive(Copy, Eq, Show)
+pub struct Addition {
+    pub id: sema.Definition.Id
+    /// TLC has names bound around it, although it refers to none. `TLCEval` then does not remember its value.
+    pub is_bound: bool
+}
+
+/// Adds definitions that joined `spec` after `compile`. Each of `roots` has no parameters. `given` holds the
+/// values of the constants that joined with them. What the program knows already stays as it is, with the
+/// remembered values, so this takes time only for what is new.
+///
+/// A new definition is never remembered: `evaluate` computes it each time.
+pub fn extend(
+    spec: sema.Spec
+    move program: Program
+    roots: [Addition]
+    given: [(sema.Symbol, Meaning)]
+    mut a: value.Arena
+    strings: value.Strings
+) -> Program fails { Error } {
+    add_given(mut program, given)
+    while program.is_global.len() < spec.definitions.len() { program.is_global.push(false) }
+    let c = compiler_for(spec, move program)
+    c.is_extension = true
+    for root in roots {
+        c.program.is_global[root.id.index.to_u64()] = true
+        add_slot(spec, mut c, root.id, root.is_bound)
+        compile_definition(spec, mut c, mut a, strings, root.id)?
+    }
+    // What nothing needed before, such as a copy that an `INSTANCE` made.
+    while c.waiting.try_pop() is .Some(id) {
+        compile_definition(spec, mut c, mut a, strings, sema.Definition.Id { index: id })?
+    }
+    c.program
+}
+
+/// Gives a definition an operator of its own after all others.
+priv fn add_slot(spec: sema.Spec, mut c: Compiler, id: sema.Definition.Id, is_bound: bool) {
+    let definition = spec.definitions[id.index.to_u64()]
+    let name = add_text(mut c.program, spec.text(definition.name))
+    c.program.operators.push(Operator { name, definition: .Some(id), is_bound, ..new_operator(spec, definition) })
+    c.program.added.insert(id.index, (c.program.operators.len() - 1).to_u32())
+}
+
+/// The index of the operator for a definition.
+priv fn operator_of(program: Program, id: sema.Definition.Id) -> u32 {
+    if program.added.is_empty() { return id.index }
+    program.added.lookup(id.index) ?? id.index
+}
+
+/// The definition that the operator at the index is, if it is one.
+priv fn definition_of(program: Program, operator: u32) -> sema.Definition.Id {
+    program.operators[operator.to_u64()].definition ?? sema.Definition.Id { index: operator }
+}
+
+/// Whether `extend` got the definition from its caller, and no source has it. Then it gives an action no name.
+priv fn is_added(program: Program, operator: u32) -> bool {
+    program.operators[operator.to_u64()].definition is .Some(id) && id.index >= program.definition_count
+}
+
+/// The value that the program remembers for a constant definition. There is none before the first use or
+/// `prepare`, and none when the definition failed. A definition that reads a variable only in an operator argument
+/// has the value that TLC gives it.
+pub fn remembered(program: Program, a: value.Arena, id: sema.Definition.Id) -> Option<value.Value> {
+    let memo = program.memos.lookup(id.index)
+    if memo.is_none() { memo = program.seeming.lookup(id.index) }
+    let .Some(env) = memo else { return .None }
+    if a.binding(env) is .Value { value: known } { .Some(known) } else { .None }
+}
+
+/// The lowest level that TLC gives a definition which it replaces with Java code, or `.None` when it goes by the
+/// text. `TLCGet` depends on the state, for example, although its arguments do not.
+pub fn native_level(spec: sema.Spec, id: sema.Definition.Id) -> Option<sema.Level> {
+    let source = original(spec, spec.definitions[id.index.to_u64()])
+    let name = spec.text(source.name)
+    if native(spec.modules[source.module.index.to_u64()].name, name, false).is_none() { return .None }
+    .Some(match name {
+        "TLCGet" | "CounterExample" | "Trace" | "_TLCState" | "_Counts" => .State
+        "PickSuccessor" => .Action
+        _ => .Constant
+    })
+}
+
+/// The elements of `set` in the given order, see `value.elements`.
+pub fn elements(
+    program: Program
+    mut a: value.Arena
+    set: value.Value
+    order: value.ElementOrder
+) -> Vec<value.Value> needs { World } fails { Error } {
+    provide { Log.Live, Live(program, 0) } {
+        let found: Vec<value.Value> = []
+        let rest = value.elements(mut a, set, order) catch { e => fail error_of(e) }
+        while true {
+            let next = rest.next(mut a) catch { e => fail error_of(e) }
+            if next is .Some(element) { found.push(element) } else { break }
+        }
+        found
+    }
+}
+
+/// The arguments and values of `f`, see `value.function_pairs`.
+pub fn pairs(
+    program: Program
+    mut a: value.Arena
+    f: value.Value
+) -> Option<Vec<(value.Value, value.Value)>> needs { World } fails { Error } {
+    provide { Log.Live, Live(program, 0) } { value.function_pairs(mut a, f) catch { e => fail error_of(e) } }
+}

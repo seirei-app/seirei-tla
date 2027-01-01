@@ -149,6 +149,8 @@ pub enum Error.Kind {
     Unsupported { construct: str }
     /// A variable without a state, or a constant without a value.
     Undefined { name: str }
+    /// An operator that the configuration lists has no value for these arguments.
+    NotInTable { rows: Vec<Row>, arguments: Vec<value.Value> }
     /// A theorem with `ASSUME` and `PROVE`, or a definition that needs arguments.
     NotAnExpression
     /// The evaluation needs more than `MAX_FRAMES` steps inside each other, or values nest too deeply.
@@ -219,6 +221,7 @@ priv fn refuse(kind: Error.Kind, place: sema.Place) -> Error {
     Error { place: .Some(place), ..placeless(kind) }
 }
 
-priv fn placeless(kind: Error.Kind) -> Error {
+/// An error that is about no expression.
+pub fn placeless(kind: Error.Kind) -> Error {
     Error { kind: kind.clone(), place: .None, calls: [], omitted: 0, phase: .None, wrapped: false, text: .None }
 }

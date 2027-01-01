@@ -1,17 +1,18 @@
 namespace eval
 
-/// Turns `spec` into codes. `constants` gives the values of its constants, in `a`.
+/// Turns `spec` into codes. `given` holds what the configuration gives the constants and the definitions of the
+/// modules, with values in `a`. An `INSTANCE` makes other definitions, which need entries of their own.
 ///
 /// It fails for what TLC refuses before it evaluates anything: an integer above 2147483647 and a decimal
 /// number, also in a definition that nothing uses. What only a proof mentions is left out. Anything else that has no value fails when something
 /// evaluates it. `strings` has to hold the names already, see `intern_names`.
 pub fn compile(
     spec: sema.Spec
-    constants: [(sema.Constant.Id, value.Value)]
+    given: [(sema.Symbol, Meaning)]
     mut a: value.Arena
     strings: value.Strings
 ) -> Program fails { Error } {
-    let c = new_compiler(spec, constants, mut a, strings)
+    let c = new_compiler(spec, given, mut a, strings)
     for module in spec.modules {
         for id in module.definitions { need_global(mut c, id) }
     }
@@ -39,10 +40,7 @@ priv const NO_OWNER: u32 = std.u32.MAX
 
 priv struct Compiler {
     priv program: Program
-    priv constants: Map<u32, value.Value>
-    /// The definitions that are not in a `LET`, as far as something outside of the proofs leads to them.
-    priv is_global: Vec<bool>
-    /// Those of them that are not compiled yet.
+    /// The global definitions that are not compiled yet.
     priv waiting: Vec<u32>
     /// How many names are around the `LET` of a definition, its own ones included.
     priv let_depths: Map<u32, u64>
@@ -58,9 +56,10 @@ priv struct Compiler {
     priv in_operator_argument: bool
     /// Something in the current expression is above the constant level, as SANY has it.
     priv is_above_constant: bool
-    /// Where the operand of each `TLCEval` is remembered. The copies of an `INSTANCE` share one.
-    priv once: Map<u32, value.Env>
     priv has_integers: bool
+    /// Whether `extend` is at work. A `LET` can be there again, in a part of an expression that was compiled as a
+    /// whole. So its definitions get operators of their own.
+    priv is_extension: bool
 }
 
 /// What tells constant definitions from others.
@@ -80,15 +79,11 @@ priv enum Name {
 
 priv fn new_compiler(
     spec: sema.Spec
-    constants: [(sema.Constant.Id, value.Value)]
+    given: [(sema.Symbol, Meaning)]
     mut a: value.Arena
     strings: value.Strings
 ) -> Compiler {
     let count = spec.definitions.len()
-    let values: Map<u32, value.Value> = Map.new()
-    for (id, constant) in constants { values.insert(id.index, constant) }
-    let has_integers = false
-    for module in spec.modules { if module.name == "Integers" { has_integers = true } }
     let program = Program {
         codes: []
         places: []
@@ -113,6 +108,12 @@ priv fn new_compiler(
         startup: []
         strings: strings.clone()
         occupied: a.bind(value.Env.empty(), .Value { value: a.bool(true) })
+        once: Map.new()
+        memos: Map.new()
+        given: Map.new()
+        tables: []
+        is_global: Vec.filled(count, false)
+        added: Map.new()
         files: [Source { module: file.name.clone(), bytes: file.source.clone() } for file in spec.files]
         slots: slots_of(spec)
         slot_count: 0
@@ -129,27 +130,32 @@ priv fn new_compiler(
     add_shadowed(spec, mut program)
     let lambda = add_text(mut program, "LAMBDA")
     for id in spec.selected_operators.items_view() { program.operators[id.index.to_u64()].name = lambda }
-    let uses = no_uses(count)
+    add_given(mut program, given)
+    let c = compiler_for(spec, move program)
+    c.uses = no_uses(count)
     for i in 0..count {
-        set_native(spec, mut program, mut a, i, has_integers)
+        set_native(spec, mut c.program, mut a, i, c.has_integers)
         // For SANY it is a constant, but TLC knows better.
-        if program.operators[i].kind is .Primitive(.Standard(.TlcGet)) { uses.varying[i] = true }
+        if c.program.operators[i].kind is .Primitive(.Standard(.TlcGet)) { c.uses.varying[i] = true }
     }
+    c.seen_uses = c.uses.clone()
+    c
+}
+
+priv fn compiler_for(spec: sema.Spec, move program: Program) -> Compiler {
     Compiler {
         program
-        constants: values
-        is_global: Vec.filled(count, false)
         waiting: []
         let_depths: Map.new()
         at_places: Map.new()
         scope: []
         owner: NO_OWNER
-        uses: uses.clone()
-        seen_uses: uses
+        uses: no_uses(0)
+        seen_uses: no_uses(0)
         in_operator_argument: false
         is_above_constant: false
-        once: Map.new()
-        has_integers
+        has_integers: std.slice.any(spec.modules, { module => module.name == "Integers" })
+        is_extension: false
     }
 }
 
@@ -226,7 +232,9 @@ priv fn new_operator(spec: sema.Spec, definition: sema.Definition) -> Operator {
         from = spec.definitions[origin.source.index.to_u64()]
     }
     let parameters = definition.parameters.count
-    Operator { name: definition.name, parameters, instance, kind: .Refused(.NotAnExpression) }
+    Operator {
+        name: definition.name, parameters, instance, definition: .None, is_bound: false, kind: .Refused(.NotAnExpression)
+    }
 }
 
 priv fn set_native(
@@ -287,17 +295,18 @@ priv fn compile_definition(
         .Sequent(_) => add_code(mut c, .Refused(.NotAnExpression), definition.place)
     }
     c.scope.truncate(depth)
-    c.program.operators[id.index.to_u64()].kind = .Body(body)
-    c.program.owners.insert(body.index, id.index)
+    c.program.operators[operator_of(c.program, id).to_u64()].kind = .Body(body)
+    c.program.owners.insert(body.index, operator_of(c.program, id))
 }
 
 /// Gives every definition that TLC evaluates once, before it starts, a place for its value.
 priv fn remember_constants(spec: sema.Spec, mut c: Compiler, mut a: value.Arena) {
     c.uses.spread()
     c.seen_uses.spread()
-    let memos: Map<u32, value.Env> = Map.new()
     for id: u32 in 0..c.program.definition_count {
-        if !c.is_global[id.to_u64()] { continue }
+        if !c.program.is_global[id.to_u64()] { continue }
+        // Every use goes to what the configuration gives instead.
+        if c.program.given.contains(.Definition(sema.Definition.Id { index: id })) { continue }
         let definition = spec.definitions[id.to_u64()]
         let .Body(body) = c.program.operators[id.to_u64()].kind else { continue }
         let seems_constant = !c.seen_uses.varying[id.to_u64()]
@@ -306,12 +315,12 @@ priv fn remember_constants(spec: sema.Spec, mut c: Compiler, mut a: value.Arena)
         let env = global_scope(c.program, a, id, value.Env.empty())
         let memo = a.bind(value.Env.empty(), .Delayed { code: body.index, env, shared: true })
         let only_seems = c.uses.varying[id.to_u64()]
-        if only_seems { c.program.seeming.insert(id, memo) } else { memos.insert(id, memo) }
+        if only_seems { c.program.seeming.insert(id, memo) } else { c.program.memos.insert(id, memo) }
         c.program.startup.push(Startup { body, memo, only_seems })
     }
     for i in 0..c.program.codes.len() {
         if c.program.codes[i] is .Definition { callee, uses, .. } {
-            c.program.codes[i] = .Definition { callee, uses, memo: memos.lookup(callee.operator) }
+            c.program.codes[i] = .Definition { callee, uses, memo: c.program.memos.lookup(callee.operator) }
         }
     }
 }
@@ -350,8 +359,8 @@ priv fn vary(mut c: Compiler) {
 
 /// Asks for the code of a definition. `compile_let` makes that of a definition in a `LET`.
 priv fn need_global(mut c: Compiler, id: sema.Definition.Id) {
-    if c.is_global[id.index.to_u64()] || c.let_depths.contains(id.index) { return }
-    c.is_global[id.index.to_u64()] = true
+    if c.program.is_global[id.index.to_u64()] || c.let_depths.contains(id.index) { return }
+    c.program.is_global[id.index.to_u64()] = true
     c.waiting.push(id.index)
 }
 
@@ -801,13 +810,16 @@ priv fn compile_let(
     for id in ids {
         if spec.definitions[id.index.to_u64()].parameters.count == 0 { c.scope.push(.Definition(id)) }
     }
-    for id in ids { c.let_depths.insert(id.index, c.scope.len()) }
+    for id in ids {
+        c.let_depths.insert(id.index, c.scope.len())
+        if c.is_extension { add_slot(spec, mut c, id, false) }
+    }
     // Only the definitions that the body uses count for its level.
     let was_above = c.is_above_constant
     let codes: Vec<CodeId> = []
     for id in ids {
         compile_definition(spec, mut c, mut a, strings, id)?
-        let operator = c.program.operators[id.index.to_u64()]
+        let operator = c.program.operators[operator_of(c.program, id).to_u64()]
         if operator.parameters > 0 { continue }
         codes.push(match operator.kind {
             .Body(code) => code

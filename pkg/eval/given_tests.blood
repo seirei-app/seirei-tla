@@ -1,0 +1,164 @@
+// What a configuration gives the constants and the definitions, and definitions that come later.
+namespace eval
+
+/// What a test gives a name: a number, a definition of the root module, or numbers for arguments.
+enum Gift {
+    Number(i32)
+    Definition(str)
+    Table(Vec<(Vec<i32>, i32)>)
+}
+
+fn given_lab(body: str, gifts: [(str, Gift)]) -> Lab fails { Refused } {
+    provide { std.sys.MemFs } {
+        let written = try write_modules([("M", "EXTENDS Integers, Sequences, Bags, TLC\n$body")])
+        assert written is .Ok(_)
+        let spec = sema.load("/spec/M.tla", []) catch { e => fail Refused { message: "sema: $e" } }
+        let strings = value.Strings.new()
+        intern_names(spec, [], mut strings)
+        let arena = value.Arena.new()
+        let given: Vec<(sema.Symbol, Meaning)> = []
+        for (name, gift) in gifts { given.push((symbol_named(spec, name)?, meaning_of(spec, mut arena, gift)?)) }
+        let program = compile(spec, given, mut arena, strings) catch { e => fail Refused { message: kind_name(e.kind) } }
+        provide { World.Still } { prepare(program, mut arena, strings) }
+        Lab { spec, program, arena, strings }
+    }
+}
+
+fn symbol_named(spec: sema.Spec, name: str) -> sema.Symbol fails { Refused } {
+    spec.find(spec.root, name) ?? fail Refused { message: "no symbol $name" }
+}
+
+fn meaning_of(spec: sema.Spec, mut a: value.Arena, gift: Gift) -> Meaning fails { Refused } {
+    match gift {
+        .Number(number) => .Value(a.int(number))
+        .Definition(name) => {
+            let .Definition(id) = symbol_named(spec, name)? else { fail Refused { message: "$name is no definition" } }
+            .Definition(id)
+        }
+        .Table(lines) => {
+            let rows: Vec<Row> = []
+            for (arguments, result) in lines {
+                let values: Vec<value.Value> = []
+                for argument in arguments { values.push(a.int(argument)) }
+                rows.push(Row { arguments: values, result: a.int(result) })
+            }
+            .Table(rows)
+        }
+    }
+}
+
+/// The answer for `E == expression`.
+fn given_answer(definitions: str, gifts: [(str, Gift)], expression: str) -> str fails { Refused } {
+    let lab = given_lab("$definitions\nE == $expression", gifts)?
+    lab.answer("E")?
+}
+
+test "a constant and a definition have the value that they are given" {
+    assert given_answer("CONSTANT N", [("N", .Number(3))], "N + 1")? == "4"
+    assert given_answer("K == 1\nTwice == 2 * K", [("K", .Number(3))], "<<K, Twice>>")? == "<<3, 6>>"
+}
+
+test "a definition replaces a constant or another definition" {
+    assert given_answer("CONSTANT N\nThree == 3", [("N", .Definition("Three"))], "N + 1")? == "4"
+    assert given_answer("CONSTANT Op(_)\nDouble(a) == 2 * a", [("Op", .Definition("Double"))], "Op(4)")? == "8"
+    assert given_answer("F(a) == a\nG(a) == a + 1\nH == F(1)", [("F", .Definition("G"))], "<<F(1), H>>")? == "<<2, 2>>"
+}
+
+test "a replacement goes one step, to the text of the definition" {
+    let gifts: [(str, Gift); 2] = [("A", .Definition("B")), ("B", .Number(9))]
+    assert given_answer("A == 1\nB == 2", gifts, "<<A, B>>")? == "<<2, 9>>"
+}
+
+test "an operator constant can be an argument" {
+    let definitions = "CONSTANT Op(_)\nDouble(a) == 2 * a\nTwice(F(_), a) == F(F(a))"
+    assert given_answer(definitions, [("Op", .Definition("Double"))], "Twice(Op, 3)")? == "12"
+    assert given_answer(definitions, [("Op", .Table([([3], 5), ([5], 7)]))], "Twice(Op, 3)")? == "7"
+    assert given_answer(definitions, [("Double", .Table([([3], 5), ([5], 7)]))], "Twice(Double, 3)")? == "7"
+}
+
+test "a table gives the result of the first row with these arguments" {
+    let rows: Vec<(Vec<i32>, i32)> = [([1, 2], 3), ([1, 3], 4), ([1, 2], 5)]
+    assert given_answer("CONSTANT Op(_, _)", [("Op", .Table(rows.clone()))], "<<Op(1, 2), Op(1, 1 + 2)>>")? == "<<3, 4>>"
+    assert given_answer("CONSTANT Op(_, _)", [("Op", .Table(rows))], "Op(2, 1)")?
+        == "! Attempted to apply operator:\n{ <1, 2, 3>, <1, 3, 4>, <1, 2, 5>}\nto arguments (2, 1), which is undefined."
+    assert given_answer("CONSTANT Op(_)", [("Op", .Table([([1], 3)]))], "Op(\"a\")")?.starts_with("! Attempted to check equality")
+}
+
+test "a native operator can be replaced, and can be a replacement" {
+    assert given_answer("Few == {1, 2}", [("Nat", .Definition("Few"))], "<<Nat, 3 \\in Nat>>")? == "<<{1, 2}, FALSE>>"
+    assert given_answer("Sum(a, b) == a - b", [("+", .Definition("Sum"))], "5 + 2")? == "3"
+    assert given_answer("CONSTANT N", [("N", .Definition("Nat"))], "3 \\in N")? == "TRUE"
+    let definitions = "CONSTANT Op(_, _)\nFold(F(_, _)) == F(F(1, 2), 3)"
+    assert given_answer(definitions, [("Op", .Definition("+"))], "<<Op(1, 2), Fold(Op)>>")? == "<<3, 6>>"
+}
+
+test "a constant that a definition replaces is evaluated at every use" {
+    // A remembered record is sorted, and one that was just evaluated has its fields as written. Names order by
+    // their first use, so `a` comes first.
+    let lab = given_lab(
+        "CONSTANT C\nFirst(a, b) == a\nR == [b |-> 1, a |-> 2]\nFromConstant == <<C>>\nDirect == <<R>>", [("C", .Definition("R"))]
+    )?
+    let .Definition(id) = root_named(lab, "R")? else { return }
+    assert remembered(lab.program, lab.arena, id) is .Some(_)
+    assert lab.answer("Direct")? == "<<[a |-> 2, b |-> 1]>>"
+    assert lab.answer("FromConstant")? == "<<[b |-> 1, a |-> 2]>>"
+}
+
+test "a definition that is replaced has no remembered value" {
+    let lab = given_lab("K == 1\nL == K", [("K", .Number(3))])?
+    let .Definition(replaced) = root_named(lab, "K")? else { return }
+    let .Definition(user) = root_named(lab, "L")? else { return }
+    assert remembered(lab.program, lab.arena, replaced) is .None
+    assert remembered(lab.program, lab.arena, user) is .Some(known) && known == lab.arena.int(3)
+}
+
+/// Adds `name == body` to the spec, where `body` is a part of an expression that is there already.
+fn add_formula(mut spec: sema.Spec, name: str, body: sema.Expr.Id) -> sema.Definition.Id {
+    spec.texts.push(name.clone())
+    spec.definitions.push(sema.Definition {
+        name: sema.Text { index: (spec.texts.len() - 1).to_u32() }, body: .Expr(body)
+        parameters: syntax.List { start: 0, count: 0 }, ..spec.definitions[spec.definitions.len() - 1]
+    })
+    sema.Definition.Id { index: (spec.definitions.len() - 1).to_u32() }
+}
+
+test "a part of a `LET` can be compiled later, with the same `LET` around it" {
+    let lab = given_lab("K == 5\nE == LET A == K + 1\n         F(b) == A + b\n     IN <<F(1), F(2)>>", [])?
+    let .Definition(id) = root_named(lab, "E")? else { return }
+    let .Expr(body) = lab.spec.definitions[id.index.to_u64()].body else { return }
+    let .Let { definitions, body: pair } = lab.spec.exprs[body.index.to_u64()] else { return }
+    let .Tuple(items) = lab.spec.exprs[pair.index.to_u64()] else { return }
+    let second = lab.spec.expr_lists.items(items)[1]
+    lab.spec.exprs.push(.Let { definitions, body: second })
+    lab.spec.places.push(lab.spec.places[second.index.to_u64()])
+    let added = add_formula(mut lab.spec, "Added", sema.Expr.Id { index: (lab.spec.exprs.len() - 1).to_u32() })
+    let program = std.mem.replace(mut lab.program, compile(lab.spec, [], mut lab.arena, lab.strings) ?? fail Refused { message: "compile" })
+    lab.program = extend(lab.spec, move program, [Addition { id: added, is_bound: false }], [], mut lab.arena, lab.strings) ?? fail Refused { message: "extend" }
+    let answer = lab.evaluate(.Definition(added), .None) ?? lab.arena.int(0)
+    assert answer == lab.arena.int(8)
+    assert lab.answer("E")? == "<<7, 8>>"
+}
+
+test "a listed operator constant can be applied to the items of a sequence and of a bag" {
+    let bag = "CONSTANT F(_)"
+    assert given_answer(bag, [("F", .Table([([1], 5), ([2], 6)]))], "BagOfAll(F, SetToBag({1, 2}))")? == "(5 :> 1 @@ 6 :> 1)"
+    assert given_answer(bag, [("F", .Table([([1], 5)]))], "BagOfAll(F, SetToBag({1, 2}))")?.starts_with("! Attempted to apply operator")
+}
+
+test "TLCEval does not remember what depends on the state through an operator that is replaced" {
+    let definitions = "VARIABLE x\nF(a) == a + x\nG(a) == a + 10 * x\nApply(H(_), a) == H(a)\nE == TLCEval(Apply(F, 1))"
+    let lab = given_lab(definitions, [("F", .Definition("G"))])?
+    let root = root_named(lab, "E")?
+    let cases: [(i32, i32); 2] = [(1, 11), (2, 21)]
+    for (x, wanted) in cases {
+        let state = lab.arena.tuple([lab.arena.int(x)])
+        let found = lab.evaluate(root, .Some(state)) catch { e => fail Refused { message: kind_name(e.kind) } }
+        assert found == lab.arena.int(wanted)
+    }
+    // SANY takes the name for a constant here.
+    let plain = given_lab("VARIABLE x\nK == 1\nD == x + 1\nE == TLCEval(K)", [("K", .Definition("D"))])?
+    let state = plain.arena.tuple([plain.arena.int(4)])
+    let root = root_named(plain, "E")?
+    let five = plain.evaluate(root, .Some(state)) catch { e => fail Refused { message: kind_name(e.kind) } }
+    assert five == plain.arena.int(5)
+}

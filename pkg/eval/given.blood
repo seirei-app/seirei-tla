@@ -1,0 +1,130 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/OpRcdValue.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, eval and toString only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// What a configuration gives a constant or a definition.
+pub enum Meaning {
+    Value(value.Value)
+    /// The body of this definition, also when it has a `Meaning` of its own. It is evaluated at every use, as in
+    /// TLC. So a constant that `RandomElement` replaces can have another value each time.
+    Definition(sema.Definition.Id)
+    /// An operator with a value for some arguments, as in `f(1, 2) = 3`.
+    Table(Vec<Row>)
+}
+
+/// `f(arguments) = result`
+pub struct Row {
+    pub arguments: Vec<value.Value>
+    pub result: value.Value
+}
+
+@derive(Copy)
+priv enum Given {
+    Value(value.Value)
+    Definition(sema.Definition.Id)
+    /// An index into `Program.tables`.
+    Table(u32)
+}
+
+priv fn add_given(mut program: Program, given: [(sema.Symbol, Meaning)]) {
+    for (symbol, meaning) in given {
+        program.given.insert(symbol, match meaning {
+            .Value(v) => Given.Value(v)
+            .Definition(id) => .Definition(id)
+            .Table(rows) => {
+                program.tables.push(rows.clone())
+                .Table((program.tables.len() - 1).to_u32())
+            }
+        })
+    }
+}
+
+priv fn compile_given(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    given: Given
+    arguments: syntax.List<sema.Argument>
+) -> Code fails { Error } {
+    let known = match given {
+        .Value(_) => arguments.count
+        .Definition(id) => spec.arity(.Definition(id))
+        .Table(index) => c.program.tables[index.to_u64()][0].arguments.len().to_u32()
+    }
+    // The parameters of an `INSTANCE` come first, and what the configuration gives does not know them.
+    let extra = if arguments.count > known { arguments.count - known } else { 0 }
+    let own = syntax.List<sema.Argument> { start: arguments.start + extra, count: arguments.count - extra }
+    match given {
+        .Value(v) => {
+            let _ = compile_list(spec, mut c, mut a, strings, .None, arguments)?
+            .Given(v)
+        }
+        .Definition(id) => {
+            // For SANY the level is that of the name, but `TLCEval` must not keep a value that depends on the state.
+            if spec.levels_of(id).level != .Constant { c.is_above_constant = true }
+            compile_use(spec, mut c, mut a, strings, id, own, false)?
+        }
+        .Table(index) => {
+            let operands = compile_operands(spec, mut c, mut a, strings, .None, own)?
+            .Primitive { operator: .Table(index), operands, binds: NO_BINDS }
+        }
+    }
+}
+
+/// `symbol` as an argument for a parameter that is an operator.
+priv fn given_operator(spec: sema.Spec, mut c: Compiler, symbol: sema.Symbol, given: Given) -> Callee {
+    let parameters = spec.arity(symbol)
+    let name = add_text(mut c.program, spec.name(symbol))
+    match given {
+        .Definition(id) => {
+            use_global(mut c, id)
+            callee_of(c, id)
+        }
+        .Table(index) => {
+            Callee { operator: add_operator(mut c, name, parameters, .Primitive(.Table(index))), hops: .None }
+        }
+        .Value(v) => {
+            let place = spec.declared_at(symbol) ?? spec.modules[spec.root.index.to_u64()].place
+            let body = add_code(mut c, .Given(v), place)
+            Callee { operator: add_operator(mut c, name, parameters, .Body(body)), hops: .None }
+        }
+    }
+}
+
+/// The result of the first row whose arguments are equal to `arguments`.
+priv fn look_up_row(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    index: u32
+    arguments: [value.Value]
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    for row in p.tables[index.to_u64()] {
+        let matches = true
+        for i in 0..arguments.len() {
+            matches = matches && value.equal_open(mut a, row.arguments[i], arguments[i])?
+        }
+        if matches { return row.result }
+    }
+    fail m.refuse(.NotInTable { rows: p.tables[index.to_u64()].clone(), arguments: arguments.to_vec() })
+}
+
+/// `{ <1, 2, 3>, <2, 2, 4>}`, which is how TLC prints an operator that the configuration lists.
+priv fn print_rows(
+    mut a: value.Arena
+    rows: [Row]
+    strings: value.Strings
+) -> str needs { value.Predicates } fails { value.Error } {
+    let shown: Vec<str> = []
+    for row in rows {
+        let parts: Vec<str> = []
+        for argument in row.arguments { parts.push(value.print_open(mut a, argument, strings)?) }
+        parts.push(value.print_open(mut a, row.result, strings)?)
+        shown.push("<${std.text.join(parts, ", ")}>")
+    }
+    "{ ${std.text.join(shown, ", ")}}"
+}

@@ -116,8 +116,9 @@ priv fn start_of(program: Program, a: value.Arena, root: Root) -> (CodeId, value
     match root {
         .Assumption(id) => return (program.assumptions[id.index.to_u64()], empty)
         .Definition(id) | .Use(id) => {
-            let operator = program.operators[id.index.to_u64()]
-            if operator.parameters == 0 && operator.kind is .Body(body) { return (body, global_scope(program, a, id.index, empty)) }
+            let index = operator_of(program, id)
+            let operator = program.operators[index.to_u64()]
+            if operator.parameters == 0 && operator.kind is .Body(body) { return (body, global_scope(program, a, index, empty)) }
         }
     }
     fail placeless(.NotAnExpression)
