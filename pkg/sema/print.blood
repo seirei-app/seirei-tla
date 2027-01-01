@@ -79,7 +79,10 @@ priv fn shown_name(spec: Spec, p: Printer, symbol: Symbol) -> str {
     }
 }
 
-priv fn is_word(name: str) -> bool { std.text.is_ascii_alnum(name.byte(0)) || name.byte(0) == '_' || name.byte(0) >= 0x80 }
+priv fn is_word(name: str) -> bool {
+    let first = name.byte(0)
+    std.text.is_ascii_alnum(first) || first == '_' || first >= 0x80
+}
 
 /// Gives names to locals while `body` prints, and takes them back after it.
 priv fn with_names(spec: Spec, mut p: Printer, ids: Vec<Local.Id>, body: (mut Printer) -> ()) {

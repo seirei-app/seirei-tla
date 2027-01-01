@@ -151,7 +151,8 @@ fn evaluate_builtin(mut e: Evaluator, builtin: Builtin, arguments: Vec<Argument>
         .Not => return .Bool(!is_true(mut e, first, links, states)?)
         .Enabled => {
             for next in possible_states(e, [first], links) {
-                if is_true(mut e, first, links, States { now: states.now.clone(), next: next.clone() })? { return .Bool(true) }
+                let step = States { now: states.now.clone(), next: next.clone() }
+                if is_true(mut e, first, links, step)? { return .Bool(true) }
             }
             return .Bool(false)
         }

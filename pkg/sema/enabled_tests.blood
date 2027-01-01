@@ -120,7 +120,8 @@ test "an action composition gets shadows for the state between its parts" {
 
 test "an instance with distinct variables needs no shadows" {
     provide { std.sys.MemFs } {
-        let spec = resolve_modules([("Root", "VARIABLES x, y\nI == INSTANCE Fair WITH u <- y, v <- x"), ("Fair", FAIR)])?
+        let root = "VARIABLES x, y\nI == INSTANCE Fair WITH u <- y, v <- x"
+        let spec = resolve_modules([("Root", root), ("Fair", FAIR)])?
         assert printed(spec, "I!Weak")? == "I!Weak == WF_(<<y, x>>)(I!Step(y))"
         assert spec.variables.len() == 4
     }

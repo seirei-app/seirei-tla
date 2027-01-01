@@ -88,8 +88,9 @@ test "what an instance does not replace is the same definition" {
 
 test "a path into an instance selects from the text and then substitutes" {
     provide { std.sys.MemFs } {
+        let paths = "A == I(2)!Op(3)!1\nB == I(2)!Op(3)!lab(4)"
         let spec = resolve_modules([
-            ("Root", "EXTENDS Naturals\nVARIABLE x\nI(k) == INSTANCE M WITH u <- x + k\nA == I(2)!Op(3)!1\nB == I(2)!Op(3)!lab(4)"),
+            ("Root", "EXTENDS Naturals\nVARIABLE x\nI(k) == INSTANCE M WITH u <- x + k\n$paths"),
             ("M", "EXTENDS Naturals\nVARIABLE u\nOp(a) == \\A b \\in {u, a} : lab(b) :: b = u + a"),
         ])?
         assert printed(spec, "A")? == "A == (LET I!Op(k, a) == {(x + k), a} IN I!Op(2, 3))"
@@ -124,5 +125,43 @@ test "a path out of a recursive function takes the function along" {
         let spec = resolve_modules([("Root", "f[n \\in {1}] == lab(n) :: f[n]\nA == f!lab(1)")])?
         let function = r"[f_1 @ n_1 \in {1} |-> (lab(n_1) :: f_1[n_1])]"
         assert printed(spec, "A")? == "A == (LET f(n) == (lab(n) :: $function[n]) IN f(1))"
+    }
+}
+
+test "a substituted value keeps the place where WITH wrote it" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "VARIABLE x\nI == INSTANCE M WITH u <- {x}"),
+            ("M", "VARIABLE u\nOp ==\n  <<u>>"),
+        ])?
+        let .Expr(tuple) = spec.definitions[definition_named(spec, "I!Op")?.index.to_u64()].body else {
+            assert false
+            return
+        }
+        assert spec.exprs[tuple.index.to_u64()] is .Tuple(items)
+            && place_text(spec, spec.places[spec.expr_lists.items(items)[0].index.to_u64()]) == "Root:3:27"
+        assert place_text(spec, spec.places[tuple.index.to_u64()]) == "M:4:3"
+    }
+}
+
+test "an instance lists the values that its WITH clause leaves out" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "CONSTANT F(_)\nVARIABLE x, y\nI == INSTANCE M WITH x <- y"),
+            ("M", "CONSTANT F(_)\nVARIABLES x, y"),
+        ])?
+        let found: Vec<str> = []
+        for entry in spec.substitutions.items(spec.instances[0].substitutions) {
+            let value = match entry.value {
+                .Operator(symbol) => spec.name(symbol)
+                .Expr(id) => match spec.exprs[id.index.to_u64()] {
+                    .Apply { operator, .. } => spec.name(operator)
+                    _ => "an expression"
+                }
+                .Lambda { .. } => "LAMBDA"
+            }
+            found.push("${spec.name(entry.target)} <- $value ${entry.implicit}")
+        }
+        assert std.text.join(found, ", ") == "F <- F true, x <- y false, y <- y true"
     }
 }

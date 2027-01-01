@@ -23,8 +23,8 @@ pub fn load(root: str, library: [str]) -> Spec needs { std.sys.Fs } fails { Erro
         }
         let r = Resolver {
             b, file: File.Id { index: index.to_u32() }, source: file.source.clone(), tokens
-            module: Module.Id { index: 0 }, scopes: [], finished, let_level: 0, open_recursions: [0], recursions: [], labels: [], ats: []
-            sequents: [], recursive_functions: Set.new()
+            module: Module.Id { index: 0 }, scopes: [], finished, let_level: 0, open_recursions: [0]
+            recursions: [], labels: [], ats: [], sequents: [], recursive_functions: Set.new()
         }
         let id = resolve_module(file.ast, mut r, file.ast.root, .None)?
         b = r.b
@@ -383,7 +383,8 @@ priv fn resolve_function(
     let value = resolve_scoped(ast, mut r, body, bound)?
     close_labels(mut r)
     pop_scope(mut r)
-    let recursive: Option<Local.Id> = if itself is .Some(f) && r.recursive_functions.contains(f) { itself } else { .None }
+    let recursive = itself
+    if itself is .Some(f) && !r.recursive_functions.contains(f) { recursive = .None }
     let function: Expr = .Function { recursive, bounds: list, body: value }
     let expr = add_expr(mut r.b, function, place_at(r, location))?
     r.b.spec.definitions[id.index.to_u64()].body = .Expr(expr)

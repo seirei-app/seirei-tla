@@ -64,9 +64,10 @@ test "no construct overflows the stack at the nesting limit" {
             // Every `WF_` in another one doubles the copies, so only a few fit.
             for count in [490u64, 330, 240, 160, 8] {
                 let body = nested_shape(open, close, count)
+                let operators = "F(a) == a\nG(H(_), a) == H(a)\nQ(a) == \\A q : a = q"
                 let message = refusal([
                     ("Root", "VARIABLE x\nI(k) == INSTANCE M WITH u <- x, v <- x"),
-                    ("M", "VARIABLES u, v\nF(a) == a\nG(H(_), a) == H(a)\nQ(a) == \\A q : a = q\nOp == ENABLED ($body)\nAll == Op!1"),
+                    ("M", "VARIABLES u, v\n$operators\nOp == ENABLED ($body)\nAll == Op!1"),
                 ])?
                 if message == "accepted" {
                     accepted = true

@@ -325,11 +325,15 @@ priv fn resolve_argument(
         }
         fail refuse(r, .LambdaArity { operator: operator.clone(), argument, expected, found }, location)
     }
-    if value is .Operator(.Definition(definition)) {
-        for parameter in r.b.spec.local_lists.items(definition_of(r.b.spec, definition).parameters) {
-            if local_of(r.b, parameter).arity > 0 {
-                fail refuse(r, .HigherOrderArgument { name: r.b.spec.name(.Definition(definition)) }, location)
-            }
+    let parameters: Vec<Local.Id> = match value {
+        .Operator(.Definition(definition)) => locals_in(r.b.spec, definition_of(r.b.spec, definition).parameters)
+        .Lambda { parameters: list, .. } => locals_in(r.b.spec, list)
+        _ => []
+    }
+    for parameter in parameters {
+        if local_of(r.b, parameter).arity > 0 {
+            let name = if value is .Operator(symbol) { r.b.spec.name(symbol) } else { "LAMBDA" }
+            fail refuse(r, .HigherOrderArgument { name }, location)
         }
     }
     value
@@ -529,7 +533,9 @@ priv fn find_sequent_label(b: Builder, id: Sequent.Id, label: Text) -> Option<La
     for premise in b.spec.premises.items(sequent.premises) {
         match premise {
             .Expr(part) => {
-                if find_label(b, part, label) is .Some(hit) { return .Some(LabelHit { depends_on_new: has_new, ..hit }) }
+                if find_label(b, part, label) is .Some(hit) {
+                    return .Some(LabelHit { depends_on_new: has_new, ..hit })
+                }
             }
             .Sequent(inner) => {
                 let inner_label = b.spec.sequents[inner.index.to_u64()].label
@@ -735,7 +741,8 @@ priv fn binding_parts(mut b: Builder, expr: Expr) -> (syntax.List<Local.Id>, Exp
             (b.spec.bounds.items(bounds).to_vec(), body)
         }
         .Choose { binder, domain, body } => {
-            if domain is .Some(set) { ([Bound { binder, domain: set }], body) } else { return (names_of(binder), body, []) }
+            let .Some(set) = domain else { return (names_of(binder), body, []) }
+            ([Bound { binder, domain: set }], body)
         }
         .Unbounded { names, body, .. } | .Temporal { names, body, .. } => return (names, body, [])
         _ => ([], Expr.Id { index: 0 })

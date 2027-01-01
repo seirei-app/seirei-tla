@@ -48,8 +48,8 @@ priv enum Selection {
 priv fn new_builder(files: Vec<File>) -> Builder {
     Builder {
         spec: Spec {
-            files: [], modules: [], root: Module.Id { index: 0 }, constants: [], variables: [], definitions: [], locals: []
-            instances: [], assumptions: [], theorems: [], sequents: [], exprs: [], places: [], texts: []
+            files: [], modules: [], root: Module.Id { index: 0 }, constants: [], variables: [], definitions: []
+            locals: [], instances: [], assumptions: [], theorems: [], sequents: [], exprs: [], places: [], texts: []
             expr_lists: [], arguments: [], local_lists: [], definition_lists: [], bounds: [], updates: []
             update_steps: [], arms: [], fields: [], premises: [], substitutions: [], references: []
         }

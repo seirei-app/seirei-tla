@@ -1,8 +1,8 @@
 namespace sema
 
 /// Finds what an evaluator could trip over in a resolved specification: a local that nothing around it
-/// binds, a local that two binders share, a `LET` definition that is not in scope, a call with the wrong number of arguments, or a
-/// constant or variable that an `INSTANCE` should have replaced.
+/// binds, a local that two binders share, a call with the wrong number of arguments, or a constant or
+/// variable that an `INSTANCE` should have replaced.
 fn defect(spec: Spec) -> Option<str> {
     let w = Walker { bound: Set.new(), scopes: Map.new(), in_let: Set.new(), symbols: Map.new(), found: .None }
     let in_lets: Set<Definition.Id> = Set.new()

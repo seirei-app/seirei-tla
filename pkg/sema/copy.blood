@@ -926,7 +926,9 @@ priv fn depends_on_place(b: Builder, c: Copier, operator: Argument, links: u32) 
             parameters = b.spec.local_lists.items(list).to_vec()
         }
     }
-    std.slice.any(parameters, { id => std.slice.any(shifts_in(usage.locals.lookup(id) ?? HERE), { shift => shift != SAME }) })
+    std.slice.any(parameters, { id =>
+        std.slice.any(shifts_in(usage.locals.lookup(id) ?? HERE), { shift => shift != SAME })
+    })
 }
 
 priv fn copy_builtin(
