@@ -1,0 +1,177 @@
+namespace formats
+
+const MODELS: [str; 2] = ["m1", "m2"]
+
+/// An arena with names for the tests, and the numbers of other texts.
+struct Bench {
+    arena: value.Arena
+    strings: value.Strings
+    late: Map<str, ()>
+}
+
+fn new_bench() -> Bench {
+    let strings = value.Strings.new()
+    for text in ["a", "b", "c", "m1", "m2", "x", "y"] { strings.intern(text) }
+    Bench { arena: value.Arena.new(), strings, late: Map.new() }
+}
+
+fn string(mut b: Bench, text: str) -> value.Value {
+    let late = std.mem.take(mut b.late)
+    let name = name_of(mut b.arena, b.strings, text) { other => late.ensure_str(other, ()).to_u32() }
+    b.late = late
+    b.arena.string(name)
+}
+
+fn model(mut b: Bench, text: str) -> value.Value {
+    let name = b.strings.intern(text)
+    b.arena.model(name, b.strings)
+}
+
+fn json(mut b: Bench, v: value.Value) -> str {
+    provide { value.Predicates.None } { (try to_json(mut b.arena, v, b.strings)).ok() ?? "no JSON" }
+}
+
+fn shown(mut b: Bench, v: value.Value) -> str { (try value.print(mut b.arena, v, b.strings)).ok() ?? "no text" }
+
+/// One value of each kind, with others inside of it.
+fn samples(mut b: Bench) -> Vec<value.Value> {
+    let one = b.arena.int(1)
+    let low = b.arena.int(-5)
+    let yes = b.arena.bool(true)
+    let text = string(mut b, "a")
+    let m = model(mut b, "m2")
+    let set = b.arena.set([text, string(mut b, "c"), string(mut b, "b")])
+    let pair = b.arena.tuple([one, set])
+    let record = b.arena.record([(b.strings.intern("y"), pair), (b.strings.intern("x"), set)])
+    let empty = b.arena.tuple([])
+    [
+        one, low, yes, text, m, set, pair, record, empty
+        b.arena.int(std.i32.MIN), b.arena.int(std.i32.MAX)
+        b.arena.interval(2, 9)
+        b.arena.set([]), b.arena.record([])
+        b.arena.function_from(1, [record, record]), b.arena.function_from(0, [one, low])
+        b.arena.function([(m, one), (text, low)])
+        b.arena.function([(b.arena.int(2), text), (one, yes)])
+        b.arena.function([(pair, one)])
+        b.arena.subset(b.arena.interval(1, 2))
+    ]
+}
+
+test "every kind of value has the JSON text of TLC" {
+    let b = new_bench()
+    let texts = [json(mut b, v) for v in samples(mut b)]
+    let pair = "[1,[\"a\",\"b\",\"c\"]]"
+    let record = "{\"y\":$pair,\"x\":[\"a\",\"b\",\"c\"]}"
+    assert std.text.join(texts, "\n") == std.text.join([
+        "1", "-5", "true", "\"a\"", "\"m2\"", "[\"a\",\"b\",\"c\"]", pair, record, "[]", "-2147483648", "2147483647"
+        "[2,3,4,5,6,7,8,9]", "[]", "{}", "[$record,$record]", "{\"0\":1,\"1\":-5}", "{\"m2\":1,\"a\":-5}", "[true,\"a\"]"
+        "{\"<<1, {\\\"a\\\", \\\"b\\\", \\\"c\\\"}>>\":1}", "[[],[1],[2],[1,2]]"
+    ], "\n")
+}
+
+test "a model value and a string with one text share a key, and the last value stays" {
+    let b = new_bench()
+    let function = b.arena.function([(model(mut b, "m1"), b.arena.int(1)), (string(mut b, "a"), b.arena.int(2)), (string(mut b, "m1"), b.arena.int(3))])
+    assert json(mut b, function) == "{\"m1\":3,\"a\":2}"
+}
+
+test "JSON strings have the escapes of TLC" {
+    let b = new_bench()
+    assert json(mut b, string(mut b, "q\"b\\n\nt\té<\u{2028}\u{1}\u{1f}")) == "\"q\\\"b\\\\n\\nt\\té<\\u2028\\u0001\\u001f\""
+}
+
+test "a set without end has no JSON and no bytes" {
+    let b = new_bench()
+    let naturals = b.arena.naturals()
+    provide { value.Predicates.None } {
+        assert (try to_json(mut b.arena, naturals, b.strings)) is .Err(.NotInJson { .. })
+        assert (try to_binary(mut b.arena, naturals, b.strings, MODELS)) is .Err(.Value(_))
+    }
+}
+
+fn read_text(mut b: Bench, text: str) -> str {
+    let late = std.mem.take(mut b.late)
+    let result = try from_json(mut b.arena, b.strings, std.bytes.of_str(text)) { other => late.ensure_str(other, ()).to_u32() }
+    b.late = late
+    match result {
+        .Ok(v) => shown(mut b, v)
+        .Err(e) => "${e.place}: ${e.reason}"
+    }
+}
+
+test "JSON becomes tuples and records" {
+    let b = new_bench()
+    assert read_text(mut b, " {\"b\": [1, true, \"a\\u0062\"], \"a\": {}, \"b\": -7} \n") == "[b |-> -7, a |-> []]"
+    assert read_text(mut b, "[[], [2147483647, -2147483648]]") == "<<<<>>, <<2147483647, -2147483648>>>>"
+}
+
+test "JSON that stands for no value fails" {
+    let b = new_bench()
+    assert read_text(mut b, "{\"a\": [1, 0.5]}") == "$$.a[1]: expected a 32-bit integer JSON number, but found 0.5"
+    assert read_text(mut b, "[2147483648]") == "$$[0]: expected a 32-bit integer JSON number, but found 2147483648"
+    assert read_text(mut b, "1e2").starts_with("$$: expected a 32-bit")
+    assert read_text(mut b, "[null]") == "$$[0]: TLA+ has no value for null"
+    assert read_text(mut b, "") == "byte 0: there is no JSON value"
+    assert read_text(mut b, "{\"a\": [1, }").starts_with("byte 10: this is not JSON")
+    for text in ["{", "[1,", "{\"a\":1", "[1] 2", "{'a': 1}", "{a: 1}", "[1,]", "\"a", "nul", "[1 2]"] {
+        let answer = read_text(mut b, text)
+        assert answer.contains(": ") && !answer.starts_with("[") && !answer.starts_with("<<")
+    }
+    let deep = ""
+    for _ in 0..3000 { deep.push("[") }
+    assert read_text(mut b, deep).contains(": ")
+}
+
+fn read_bytes(mut b: Bench, bytes: [u8]) -> Result<value.Value, Unreadable> {
+    let late = std.mem.take(mut b.late)
+    let result = try from_binary(mut b.arena, b.strings, bytes, MODELS) { other => late.ensure_str(other, ()).to_u32() }
+    b.late = late
+    result
+}
+
+fn bytes_of(mut b: Bench, v: value.Value) -> Vec<u8> {
+    provide { value.Predicates.None } { (try to_binary(mut b.arena, v, b.strings, MODELS)).ok() ?? [] }
+}
+
+test "every kind of value comes back from the format of TLC" {
+    let b = new_bench()
+    let all = samples(mut b)
+    all.push(b.arena.tuple(samples(mut b)))
+    for v in all {
+        let bytes = bytes_of(mut b, v)
+        let .Ok(back) = read_bytes(mut b, bytes) else { assert false }
+        assert value.equal(mut b.arena, v, back)?
+    }
+}
+
+test "a count above 32767 takes four bytes" {
+    let b = new_bench()
+    let long = b.arena.tuple([b.arena.int(i) for i: i32 in 0..40000])
+    let .Ok(back) = read_bytes(mut b, bytes_of(mut b, long)) else { assert false }
+    assert value.equal(mut b.arena, long, back)?
+}
+
+test "a broken file of TLC's format fails" {
+    let b = new_bench()
+    let v = b.arena.tuple(samples(mut b))
+    let plain = std.compress.gzip.decompress(bytes_of(mut b, v), MAX_UNPACKED)?
+    for end in 0..plain.len() { assert read_bytes(mut b, std.compress.gzip.compress(plain[..end])) is .Err(_) }
+    for at in 0..plain.len() {
+        let changed = plain.clone()
+        changed[at] = changed[at] ^ 0x5a
+        // It can still be a value, but it must not trap.
+        let _ = read_bytes(mut b, std.compress.gzip.compress(changed))
+    }
+    plain.push(0)
+    assert read_bytes(mut b, std.compress.gzip.compress(plain)) is .Err(_)
+    assert read_bytes(mut b, b"junk") is .Err(_)
+    assert read_bytes(mut b, []) is .Err(_)
+}
+
+test "what the format of TLC cannot hold fails" {
+    let b = new_bench()
+    provide { value.Predicates.None } {
+        assert (try to_binary(mut b.arena, string(mut b, "é"), b.strings, MODELS)) is .Err(.NotAscii { .. })
+        assert (try to_binary(mut b.arena, model(mut b, "m3"), b.strings, MODELS)) is .Err(.UnknownModelValue { .. })
+    }
+}
