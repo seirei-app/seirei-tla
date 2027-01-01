@@ -176,7 +176,7 @@ priv fn search(
 ) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
     run.look(0, 0)
     if (try model.check_assumptions(mut bound)) is .Err(error) {
-        let code = error.kind.tlc_code() ?? GENERAL
+        let code = if error.kind is .Unsupported { .. } { UNSUPPORTED } else { error.kind.tlc_code() ?? GENERAL }
         report_problem(code, assumption_text(error))?
         return code
     }
@@ -219,6 +219,10 @@ priv fn fail_initial(
     failure: Failure
     at: Option<Found>
 ) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    if failure.kind == .Module(UNSUPPORTED) {
+        report_problem(UNSUPPORTED, failure.text)?
+        return UNSUPPORTED
+    }
     if at is .Some(found) {
         let shown = print_fields(mut bound, plain_fields(bound, found), .None) catch {
             e => {

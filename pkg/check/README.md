@@ -98,7 +98,7 @@ Before the search the counts are undefined, which a constant definition can noti
 | A violation with `-continue` | It ends with 0 and says that no error has been found | The status of the first violation, unless a later error has another one. The message of success is missing. |
 | `TLCGet("revision")` | A record about the build of TLC | An error that names it, because there is no such build here |
 | A `POSTCONDITION` that is the constant `TRUE` or `FALSE` | It runs, and then fails or takes no notice | `model` refuses it with 151 |
-| A state of a behavior does not come up when the states are generated again, because its values do not compare, or because the next-state relation reads a count or a register | It reports 2123 and a bug of its own, 2128. If it can print the state, it ends with 1 and without counts. | It reports 2123 and shows the state. The run ends as after any other error. |
+| A state of a behavior does not come up when the states are generated again, because its values do not compare, or because the next-state relation or the `VIEW` reads a count or a register | It reports 2123 and a bug of its own, 2128. If it can print the state, it ends with 1 and without counts. With `-continue` it can take the lost state for an error of the invariant or the action property, and ends with 75. | It reports 2123 and shows the state. The run ends as after any other error. |
 | A next state without a value for some variable, with `-continue` | An index out of bounds | The same message code, and a text that says what is wrong |
 | The operand of an arithmetic operator is no number | The message of a Java class cast | A message about the operand |
 | A message about an error | It can have a Java exception, the signature of a Java method, and the marks of `-tool` around it | Only the message |
@@ -117,7 +117,9 @@ These are not in the corpus:
 | `TLCGet("action")` in a definition that replaces a constant | The record of an unnamed action | An error that names it |
 | A warning about an `EXCEPT` outside the domain, and the other warnings of an evaluation | Printed | Nothing |
 | A `VIEW` with a `PrintT`, where the next-state relation uses `RandomElement` | It evaluates the `VIEW` once more for each state that it explores, to start the random numbers | Not then. The counts are the same. |
-| A variable whose value has no normal form, such as `Nat`, and a `VIEW` that leaves it out | It goes on | An error that names the value, with 255, because the queue cannot keep the state |
+| A `VIEW` that uses `RandomElement` | It crashes with a stack overflow, because its random numbers start from the fingerprint of the state | Refused with 2156 and 255 |
+| Typed model values that do not compare, in a state that a permutation of the `SYMMETRY` changes | The error names the permuted value, and the second report has the code 2103 | It names the value of the state, and the code is 2147. The status is 75 for both. |
+| A variable whose value has no normal form, such as `Nat`, and a `VIEW` that leaves it out | It goes on | An error that names the value, because the queue cannot keep the state. The status is 255, or 75 in an initial state. |
 | `RandomElement` in a constant definition | Starts from the seed | Starts from 0, because `model` evaluates those before it knows a seed |
 
 The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval`](../eval/README.md#differences-from-tlc) apply too.

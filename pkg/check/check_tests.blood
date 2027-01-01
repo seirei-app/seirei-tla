@@ -19,6 +19,22 @@ test "symmetry with a temporal property gives a warning first, also if the symme
     }
 }
 
+test "an assumption with an operator that seirei-tla does not have is refused like any other construct" {
+    let found = plain(counter("T == INSTANCE TLCExt\nASSUME T!TLCModelValue(\"a\") # 1"), "")?
+    assert found.starts_with("255\n2156 seirei-tla does not evaluate TLCExt!TLCModelValue yet")
+}
+
+test "a VIEW that uses RandomElement is refused, also if it does so late" {
+    let refusal = "2156 seirei-tla does not check a VIEW that uses RandomElement.\n"
+    let inv = "Inv == x < 3\nV == "
+    assert plain(counter("${inv}<<x, RandomElement({1})>>"), "VIEW V\nINVARIANT Inv")? == "255\n$refusal"
+    let late = plain(counter("${inv}IF x = 2 THEN RandomElement({1}) ELSE x"), "VIEW V\nINVARIANT Inv")?
+    assert late.starts_with("255\n") && late.contains(refusal)
+    // A random element that a state has already is no trouble.
+    let body = "VARIABLES x, r\nInit == x = 0 /\\ r = RandomElement(1..9)\nNext == x' = (x + 1) % 4 /\\ r' = r\nV == x"
+    assert plain(body, "VIEW V")?.contains("success")
+}
+
 test "fairness does not matter without a temporal property" {
     let body = "VARIABLE x\nSpec == x = 0 /\\ [][x' = 1 - x]_x /\\ WF_x(x' = 1)"
     assert plain(body, "SPECIFICATION Spec")? == "0\ninitial 1 1\nsuccess\n3 2 0 2\ndegrees 0 1 1 1\n"

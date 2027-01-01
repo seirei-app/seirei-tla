@@ -89,7 +89,6 @@ priv fn smallest_items(
 
 /// The normal form of the VIEW, in the smallest state if the state is not that itself. TLC makes a new state for a
 /// smaller one, and a new state has level 1.
-///
 priv fn view_of(
     mut run: Run
     mut bound: model.Model
@@ -99,11 +98,16 @@ priv fn view_of(
 ) -> value.Value needs { Board, eval.World } fails { Failure } {
     let (state, level): (value.Value, u64) = if smallest is .Some(items) { (bound.arena.tuple(items), 1) } else { (found.state, found.level) }
     run.look(level, level + 1)
+    let random = bound.arena.random_state()
     let answer = try {
         let shown = eval.evaluate(bound.program, mut bound.arena, .Definition(view.formula), .Some(state))?
         eval.normalize(bound.program, mut bound.arena, shown)?
     } catch {
         error => fail with_fingerprint(move failure_of(mut bound, error))
+    }
+    // The same state would get another fingerprint each time.
+    if bound.arena.random_state() != random {
+        fail Failure { kind: .Module(UNSUPPORTED), text: "seirei-tla does not check a VIEW that uses RandomElement.", calls: [] }
     }
     answer
 }

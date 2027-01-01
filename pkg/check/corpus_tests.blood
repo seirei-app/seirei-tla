@@ -18,7 +18,7 @@ struct Answer {
 
 /// Cases that end in another way than in TLC, by the start of the name. The README of this package has the reasons.
 const INTENDED: [(str, u8, str); 4] = [
-    ("VerdictsPostConstant", 151, "2233"), ("FactsRevision", 255, "1000"), ("SymmetryCrash", 0, "2193"), ("SymmetryRefused", 255, "1000")
+    ("VerdictsPostConstant", 151, "2233"), ("FactsRevision", 255, "2156"), ("SymmetryCrash", 0, "2193"), ("SymmetryRefused", 255, "1000")
 ]
 
 test "counts, and the order of the checks, are those of TLC" { provide { std.sys.Host } { replay_groups(["Counts"], 70)? } }
