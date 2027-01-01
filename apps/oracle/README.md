@@ -91,8 +91,14 @@ blood run oracle.main -- compare --only DieHard/DieHard.cfg -- sh apps/oracle/fa
 | `verdict` | The result or the violated properties differ. Counts and traces are then not compared. |
 | `count` | The generated states, distinct states or depth differ. |
 | `trace` | The counterexample has another length, or another ending: finite, stuttering, or back to a state. |
+| `another counterexample` | Both violate the same temporal properties with another behavior, and both behaviors have a right form. This does not fail the run. |
 | `timeout` | A side ran past the time limit. |
 | `crash` | A side was killed, did not start, exited with a status that states no verdict, or exited 0 without state counts or with an error message. |
+
+A temporal property has many counterexamples, and which one TLC reports depends on its hash tables. So another one is
+reported and counted apart. The states of both have to be numbered from 1 on, both have to be finite or both have to go
+on forever, and a step back has to lead to a state that is there. This does not tell whether the behavior is right.
+[`lassos.sh`](../../pkg/check/corpus/README.md#judging-counterexamples) lets TLC judge that.
 
 A second command refuses a model with a construct that it does not have by an error message (class 1) of code 2156,
 whose text names the construct, and a status other than 0:

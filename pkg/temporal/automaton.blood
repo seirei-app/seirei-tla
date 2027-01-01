@@ -1,0 +1,54 @@
+namespace temporal
+
+/// An automaton that accepts the behaviours that violate one formula. Make it once and search many
+/// graphs with it.
+pub struct Automaton {
+    priv tableau: Tableau
+    priv goals: Vec<Goal>
+    /// How many of the goals the formula itself asks of every violation.
+    priv cycle_conditions: u64
+    /// A graph has to declare this many predicates of each kind.
+    priv state_predicates: u64
+    priv action_predicates: u64
+    priv product_limit: u64
+}
+
+/// The automaton for the negation of `formula`, which must come from `formulas`.
+///
+/// Make fairness a premise of the formula, as in
+/// `implies(all([weak_fair(e, a), strong_fair(f, b)]), property)`. Conditions in that place do not
+/// make the automaton larger.
+pub fn Automaton.new(formulas: Formulas, formula: Formula, limits: Limits) -> Automaton fails { TooLarge } {
+    let Violation { terms, conjuncts, fairness, recurring } = violation_of(formulas, formula)
+    let tableau = build_tableau(terms, conjuncts, limits.tableau)?
+    let automaton = Automaton {
+        goals: goals_of(tableau, fairness, recurring)
+        tableau
+        cycle_conditions: fairness.len() + recurring.len()
+        state_predicates: 0
+        action_predicates: 0
+        product_limit: limits.product
+    }
+    for term in terms.known.keys_view() {
+        match term {
+            .Literal(.State(fact)) => {
+                automaton.state_predicates = std.num.max(automaton.state_predicates, fact.predicate.id + 1)
+            }
+            .Literal(.Action(fact)) => {
+                automaton.action_predicates = std.num.max(automaton.action_predicates, fact.predicate.id + 1)
+            }
+            _ => {}
+        }
+    }
+    automaton
+}
+
+/// A behaviour of `graph` that violates the formula, or `.None` when every behaviour satisfies it.
+/// `graph` must declare each predicate in the formula.
+pub fn Automaton.find(automaton: Automaton, graph: Graph) -> Option<Lasso> fails { TooLarge } {
+    assert automaton.state_predicates <= graph.state_labels.columns
+    assert automaton.action_predicates <= graph.step_labels.columns
+    let product = build_product(graph, automaton.tableau, automaton.product_limit)?
+    let space = Space { graph, tableau: automaton.tableau, product }
+    if find_fair_component(space, automaton.goals) is .Some(component) { .Some(space.lasso(component)) } else { .None }
+}

@@ -16,6 +16,8 @@ pub struct Program {
     /// Something prints, or reads or changes what is not part of a state, such as a register. Then it shows how often
     /// an expression is evaluated, see `known_value`.
     priv has_effects: bool
+    /// See the function with this name.
+    priv leaves_traces: bool
     /// The place of the path that selected the expression with this code. See `sema.Spec.selected_parts`.
     priv selected: Map<u32, sema.Place>
     /// The definitions that only seem to be constant, because what varies is in an operator argument. An action

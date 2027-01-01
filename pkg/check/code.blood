@@ -40,11 +40,19 @@ pub const NO_NEXT_ACTION: u32 = 2115
 /// The states were generated again for a behavior, and its last state did not come up.
 pub const LOST_STATE: u32 = 2123
 
+pub const TEMPORAL_VIOLATED: u32 = 2116
+
 pub const ASSERT_FAILED: u32 = 2132
 
 pub const NO_FINGERPRINT: u32 = 2147
 
 pub const UNSUPPORTED: u32 = 2156
+
+/// The constants alone make the temporal properties true.
+pub const TAUTOLOGY: u32 = 2253
+
+/// The states of a behavior that violates a temporal property follow.
+pub const COUNTEREXAMPLE: u32 = 2264
 
 pub const POSTCONDITION_FALSE: u32 = 2404
 
@@ -57,10 +65,11 @@ pub fn exit_status(code: u32) -> u8 {
         ASSUMPTION_FALSE | ASSUMPTION_FAILED | POSTCONDITION_FALSE | POSTCONDITION_FAILED => 10
         DEADLOCK => 11
         INVARIANT_VIOLATED_INITIALLY | INVARIANT_VIOLATED => 12
-        PROPERTY_VIOLATED_INITIALLY | ACTION_PROPERTY_VIOLATED | ACTION_PROPERTY_FAILED => 13
+        PROPERTY_VIOLATED_INITIALLY | ACTION_PROPERTY_VIOLATED | ACTION_PROPERTY_FAILED | TEMPORAL_VIOLATED => 13
         ASSERT_FAILED => 14
         INCOMPLETE_NEXT | NO_NEXT_ACTION | NESTED_EXPRESSION | NO_FINGERPRINT => 75
         INVARIANT_FAILED => 76
+        TAUTOLOGY => 77
         _ => 255
     }
 }

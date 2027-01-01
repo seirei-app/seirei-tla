@@ -11,43 +11,54 @@ priv struct Space {
 priv enum Goal {
     Fulfil(u64)
     Fair(Fairness)
+    Recur(Literal)
 }
 
-priv struct Zone { priv id: u64, priv nodes: Vec<u64> }
+priv struct Zone { priv id: u32, priv nodes: Vec<u32> }
 
-const NOWHERE: u64 = 0
+const NOWHERE: u32 = 0
 
+/// A strongly connected part of the product where a cycle meets every goal.
 priv struct FairComponent {
-    priv zone: Zone
-    priv marks: Vec<u64>
+    priv id: u32
+    /// The node that the search reached first.
+    priv start: u64
+    /// For each node of the product, the part that it belongs to.
+    priv marks: Vec<u32>
     priv goals: Vec<Goal>
 }
 
-priv fn goals_of(tableau: Tableau, fairness: [Fairness]) -> Vec<Goal> {
+fn FairComponent.contains(component: FairComponent, node: u64) -> bool { component.marks[node] == component.id }
+
+priv fn goals_of(tableau: Tableau, fairness: [Fairness], recurring: [Literal]) -> Vec<Goal> {
     let postponed: Vec<u64> = []
     for edge in tableau.edges { postponed.append_copy(edge.postponed) }
     let goals: Vec<Goal> = [.Fulfil(term) for term in sorted_set(postponed)]
     for condition in fairness { goals.push(.Fair(condition)) }
+    for literal in recurring { goals.push(.Recur(literal)) }
     goals
 }
 
-priv fn meets(space: Space, edge: ProductEdge, goal: Goal) -> bool {
+fn Space.meets(space: Space, node: u64, edge: u64, goal: Goal) -> bool {
+    let ProductEdge { tableau_edge, step, .. } = space.product.edges[edge]
     match goal {
-        .Fulfil(term) => !contains_sorted(space.tableau.edges[edge.tableau_edge].postponed, term)
+        .Fulfil(term) => !contains_sorted(space.tableau.edges[tableau_edge].postponed, term)
         .Fair(fairness) => {
-            takes(space.graph, edge.step, fairness.action)
-                || (fairness.strength == .Weak && !is_enabled(space, edge.source, fairness))
+            space.graph.takes(step.unpack(), fairness.action)
+                || (fairness.strength == .Weak && !space.is_enabled(node, fairness))
         }
+        .Recur(.State(fact)) => space.graph.holds(space.product.state(node), fact.predicate) == fact.holds
+        .Recur(.Action(fact)) => space.graph.takes(step.unpack(), fact.predicate) == fact.holds
     }
 }
 
-priv fn is_enabled(space: Space, node: u64, fairness: Fairness) -> bool {
-    space.graph.holds(space.product.nodes[node].state, fairness.enabled)
+priv fn Space.is_enabled(space: Space, node: u64, fairness: Fairness) -> bool {
+    space.graph.holds(space.product.state(node), fairness.enabled)
 }
 
 priv fn find_fair_component(space: Space, goals: [Goal]) -> Option<FairComponent> {
-    let count = space.product.nodes.len()
-    let everything = Zone { id: NOWHERE + 1, nodes: [node for node in 0..count] }
+    let count = space.product.node_count()
+    let everything = Zone { id: NOWHERE + 1, nodes: [node.to_u32() for node in 0..count] }
     let partition = Partition {
         marks: Vec.filled(count, everything.id)
         next_mark: everything.id + 1
@@ -57,41 +68,45 @@ priv fn find_fair_component(space: Space, goals: [Goal]) -> Option<FairComponent
     }
     let pending: Vec<Zone> = [everything]
     while (try pending.pop()).ok() is .Some(zone) {
-        for component in move partition.split(space.product, zone) {
-            let applicable = [goal for goal in goals if applies_to(space, component, goal)]
-            let unmet = unmet_goals(space, component, partition.marks, applicable) ?? continue
+        let components = partition.split(space.product, zone)
+        for at in 0..components.ends.len() {
+            let nodes = components.nodes_of(at)
+            let id = components.first_id + at.to_u32()
+            let applicable = [goal for goal in goals if applies_to(space, nodes, goal)]
+            let unmet = unmet_goals(space, nodes, id, partition.marks, applicable) ?? continue
             if unmet.is_empty() {
-                return .Some(FairComponent { zone: component, marks: partition.marks, goals: applicable })
+                let start = nodes.fold(count, { first, node => std.num.min(first, node.to_u64()) })
+                return .Some(FairComponent { id, start, marks: partition.marks, goals: applicable })
             }
-            if without_enabled_states(space, component, unmet, mut partition.marks) is .Some(smaller) { pending.push(smaller) }
+            if without_enabled_states(space, nodes, id, unmet, mut partition.marks) is .Some(smaller) { pending.push(smaller) }
         }
     }
     .None
 }
 
-priv fn applies_to(space: Space, component: Zone, goal: Goal) -> bool {
+priv fn applies_to(space: Space, nodes: [u32], goal: Goal) -> bool {
     if goal is .Fair(fairness) && fairness.strength == .Strong {
-        component.nodes.view_of().any({ node => is_enabled(space, node, fairness) })
+        nodes.any({ node => space.is_enabled(node.to_u64(), fairness) })
     } else {
         true
     }
 }
 
-priv fn unmet_goals(space: Space, component: Zone, marks: [u64], goals: [Goal]) -> Option<Vec<Goal>> {
+priv fn unmet_goals(space: Space, nodes: [u32], id: u32, marks: [u32], goals: [Goal]) -> Option<Vec<Goal>> {
     let unmet = goals.to_vec()
     let has_edge = false
-    for node in component.nodes {
-        for edge in leaving(space.product, node) {
-            if marks[edge.target] != component.id { continue }
+    for node in nodes {
+        for edge in space.product.leaving(node.to_u64()) {
+            if marks[space.product.edges[edge].target] != id { continue }
             has_edge = true
             if unmet.is_empty() { return .Some(unmet) }
-            unmet.retain({ goal => !meets(space, edge, goal) })
+            unmet.retain({ goal => !space.meets(node.to_u64(), edge, goal) })
         }
     }
     if has_edge { .Some(unmet) } else { .None }
 }
 
-priv fn without_enabled_states(space: Space, component: Zone, unmet: [Goal], mut marks: Vec<u64>) -> Option<Zone> {
+priv fn without_enabled_states(space: Space, nodes: [u32], id: u32, unmet: [Goal], mut marks: Vec<u32>) -> Option<Zone> {
     let avoided: Vec<Fairness> = []
     for goal in unmet {
         match goal {
@@ -99,31 +114,43 @@ priv fn without_enabled_states(space: Space, component: Zone, unmet: [Goal], mut
             _ => return .None
         }
     }
-    let nodes: Vec<u64> = []
-    for node in component.nodes {
-        if avoided.view_of().any({ fairness => is_enabled(space, node, fairness) }) {
+    let kept: Vec<u32> = []
+    for node in nodes {
+        if avoided.view_of().any({ fairness => space.is_enabled(node.to_u64(), fairness) }) {
             marks[node] = NOWHERE
         } else {
-            nodes.push(node)
+            kept.push(node)
         }
     }
-    .Some(Zone { id: component.id, nodes })
+    .Some(Zone { id, nodes: kept })
+}
+
+/// The strongly connected parts of a zone. Part `n` has the mark `first_id + n`.
+priv struct Components {
+    priv first_id: u32
+    priv nodes: Vec<u32>
+    priv ends: Vec<u32>
+}
+
+priv fn Components.nodes_of(components: Components, at: u64) -> [u32] {
+    let start: u64 = if at == 0 { 0 } else { components.ends[at - 1].to_u64() }
+    components.nodes.view_of()[start..components.ends[at].to_u64()]
 }
 
 priv struct Partition {
-    priv marks: Vec<u64>
-    priv next_mark: u64
-    priv visits: Vec<u64>
-    priv lows: Vec<u64>
-    priv visited: u64
+    priv marks: Vec<u32>
+    priv next_mark: u32
+    priv visits: Vec<u32>
+    priv lows: Vec<u32>
+    priv visited: u32
 }
 
 @derive(Copy)
-priv struct Frame { priv node: u64, priv next_edge: u64 }
+priv struct Frame { priv node: u32, priv next_edge: u32 }
 
-priv fn Partition.split(mut partition: Partition, product: Product, zone: Zone) -> Vec<Zone> {
-    let components: Vec<Zone> = []
-    let open: Vec<u64> = []
+priv fn Partition.split(mut partition: Partition, product: Product, zone: Zone) -> Components {
+    let components = Components { first_id: partition.next_mark, nodes: [], ends: [] }
+    let open: Vec<u32> = []
     let frames: Vec<Frame> = []
     for root in zone.nodes {
         if partition.marks[root] != zone.id { continue }
@@ -131,7 +158,7 @@ priv fn Partition.split(mut partition: Partition, product: Product, zone: Zone) 
         while frames.len() > 0 {
             let top = frames.len() - 1
             let Frame { node, next_edge } = frames[top]
-            if next_edge < product.edge_starts[node + 1] {
+            if next_edge < product.edge_starts[node.to_u64() + 1] {
                 frames[top].next_edge += 1
                 let target = product.edges[next_edge].target
                 if partition.marks[target] != zone.id { continue }
@@ -144,15 +171,13 @@ priv fn Partition.split(mut partition: Partition, product: Product, zone: Zone) 
             }
             frames.truncate(top)
             if top > 0 { partition.lower(frames[top - 1].node, partition.lows[node]) }
-            if partition.lows[node] == partition.visits[node] {
-                components.push(partition.close(node, mut open))
-            }
+            if partition.lows[node] == partition.visits[node] { partition.close(node, mut open, mut components) }
         }
     }
     components
 }
 
-priv fn Partition.visit(mut partition: Partition, product: Product, node: u64, mut open: Vec<u64>) -> Frame {
+priv fn Partition.visit(mut partition: Partition, product: Product, node: u32, mut open: Vec<u32>) -> Frame {
     partition.visited += 1
     partition.visits[node] = partition.visited
     partition.lows[node] = partition.visited
@@ -160,22 +185,20 @@ priv fn Partition.visit(mut partition: Partition, product: Product, node: u64, m
     Frame { node, next_edge: product.edge_starts[node] }
 }
 
-priv fn Partition.lower(mut partition: Partition, node: u64, visit: u64) {
+priv fn Partition.lower(mut partition: Partition, node: u32, visit: u32) {
     if visit < partition.lows[node] { partition.lows[node] = visit }
 }
 
-priv fn Partition.close(mut partition: Partition, first: u64, mut open: Vec<u64>) -> Zone {
-    let id = partition.next_mark
-    partition.next_mark += 1
-    let start = open.len()
+priv fn Partition.close(mut partition: Partition, first: u32, mut open: Vec<u32>, mut components: Components) {
     loop {
-        start -= 1
-        let node = open[start]
-        partition.marks[node] = id
+        let top = open.len() - 1
+        let node = open[top]
+        open.truncate(top)
+        partition.marks[node] = partition.next_mark
         partition.visits[node] = 0
+        components.nodes.push(node)
         if node == first { break }
     }
-    let nodes = open.view_of()[start..].to_vec()
-    open.truncate(start)
-    Zone { id, nodes }
+    components.ends.push(components.nodes.len().to_u32())
+    partition.next_mark += 1
 }

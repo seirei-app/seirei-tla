@@ -94,7 +94,7 @@ test "a changed input is refused before Java starts and an intact one is not" {
 
         let intact = run_in(w, words)?
         assert intact.code == 0
-        assert intact.out.contains("compare: 1 models, 1 agree, 0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 0 known, 0 unsupported")
+        assert intact.out.contains("compare: 1 models, 1 agree, 0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 0 another counterexample, 0 known, 0 unsupported")
         assert java_log(w)?.starts_with("-version\n")
         assert java_log(w)?.count("tlc2.TLC") == 2
         assert std.sys.Fs.list("${w.dir}/tmp")?.is_empty()
@@ -142,7 +142,7 @@ test "a second command is classified by what it does" {
         let unsupported = against(w, "DieHard.cfg", ["sh", checker.clone(), "unsupported"])?
         assert unsupported.code == 0
         assert unsupported.out.contains("unsupported specifications/DieHard/DieHard.cfg: VIEW is not supported by this checker.\n")
-        assert unsupported.out.contains("compare: 1 models, 0 agree, 0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 0 known, 1 unsupported\n")
+        assert unsupported.out.contains("compare: 1 models, 0 agree, 0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 0 another counterexample, 0 known, 1 unsupported\n")
         assert !unsupported.out.contains("DIFFERENCE")
         let missing = against(w, "DieHard.cfg", ["${w.dir}/no-such-checker"])?
         assert missing.code == 1

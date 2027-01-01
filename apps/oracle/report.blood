@@ -35,6 +35,7 @@ priv fn differences(models: [Model], rows: [Row]) -> (str, str, bool) {
     let lines = ""
     let agree: u64 = 0
     let known: u64 = 0
+    let others: u64 = 0
     let unsupported: u64 = 0
     let kinds: Vec<DifferenceKind> = []
     for i in 0..models.len() {
@@ -48,6 +49,11 @@ priv fn differences(models: [Model], rows: [Row]) -> (str, str, bool) {
         let found = classify(rows[i].oracle, second)
         if found.is_empty() { agree += 1 }
         for difference in found {
+            if difference.kind == .Counterexample {
+                others += 1
+                lines.push("${difference.kind} $config: ${difference.detail}\n")
+                continue
+            }
             let described = "${difference.kind} $config: ${difference.detail}"
             match known_reason(KNOWN_DIVERGENCES, config, difference.kind) {
                 .Some(reason) => { known += 1; lines.push("known divergence $described ($reason)\n") },
@@ -58,7 +64,7 @@ priv fn differences(models: [Model], rows: [Row]) -> (str, str, bool) {
     let totals = "compare: ${models.len()} models, $agree agree"
     let all: [DifferenceKind; 5] = [.Count, .Verdict, .Trace, .Timeout, .Crash]
     for kind in all { totals.push(", ${kinds.filter({ k => k == kind }).len()} $kind") }
-    totals.push(", $known known, $unsupported unsupported\n")
+    totals.push(", $others another counterexample, $known known, $unsupported unsupported\n")
     (lines, totals, kinds.is_empty())
 }
 

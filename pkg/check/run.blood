@@ -23,6 +23,7 @@ priv linear struct Run {
     priv carried: u64
     priv tally: Tally
     priv degrees: Buckets
+    priv watch: Watch
     /// The error that ended the search, or the last one if it goes on after errors.
     priv stop: Option<Stop>
     /// The code of the first violation after which the search went on.
@@ -177,6 +178,18 @@ priv fn holds(
     now: Found
     next: Option<Found>
 ) -> bool needs { Board, eval.World } fails { Failure } {
+    let found = value_of(mut run, mut bound, formula, now, next)?
+    truth_of(bound, formula, found)?
+}
+
+/// The value of a formula in a state, or in the step to `next`.
+priv fn value_of(
+    mut run: Run
+    mut bound: model.Model
+    formula: Formula
+    now: Found
+    next: Option<Found>
+) -> value.Value needs { Board, eval.World } fails { Failure } {
     run.look(now.level, if next is .Some(after) { after.level } else { now.level + 1 })
     let result = if next is .Some(after) {
         try eval.evaluate_step(bound.program, mut bound.arena, formula.root, now.state, after.state)
@@ -184,7 +197,7 @@ priv fn holds(
         try eval.evaluate(bound.program, mut bound.arena, formula.root, .Some(now.state))
     }
     match result {
-        .Ok(found) => truth_of(bound, formula, found)?
+        .Ok(found) => found
         .Err(error) => fail failure_of(mut bound, error)
     }
 }

@@ -37,11 +37,17 @@ test "facts, registers and an early exit are those of TLC" { provide { std.sys.H
 
 test "values are written as in TLC after they were in the queue" { provide { std.sys.Host } { replay_groups(["Values"], 130)? } }
 
+test "temporal properties have the verdicts of TLC" { provide { std.sys.Host } { replay_groups(["LiveForms", "LiveSpec", "LiveConstant", "LiveRefused", "LivePair", "LiveRefines", "LiveInstance", "LiveNoSpec", "LiveMany"], 118)? } }
+
+test "finite beginnings, constraints and other violations go with temporal properties as in TLC" { provide { std.sys.Host } { replay_groups(["LiveSafety", "LivePrefix", "LiveDeadlock", "LiveCut", "LiveNames", "LiveContinue", "LiveMixed"], 72)? } }
+
+test "errors, behaviors and an early exit go with temporal properties as in TLC" { provide { std.sys.Host } { replay_groups(["LiveErrors", "LiveTrace", "LivePost", "LiveExit", "LivePrints"], 60)? } }
+
 test "every case of the corpus belongs to a test" {
     provide { std.sys.Host } {
         let groups = ["Counts", "Verdicts", "Several", "ErrorsInvariant", "ErrorsProperty", "ErrorsPost", "ErrorsAlias", "ErrorsInit"
             "ErrorsNext", "ErrorsImplied", "ErrorsConstraint", "ErrorsAction", "ErrorsStep", "States", "Traces", "Facts", "Registers"
-            "Exit", "Values", "Levels"]
+            "Exit", "Values", "Levels", "Live"]
         let lost = [name.clone() for name in case_names()? if !std.slice.any(groups, { group => name.starts_with(group) })]
         assert lost.is_empty()
     }
@@ -139,12 +145,19 @@ fn run_files(
 layer NotedCodes: Listener needs { Notes } {
     fn report(event: Event) fails { std.sys.IoError } {
         match event {
+            .TemporalProperties { .. } => Notes.add("2212")
+            .CheckingTemporal { .. } => Notes.add("2192")
+            .CheckedTemporal { .. } => Notes.add("2267")
+            .Stuttering { number } => Notes.add("2218 $number")
+            .BackToState { number, action } => Notes.add("2122 $number: Back to state: $action")
+            .MissingFairness { specification } => Notes.add(if specification.is_some() { "2259" } else { "2257" })
             .ComputingInitial => Notes.add("2189")
             .InitialProgress { count } => Notes.add("2269 $count")
             .InitialDone { generated, distinct } => {
                 Notes.add(if generated == distinct { "2190 $generated" } else { "2191 $generated $distinct" })
             }
             .Progress(_) => {}
+            .Problem { code: TEMPORAL_VIOLATED, text } => Notes.add("2116 $text")
             .Problem { code, .. } => Notes.add("$code")
             .BehaviorStarts => Notes.add("2121")
             .BehaviorState { number, action, state } => Notes.add("2217 ${state_note("$number: $action\n$state")}")
@@ -213,6 +226,8 @@ fn note_message(code: str, body: str, mut notes: Vec<str>) {
         // The last number has the 95 of its name before it.
         "2268" => notes.push("$code ${numbers_in(body).replace(" 95 ", " ")}")
         "2217" => notes.push("$code ${state_note(body)}")
+        "2116" | "2122" => notes.push("$code ${body.trim()}")
+        "2218" => notes.push("$code ${numbers_in(body)}")
         _ => notes.push(code.clone())
     }
 }
@@ -230,6 +245,62 @@ fn numbers_in(text: str) -> str {
     std.text.join(numbers, " ")
 }
 
+/// The counterexample to a temporal property in a list of notes, which are `notes[start..end]`. The warning about
+/// stuttering belongs to it.
+struct Shown {
+    start: u64
+    end: u64
+    states: u64
+    ending: str
+}
+
+fn shown_in(notes: [str]) -> Option<Shown> {
+    let start = notes.find_index { note => note.starts_with("2116 ") }?
+    let end = start + 1
+    if end == notes.len() || notes[end] != "2264" { return .None }
+    end += 1
+    let first = end
+    while end < notes.len() && notes[end].starts_with("2217 ") { end += 1 }
+    let states = end - first
+    let ending = ""
+    if end < notes.len() && (notes[end].starts_with("2218 ") || notes[end].starts_with("2122 ")) {
+        ending = notes[end].clone()
+        end += 1
+    }
+    while end < notes.len() && (notes[end] == "2257" || notes[end] == "2259") { end += 1 }
+    .Some(Shown { start, end, states, ending })
+}
+
+/// Whether it has a state, and its end fits the number of its states.
+fn Shown.is_formed(s: Shown) -> bool {
+    if s.states == 0 { return false }
+    if s.ending == "" || s.ending == "2218 ${s.states + 1}" { return true }
+    std.slice.any([i for i in 1..=s.states], { i => s.ending.starts_with("2122 $i: Back to state: <") })
+}
+
+/// The notes of TLC with the counterexample of `right`, if that is another one of the same kind. A property has many.
+/// `oracle/lassos.sh` lets TLC judge those that a checker reports.
+fn with_counterexample_of(left: [str], right: [str]) -> Vec<str> {
+    let .Some(ours) = shown_in(left) else { return left.to_vec() }
+    let .Some(theirs) = shown_in(right) else { return left.to_vec() }
+    let same = ours.ending == theirs.ending && left[ours.start + 2..ours.start + 2 + ours.states].eq(right[theirs.start + 2..theirs.start + 2 + theirs.states])
+    if same || !theirs.is_formed() || (ours.ending == "") != (theirs.ending == "") { return left.to_vec() }
+    let notes = left[..ours.start].to_vec()
+    notes.append_move(right[theirs.start..theirs.end].to_vec())
+    notes.append_move(left[ours.end..].to_vec())
+    notes
+}
+
+/// The notes of TLC without its crash, if it goes on after a finite beginning that violates a property. Only the counts
+/// that come after it are right.
+fn without_crash(notes: [str]) -> Vec<str> {
+    let .Some(shown) = shown_in(notes) else { return notes.to_vec() }
+    let .Some(crash) = notes[shown.end..].find_index { note => note == "1000" } else { return notes.to_vec() }
+    let kept = notes[..shown.end + crash].to_vec()
+    for note in notes[shown.end + crash..] { if note.starts_with("2199 ") || note.starts_with("2194 ") { kept.push(note.clone()) } }
+    kept
+}
+
 fn difference_of(one: Case, goes_on: bool, wanted: Answer, found: Answer) -> str {
     for (start, status, code) in INTENDED {
         if !one.name.starts_with(start) { continue }
@@ -245,7 +316,23 @@ fn difference_of(one: Case, goes_on: bool, wanted: Answer, found: Answer) -> str
         for i in 0..at { if i >= found.notes.len() || left[i] != found.notes[i] { return first_difference(left, found.notes) } }
         return ""
     }
+    if status == 255 && found.status == 255 && left.len() == 1 && (left[0] == "1000" || left[0] == "2215") {
+        // TLC evaluates a constant part of a predicate before it starts. Here the error comes with the state.
+        return if found.notes.contains("2103") { "" } else { "the error does not come up" }
+    }
     left = [note.clone() for note in left if note != "2128"]
+    if goes_on && (status == 255 && found.status == 12 || status == 11) {
+        let whole = without_crash(left)
+        if whole.len() < left.len() { status = found.status }
+        left = whole
+    }
+    left = with_counterexample_of(left, found.notes)
+    if one.name.starts_with("LivePrints") {
+        // Nobody defines how often a property is evaluated.
+        left = [note.clone() for note in left if !note.contains("\"state\"")]
+        let right = [note.clone() for note in found.notes if !note.contains("\"state\"")]
+        return if status == found.status { first_difference(left, right) } else { "the status is ${found.status} and not $status" }
+    }
     if goes_on && status == 0 {
         // TLC reports a success although it went past a violation.
         for note in left {
@@ -265,6 +352,27 @@ fn first_difference(left: [str], right: [str]) -> str {
         if a != b { return "note ${i + 1}\n  TLC:  $a\n  here: $b" }
     }
     ""
+}
+
+/// What is different if TLC goes on from the first state of a counterexample to another one, where it stutters, and a
+/// checker with the notes in `rest`.
+fn judged(rest: Vec<str>) -> str {
+    let wanted: Vec<str> = ["2116 Temporal property P was violated.", "2264", "2217 1: <Init> x = 0"]
+    let found = wanted.clone()
+    wanted.append_move(["2217 2: <Next> x = 1", "2218 3", "2259", "2267"])
+    found.append_move(rest.clone())
+    let one = Case { name: "Planted", module: "", options: [], settings: "" }
+    difference_of(one, false, Answer { status: 13, notes: wanted }, Answer { status: 13, notes: found })
+}
+
+test "another counterexample is fine, and a wrong one or another verdict is not" {
+    assert judged(["2217 2: <Next> x = 1", "2218 3", "2259", "2267"]) == ""
+    assert judged(["2218 2", "2259", "2267"]) == ""
+    assert judged(["2122 1: Back to state: <Next>", "2267"]) == ""
+    for wrong in ["2218 3", "2122 2: Back to state: <Next>", "2122 0: Back to state: <Next>"] { assert judged([wrong.clone(), "2267"]) != "" }
+    assert judged(["2267"]) != ""
+    assert judged(["2218 2"]) != ""
+    assert judged(["2217 2: <Next> x = 1", "2218 3", "2267"]) != ""
 }
 
 test "a planted difference of each kind is found" {

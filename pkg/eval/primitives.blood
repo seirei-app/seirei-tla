@@ -192,6 +192,8 @@ priv fn standard_value(
         | .SetToBag => bag_value(mut a, mut m, operator, values)?
         .Print | .PrintT | .ToString | .Assert | .JavaTime | .MakeFunction | .Combine | .Permutations
         | .RandomElement | .TlcEval | .TlcGet | .TlcSet => tlc_value(p, mut a, mut m, operator, values)?
+        .IoEnv => environment(p, mut a, mut m)?
+        .ConnectedComponents => connected_components(p, mut a, mut m, values[0])?
     }
 }
 

@@ -1,0 +1,427 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/liveness/Liveness.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, astToLive, astToLiveAppl and parseLiveness only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace model
+
+/// How many clauses the temporal formulas of a model can have together.
+pub const MAX_CLAUSES: u32 = 100000
+
+/// The temporal formulas of the model, down to the formulas that a state or a step decides.
+@derive(Eq, Show)
+pub struct Liveness {
+    /// Each clause comes after its parts. Several clauses can have the same part.
+    pub clauses: Vec<Clause>
+    /// One for each of `Model.fairness` and then `Model.temporal`.
+    pub assumed: Vec<Clause.Id>
+    /// One for each of `Model.implied_temporals`.
+    pub claimed: Vec<Clause.Id>
+}
+
+/// An index into `Liveness.clauses`.
+@derive(Copy, Eq, Show)
+pub struct Clause.Id { pub index: u32 }
+
+@derive(Eq, Show)
+pub enum Clause {
+    Constant(bool)
+    State(Part)
+    /// `<<action>>_subscript`: the action, in a step that changes the subscript.
+    Angle(Step)
+    /// `[action]_subscript`: the action, or a step that does not change the subscript.
+    Box(Step)
+    Not(Clause.Id)
+    All(Vec<Clause.Id>)
+    Any(Vec<Clause.Id>)
+    Always(Clause.Id)
+    Eventually(Clause.Id)
+    /// `WF_subscript(action)` or `SF_subscript(action)`. `enabled` is the formula `ENABLED <<action>>_subscript`.
+    /// Inside of an `INSTANCE` it is about the variables of that module, so a checker cannot make it from `step`.
+    Fair { strength: syntax.Fairness, step: Step, enabled: Part }
+}
+
+/// `subscript` is a state function. Its value before the step and the one after it decide whether it changed.
+@derive(Eq, Show)
+pub struct Step { pub action: Part, pub subscript: Part }
+
+/// The state of the translation. It keeps its own stack, because a formula can be as deep as `MAX_STEPS`.
+priv struct Translation {
+    priv clauses: Vec<Clause>
+    priv jobs: Vec<Job>
+    /// The clauses that wait for the operator around them.
+    priv done: Vec<Clause.Id>
+    /// The clause for an expression in a scope.
+    priv known: Map<(u32, u32), Clause.Id>
+    /// The part for an expression in a scope, and whether TLC has names bound around it.
+    priv parts: Map<(u32, u32, bool), Part>
+    /// `ENABLED <<A>>_v` for the definitions of `A` and `v`, where no instance changes its meaning.
+    priv enabled: Map<(u32, u32), Part>
+}
+
+/// In the tasks of a translation, `text` is the same as `expr`. Only the meaning counts here.
+priv enum Job {
+    Translate(Task)
+    /// Takes the clauses of its operands from `done`.
+    Join(Joint)
+    /// The last clause in `done` is the one for an expression in a scope.
+    Keep(u32, u32)
+}
+
+@derive(Copy, Eq)
+priv enum Joint {
+    Not
+    All(u64)
+    Any(u64)
+    Implies
+    Equiv
+    /// `IF a THEN b ELSE c`
+    Choose
+    Always
+    Eventually
+    LeadsTo
+}
+
+/// Divides the temporal formulas of the model. Without a temporal property nothing asks for the others, and TLC does
+/// not look at them.
+priv fn bind_liveness(mut b: Binder) -> Option<Liveness> needs { eval.World } fails { Error } {
+    if b.claimed.is_empty() { return .None }
+    learn_highest(mut b)
+    let t = Translation { clauses: [], jobs: [], done: [], known: Map.new(), parts: Map.new(), enabled: Map.new() }
+    let tasks = b.assumed_fairness.clone()
+    tasks.append_move(b.assumed_temporal.clone())
+    let assumed = [translate(mut b, mut t, task)? for task in tasks]
+    let claimed = [translate(mut b, mut t, task)? for task in b.claimed.clone()]
+    .Some(Liveness { clauses: t.clauses, assumed, claimed })
+}
+
+priv fn translate(mut b: Binder, mut t: Translation, start: Task) -> Clause.Id needs { eval.World } fails { Error } {
+    t.jobs.push(.Translate(Task { text: start.expr, ..start.clone() }))
+    while t.jobs.try_pop() is .Some(job) {
+        match job {
+            .Translate(task) => {
+                refuse_endless(b, task)?
+                if t.known.lookup((task.expr.index, task.scope)) is .Some(id) {
+                    t.done.push(id)
+                    continue
+                }
+                t.jobs.push(.Keep(task.expr.index, task.scope))
+                match highest_of(b, task.expr, task.scope) {
+                    .Constant => {
+                        let answer = constant_truth(mut b, task)?
+                        t.finish(.Constant(answer))
+                    }
+                    .State => {
+                        let part = live_part(mut b, mut t, task)
+                        t.finish(.State(part))
+                    }
+                    .Action | .Temporal => divide_temporal(mut b, mut t, task)?
+                }
+            }
+            .Join(joint) => join(mut t, joint)
+            .Keep(expr, scope) => { t.known.insert((expr, scope), t.done[t.done.len() - 1]) }
+        }
+        if t.clauses.len() > MAX_CLAUSES.to_u64() { fail blame_expr(b, start.expr, .TooManyClauses) }
+    }
+    let id = t.done[0]
+    t.done.clear()
+    id
+}
+
+fn Translation.make(mut t: Translation, move clause: Clause) -> Clause.Id {
+    t.clauses.push(clause)
+    Clause.Id { index: (t.clauses.len() - 1).to_u32() }
+}
+
+fn Translation.finish(mut t: Translation, move clause: Clause) { t.done.push(t.make(move clause)) }
+
+/// Waits with `joint` until every operand has its clause.
+fn Translation.divide(mut t: Translation, joint: Joint, move operands: Vec<Task>) {
+    t.jobs.push(.Join(joint))
+    while operands.try_pop() is .Some(operand) { t.jobs.push(.Translate(operand)) }
+}
+
+/// TLA+ defines `F ~> G` as `[](F => <>G)`.
+priv fn join(mut t: Translation, joint: Joint) {
+    let count: u64 = match joint {
+        .Not | .Always | .Eventually => 1
+        .Implies | .Equiv | .LeadsTo => 2
+        .Choose => 3
+        .All(count) | .Any(count) => count
+    }
+    let first = t.done.len() - count
+    let of = t.done.slice(first, t.done.len())
+    t.done.truncate(first)
+    let clause: Clause = match joint {
+        .Not => .Not(of[0])
+        .Always => .Always(of[0])
+        .Eventually => .Eventually(of[0])
+        .All(_) => .All(of)
+        .Any(_) => .Any(of)
+        .Implies => .Any([t.make(.Not(of[0])), of[1]])
+        .Equiv => .Any([t.make(.All(of.clone())), t.make_neither(of[0], of[1])])
+        .Choose => {
+            let otherwise = t.make(.Not(of[0]))
+            .Any([t.make(.All([of[0], of[1]])), t.make(.All([otherwise, of[2]]))])
+        }
+        .LeadsTo => {
+            let parts: Vec<Clause.Id> = [t.make(.Not(of[0])), t.make(.Eventually(of[1]))]
+            .Always(t.make(.Any(parts)))
+        }
+    }
+    t.finish(move clause)
+}
+
+fn Translation.make_neither(mut t: Translation, one: Clause.Id, other: Clause.Id) -> Clause.Id {
+    let parts: Vec<Clause.Id> = [t.make(.Not(one)), t.make(.Not(other))]
+    t.make(.All(parts))
+}
+
+/// Takes apart a formula that one state does not decide.
+priv fn divide_temporal(mut b: Binder, mut t: Translation, task: Task) needs { eval.World } fails { Error } {
+    match expr_of(b, task.expr) {
+        .Apply { operator: .Builtin(builtin), .. } => {
+            let operands = conjuncts(b, task)
+            let joint: Joint = match builtin {
+                .Not => .Not
+                .And => .All(2)
+                .Or => .Any(2)
+                .Implies => .Implies
+                .Equiv => .Equiv
+                .Always => .Always
+                .Eventually => .Eventually
+                .LeadsTo => .LeadsTo
+                .PlusArrow => fail untranslatable(b, task, "`-+->`")
+                _ => fail untranslatable_rest(b, task)
+            }
+            t.divide(joint, operands)
+        }
+        .Conjunction(items) => t.divide(.All(items.count.to_u64()), conjuncts(b, task))
+        .Disjunction(items) => t.divide(.Any(items.count.to_u64()), conjuncts(b, task))
+        .If { condition, yes, no } => divide_if(mut b, mut t, task, condition, yes, no)?
+        .Quantified { quantifier, bounds, body } => divide_quantified(mut b, mut t, task, quantifier, bounds, body)?
+        .Let { .. } => t.jobs.push(.Translate(enter_let(mut b, task)))
+        .Label { body, .. } => t.jobs.push(.Translate(task.inner(b, body, body)))
+        .Enters { .. } => t.jobs.push(.Translate(without_enters(mut b, task)))
+        .Binds { .. } | .Fairness { .. } => {
+            let clause = fairness_clause(mut b, mut t, task)?
+            t.finish(clause)
+        }
+        .BoxAction { action, subscript } => {
+            let step = live_step(mut b, mut t, task, action, subscript)
+            t.finish(.Box(step))
+        }
+        .AngleAction { action, subscript } => {
+            let step = live_step(mut b, mut t, task, action, subscript)
+            t.finish(.Angle(step))
+        }
+        .Apply { operator, arguments } => t.jobs.push(.Translate(enter_temporal(mut b, task, operator, arguments)?))
+        .Temporal { quantifier, .. } => {
+            fail untranslatable(b, task, if quantifier == .ForAll { "`\\AA`" } else { "`\\EE`" })
+        }
+        .Case { .. } => fail untranslatable(b, task, "a `CASE` with a temporal formula in it")
+        .Unbounded { .. } => fail untranslatable(b, task, "a quantifier without a set, with a temporal formula in it")
+        _ => fail untranslatable_rest(b, task)
+    }
+}
+
+/// Only the branch that a constant condition chooses. Recursion ends there.
+priv fn divide_if(
+    mut b: Binder
+    mut t: Translation
+    task: Task
+    condition: sema.Expr.Id
+    yes: sema.Expr.Id
+    no: sema.Expr.Id
+) needs { eval.World } fails { Error } {
+    let guard = task.inner(b, condition, condition)
+    if highest_of(b, condition, task.scope) == .Constant {
+        let chosen = if constant_truth(mut b, guard)? { yes } else { no }
+        t.jobs.push(.Translate(task.inner(b, chosen, chosen)))
+        return
+    }
+    t.divide(.Choose, [guard, task.inner(b, yes, yes), task.inner(b, no, no)])
+}
+
+/// One operand for each element, in which the bound names are constants.
+priv fn divide_quantified(
+    mut b: Binder
+    mut t: Translation
+    task: Task
+    quantifier: syntax.Quantifier
+    bounds: syntax.List<sema.Bound>
+    body: sema.Expr.Id
+) needs { eval.World } fails { Error } {
+    for bound in b.spec.bounds.items(bounds).to_vec() {
+        if highest_of(b, bound.domain, task.scope) != .Constant {
+            fail untranslatable(b, task, "a quantifier over a set that is not constant, with a temporal formula in it")
+        }
+    }
+    let wheels = match wheels_of(mut b, bounds, task.scope)? {
+        .Ok(found) => found
+        .Err(e) => {
+            if e.kind is .Unsupported { construct } {
+                fail blame_expr(b, task.expr, .Unsupported { construct: construct.clone() })
+            }
+            fail untranslatable(b, task, "a quantifier over a set without a list of elements (${eval_message(mut b, e)})")
+        }
+    }
+    let operands: Vec<Task> = []
+    if !std.slice.any(wheels, { wheel => wheel.is_empty() }) {
+        let places: Vec<u64> = Vec.filled(wheels.len(), 0)
+        while true {
+            let .Some(scope) = open_elements(mut b, bounds, bounds, wheels, places, task.scope) else {
+                fail untranslatable(b, task, "a quantifier over a set with an element that does not fit its tuple of names")
+            }
+            operands.push(Task { scope, ..task.inner(b, body, body) })
+            if operands.len() > MAX_CLAUSES.to_u64() { fail blame_expr(b, task.expr, .TooManyClauses) }
+            if !turn(mut places, wheels) { break }
+        }
+    }
+    if operands.is_empty() {
+        t.finish(.Constant(quantifier == .ForAll))
+        return
+    }
+    let count = operands.len()
+    t.divide(if quantifier == .ForAll { .All(count) } else { .Any(count) }, operands)
+}
+
+/// The formula that a name or a call stands for.
+priv fn enter_temporal(
+    mut b: Binder
+    task: Task
+    operator: sema.Symbol
+    arguments: syntax.List<sema.Argument>
+) -> Task fails { Error } {
+    let (found, home) = resolve(b, operator, task.scope)
+    match found {
+        .Expr { expr, scope } => Task { scope, ..task.inner(b, expr, expr) }
+        .Definition(id) => {
+            let definition = definition_of(b, id)
+            let .Expr(body) = definition.body else { fail untranslatable_rest(b, task) }
+            if definition.parameters.count > arguments.count { fail untranslatable_rest(b, task) }
+            // What replaces an operator of an instance does not have the parameters of the instance, which come first.
+            let extra = arguments.count - definition.parameters.count
+            let own = syntax.List<sema.Argument> { start: arguments.start + extra, count: definition.parameters.count }
+            let instances = task.instances.clone()
+            instances.append_copy(instances_of(b, id))
+            let inner = Task { instances, ..task.inner(b, body, body) }
+            if own.count == 0 { return Task { scope: home, ..inner } }
+            if b.in_let[id.index.to_u64()] { refuse_rebound(b, task, definition.parameters, body, home)? }
+            Task { scope: open_call(mut b, definition.parameters, own, task.scope), ..inner }
+        }
+        .Lambda { parameters, body } => {
+            if parameters.count != arguments.count { fail untranslatable_rest(b, task) }
+            refuse_rebound(b, task, parameters, body, home)?
+            Task { scope: open_call(mut b, parameters, arguments, task.scope), ..task.inner(b, body, body) }
+        }
+        _ => fail untranslatable_rest(b, task)
+    }
+}
+
+/// A scope has one scope around it, for the arguments of a call and for the other names in the text. The text of an
+/// operator that recursion passed on can mean earlier values of names that have new ones at the call. Then there is no
+/// scope for it.
+priv fn refuse_rebound(
+    b: Binder
+    call: Task
+    parameters: syntax.List<sema.Local.Id>
+    body: sema.Expr.Id
+    home: u32
+) fails { Error } {
+    if call.scope == home { return }
+    let mentioned: Set<sema.Symbol> = Set.new()
+    collect_names(b, body, mut mentioned)
+    for local in b.spec.local_lists.items(parameters) { let _ = mentioned.remove(.Local(local)) }
+    for symbol in mentioned.items_view() {
+        if binding_scope(b, symbol, call.scope) != binding_scope(b, symbol, home) {
+            fail untranslatable(b, call, "an operator argument that recursion passes on, with a temporal formula in it")
+        }
+    }
+}
+
+/// `WF_v(A)` or `SF_v(A)`. Each `Binds` around it belongs to the `ENABLED` in its meaning. The state of a step has no
+/// shadows, so it does not belong to `A` and `v` themselves.
+priv fn fairness_clause(mut b: Binder, mut t: Translation, task: Task) -> Clause fails { Error } {
+    let binds: Vec<(sema.Instance.Id, sema.Local.Id)> = []
+    let at = task.expr
+    while expr_of(b, at) is .Binds { instance, use, body } {
+        binds.push((instance, use))
+        at = body
+    }
+    let .Fairness { strength, subscript, action } = expr_of(b, at) else { fail untranslatable_rest(b, task) }
+    let step = live_step(mut b, mut t, task, action, subscript)
+    let key = (step.action.formula.index, step.subscript.formula.index)
+    if binds.is_empty() && t.enabled.lookup(key) is .Some(enabled) {
+        return .Fair { strength, step, enabled: Part { place: task.place, ..enabled } }
+    }
+    let place = place_of(b, at)
+    let angle = add_expr(mut b.spec, .AngleAction { action, subscript }, place)
+    let arguments = append(mut b.spec.arguments, [.Expr(angle)])
+    let formula = add_expr(mut b.spec, .Apply { operator: .Builtin(.Enabled), arguments }, place)
+    let is_plain = binds.is_empty()
+    while binds.try_pop() is .Some((instance, use)) {
+        formula = add_expr(mut b.spec, .Binds { instance, use, body: formula }, place)
+    }
+    let enabled = Part { place: task.place, ..expr_part(mut b, formula, task.scope, is_bound(b, task)) }
+    if is_plain { t.enabled.insert(key, enabled.clone()) }
+    .Fair { strength, step, enabled }
+}
+
+priv fn live_step(
+    mut b: Binder
+    mut t: Translation
+    task: Task
+    action: sema.Expr.Id
+    subscript: sema.Expr.Id
+) -> Step {
+    Step {
+        action: live_part(mut b, mut t, task.inner(b, action, action))
+        subscript: live_part(mut b, mut t, task.inner(b, subscript, subscript))
+    }
+}
+
+/// The part for the formula. The same formula with the same names around it has one definition.
+priv fn live_part(mut b: Binder, mut t: Translation, task: Task) -> Part {
+    let mentioned: Set<sema.Symbol> = Set.new()
+    collect_names(b, task.expr, mut mentioned)
+    let scope = if mentioned.len() == 0 { MODULE_SCOPE } else { task.scope }
+    let key = (task.expr.index, scope, is_bound(b, task))
+    if t.parts.get_cloned(key) is .Some(known) { return Part { place: task.place, ..known } }
+    let part = Part { place: task.place, ..expr_part(mut b, task.expr, scope, key.2) }
+    t.parts.insert(key, part.clone())
+    part
+}
+
+/// The value of a formula that does not depend on the state.
+priv fn constant_truth(mut b: Binder, task: Task) -> bool needs { eval.World } fails { Error } {
+    let id = add_formula(mut b, "constant", task.expr, task.scope, is_bound(b, task))
+    add_formulas(mut b)?
+    match evaluate_constant(mut b, id) {
+        .Ok(found) => {
+            if b.arena.view(found) is .Bool { value: answer } { return answer }
+            fail blame_expr(b, task.expr, .NotBoolean { value: print_value(mut b, found) })
+        }
+        .Err(e) => {
+            let kind: Error.Kind = match e.kind {
+                .TooDeep => .TooDeep
+                .Unsupported { construct } => .Unsupported { construct: construct.clone() }
+                _ => .ConstantFailed { reason: eval_message(mut b, e) }
+            }
+            fail blame_expr(b, task.expr, kind)
+        }
+    }
+}
+
+priv fn untranslatable(b: Binder, task: Task, construct: str) -> Error {
+    blame_expr(b, task.expr, .Untranslatable { construct: construct.clone() })
+}
+
+/// What no other case has a name for. An action that is neither `[A]_v` nor `<<A>>_v` is no temporal formula, because
+/// it can tell steps that change nothing apart from no steps.
+priv fn untranslatable_rest(b: Binder, task: Task) -> Error {
+    if highest_of(b, task.expr, task.scope) == .Action {
+        return untranslatable(b, task, "an action in a temporal formula that is neither `[A]_v` nor `<<A>>_v`")
+    }
+    untranslatable(b, task, "a temporal formula inside of an expression that is no formula")
+}

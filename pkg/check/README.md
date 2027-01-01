@@ -10,7 +10,7 @@ provide { std.sys.Host, eval.World.Live, MyListener } {
 }
 ```
 
-- `run` evaluates the assumptions, generates the initial states, explores the rest and checks the postconditions. It returns a `Summary` with the exit status, the code behind it, the counts and the behaviors. It fails only with an `IoError`.
+- `run` evaluates the assumptions, generates the initial states, explores the rest, and checks the temporal properties and the postconditions. It returns a `Summary` with the exit status, the code behind it, the counts and the behaviors. It fails only with an `IoError`.
 - `Listener` is a service with one operation, `report`. It gets each `Event` when it happens. This package prints nothing. What the specification prints goes to `eval.World`, in the order that TLC has.
 - `Options.folder` must not exist yet. `run` creates it for the states that do not fit in memory, and removes it.
 - `exit_status` gives the status for a code. `code.blood` names the codes.
@@ -24,11 +24,12 @@ provide { std.sys.Host, eval.World.Live, MyListener } {
 | Initial properties | In each initial state |
 | Action properties | In every step, also to a known state |
 | Deadlock | A state has to have a next one. A next state that a constraint cuts counts. |
+| Temporal properties | In every behavior that meets the fairness and the other temporal conjuncts of the `SPECIFICATION`, see [Temporal properties](#temporal-properties) |
 | Postconditions | At the end, and once more after a violation, where the result changes nothing |
 
 A state outside of a constraint is generated, but it is not distinct and nothing is explored from it. An action constraint cuts a step in the same way.
 
-`run` refuses a model with a temporal property, `VIEW`, `SYMMETRY`, `_PERIODIC` or `_POSSIBLE`. The event has the code 2156 and names the construct, and the status is 255. Fairness in the specification matters only for a temporal property, and `_RL_REWARD` only for a simulation, so neither changes anything here.
+`run` refuses a model with `VIEW`, `SYMMETRY`, `_PERIODIC` or `_POSSIBLE`. The event has the code 2156 and names the construct, and the status is 255. `_RL_REWARD` matters only for a simulation, so it changes nothing here. Without a temporal property nothing looks at the fairness, as in TLC.
 
 ## How a run ends
 
@@ -37,14 +38,32 @@ A state outside of a constraint is generated, but it is not distinct and nothing
 | 0 | Nothing is wrong, or `TLCSet("exit", TRUE)` ended the search |
 | 10 | An assumption or a postcondition is false or has no value |
 | 11 | Deadlock |
-| 12 | Invariant |
-| 13 | Property of the initial states, or action property |
+| 12 | Invariant, or a temporal property that a finite beginning violates |
+| 13 | Property of the initial states, action property, or temporal property |
 | 14 | `Assert` in the next-state relation, or in a constraint or an action property of a step |
 | 75 | Another error there, and every error in an initial state. Also a next state without a value for some variable, and a state without a fingerprint. |
 | 76 | Error in an invariant |
-| 255 | Error of an operator that TLC has in Java, such as `Head(1)`, in the same places as 14. Also an initial state without a value for some variable, and everything that is refused. |
+| 77 | The constants alone make the temporal properties true, as in `<>[]TRUE => TRUE`. This looks through the operators of logic only, so `<>TRUE` is checked and gives 0. |
+| 255 | Error of an operator that TLC has in Java, such as `Head(1)`, in the same places as 14. Also an initial state without a value for some variable, and everything that is refused. Every error in a temporal property but an `Assert`, which has 14, and a check that runs into its limit. |
 
 After an evaluation error TLC generates the next states of the same state again, to learn which expressions were around it. That second pass decides the status, and it can add distinct states. So an error in an invariant is a 76 if the state is known by then, and a 75 if a constraint cuts the state. `replay` does the same.
+
+## Temporal properties
+
+`model` divides the formulas into predicates on states and on steps, and [`temporal`](../temporal/README.md) decides them. This package connects the two with the search.
+
+1. Before anything runs, each definition gets a number, and each property gets an automaton for the question whether the assumptions of the specification imply it. A property that is too large is refused here with the code 2156.
+2. After a state is explored, the search evaluates every predicate in it and in each of its steps that is inside of the constraints, and writes them to a [`store.Graph`](../store/README.md#behavior-graph). It compares the subscript of `<<A>>_v` first, and evaluates `A` only if that changes. It does not evaluate the next-state relation itself, because each step satisfies it, unless the modules print or store something.
+3. Some violations show in a finite beginning, as for `x = 0 => [](x # 2)`. The search for one goes along and ends the run with 12. TLC also looks for it in a state where it has just found another violation, and so does this package. Then the first one decides the status.
+4. At the end the whole graph is read back, and the run ends with 13 if a behavior violates a property. The same happens on the states so far whenever the progress is reported, if the graph has grown by more than 10 % and the checks took at most 20 % of the time. Only explored states count there, so a violation is real.
+
+Every state has a stuttering step. So `<>(x = 2)` needs fairness, and a violation by stuttering comes with a warning if the specification has none.
+
+**No behavior is reported on the word of the search.** Its states are generated again from their fingerprints, every predicate is evaluated again, and `temporal.holds`, which shares nothing with the automaton, decides which properties are violated. If that confirms no violation, or if the fairness does not hold, the run ends with 255 and says that nobody knows the answer. That can happen if a property depends on `TLCGet`, `TLCSet` or `RandomElement`, whose value can change from one evaluation to the next. Otherwise it is a mistake in seirei-tla.
+
+**Limits.** `Options.temporal_limits` bounds the work for the automaton of a property and for a search of the graph, see [`temporal`](../temporal/README.md#cost-and-limits). Beyond the first limit the property is refused. Beyond the second one the last check ends the run with 255, unless another property is violated.
+
+**Memory.** While the search runs, the graph takes `Options.graph_memory` and 16 bytes or more for the place of each state. A check has the whole graph in memory. A model with 500,000 states, 1,000,000 steps, two fairness conditions and `[]<>p` took 5.0 seconds and 463 MB, and 1.8 seconds and 286 MB without them. TLC took 7.0 seconds for it with one worker. This is one run each, of a release build on a shared 10-core Linux computer.
 
 ## Behaviors
 
@@ -52,7 +71,9 @@ Only the fingerprint of a state is kept, with the place of the state before it. 
 
 An `ALIAS` is evaluated for each step that is shown. Its value can be a record, whose fields keep their order, or a function on strings. With any other value the variables are shown. If it fails, the state gets the field `_ALIASEvalError` with the message.
 
-`Options.verify_traces` evaluates the initial predicate and the next-state relation on each behavior that was reported. That uses neither the search nor its fingerprints. If the specification does not allow a behavior, the run ends with 255.
+A behavior without an end has the event `Stuttering` or `BackToState` after its states. The `ALIAS` of its last state sees the state that comes next, which is the same one or the one that it goes back to.
+
+`Options.verify_traces` evaluates the initial predicate and the next-state relation on each behavior that was reported, also on the step back. That uses neither the search nor its fingerprints, and prints nothing. If the specification does not allow a behavior, the run ends with 255.
 
 ## Random numbers
 
@@ -67,6 +88,7 @@ The random numbers of the initial states start from the seed. Those for the next
 | `"stats"`, `"config"`, `"spec"` | Records with the same fields as in TLC. `install` is an empty string. |
 | `"action"` | The record of an unnamed action without a place. TLC has another one only when it simulates or debugs. |
 | `"all"`, `"all:named"` | The registers of `TLCSet`, from `eval` |
+| `"-Dtlc2.tool.impl.Tool.cdot"` | `"true"`. TLC evaluates `A \cdot B` only with this property of Java, and here it always works. The states between `A` and `B` count as generated, as in TLC. |
 | `"revision"` | Refused. It describes a build of TLC. |
 
 Before the search the counts are undefined, which a constant definition can notice. An assumption sees them as 0.
@@ -87,6 +109,13 @@ Before the search the counts are undefined, which a constant definition can noti
 | The list in the messages 2103 and 2147 | Every expression around the error | The calls around the error, and the expression itself |
 | A mistake in the configuration, codes 2230, 2232 and 2233 | A text without a place | A text with its place |
 | The variables of a state, and the warnings about several variables | In the order of a Java hash table | In the order of the module |
+| A temporal property that is violated | One of its many counterexamples, which depends on the order of a hash table. Each message names all properties that this one violates. | Another one, often shorter. So the names can differ if there are several properties. |
+| The number of branches in 2212, and of states in 2192 | Of the disjuncts of the formula, and of the pairs of a state and a node of the tableau | Of the properties, and of the states |
+| Temporal properties after `TLCSet("exit", TRUE)` | It says that it checks the complete state space, also if states are left | It says that it checks the current one |
+| A finite beginning that violates a property, with `-continue` | It crashes with 255. After a deadlock in the same state it finds that one again. | The run ends with 12, or with the status of what came before |
+| A temporal formula that is refused, 2213, or always true, 2253 | A text with the place only | It also says why |
+| A part of a predicate that mentions no variable and has no value, as in `<>(x = 1 /\ 1 = "a")` | An error before it starts | An error in the first state that needs the value. The status is 255 for both. |
+| `TLCGet("level")` in the bound of an `\E` where the next-state relation is split | 1, so TLC can report a behavior that the specification does not allow | The same, but `verify_traces` finds that the specification does not allow it |
 
 These are not in the corpus:
 
@@ -96,6 +125,10 @@ These are not in the corpus:
 | A state with values nested more than 1000 levels deep | It goes on | An error that names the limit, with 255 |
 | `TLCGet("action")` in a definition that replaces a constant | The record of an unnamed action | An error that names it |
 | A warning about an `EXCEPT` outside the domain, and the other warnings of an evaluation | Printed | Nothing |
+| An error in `A` of `[A]_v` or `<<A>>_v` in a step that does not change `v` | It can evaluate `A` there | Nothing evaluates it |
+| An error in a predicate of a temporal property that another predicate next to it makes irrelevant | Its tableau can leave the predicate out in such a state | It is an error, because each predicate is evaluated in each state |
+| The warning that a violation by stuttering may come from missing fairness | It depends on the disjunct of the negated formula that was found | It depends on the whole property. So a property that joins several parts can have the warning where TLC has none, or the other way around. |
+| An action below another temporal operator than `[]<>` or `<>[]`, and `<=>` between temporal formulas | Refused, 2214 and 2213 | Checked |
 | `RandomElement` in a constant definition | Starts from the seed | Starts from 0, because `model` evaluates those before it knows a seed |
 
 The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval`](../eval/README.md#differences-from-tlc) apply too.
@@ -106,6 +139,9 @@ The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval
 |---|---|
 | `check.blood` | `run` and the order of its parts |
 | `initial.blood`, `step.blood` | The initial states, the next states, and the second pass after an error |
+| `liveness.blood` | The predicates and automata of the temporal properties |
+| `watch.blood` | The behavior graph: its labels, and the checks during the search and at the end |
+| `lasso.blood` | Behaviors that violate a temporal property: how they are generated again, judged and reported |
 | `trace.blood`, `alias.blood` | Behaviors, postconditions, and how a state is shown |
 | `run.blood` | The state of a search, and how an error is noted |
 | `facts.blood` | What `TLCGet` answers |
@@ -115,7 +151,7 @@ The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval
 
 ## Tests
 
-`corpus_tests.blood` runs every model of the [corpus](corpus/README.md) twice, without and with `-continue`, and compares the status, the counts, the codes of the messages, the behaviors and the output with the recorded answer of TLC. It needs no Java. `check_tests.blood` has the cases that TLC cannot answer, such as what is refused.
+`corpus_tests.blood` runs every model of the [corpus](corpus/README.md) twice, without and with `-continue`, and compares the status, the counts, the codes of the messages, the behaviors and the output with the recorded answer of TLC. It needs no Java. `check_tests.blood` has the cases that TLC cannot answer, such as what is refused, and `temporal_tests.blood` those about temporal properties. These are the formulas that TLC refuses, the limits, the checks while the search runs, with a clock that the test moves, and a behavior that the second look does not confirm.
 
 To compare the texts of the messages too, or random models, use the command and a Java 21 runtime:
 
@@ -123,6 +159,10 @@ To compare the texts of the messages too, or random models, use the command and 
 blood build seirei_tla.main -o seirei-tla
 oracle/compare.sh path/to/tla2tools.jar corpus -- ./seirei-tla check
 oracle/random.sh path/to/tla2tools.jar FIRST_SEED COUNT -- ./seirei-tla check
+oracle/random.sh --live --keep FOLDER path/to/tla2tools.jar FIRST_SEED COUNT -- ./seirei-tla check
+oracle/lassos.sh path/to/tla2tools.jar FOLDER -- ./seirei-tla check
 ```
+
+The last one lets TLC judge every counterexample to a temporal property that the command reports.
 
 Parts of this package are ported from [tlaplus](https://github.com/tlaplus/tlaplus) under the MIT license. See [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md) and the notice in each file.

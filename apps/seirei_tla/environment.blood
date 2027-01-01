@@ -1,0 +1,13 @@
+namespace seirei_tla
+
+/// The world of `eval`, which also tells `IOEnv` the environment variables.
+layer Environment(move variables: Vec<(str, str)>): eval.World needs { eval.World } {
+    fn print(text: str) fails { std.sys.IoError } { eval.World.print(text)? }
+    fn seconds() -> i64 { eval.World.seconds() }
+    fn number(text: str) -> u32 { eval.World.number(text) }
+    fn stop() { eval.World.stop() }
+    fn is_stopped() -> bool { eval.World.is_stopped() }
+    fn has_registers() -> bool { eval.World.has_registers() }
+    fn fact(mut a: value.Arena, name: str, at: eval.Viewpoint) -> eval.Fact { eval.World.fact(mut a, name, at) }
+    fn environment() -> Option<Vec<(str, str)>> { .Some(variables.clone()) }
+}

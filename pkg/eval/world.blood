@@ -14,9 +14,12 @@ pub shareable service World {
     fn is_stopped() -> bool;
     /// Whether `TLCSet` has registers to store in. `prepare_search` and `actions` see none, whatever this says.
     fn has_registers() -> bool;
-    /// The answer of `TLCGet(name)` for a name that TLC itself knows, such as `"level"` or `"distinct"`. `at` tells
+    /// The answer of `TLCGet(name)` for a name that TLC itself knows, such as `"level"` or `"distinct"`, and for a Java
+    /// property, such as `"-Dname"`. `at` tells
     /// which state the expression looks at, and that decides the level.
     fn fact(mut a: value.Arena, name: str, at: Viewpoint) -> Fact;
+    /// The environment variables for `IOEnv`, or `.None` if this world does not tell them. Then `IOEnv` fails.
+    fn environment() -> Option<Vec<(str, str)>> { .None }
 }
 
 /// The state that an expression looks at.
@@ -78,9 +81,10 @@ layer World.Startup(with_registers: bool): World needs { World } {
         // TLC has no checker yet that could know the others.
         match name {
             "level" | "action" | "duration" | "revision" => World.fact(mut a, name, at)
-            _ => .Undefined
+            _ => if name.starts_with(JAVA_PROPERTY) { World.fact(mut a, name, at) } else { .Undefined }
         }
     }
+    fn environment() -> Option<Vec<(str, str)>> { World.environment() }
 }
 
 priv fn no_texts() -> Map<str, ()> { Map.new() }

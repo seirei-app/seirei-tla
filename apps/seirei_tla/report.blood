@@ -8,6 +8,16 @@ namespace seirei_tla
 layer Messages(started: i64): check.Listener needs { std.sys.Clock, std.sys.Stdio } {
     fn report(event: check.Event) fails { std.sys.IoError } {
         match event {
+            .TemporalProperties { count } => {
+                write_message(2212, 0, "Implied-temporal checking--satisfiability problem has $count branches.")?
+            }
+            .CheckingTemporal { is_complete, distinct } => write_message(2192, 0, "${checking_text(is_complete, distinct)} at (${now()})")?
+            .CheckedTemporal { seconds } => write_message(2267, 0, "${checked_text(seconds)} at ${now()}")?
+            .Stuttering { number } => write_message(2218, 4, "$number: Stuttering")?
+            .BackToState { number, action } => write_message(2122, 4, "$number: Back to state: $action\n")?
+            .MissingFairness { specification } => {
+                write_message(if specification.is_some() { 2259 } else { 2257 }, 3, fairness_text(specification))?
+            }
             .ComputingInitial => write_message(2189, 0, "Computing initial states...")?
             .InitialProgress { count } => write_message(2269, 0, "Computed $count initial states...")?
             .InitialDone { generated, distinct } => {
@@ -15,7 +25,10 @@ layer Messages(started: i64): check.Listener needs { std.sys.Clock, std.sys.Stdi
                 write_message(code, 0, "${initial_text(generated, distinct)} at ${now()}.")?
             }
             .Progress(counts) => write_message(2200, 0, progress_text(counts, started))?
-            .Problem { code, text } => write_message(code, 1, text)?
+            .Problem { code, text } => {
+                let is_temporal = code == check.TEMPORAL_VIOLATED || code == check.COUNTEREXAMPLE
+                write_message(code, 1, if is_temporal { "$text\n" } else { text })?
+            }
             .BehaviorStarts => write_message(2121, 1, BEHAVIOR)?
             .BehaviorState { number, action, state } => write_message(2217, 4, "$number: $action\n$state")?
             .LostState { state } => write_message(2216, 4, ":\n$state")?
@@ -34,6 +47,12 @@ layer Messages(started: i64): check.Listener needs { std.sys.Clock, std.sys.Stdi
 layer Lines: check.Listener needs { std.sys.Stdio } {
     fn report(event: check.Event) fails { std.sys.IoError } {
         let text = match event {
+            .TemporalProperties { count } => "The model has $count temporal ${if count == 1 { "property" } else { "properties" }}."
+            .CheckingTemporal { is_complete, distinct } => "${checking_text(is_complete, distinct)}."
+            .CheckedTemporal { seconds } => "${checked_text(seconds)}."
+            .Stuttering { number } => "State $number: Stuttering\n"
+            .BackToState { number, action } => "Back to state $number: $action\n"
+            .MissingFairness { specification } => "Warning: ${fairness_text(specification)}\n"
             .ComputingInitial => "Computing initial states..."
             .InitialProgress { count } => "Computed $count initial states..."
             .InitialDone { generated, distinct } => "${initial_text(generated, distinct)}."
@@ -60,6 +79,31 @@ priv fn initial_text(generated: u64, distinct: u64) -> str {
 
 priv fn counts_text(counts: check.Counts) -> str {
     "${counts.generated} states generated, ${counts.distinct} distinct states found, ${counts.queued} states left on queue."
+}
+
+priv fn checking_text(is_complete: bool, distinct: u64) -> str {
+    "Checking temporal properties for the ${if is_complete { "complete" } else { "current" }} state space with $distinct total distinct states"
+}
+
+/// The time as TLC writes it, such as `07s` or `01min 07s`.
+priv fn checked_text(seconds: u64) -> str {
+    let minutes = seconds / 60
+    let time = if minutes == 0 { "${two_digits(seconds)}s" } else if minutes < 60 {
+        "${two_digits(minutes)}min ${two_digits(seconds % 60)}s"
+    } else {
+        "${two_digits(minutes / 60)}h ${two_digits(minutes % 60)}min"
+    }
+    "Finished checking temporal properties in $time"
+}
+
+priv fn two_digits(number: u64) -> str { if number < 10 { "0$number" } else { "$number" } }
+
+priv fn fairness_text(specification: Option<(str, str)>) -> str {
+    let source = "(compare Chapter 8, page 87ff of Specifying Systems at https://lamport.azurewebsites.net/tla/book.html)"
+    if specification is .Some((name, place)) {
+        return "The stuttering counterexample above may be caused by the absence of a fairness constraint in the behavior specification $name defined at $place. To rule out such counterexamples, conjoin a suitable fairness constraint to $name $source."
+    }
+    "The stuttering counterexample above may be caused by the absence of a behavior specification (SPECIFICATION). Only INIT and NEXT have been provided, so seirei-tla permits infinite stuttering. To rule out such counterexamples, use SPECIFICATION Spec, with Spec asserting a suitable fairness constraint $source."
 }
 
 priv fn depth_text(counts: check.Counts) -> str { "The depth of the complete state graph search is ${counts.depth}." }

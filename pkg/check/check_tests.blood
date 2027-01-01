@@ -5,7 +5,7 @@ fn counter(definitions: str) -> str { "VARIABLE x\nInit == x = 0\nNext == x' = (
 
 test "what the search does not check is refused by its name, before anything runs" {
     for (definitions, settings, name) in [
-        ("P == <>(x = 3)", "PROPERTY P", "the temporal property P"), ("V == x", "VIEW V", "VIEW V")
+        ("V == x", "VIEW V", "VIEW V")
         ("CONSTANTS a, b\nS == Permutations({a, b})", "CONSTANTS a = a b = b\nSYMMETRY S", "SYMMETRY S"), ("W == x = 2", "_POSSIBLE W", "_POSSIBLE W")
     ] {
         assert plain(counter(definitions), settings)? == "255\n2156 seirei-tla does not check $name yet.\n"

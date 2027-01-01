@@ -1,0 +1,46 @@
+namespace temporal
+
+const LASSOS: u64 = 2000
+
+priv fn random_lasso(mut random: std.rand.Rng, model: Model, graph: Graph) -> Lasso {
+    let positions: Vec<Position> = []
+    let state = random.below(model.states.len())
+    while true {
+        let places = [at for at in 0..positions.len() if positions[at].state.number() == state]
+        if places.len() > 0 && (positions.len() >= 8 || random.below(4) == 0) {
+            let start = places[random.below(places.len())]
+            return Lasso { stem: positions.view_of()[..start].to_vec(), cycle: positions.view_of()[start..].to_vec() }
+        }
+        let steps = [number for number in 0..model.steps.len() if model.steps[number].source == state]
+        let choice = random.below(steps.len() + 1)
+        if choice == steps.len() {
+            positions.push(Position { state: State { index: state.to_u32() }, step: .None })
+        } else {
+            let step = Step { index: steps[choice].to_u32() }
+            positions.push(Position { state: graph.source(step), step: .Some(step) })
+            state = graph.target(step).number()
+        }
+    }
+    Lasso { stem: [], cycle: [] }
+}
+
+test "holds agrees with the evaluator of the tests on random lassos" (seed: u64) {
+    let random = std.rand.seeded(seed)
+    let held: u64 = 0
+    for number in 0..LASSOS {
+        let problem = random_problem(mut random)
+        let whole = whole_claim(mut problem)
+        let graph = to_graph(problem.model)
+        let (formulas, made) = to_formulas(problem.claims)
+        let lasso = random_lasso(mut random, problem.model, graph)
+        let positions = lasso.stem.clone()
+        positions.append_copy(lasso.cycle)
+        let states = [problem.model.states[position.state.number()] for position in positions]
+        let actions = [action_label(problem.model, position) for position in positions]
+        let expected = holds_on(problem.claims, whole, states, actions, lasso.stem.len())
+        let found = holds(graph, formulas, made[whole], lasso)
+        std.test.assert_msg(found == expected, "seed $seed case $number: holds says $found, the tests say $expected")
+        if expected { held += 1 }
+    }
+    assert held > LASSOS / 4 && LASSOS - held > LASSOS / 4
+}

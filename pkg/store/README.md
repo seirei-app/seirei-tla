@@ -2,7 +2,7 @@
 
 What a model checking run keeps outside of the values: a codec that turns a state into bytes, and a
 `Store` with the queue of states to explore and the trace of the states found. The queue spills to disk,
-and both survive a crash.
+and both survive a crash. A `Graph` keeps the behavior graph that a check of temporal properties needs.
 
 - `encode` gives equal states the same bytes and different states different ones, whatever the arena and
   the order in which names were interned. Fingerprint these bytes.
@@ -13,7 +13,8 @@ and both survive a crash.
 - `Store.record` adds a state to the trace: its fingerprint and the state it was found from.
 - `Store.push` and `Store.pop` are the queue, first in first out. Each entry has the bytes of a state and
   its `Position` in the trace.
-- `Store.path` gives the fingerprints from an initial state to a position.
+- `Store.path` gives the fingerprints from an initial state to a position, and `Store.fingerprint` the one of the
+  position with a given number.
 - `Store.commit` makes everything so far durable. `Store.open` goes back to the last commit.
 
 ```blood
@@ -22,6 +23,25 @@ let root = s.record(.None, fingerprint)?
 s.push(root, bytes)?
 s.commit()?
 ```
+
+## Behavior graph
+
+`Graph.add` takes one `Node` for each explored state: its position, its labels, and an `Edge` with labels for each step.
+A label is a number, and its meaning is up to the caller. There can be any number of them.
+
+```blood
+let g = Graph.new(path, state_labels, step_labels, memory)
+g.add(Node { at, labels: [0, 2], edges: [Edge { target, labels: [1] }] })?
+let reader = g.reader()?
+while g.next(mut reader)? is .Some(node) { visit(node) }
+```
+
+The records wait in memory until they take `memory` bytes, and then go to the file as one block. A reader holds one block
+at a time. So a graph can be much larger than its memory. Reading starts at the first state and can happen again after more
+states came. It does not change what is there.
+
+A graph belongs to one run. It does not survive a crash, it makes its file only when it has something to write, and it
+refuses a path where a file is already. If the file is not what the graph wrote, `reader` or `next` fails with `Damaged`.
 
 ## What the codec loses
 
@@ -106,6 +126,12 @@ The integers in these files are little-endian and take 8 bytes. Checksums are XX
 | `manifest` | Format version 1, first page, offset of the first waiting entry in it, page after the last one, number of waiting states, number of trace records, checksum |
 | `N.page` | Entries: length of the state, position in the trace, the bytes. Then a checksum with the seed `N` |
 | `trace` | Records: position of the parent plus 1, or 0 for an initial state, then the fingerprint |
+
+The file of a `Graph` is apart from these, at the path that the caller gives. It consists of blocks: the length of the
+records, the records, and a checksum of both with the number of the block as the seed. A record has the position of the
+state, the number of its steps, the labels of the state, and for each step the position of its target and its labels. The
+positions and the two counts take 8 bytes. The labels of a state or of a step take one bit each, lowest first, in as many
+bytes as the number of possible labels needs.
 
 The queue holds two pages in memory, one to pop from and one to push to. Each takes up to half of the
 memory limit, or a single state that is larger. A queue that fits in memory writes pages only when it

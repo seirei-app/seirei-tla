@@ -192,6 +192,7 @@ priv fn expand_primitive(
             let frames = s.frames()
             let middles = try middles_of(p, mut a, mut s.machine, goal.now, first.code, goal.env, binds, frames)
             s.middles.push(s.checked(p, mut a, move middles)?)
+            if goal.now.viewpoint == .Current { s.between += s.middles[s.middles.len() - 1].len() }
             s.choose(a, .Middles { goal: Goal { code: item_at(p, operands, 1), ..goal }, next: 0 })
             .Retry
         }

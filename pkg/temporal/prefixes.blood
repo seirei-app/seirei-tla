@@ -1,0 +1,215 @@
+namespace temporal
+
+/// Looks for a finite beginning after which no continuation satisfies the formula, in a graph that still
+/// grows. Call `add_initial` for each initial state and then `explore` for each state, in any order.
+/// States have the numbers from 0 on.
+///
+/// `.None` never means that the formula holds. A violation that needs a cycle has no such beginning, and
+/// the search gives up for good after `Limits.product` edges. `Automaton.find` decides in both cases.
+pub struct Prefixes {
+    priv rules: Rules
+    priv labels: Labels
+    /// For each state, its steps in `targets`. An unexplored state has none yet.
+    priv explored: Vec<Option<Span>>
+    priv targets: Vec<u32>
+    priv initial: Vec<u32>
+    /// The pairs that a behaviour reaches through explored states. `earlier` links each pair to the one
+    /// before it with the same state, and `latest` has the last pair of each state.
+    priv places: Map<PrefixPlace, ()>
+    priv earlier: Vec<Option<u32>>
+    priv latest: Vec<Option<u32>>
+    priv budget: Budget
+    priv progress: Progress
+}
+
+@derive(Copy, Eq)
+priv enum Progress { Searching, Found, GaveUp }
+
+/// The part of a tableau that decides finite beginnings: the edges whose guards have no actions.
+priv struct Rules {
+    priv rule_starts: Vec<u64>
+    priv rules: Vec<Rule>
+    /// The node where nothing is left to satisfy. A behaviour that gets there violates the formula.
+    priv end: u32
+}
+
+priv struct Rule { priv guard: Vec<StateFact>, priv next: u32 }
+
+@derive(Copy, Eq, Hash)
+priv struct PrefixPlace { priv state: u32, priv node: u32 }
+
+@derive(Copy)
+priv struct Span { priv start: u32, priv end: u32 }
+
+/// `.None` if only a whole behaviour or a step can violate the formula: each violation has to meet a condition
+/// on its cycle, or no edges without actions lead to the node without obligations.
+pub fn Automaton.prefixes(automaton: Automaton) -> Option<Prefixes> {
+    let tableau = automaton.tableau
+    if automaton.cycle_conditions > 0 { return .None }
+    let end = tableau.end?
+    let rules = Rules { rule_starts: [0], rules: [], end: end.to_u32() }
+    for node in 0..tableau.edge_starts.len() - 1 {
+        for at in tableau.leaving(node) {
+            let edge = tableau.edges[at]
+            if edge.action_guard.is_empty() { rules.rules.push(Rule { guard: edge.state_guard.clone(), next: edge.next.to_u32() }) }
+        }
+        rules.rule_starts.push(rules.rules.len())
+    }
+    if !rules.can_end() { return .None }
+    .Some(Prefixes {
+        rules
+        labels: new_labels(automaton.state_predicates)
+        explored: []
+        targets: []
+        initial: []
+        places: Map.new()
+        earlier: []
+        latest: []
+        budget: budget(.Graph, automaton.product_limit)
+        progress: .Searching
+    })
+}
+
+pub fn Prefixes.add_initial(mut prefixes: Prefixes, state: u64) {
+    if prefixes.progress == .GaveUp { return }
+    prefixes.declare(state)
+    assert prefixes.explored[state] is .None
+    let initial = std.arena.narrow_u32(state)
+    prefixes.initial.push(initial)
+    let _ = prefixes.reach(PrefixPlace { state: initial, node: 0 })
+}
+
+/// `state` satisfies exactly `holding`, and its steps lead to `targets`. Explore each state once.
+///
+/// Gives a shortest beginning among the explored states as soon as there is one: its states from an
+/// initial one on, where no two neighbours are the same.
+pub fn Prefixes.explore(
+    mut prefixes: Prefixes, state: u64, holding: [StatePredicate], targets: [u64],
+) -> Option<Vec<u64>> {
+    if prefixes.progress == .GaveUp { return .None }
+    prefixes.declare(state)
+    assert prefixes.explored[state] is .None
+    for predicate in holding {
+        if predicate.id < prefixes.labels.columns { prefixes.labels.set(state, predicate.id) }
+    }
+    let start = std.arena.narrow_u32(prefixes.targets.len())
+    for target in targets {
+        prefixes.declare(target)
+        prefixes.targets.push(target.to_u32())
+    }
+    prefixes.explored[state] = .Some(Span { start, end: std.arena.narrow_u32(prefixes.targets.len()) })
+    if prefixes.progress == .Searching {
+        try { prefixes.spread_from(state)? } catch { TooLarge { .. } => prefixes.give_up() }
+    }
+    if prefixes.progress == .Found { .Some(prefixes.shortest()) } else { .None }
+}
+
+priv fn Prefixes.declare(mut prefixes: Prefixes, state: u64) {
+    while prefixes.explored.len() <= state {
+        prefixes.labels.add([])
+        prefixes.explored.push(.None)
+        prefixes.latest.push(.None)
+    }
+}
+
+/// Later calls do nothing, so the search also frees its memory.
+priv fn Prefixes.give_up(mut prefixes: Prefixes) {
+    prefixes.progress = .GaveUp
+    prefixes.labels = new_labels(0)
+    prefixes.explored = []
+    prefixes.targets = []
+    prefixes.places = Map.new()
+    prefixes.earlier = []
+    prefixes.latest = []
+}
+
+priv fn Prefixes.reach(mut prefixes: Prefixes, place: PrefixPlace) -> Option<u32> {
+    let at = prefixes.places.ensure(place, ())
+    if at < prefixes.earlier.len() { return .None }
+    prefixes.earlier.push(prefixes.latest[place.state])
+    prefixes.latest[place.state] = .Some(at.to_u32())
+    .Some(at.to_u32())
+}
+
+priv fn Prefixes.spread_from(mut prefixes: Prefixes, origin: u64) fails { TooLarge } {
+    let pending: Vec<u32> = []
+    let waiting = prefixes.latest[origin]
+    while waiting is .Some(at) {
+        pending.push(at)
+        waiting = prefixes.earlier[at]
+    }
+    while (try pending.pop()).ok() is .Some(at) {
+        let PrefixPlace { state, node } = prefixes.places.keys_view()[at]
+        let Span { start, end } = prefixes.explored[state] ?? continue
+        let candidates = prefixes.rules.leaving(node)
+        prefixes.budget.spend(candidates.end - candidates.cur)?
+        for rule in candidates {
+            if !prefixes.applies(rule, state) { continue }
+            let next = prefixes.rules.rules[rule].next
+            if next == prefixes.rules.end {
+                prefixes.progress = .Found
+                return
+            }
+            prefixes.budget.spend(end.to_u64() - start.to_u64())?
+            for step in start..end {
+                let target = prefixes.targets[step]
+                if prefixes.reach(PrefixPlace { state: target, node: next }) is .Some(fresh) { pending.push(fresh) }
+            }
+        }
+    }
+}
+
+/// Whether the rules lead from the first node to the end.
+priv fn Rules.can_end(rules: Rules) -> bool {
+    let reached: Set<u32> = Set.new()
+    reached.insert(0)
+    let at: u64 = 0
+    while at < reached.len() {
+        let node = reached.items_view()[at]
+        if node == rules.end { return true }
+        for rule in rules.leaving(node) { reached.insert(rules.rules[rule].next) }
+        at += 1
+    }
+    false
+}
+
+priv fn Rules.leaving(rules: Rules, node: u32) -> std.Range {
+    rules.rule_starts[node]..rules.rule_starts[node.to_u64() + 1]
+}
+
+priv fn Prefixes.applies(prefixes: Prefixes, rule: u64, state: u32) -> bool {
+    prefixes.rules.rules[rule].guard.view_of().all({ fact =>
+        prefixes.labels.contains(state.to_u64(), fact.predicate.id) == fact.holds
+    })
+}
+
+/// Breadth-first search. It leaves out the stuttering steps, because an edge of the tableau already takes
+/// everything that one state can satisfy, so a repeated state never helps.
+priv fn Prefixes.shortest(prefixes: Prefixes) -> Vec<u64> {
+    let arrivals: Map<PrefixPlace, Option<u64>> = Map.new()
+    for state in prefixes.initial { arrivals.ensure(PrefixPlace { state, node: 0 }, .None) }
+    let at: u64 = 0
+    loop {
+        let PrefixPlace { state, node } = arrivals.keys_view()[at]
+        if prefixes.explored[state] is .Some(Span { start, end }) {
+            for rule in prefixes.rules.leaving(node) {
+                if !prefixes.applies(rule, state) { continue }
+                let next = prefixes.rules.rules[rule].next
+                if next == prefixes.rules.end { return states_to(arrivals, at) }
+                for step in start..end { arrivals.ensure(PrefixPlace { state: prefixes.targets[step], node: next }, .Some(at)) }
+            }
+        }
+        at += 1
+    }
+}
+
+priv fn states_to(arrivals: Map<PrefixPlace, Option<u64>>, last: u64) -> Vec<u64> {
+    let states: Vec<u64> = [arrivals.keys_view()[last].state.to_u64()]
+    let at = last
+    while arrivals.values_view()[at] is .Some(before) {
+        states.push(arrivals.keys_view()[before].state.to_u64())
+        at = before
+    }
+    states.reverse()
+    states
+}

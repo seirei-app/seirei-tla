@@ -53,7 +53,7 @@ priv fn print_steps(
     from: Found
     next: Option<Found>
 ) needs { Board, eval.World, Listener, std.sys.Fs } fails { Failure, std.sys.IoError } {
-    run.traces.push(Trace { states: [], last_is_incomplete: false })
+    run.traces.push(Trace { states: [], last_is_incomplete: false, back_to: .None })
     let is_initial = from.level == 1
     let before = if is_initial { [] } else { trace_to(mut run, mut bound, from)? }
     Listener.report(.BehaviorStarts)?
@@ -103,8 +103,7 @@ priv fn print_step(
     previous: Option<Fields>
 ) needs { eval.World, Listener } fails { Failure, std.sys.IoError } {
     let text = print_fields(mut bound, shown, if run.options.only_changes { previous } else { .None })?
-    let action = if step.action is .Some(i) { run.labels[i].clone() } else { "<Initial predicate>" }
-    Listener.report(.BehaviorState { number, action, state: text })?
+    Listener.report(.BehaviorState { number, action: action_label(run, step), state: text })?
     let last = run.traces.len() - 1
     if !step.found.complete {
         run.traces[last].last_is_incomplete = true
@@ -113,6 +112,10 @@ priv fn print_step(
     let bytes = std.bytes.Bytes.new()
     write_state(mut bound, step.found.state, mut bytes)?
     run.traces[last].states.push(std.bytes.Bytes.into_vec(move bytes))
+}
+
+priv fn action_label(run: Run, step: Step) -> str {
+    if step.action is .Some(i) { run.labels[i].clone() } else { "<Initial predicate>" }
 }
 
 /// `getTrace`: the states from an initial one up to the one before `found`. An initial state has only itself.

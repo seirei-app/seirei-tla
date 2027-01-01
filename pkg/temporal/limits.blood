@@ -1,0 +1,40 @@
+namespace temporal
+
+/// What a search may take. Beyond a limit it fails and gives no answer. Nothing here reads a clock,
+/// so a search that fails on one computer fails on every other one too.
+@derive(Copy, Eq, Show)
+pub struct Limits {
+    /// Work for the automaton of a formula: terms expanded, and terms compared or stored.
+    pub tableau: u64
+    /// Edges that the search tries when it pairs the graph with the automaton. Each edge that it
+    /// keeps takes 12 bytes.
+    pub product: u64
+}
+
+pub const Limits.DEFAULT: Limits = Limits { tableau: 1_000_000_000, product: 100_000_000 }
+
+/// A search met one of its `Limits`. It knows neither that the formula holds nor that it does not.
+@derive(Copy, Eq, Show)
+pub struct TooLarge { pub part: TooLarge.Part, pub limit: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum TooLarge.Part {
+    /// The automaton of the formula.
+    Formula
+    /// The pairs of the graph and the automaton.
+    Graph
+}
+
+@derive(Copy)
+priv struct Budget { priv part: TooLarge.Part, priv limit: u64, priv spent: u64 }
+
+/// The product numbers its edges with 32 bits and its nodes in a `Map`, so no limit may be above what a
+/// `Map` holds.
+priv fn budget(part: TooLarge.Part, limit: u64) -> Budget {
+    Budget { part, limit: std.num.min(limit, std.Map.MAX_LOAD - 1), spent: 0 }
+}
+
+fn Budget.spend(mut budget: Budget, amount: u64) fails { TooLarge } {
+    budget.spent += amount
+    if budget.spent > budget.limit { fail TooLarge { part: budget.part, limit: budget.limit } }
+}

@@ -73,6 +73,11 @@ priv const DECIDED: [(str, Ours, str); 11] = [
 
 priv const LEAST_CASES: u64 = 100
 
+/// The cases whose temporal formulas the command of TLC refuses, after it has bound everything else. The recorded
+/// files only have what it bound. It gives 2213 and the place of the `implied-temporal` line. For
+/// `PropertiesReplacedInAlways`, where the formula in a `[]` is an action, it gives 2214 and no place.
+priv const LIVENESS_REFUSED: str = "ConstantsTableMiss ConstantsTableMissInProperty ConstantsTableNotComparable LevelsModelValue PropertiesAllBroken PropertiesAllInfinite PropertiesAllNotASet PropertiesAllStateSet PropertiesHidden PropertiesReplacedInAlways ReplacementsByStateDefinition ReplacementsFailing ReplacementsOperatorByStateOperator"
+
 struct Case {
     name: str
     root: str
@@ -90,6 +95,8 @@ struct Replay {
     crashes: Vec<str>
     unsupported: Vec<str>
     mistakes: Vec<str>
+    /// Cases whose temporal formulas `bind` refuses.
+    liveness_refused: Vec<str>
 }
 
 /// `SEIREI_MODEL_CORPUS` names another folder with `bindings` and a file `cases.tsv`, whose lines have the
@@ -102,7 +109,7 @@ test "every configuration binds as in TLC" {
         let library: Vec<str> = []
         if std.sys.Env.var("SEIREI_MODEL_LIBRARY") is .Some(list) { library = list.split(":") }
         let cases = if other is .Some(folder) { listed_cases(folder)? } else { corpus_cases()? }
-        let replay = Replay { agree: 0, decided: [], crashes: [], unsupported: [], mistakes: [] }
+        let replay = Replay { agree: 0, decided: [], crashes: [], unsupported: [], mistakes: [], liveness_refused: [] }
         for case in cases {
             provide { Quiet } { replay_case(case, library, mut replay)? }
         }
@@ -116,6 +123,10 @@ test "every configuration binds as in TLC" {
         std.sys.Stdio.eprintln(
             "${cases.len()} cases: ${replay.agree} agree, ${replay.decided.len()} decided differences, ${replay.crashes.len()} crashes of TLC, ${replay.unsupported.len()} unsupported, ${replay.mistakes.len()} mistakes"
         )
+        if other.is_none() {
+            replay.liveness_refused.sort()
+            assert std.text.join(replay.liveness_refused, " ") == LIVENESS_REFUSED
+        }
         assert replay.mistakes.is_empty()
         assert cases.len() >= (if other is .Some(_) { 1 } else { LEAST_CASES })
     }
@@ -176,6 +187,15 @@ fn replay_case(case: Case, library: [str], mut replay: Replay)
     } catch {
         sema.Error { .. } => refused("error\tsema\t150", move .None)
         config.Error { .. } => refused("error\tconfig\t151", .Some("`config.parse` refuses the file"))
+    }
+    if bound.liveness_error.clone() is .Some(error) {
+        replay.liveness_refused.push(case.name.clone())
+        let place = if error.place.clone() is .Some(found) { found.text } else { "" }
+        let is_at_formula = std.slice.any(wanted, { line => line.starts_with("implied-temporal\t") && line.contains(place) })
+        if error.exit_status() != 255 || !is_at_formula && case.name != "PropertiesReplacedInAlways" {
+            replay.mistakes.push("${case.name}: $error")
+            return
+        }
     }
     // TLC evaluates an assumption and the ones after it, and we cannot.
     let stop = bound.lines.find_index { line => line.ends_with("\tunsupported") }
@@ -324,10 +344,12 @@ struct Bound {
     values: Vec<str>
     /// Whether the next-state relation comes out of an instance inside of another one.
     is_behind_two_instances: bool
+    /// Why `bind` refuses the temporal formulas. The rest comes from a model without them.
+    liveness_error: Option<Error>
 }
 
 fn refused(line: str, move decided: Option<str>) -> Bound {
-    Bound { lines: [line.clone()], unevaluated: [], decided, values: [], is_behind_two_instances: false }
+    Bound { lines: [line.clone()], unevaluated: [], decided, values: [], is_behind_two_instances: false, liveness_error: .None }
 }
 
 /// The reasons of `DECIDED`, for random configurations that it cannot list.
@@ -372,13 +394,17 @@ fn in_order(lines: [str]) -> Vec<str> {
 /// What the recorded file would say. `wanted` only gives the order of the temporal parts, which the model keeps in two
 /// lists.
 fn bound_lines(move spec: sema.Spec, settings: config.Config, wanted: [str], has_timeout: bool, with_values: bool) -> Bound needs { eval.World } {
-    match try bind(move spec, settings) {
+    let again = spec.clone()
+    let bound = try bind(move spec, settings)
+    let liveness_error: Option<Error> = if bound is .Err(error) { .Some(error.clone()) } else { .None }
+    if liveness_error.is_some() { bound = try without_liveness(move again, settings) }
+    match bound {
         .Ok(model) => {
             let lines = model_lines(mut model, wanted, has_timeout)
             let unevaluated = unevaluated_names(mut model, settings)
             let values = if with_values { value_lines(mut model) } else { [] }
             Bound {
-                lines, unevaluated, decided: .None, values, is_behind_two_instances: is_behind_two_instances(model)
+                lines, unevaluated, decided: .None, values, is_behind_two_instances: is_behind_two_instances(model), liveness_error
             }
         }
         .Err(error) => {
@@ -386,6 +412,10 @@ fn bound_lines(move spec: sema.Spec, settings: config.Config, wanted: [str], has
             refused("error\t$code\t${error.exit_status()}", decided_reason(error.kind))
         }
     }
+}
+
+fn without_liveness(move spec: sema.Spec, settings: config.Config) -> Model needs { eval.World } fails { Error } {
+    finish(bind_sections(move spec, settings)?, .None)?
 }
 
 fn model_lines(mut model: Model, wanted: [str], has_timeout: bool) -> Vec<str> needs { eval.World } {

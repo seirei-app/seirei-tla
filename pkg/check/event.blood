@@ -6,6 +6,8 @@ pub shareable service Listener {
 }
 
 pub enum Event {
+    /// The model has so many temporal properties to check. It comes before anything else.
+    TemporalProperties { count: u64 }
     /// The assumptions hold, and the initial states come next.
     ComputingInitial
     /// So many initial states are there and more may come. It comes at each power of two from 2 on.
@@ -20,8 +22,18 @@ pub enum Event {
     /// `number` counts from 1. `action` names the action that led to the state, with its place. `state` has one line
     /// or more for each variable, or for each field of the ALIAS.
     BehaviorState { number: u64, action: str, state: str }
+    /// The last state of a behavior that violates a temporal property repeats forever. `number` is the next one.
+    Stuttering { number: u64 }
+    /// The behavior goes on with the state `number` that was there already, by `action`, and so on forever.
+    BackToState { number: u64, action: str }
+    /// The behavior ends in stuttering, and the specification has no fairness that could rule that out. `specification`
+    /// has the name and the place of the definition, if there is one.
+    MissingFairness { specification: Option<(str, str)> }
     /// The last state of a behavior, where generating the states again did not give it. Nobody knows its action then.
     LostState { state: str }
+    /// The check of the temporal properties starts, on `distinct` states. If `is_complete`, these are all.
+    CheckingTemporal { is_complete: bool, distinct: u64 }
+    CheckedTemporal { seconds: u64 }
     /// The search visited every state and found nothing.
     Success(fpset.Collisions)
     /// The last counts. They do not come after a violation in an initial state.

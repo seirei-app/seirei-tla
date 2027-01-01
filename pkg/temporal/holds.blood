@@ -1,0 +1,71 @@
+namespace temporal
+
+/// Whether `formula` holds in the behaviour `lasso` of `graph`.
+///
+/// It reads the formula position by position and shares nothing with the automaton, so it can judge a
+/// lasso that a search found. It does not check that the steps of the lasso join its states.
+pub fn holds(graph: Graph, formulas: Formulas, formula: Formula, lasso: Lasso) -> bool requires lasso.cycle.len() > 0 {
+    let run = Run { graph, positions: lasso.stem.clone(), cycle_start: lasso.stem.len() }
+    run.positions.append_copy(lasso.cycle)
+    let inside = parts_inside(formulas, formula)
+    let truths: Vec<Vec<bool>> = []
+    for at in 0..inside.len() {
+        truths.push(if inside[at] { run.truth(formulas, formulas.nodes[at], truths) } else { [] })
+    }
+    truths[formula.index][0]
+}
+
+priv struct Run {
+    priv graph: view Graph
+    priv positions: Vec<Position>
+    priv cycle_start: u64
+}
+
+/// For each position, whether `node` is true from there on. `truths` has the same for its parts.
+priv fn Run.truth(run: Run, formulas: Formulas, node: Node, truths: [Vec<bool>]) -> Vec<bool> {
+    match node {
+        .State(predicate) => [run.graph.holds(position.state, predicate) for position in run.positions]
+        .Action(predicate) => [run.graph.takes(position.step, predicate) for position in run.positions]
+        .Not(part) => [!value for value in truths[part.index]]
+        .All { start, end } => {
+            let truth = Vec.filled(run.positions.len(), true)
+            for part in formulas.parts[start..end] {
+                for at in 0..truth.len() { truth[at] = truth[at] && truths[part.index][at] }
+            }
+            truth
+        }
+        .Any { start, end } => {
+            let truth = Vec.filled(run.positions.len(), false)
+            for part in formulas.parts[start..end] {
+                for at in 0..truth.len() { truth[at] = truth[at] || truths[part.index][at] }
+            }
+            truth
+        }
+        .Always(part) => run.onwards(truths[part.index], true)
+        .Eventually(part) => run.onwards(truths[part.index], false)
+        .Fair(fairness) => Vec.filled(run.positions.len(), run.is_fair(fairness))
+    }
+}
+
+/// `[]part` if `all`, else `<>part`. Every position of the cycle comes back, so they all have one answer.
+priv fn Run.onwards(run: Run, part: [bool], all: bool) -> Vec<bool> {
+    let cycle = part[run.cycle_start..]
+    let answer = if all { cycle.all({ value => value }) } else { cycle.any({ value => value }) }
+    let truth = Vec.filled(part.len(), answer)
+    let at = run.cycle_start
+    while at > 0 {
+        at -= 1
+        answer = if all { answer && part[at] } else { answer || part[at] }
+        truth[at] = answer
+    }
+    truth
+}
+
+priv fn Run.is_fair(run: Run, fairness: Fairness) -> bool {
+    let cycle = run.positions.view_of()[run.cycle_start..]
+    if cycle.any({ position => run.graph.takes(position.step, fairness.action) }) { return true }
+    match fairness.strength {
+        .Weak => !cycle.all({ position => run.graph.holds(position.state, fairness.enabled) })
+        .Strong => !cycle.any({ position => run.graph.holds(position.state, fairness.enabled) })
+    }
+}

@@ -136,6 +136,46 @@ priv fn look_up_local(b: Binder, id: sema.Local.Id, scope: u32) -> Found {
     .Itself
 }
 
+/// What a symbol stands for, like `look_up`, and the scope in which the text of an operator has its names. An
+/// operator that is an argument has those of the place where it is written.
+priv fn resolve(b: Binder, symbol: sema.Symbol, scope: u32) -> (Found, u32) {
+    let (at, home) = (symbol, scope)
+    while at is .Local(id) {
+        let .Some(bound_in) = binding_scope(b, at, home) else { return (.Itself, home) }
+        let one = b.scopes[bound_in.to_u64()]
+        home = one.outer
+        for i in 0..one.parameters.len() {
+            if one.parameters[i] != id { continue }
+            match one.arguments[i] {
+                .Expr(expr) => return (.Expr { expr, scope: home }, home)
+                .Operator(passed) => at = passed
+                .Lambda { parameters, body } => return (.Lambda { parameters, body }, home)
+            }
+            break
+        }
+    }
+    let found = look_up(b, at, home)
+    let .Definition(id) = found else { return (found, home) }
+    if !b.in_let[id.index.to_u64()] { return (found, MODULE_SCOPE) }
+    (found, binding_scope(b, .Definition(id), home) ?? home)
+}
+
+/// The innermost scope that gives the name a meaning.
+priv fn binding_scope(b: Binder, symbol: sema.Symbol, scope: u32) -> Option<u32> {
+    let at = scope
+    while at != MODULE_SCOPE {
+        let one = b.scopes[at.to_u64()]
+        let is_bound = match symbol {
+            .Local(id) => one.parameters.contains(id) || one.use == .Some(id)
+            .Definition(id) => one.definitions.contains(id) || one.originals.contains(id)
+            _ => false
+        }
+        if is_bound { return .Some(at) }
+        at = one.outer
+    }
+    .None
+}
+
 /// The definition in the sources that the instances copied.
 priv fn original(b: Binder, id: sema.Definition.Id) -> sema.Definition.Id {
     let at = id

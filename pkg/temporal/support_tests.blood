@@ -91,8 +91,14 @@ priv fn to_formulas(claims: Claims) -> (Formulas, Vec<Formula>) {
 priv fn solve(problem: Problem, whole: u64) -> Option<Lasso> needs { std.test.Asserts } {
     let graph = to_graph(problem.model)
     let (formulas, made) = to_formulas(problem.claims)
-    let found = find_violation(graph, formulas, made[whole])
-    if found is .Some(lasso) { expect_counterexample(problem, whole, lasso) }
+    let found = try { find_violation(graph, formulas, made[whole])? } catch { TooLarge { part, limit } => {
+        std.test.assert_msg(false, "the search needs more than $limit for the $part")
+        .None
+    } }
+    if found is .Some(lasso) {
+        expect_counterexample(problem, whole, lasso)
+        assert !holds(graph, formulas, made[whole], lasso)
+    }
     found
 }
 

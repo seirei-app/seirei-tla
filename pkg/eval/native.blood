@@ -27,7 +27,8 @@ priv enum Native {
     Missing
 }
 
-/// The operators of `Sequences`, `FiniteSets`, `Bags` and `TLC` that take values and that TLC has in Java.
+/// The operators of `Sequences`, `FiniteSets`, `Bags` and `TLC` that take values and that TLC has in Java, and two of the
+/// CommunityModules whose text has no value.
 @derive(Copy, Eq)
 priv enum Standard {
     Seq, Len, Concat, Append, Head, Tail, SubSeq
@@ -35,13 +36,14 @@ priv enum Standard {
     IsABag, BagCardinality, BagIn, CopiesIn, BagCup, BagDiff, BagUnion, SubBagEq, BagToSet, SetToBag
     Print, PrintT, ToString, Assert, JavaTime, MakeFunction, Combine, Permutations, RandomElement
     TlcEval, TlcGet, TlcSet
+    IoEnv, ConnectedComponents
 }
 
 /// The operators that apply another one to several values.
 @derive(Copy, Eq)
 priv enum Repeated { SelectSeq, SortSeq, BagOfAll }
 
-priv const STANDARD: [(str, str, Standard); 31] = [
+priv const STANDARD: [(str, str, Standard); 33] = [
     ("Sequences", "Seq", .Seq), ("Sequences", "Len", .Len), ("Sequences", "\\o", .Concat)
     ("Sequences", "Append", .Append), ("Sequences", "Head", .Head), ("Sequences", "Tail", .Tail)
     ("Sequences", "SubSeq", .SubSeq)
@@ -54,6 +56,7 @@ priv const STANDARD: [(str, str, Standard); 31] = [
     ("TLC", "JavaTime", .JavaTime), ("TLC", ":>", .MakeFunction), ("TLC", "@@", .Combine)
     ("TLC", "Permutations", .Permutations), ("TLC", "RandomElement", .RandomElement)
     ("TLC", "TLCEval", .TlcEval), ("TLC", "TLCGet", .TlcGet), ("TLC", "TLCSet", .TlcSet)
+    ("IOUtils", "IOEnv", .IoEnv), ("UndirectedGraphs", "ConnectedComponents", .ConnectedComponents)
 ]
 
 /// The definitions that TLC replaces with Java code and that are missing here: a module, and names between

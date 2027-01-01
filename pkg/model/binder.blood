@@ -40,6 +40,12 @@ priv struct Binder {
     priv specification: Option<sema.Definition.Id>
     /// Whether every temporal part comes from a formula that a PROPERTY names.
     priv only_assumed_properties: bool
+    /// `highest[i]` belongs to `spec.definitions[i]`, see `highest_of`. Only `bind_liveness` needs it.
+    priv highest: Vec<sema.Level>
+    /// The formulas of `parts.fairness`, `parts.temporal` and `parts.implied_temporals`, each in the same order.
+    priv assumed_fairness: Vec<Task>
+    priv assumed_temporal: Vec<Task>
+    priv claimed: Vec<Task>
     priv parts: Parts
 }
 
@@ -112,6 +118,10 @@ priv fn new_binder(move spec: sema.Spec, settings: config.Config) -> Binder {
         new_constants: []
         specification: .None
         only_assumed_properties: true
+        highest: []
+        assumed_fairness: []
+        assumed_temporal: []
+        claimed: []
         parts: Parts {
             init: [], next: .None, fairness: [], temporal: [], invariants: [], implied_inits: [], implied_actions: []
             implied_temporals: [], constraints: [], action_constraints: [], postconditions: [], possible: []
@@ -120,7 +130,7 @@ priv fn new_binder(move spec: sema.Spec, settings: config.Config) -> Binder {
     }
 }
 
-priv fn finish(move b: Binder) -> Model fails { Error } {
+priv fn finish(move b: Binder, move liveness: Option<Liveness>) -> Model fails { Error } {
     add_formulas(mut b)?
     let constants: Vec<(sema.Constant.Id, eval.Meaning)> = []
     for id in root_module(b).constants {
@@ -131,6 +141,7 @@ priv fn finish(move b: Binder) -> Model fails { Error } {
         if b.given.lookup(.Constant(id)) is .Some(entry) { constants.push((id, meaning_of(b, entry))) }
     }
     let .Some(program) = std.mem.take(mut b.program) else { fail error_of(.TooDeep) }
+    let specification = specification_part(b)
     let parts = b.parts
     Model {
         spec: b.spec
@@ -138,6 +149,7 @@ priv fn finish(move b: Binder) -> Model fails { Error } {
         arena: b.arena
         strings: b.strings
         constants
+        specification
         init: parts.init
         next: parts.next
         fairness: parts.fairness
@@ -146,6 +158,7 @@ priv fn finish(move b: Binder) -> Model fails { Error } {
         implied_inits: parts.implied_inits
         implied_actions: parts.implied_actions
         implied_temporals: parts.implied_temporals
+        liveness
         constraints: parts.constraints
         action_constraints: parts.action_constraints
         postconditions: parts.postconditions
@@ -158,6 +171,12 @@ priv fn finish(move b: Binder) -> Model fails { Error } {
         check_deadlock: b.settings.check_deadlock ?? true
         warnings: parts.warnings
     }
+}
+
+priv fn specification_part(b: Binder) -> Option<Part> {
+    let .Specification(name) = b.settings.behavior else { return .None }
+    let id = b.specification?
+    .Some(Part { name: name.text.clone(), formula: id, place: whole_place(b, id) })
 }
 
 priv fn root_module(b: Binder) -> view sema.Module { b.spec.modules[b.spec.root.index.to_u64()] }

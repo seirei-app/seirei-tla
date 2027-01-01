@@ -39,12 +39,12 @@ test "exit 13 is a liveness failure in each of its forms" {
         assert finished("lasso", 13)? == Outcome.Finished {
             verdict: failure(.Liveness, ["InSync"])
             counts: .Some(Counts { generated: 271, distinct: 37, depth: .Some(4) })
-            trace: .Some(Trace { states: 6, end: .BackTo { state: 2 } })
+            trace: .Some(Trace { states: 6, end: .BackTo { state: 2 }, is_counterexample: true })
         }
         assert finished("stuttering", 13)? == Outcome.Finished {
             verdict: failure(.Liveness, ["ErrorTemporal"])
             counts: .Some(Counts { generated: 696, distinct: 216, depth: .Some(2) })
-            trace: .Some(Trace { states: 3, end: .Stuttering })
+            trace: .Some(Trace { states: 3, end: .Stuttering, is_counterexample: true })
         }
         assert finished("action-property", 13)? == Outcome.Finished {
             verdict: failure(.Liveness, ["line 28, col 17 to line 28, col 29 of module abstract"])
@@ -94,6 +94,30 @@ test "several temporal properties are separate names in one order" {
     let two = "@!@!@STARTMSG 2116:1 @!@!@\nTemporal properties C, B, and A were violated.\n\n@!@!@ENDMSG 2116 @!@!@\n"
     assert outcome_of(exited(13, one)) == Outcome.Finished { verdict: failure(.Liveness, ["Fair", "Live"]), counts: .None, trace: .None }
     assert outcome_of(exited(13, two)) == Outcome.Finished { verdict: failure(.Liveness, ["A", "B", "C"]), counts: .None, trace: .None }
+}
+
+priv fn message(code: u64, text: str) -> str { "@!@!@STARTMSG $code:1 @!@!@\n$text\n@!@!@ENDMSG $code @!@!@\n" }
+
+/// Whether a counterexample with these messages after its title has a right form.
+priv fn is_formed(rest: [(u64, str)]) -> bool {
+    let text = message(2116, "Temporal property P was violated.")
+    text.push(message(2264, "The following behavior constitutes a counter-example:"))
+    for (code, line) in rest { text.push(message(code, line)) }
+    let .Finished { trace: .Some(trace), .. } = outcome_of(exited(13, text)) else { return false }
+    trace.is_counterexample
+}
+
+test "a counterexample has states with the right numbers and an end that fits them" {
+    assert is_formed([(2217, "1: <Init>"), (2217, "2: <Next>")])
+    assert is_formed([(2217, "1: <Init>"), (2217, "2: <Next>"), (2218, "3: Stuttering")])
+    assert is_formed([(2217, "1: <Init>"), (2217, "2: <Next>"), (2122, "2: Back to state: <Next>")])
+    assert !is_formed([(2217, "1: <Init>"), (2217, "3: <Next>")])
+    assert !is_formed([(2217, "1: <Init>"), (2218, "1: Stuttering")])
+    assert !is_formed([(2217, "1: <Init>"), (2122, "2: Back to state: <Next>")])
+    assert !is_formed([(2217, "1: <Init>"), (2122, "0: Back to state: <Next>")])
+    assert !is_formed([(2217, "1: <Init>"), (2218, "2: Stuttering"), (2217, "2: <Next>")])
+    assert !is_formed([(2217, "1: <Init>"), (2218, "2: Stuttering"), (2122, "1: Back to state: <Next>")])
+    assert !is_formed([(2121, "The behavior up to this point is:"), (2217, "1: <Init>"), (2218, "2: Stuttering")])
 }
 
 test "counts may group their digits" {

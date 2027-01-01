@@ -21,89 +21,74 @@ pub struct Lasso {
 
 /// A behaviour of `graph` that violates `formula`, or `.None` when every behaviour satisfies it.
 ///
-/// Make fairness a premise of the formula, as in
-/// `implies(all([weak_fair(e, a), strong_fair(f, b)]), property)`. Conditions in that place do not
-/// make the automaton larger. The formula must come from `formulas`, and `graph` must declare each
-/// predicate in it.
-pub fn find_violation(graph: Graph, formulas: Formulas, formula: Formula) -> Option<Lasso> {
-    let violation = violation_of(formulas, formula)
-    assert_declared(graph, violation.terms)
-    let tableau = build_tableau(violation.terms, violation.conjuncts)
-    let product = build_product(graph, tableau)
-    let space = Space { graph, tableau, product }
-    let component = find_fair_component(space, goals_of(tableau, violation.fairness))?
-    let start = component.zone.nodes.view_of().fold(product.nodes.len(), { first, node => std.num.min(first, node) })
-    .Some(shortened(stem_to(product, start), fair_cycle(space, component, start)))
+/// The formula must come from `formulas`, and `graph` must declare each predicate in it. This makes an
+/// `Automaton` with `Limits.DEFAULT` for one search. To search several graphs, make it once.
+pub fn find_violation(graph: Graph, formulas: Formulas, formula: Formula) -> Option<Lasso> fails { TooLarge } {
+    let automaton = Automaton.new(formulas, formula, Limits.DEFAULT)?
+    automaton.find(graph)?
 }
 
-priv fn assert_declared(graph: Graph, terms: Terms) {
-    for term in terms.known.keys_view() {
-        match term {
-            .Literal(.State { predicate, .. }) => assert predicate.id < graph.state_labels.columns
-            .Literal(.Action { predicate, .. }) => assert predicate.id < graph.step_labels.columns
-            _ => {}
-        }
-    }
+fn Space.lasso(space: Space, component: FairComponent) -> Lasso {
+    shortened(stem_to(space.product, component.start), fair_cycle(space, component))
 }
 
-priv fn position(product: Product, edge: ProductEdge) -> Position {
-    Position { state: product.nodes[edge.source].state, step: edge.step }
+priv fn position(product: Product, edge: u64) -> Position {
+    Position { state: product.state(product.source(edge)), step: product.edges[edge].step.unpack() }
 }
 
 priv fn stem_to(product: Product, node: u64) -> Vec<Position> {
     let stem: Vec<Position> = []
     let at = node
-    while product.nodes[at].arrival is .Some(arrival) {
-        let edge = product.edges[arrival]
-        stem.push(position(product, edge))
-        at = edge.source
+    while product.arrivals[at] is .Some(arrival) {
+        stem.push(position(product, arrival.to_u64()))
+        at = product.source(arrival.to_u64())
     }
     stem.reverse()
     stem
 }
 
-priv fn fair_cycle(space: Space, component: FairComponent, start: u64) -> Vec<Position> {
+priv fn fair_cycle(space: Space, component: FairComponent) -> Vec<Position> {
     let cycle: Vec<Position> = []
     let unmet = component.goals.clone()
-    let at = start
+    let at = component.start
     while !unmet.is_empty() {
-        let path = path_to_edge(space.product, component, at, { edge => unmet.view_of().any({ goal => meets(space, edge, goal) }) })
+        let path = path_to_edge(space.product, component, at, { node, edge =>
+            unmet.view_of().any({ goal => space.meets(node, edge, goal) })
+        })
         for edge in path {
-            unmet.retain({ goal => !meets(space, edge, goal) })
+            unmet.retain({ goal => !space.meets(space.product.source(edge), edge, goal) })
             cycle.push(position(space.product, edge))
-            at = edge.target
+            at = space.product.edges[edge].target.to_u64()
         }
     }
-    if at != start || cycle.is_empty() {
-        for edge in path_to_edge(space.product, component, at, { edge => edge.target == start }) {
-            cycle.push(position(space.product, edge))
-        }
+    if at != component.start || cycle.is_empty() {
+        let path = path_to_edge(space.product, component, at, { _, edge =>
+            space.product.edges[edge].target == component.start
+        })
+        for edge in path { cycle.push(position(space.product, edge)) }
     }
     cycle
 }
 
-priv fn path_to_edge(product: Product, component: FairComponent, from: u64, wanted: ProductEdge -> bool) -> Vec<ProductEdge> {
-    let arrivals: Map<u64, Option<ProductEdge>> = Map.new()
+priv fn path_to_edge(product: Product, component: FairComponent, from: u64, wanted: (u64, u64) -> bool) -> Vec<u64> {
+    let arrivals: Map<u64, Option<u64>> = Map.new()
     arrivals.insert(from, .None)
     let at: u64 = 0
     loop {
         let node = arrivals.keys_view()[at]
-        for edge in leaving(product, node) {
-            if component.marks[edge.target] != component.zone.id { continue }
-            if wanted(edge) { return path_through(arrivals, edge) }
-            if !arrivals.contains(edge.target) { arrivals.insert(edge.target, .Some(edge)) }
+        for edge in product.leaving(node) {
+            let target = product.edges[edge].target.to_u64()
+            if !component.contains(target) { continue }
+            if wanted(node, edge) { return path_through(product, arrivals, edge) }
+            if !arrivals.contains(target) { arrivals.insert(target, .Some(edge)) }
         }
         at += 1
     }
 }
 
-priv fn path_through(arrivals: Map<u64, Option<ProductEdge>>, last: ProductEdge) -> Vec<ProductEdge> {
-    let path: Vec<ProductEdge> = [last]
-    let node = last.source
-    while (arrivals.get_cloned(node) ?? .None) is .Some(edge) {
-        path.push(edge)
-        node = edge.source
-    }
+priv fn path_through(product: Product, arrivals: Map<u64, Option<u64>>, last: u64) -> Vec<u64> {
+    let path: Vec<u64> = [last]
+    while (arrivals.get_cloned(product.source(path[path.len() - 1])) ?? .None) is .Some(edge) { path.push(edge) }
     path.reverse()
     path
 }

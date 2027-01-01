@@ -72,7 +72,10 @@ priv fn drains_to(mut s: Store, m: Model) -> bool needs { std.sys.Fs } fails { s
         if s.len() != m.queue.len() - i || !takes_first(mut s, m.queue.view_of()[i..m.queue.len()], m.paths)? { return false }
     }
     if s.len() != 0 || !takes_first(mut s, [], m.paths)? { return false }
-    for index in 0..m.paths.len() { if s.path(Position { index })? != m.paths[index] { return false } }
+    for index in 0..m.paths.len() {
+        let path = s.path(Position { index })?
+        if path != m.paths[index] || s.fingerprint(index)? != path[path.len() - 1] { return false }
+    }
     record_count(s.trace) == m.paths.len()
 }
 

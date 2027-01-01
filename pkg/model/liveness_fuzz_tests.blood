@@ -1,0 +1,623 @@
+// Random temporal formulas over two variables with three values each. The test makes the text of a formula together with
+// a tree, and finds the truth of the tree from the definitions of the operators, without `bind`, `eval` or `sema`. The
+// clauses must have the same truth in random behaviors. In an instance, the tree gets the values that the module sees,
+// and its `ENABLED` tries all values of the variables of that module.
+namespace model
+
+/// A number from 0 to 2, or a count for the recursion.
+@derive(Eq, Show)
+enum Number {
+    Lit(i32)
+    X
+    Y
+    /// A parameter or a bound variable.
+    Name(str)
+    /// `(a + b) % 3`
+    Sum(Number, Number)
+    /// `name - 1`
+    Less(str)
+}
+
+/// What a step does: both variables get a value, if the guard holds.
+struct Move { guard: Relation, x: Number, y: Number, other: Option<(Number, Number)> }
+
+struct Relation { left: Number, right: Number, is_equal: bool }
+
+/// The subscript.
+@derive(Copy)
+enum View { X, Y, Both }
+
+/// The others are indexes into `World.nodes`.
+enum Node {
+    Constant(bool)
+    Compares(Relation)
+    AlwaysBox(Move, View)
+    EventuallyAngle(Move, View)
+    Fair(syntax.Fairness, Move, View)
+    Not(u64)
+    All([u64; 2])
+    Any([u64; 2])
+    Implies([u64; 2])
+    Equiv([u64; 2])
+    LeadsTo([u64; 2])
+    Always(u64)
+    Eventually(u64)
+    If(u64, u64, u64)
+    /// `is_all`, one name or a tuple of names, and the elements.
+    Each { is_all: bool, names: Vec<str>, elements: Vec<Vec<i32>>, body: u64 }
+    /// `LET name(parameter) == text IN body`, or `LET name == text IN body`
+    Let { name: str, parameter: Option<str>, text: u64, body: u64 }
+    /// A definition of the module, or of a `LET` if there is one with this name.
+    Call { name: str, arguments: Vec<Given> }
+    /// A parameter that is a formula, or a definition of a `LET` without a parameter.
+    Formula(str)
+}
+
+enum Given {
+    Number(Number)
+    Formula(u64)
+    /// `LAMBDA parameter : body`
+    Lambda(str, u64)
+}
+
+/// What a name means: an argument with the names around it, or an operator.
+enum Meaning {
+    Number(Number)
+    Formula(u64)
+    Operator { parameters: Vec<str>, text: u64 }
+}
+
+/// One name of a scope, and the scope around it.
+struct Opened { name: str, meaning: Meaning, scope: u64, outer: u64 }
+
+struct World {
+    tape: std.Tape
+    nodes: Vec<Node>
+    /// The definitions of the module, with their parameters.
+    globals: Vec<(str, Vec<str>, u64)>
+    text: str
+    next_name: u64
+    /// Names of numbers, formulas and operators with one number that the text can use here.
+    numbers: Vec<str>
+    formulas: Vec<str>
+    operators: Vec<str>
+    is_quantified: bool
+    /// The scopes of a reading. 0 is the module.
+    entries: Vec<Opened>
+}
+
+fn World.pick(mut w: World, count: u64) -> u64 { w.tape.pick(count) }
+
+fn World.fresh(mut w: World, letter: str) -> str {
+    w.next_name += 1
+    "$letter${w.next_name}"
+}
+
+fn World.add(mut w: World, move node: Node) -> u64 {
+    w.nodes.push(node)
+    w.nodes.len() - 1
+}
+
+fn number_text(number: Number) -> str {
+    match number {
+        .Lit(n) => "$n"
+        .X => "x"
+        .Y => "y"
+        .Name(name) => name.clone()
+        .Sum(a, b) => "((${number_text(a)} + ${number_text(b)}) % 3)"
+        .Less(name) => "$name - 1"
+    }
+}
+
+fn relation_text(one: Relation) -> str {
+    "${number_text(one.left)} ${if one.is_equal { "=" } else { "<" }} ${number_text(one.right)}"
+}
+
+fn move_text(one: Move) -> str {
+    let both = "x' = ${number_text(one.x)} /\\ y' = ${number_text(one.y)}"
+    let steps = if one.other is .Some((x, y)) {
+        "(($both) \\/ (y' = ${number_text(y)} /\\ x' = ${number_text(x)}))"
+    } else {
+        both
+    }
+    "${relation_text(one.guard)} /\\ $steps"
+}
+
+fn view_text(view_of: View) -> str {
+    match view_of {
+        .X => "x"
+        .Y => "y"
+        .Both => "<<x, y>>"
+    }
+}
+
+fn World.number(mut w: World) -> Number {
+    match w.pick(6) {
+        0 | 1 => .Lit(w.pick(3).to_i32())
+        2 => .X
+        3 => .Y
+        4 => .Sum(w.leaf(), w.leaf())
+        _ => w.leaf()
+    }
+}
+
+fn World.leaf(mut w: World) -> Number {
+    if !w.numbers.is_empty() && w.pick(4) > 0 { return .Name(w.numbers[w.pick(w.numbers.len())].clone()) }
+    match w.pick(3) {
+        0 => .X
+        1 => .Y
+        _ => .Lit(w.pick(3).to_i32())
+    }
+}
+
+fn World.relation(mut w: World) -> Relation { Relation { left: w.number(), right: w.number(), is_equal: w.pick(3) > 0 } }
+
+fn World.movement(mut w: World) -> Move {
+    let other: Option<(Number, Number)> = if w.pick(3) == 0 { .Some((w.number(), w.number())) } else { .None }
+    Move { guard: w.relation(), x: w.number(), y: w.number(), other }
+}
+
+fn World.subscript(mut w: World) -> View { [View.X, .Y, .Both][w.pick(3)] }
+
+/// A formula and its text, which is in parentheses if it is not one word.
+fn World.formula(mut w: World, depth: u64) -> (u64, str) {
+    if depth == 0 { return w.small() }
+    let d = depth - 1
+    match w.pick(17) {
+        0 => {
+            let (a, text) = w.formula(d)
+            (w.add(.Not(a)), "(~$text)")
+        }
+        1 | 2 => w.pair(d, "/\\", { two => .All(two) })
+        3 | 4 => w.pair(d, "\\/", { two => .Any(two) })
+        5 => w.pair(d, "=>", { two => .Implies(two) })
+        6 => w.pair(d, "<=>", { two => .Equiv(two) })
+        7 => w.pair(d, "~>", { two => .LeadsTo(two) })
+        8 => {
+            let (a, text) = w.formula(d)
+            (w.add(.Always(a)), "([]$text)")
+        }
+        9 => {
+            let (a, text) = w.formula(d)
+            (w.add(.Eventually(a)), "(<>$text)")
+        }
+        10 => {
+            let one = w.relation()
+            let (a, yes) = w.formula(d)
+            let (b, no) = w.formula(d)
+            let text = "(IF ${relation_text(one)} THEN $yes ELSE $no)"
+            let condition = w.add(.Compares(one))
+            (w.add(.If(condition, a, b)), text)
+        }
+        11 | 12 => w.quantified(d)
+        13 => w.local_definition(d)
+        14 | 15 => w.call(d)
+        _ => w.small()
+    }
+}
+
+fn World.pair(mut w: World, depth: u64, operator: str, make: |[u64; 2]| -> Node) -> (u64, str) {
+    let (a, left) = w.formula(depth)
+    let (b, right) = w.formula(depth)
+    let node = make([a, b])
+    // The list with bullets is another expression than the operator.
+    let is_list = (operator == "/\\" || operator == "\\/") && !left.contains("\n") && !right.contains("\n") && w.pick(3) == 0
+    (w.add(node), if is_list { "($operator $left $operator $right)" } else { "($left $operator $right)" })
+}
+
+fn World.small(mut w: World) -> (u64, str) {
+    match w.pick(9) {
+        0 => {
+            let answer = w.pick(2) == 0
+            (w.add(.Constant(answer)), if answer { "TRUE" } else { "FALSE" })
+        }
+        1 | 2 => {
+            let one = w.relation()
+            let text = "(${relation_text(one)})"
+            // A label has the bound variables around it as its parameters, so only use one where there are none.
+            if !w.is_quantified && w.numbers.is_empty() && w.pick(4) == 0 { text = "(${w.fresh("lab")} :: ${relation_text(one)})" }
+            (w.add(.Compares(one)), text)
+        }
+        3 | 4 | 5 => {
+            let (step, by) = (w.movement(), w.subscript())
+            let strength: syntax.Fairness = if w.pick(2) == 0 { .Weak } else { .Strong }
+            let text = "${if strength == .Weak { "WF" } else { "SF" }}_${view_text(by)}(${move_text(step)})"
+            (w.add(.Fair(strength, step, by)), text)
+        }
+        6 => {
+            let (step, by) = (w.movement(), w.subscript())
+            let text = "([][${move_text(step)}]_${view_text(by)})"
+            (w.add(.AlwaysBox(step, by)), text)
+        }
+        7 => {
+            let (step, by) = (w.movement(), w.subscript())
+            let text = "(<><<${move_text(step)}>>_${view_text(by)})"
+            (w.add(.EventuallyAngle(step, by)), text)
+        }
+        _ => {
+            if w.formulas.is_empty() { return w.small() }
+            let name = w.formulas[w.pick(w.formulas.len())].clone()
+            (w.add(.Formula(name.clone())), name)
+        }
+    }
+}
+
+fn World.quantified(mut w: World, depth: u64) -> (u64, str) {
+    let count = 1 + w.pick(2)
+    let names = [w.fresh("q") for _ in 0..count]
+    let elements = [[w.pick(3).to_i32() for _ in 0..count] for _ in 0..w.pick(4)]
+    let written = [std.text.join(["$n" for n in element], ", ") for element in elements]
+    let pattern = names[0].clone()
+    if count > 1 {
+        pattern = "<<${std.text.join(names, ", ")}>>"
+        written = ["<<$element>>" for element in written]
+    }
+    let was = w.is_quantified
+    w.is_quantified = true
+    for name in names { w.numbers.push(name.clone()) }
+    let (body, inner) = w.formula(depth)
+    w.numbers.truncate(w.numbers.len() - count)
+    w.is_quantified = was
+    let is_all = w.pick(2) == 0
+    let text = "(${if is_all { "\\A" } else { "\\E" }} $pattern \\in {${std.text.join(written, ", ")}} : $inner)"
+    (w.add(.Each { is_all, names, elements, body }), text)
+}
+
+fn World.local_definition(mut w: World, depth: u64) -> (u64, str) {
+    let name = w.fresh("L")
+    if w.pick(2) == 0 {
+        let (text, written) = w.formula(depth)
+        w.formulas.push(name.clone())
+        let (body, inner) = w.formula(depth)
+        w.formulas.truncate(w.formulas.len() - 1)
+        let all = "(LET $name == $written IN $inner)"
+        return (w.add(.Let { name, parameter: .None, text, body }), all)
+    }
+    let parameter = w.fresh("p")
+    w.numbers.push(parameter.clone())
+    let (text, written) = w.formula(depth)
+    w.numbers.truncate(w.numbers.len() - 1)
+    w.operators.push(name.clone())
+    let (body, inner) = w.formula(depth)
+    w.operators.truncate(w.operators.len() - 1)
+    let all = "(LET $name($parameter) == $written IN $inner)"
+    (w.add(.Let { name, parameter: .Some(parameter), text, body }), all)
+}
+
+/// Calls an operator of the text around it, or a new one of the module.
+fn World.call(mut w: World, depth: u64) -> (u64, str) {
+    if !w.operators.is_empty() && w.pick(2) == 0 {
+        let name = w.operators[w.pick(w.operators.len())].clone()
+        let given = w.number()
+        let text = "$name(${number_text(given)})"
+        return (w.add(.Call { name, arguments: [.Number(given)] }), text)
+    }
+    if w.pick(4) == 0 { return w.recursive_call(depth) }
+    let arguments: Vec<Given> = []
+    let texts: Vec<str> = []
+    let declared: Vec<str> = []
+    let parameters: Vec<str> = []
+    let (numbers, formulas, operators): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for _ in 0..w.pick(3) + 1 {
+        match w.pick(4) {
+            0 | 1 => {
+                let name = w.fresh("n")
+                let given = w.number()
+                texts.push(number_text(given))
+                arguments.push(.Number(given))
+                declared.push(name.clone())
+                numbers.push(name.clone())
+                parameters.push(name)
+            }
+            2 => {
+                let name = w.fresh("f")
+                let (given, text) = w.formula(depth)
+                texts.push(text)
+                arguments.push(.Formula(given))
+                declared.push(name.clone())
+                formulas.push(name.clone())
+                parameters.push(name)
+            }
+            _ => {
+                let (name, parameter) = (w.fresh("g"), w.fresh("z"))
+                w.numbers.push(parameter.clone())
+                let (given, text) = w.formula(depth)
+                w.numbers.truncate(w.numbers.len() - 1)
+                texts.push("LAMBDA $parameter : $text")
+                arguments.push(.Lambda(parameter, given))
+                declared.push("$name(_)")
+                operators.push(name.clone())
+                parameters.push(name)
+            }
+        }
+    }
+    let name = w.fresh("D")
+    w.define(name, declared, parameters, numbers, formulas, operators, depth)
+    (w.add(.Call { name: name.clone(), arguments }), "$name(${std.text.join(texts, ", ")})")
+}
+
+/// Writes a definition whose text only knows its own parameters.
+fn World.define(
+    mut w: World
+    name: str
+    declared: Vec<str>
+    parameters: Vec<str>
+    move numbers: Vec<str>
+    move formulas: Vec<str>
+    move operators: Vec<str>
+    depth: u64
+) {
+    let outer = (
+        std.mem.replace(mut w.numbers, numbers), std.mem.replace(mut w.formulas, formulas)
+        std.mem.replace(mut w.operators, operators), w.is_quantified
+    )
+    w.is_quantified = false
+    let (body, text) = w.formula(depth)
+    w.numbers = outer.0
+    w.formulas = outer.1
+    w.operators = outer.2
+    w.is_quantified = outer.3
+    w.globals.push((name.clone(), parameters.clone(), body))
+    w.text.push("$name(${std.text.join(declared, ", ")}) == $text\n")
+}
+
+/// `R(n) == IF n = 0 THEN base ELSE (step OPERATOR R(n - 1))`, where the step can use `n`.
+fn World.recursive_call(mut w: World, depth: u64) -> (u64, str) {
+    let (name, count) = (w.fresh("R"), w.fresh("c"))
+    let outer = (
+        std.mem.replace(mut w.numbers, []), std.mem.replace(mut w.formulas, []), std.mem.replace(mut w.operators, [])
+        w.is_quantified
+    )
+    w.is_quantified = false
+    let (base, first) = w.formula(depth)
+    w.numbers.push(count.clone())
+    let (step, second) = w.formula(depth)
+    w.numbers = outer.0
+    w.formulas = outer.1
+    w.operators = outer.2
+    w.is_quantified = outer.3
+    let again = w.add(.Call { name: name.clone(), arguments: [.Number(.Less(count.clone()))] })
+    let is_all = w.pick(2) == 0
+    let rest = w.add(if is_all { .All([step, again]) } else { .Any([step, again]) })
+    let ends = w.add(.Compares(Relation { left: .Name(count.clone()), right: .Lit(0), is_equal: true }))
+    let body = w.add(.If(ends, base, rest))
+    w.globals.push((name.clone(), [count.clone()], body))
+    w.text.push("RECURSIVE $name(_)\n$name($count) == IF $count = 0 THEN $first ELSE ($second ${if is_all { "/\\" } else { "\\/" }} $name($count - 1))\n")
+    let times = w.pick(3).to_i32() + 1
+    (w.add(.Call { name: name.clone(), arguments: [.Number(.Lit(times))] }), "$name($times)")
+}
+
+/// The values of `x` and `y` in each state of a behavior.
+struct Run { states: Vec<(i32, i32)>, back: u64 }
+
+fn Run.after(run: Run, at: u64) -> u64 { if at + 1 < run.states.len() { at + 1 } else { run.back } }
+
+fn World.entry(w: World, name: str, scope: u64) -> u64 {
+    let at = scope
+    while at > 0 && w.entries[at].name != name { at = w.entries[at].outer }
+    at
+}
+
+fn World.value(w: World, number: Number, scope: u64, state: (i32, i32)) -> i32 {
+    match number {
+        .Lit(n) => n
+        .X => state.0
+        .Y => state.1
+        .Sum(a, b) => (w.value(a, scope, state) + w.value(b, scope, state)) % 3
+        .Name(name) => w.named_value(name, scope, state)
+        .Less(name) => w.named_value(name, scope, state) - 1
+    }
+}
+
+fn World.named_value(w: World, name: str, scope: u64, state: (i32, i32)) -> i32 {
+    let found = w.entry(name, scope)
+    match w.entries[found].meaning {
+        .Number(given) => w.value(given, w.entries[found].scope, state)
+        _ => -99
+    }
+}
+
+fn World.passes(w: World, one: Relation, scope: u64, state: (i32, i32)) -> bool {
+    let (left, right) = (w.value(one.left, scope, state), w.value(one.right, scope, state))
+    if one.is_equal { left == right } else { left < right }
+}
+
+fn World.is_angle(w: World, one: Move, by: View, scope: u64, now: (i32, i32), next: (i32, i32)) -> bool {
+    let fits = next == (w.value(one.x, scope, now), w.value(one.y, scope, now))
+    if one.other is .Some((x, y)) { fits = fits || next == (w.value(x, scope, now), w.value(y, scope, now)) }
+    fits && w.passes(one.guard, scope, now) && is_changed(by, now, next)
+}
+
+fn is_changed(by: View, now: (i32, i32), next: (i32, i32)) -> bool {
+    match by {
+        .X => now.0 != next.0
+        .Y => now.1 != next.1
+        .Both => now != next
+    }
+}
+
+fn World.is_enabled(w: World, one: Move, by: View, scope: u64, now: (i32, i32)) -> bool {
+    // A parameter of a recursion can be 3.
+    for x: i32 in 0..4 {
+        for y: i32 in 0..4 { if w.is_angle(one, by, scope, now, (x, y)) { return true } }
+    }
+    false
+}
+
+/// Whether the formula holds from the state `at` on.
+fn World.holds(mut w: World, node: u64, scope: u64, run: Run, at: u64) -> bool {
+    let first = std.num.min(at, run.back)
+    let count = run.states.len()
+    match w.nodes[node].clone() {
+        .Constant(answer) => answer
+        .Compares(one) => w.passes(one, scope, run.states[at])
+        .AlwaysBox(step, by) => {
+            for i in first..count {
+                let (now, next) = (run.states[i], run.states[run.after(i)])
+                if is_changed(by, now, next) && !w.is_angle(step, by, scope, now, next) { return false }
+            }
+            true
+        }
+        .EventuallyAngle(step, by) => {
+            for i in first..count {
+                if w.is_angle(step, by, scope, run.states[i], run.states[run.after(i)]) { return true }
+            }
+            false
+        }
+        .Fair(strength, step, by) => {
+            let (enabled, steps): (u64, u64) = (0, 0)
+            for i in run.back..count {
+                if w.is_enabled(step, by, scope, run.states[i]) { enabled += 1 }
+                if w.is_angle(step, by, scope, run.states[i], run.states[run.after(i)]) { steps += 1 }
+            }
+            steps > 0 || (if strength == .Weak { enabled < count - run.back } else { enabled == 0 })
+        }
+        .Not(a) => !w.holds(a, scope, run, at)
+        .All(two) => w.holds(two[0], scope, run, at) && w.holds(two[1], scope, run, at)
+        .Any(two) => w.holds(two[0], scope, run, at) || w.holds(two[1], scope, run, at)
+        .Implies(two) => !w.holds(two[0], scope, run, at) || w.holds(two[1], scope, run, at)
+        .Equiv(two) => w.holds(two[0], scope, run, at) == w.holds(two[1], scope, run, at)
+        .LeadsTo(two) => {
+            for i in first..count {
+                if w.holds(two[0], scope, run, i) && !w.holds_sometime(two[1], scope, run, i) { return false }
+            }
+            true
+        }
+        .Always(a) => {
+            for i in first..count { if !w.holds(a, scope, run, i) { return false } }
+            true
+        }
+        .Eventually(a) => w.holds_sometime(a, scope, run, at)
+        .If(condition, yes, no) => w.holds(if w.holds(condition, scope, run, at) { yes } else { no }, scope, run, at)
+        .Each { is_all, names, elements, body } => {
+            for element in elements {
+                let inner = scope
+                for i in 0..names.len() { inner = w.open(names[i], .Number(.Lit(element[i])), 0, inner) }
+                if w.holds(body, inner, run, at) != is_all { return !is_all }
+            }
+            is_all
+        }
+        .Let { name, parameter, text, body } => {
+            let meaning: Meaning = if parameter is .Some(one) { .Operator { parameters: [one], text } } else { .Formula(text) }
+            let inner = w.open(name, meaning, scope, scope)
+            w.holds(body, inner, run, at)
+        }
+        .Formula(name) => {
+            let found = w.entry(name, scope)
+            let outer = w.entries[found].scope
+            if w.entries[found].meaning is .Formula(given) { w.holds(given, outer, run, at) } else { false }
+        }
+        .Call { name, arguments } => {
+            let found = w.entry(name, scope)
+            let (parameters, text, home): (Vec<str>, u64, u64) = ([], 0, 0)
+            if found > 0 {
+                home = w.entries[found].scope
+                if w.entries[found].meaning.clone() is .Operator { parameters: own, text: body } {
+                    parameters = own
+                    text = body
+                }
+            } else {
+                for (known, own, body) in w.globals { 
+                    if known != name { continue }
+                    parameters = own.clone()
+                    text = body
+                }
+            }
+            let inner = home
+            for i in 0..arguments.len() {
+                let meaning: Meaning = match arguments[i].clone() {
+                    .Number(given) => .Number(given)
+                    .Formula(given) => .Formula(given)
+                    .Lambda(parameter, body) => .Operator { parameters: [parameter], text: body }
+                }
+                inner = w.open(parameters[i], meaning, scope, inner)
+            }
+            w.holds(text, inner, run, at)
+        }
+    }
+}
+
+fn World.holds_sometime(mut w: World, node: u64, scope: u64, run: Run, at: u64) -> bool {
+    for i in std.num.min(at, run.back)..run.states.len() { if w.holds(node, scope, run, i) { return true } }
+    false
+}
+
+/// A scope in which `name` has a meaning. `home` is the scope of the meaning.
+fn World.open(mut w: World, name: str, move meaning: Meaning, home: u64, outer: u64) -> u64 {
+    w.entries.push(Opened { name: name.clone(), meaning, scope: home, outer })
+    w.entries.len() - 1
+}
+
+/// How the variables `x` and `y` of the module follow from those of the root module.
+const PLACES: [(str, str); 5] = [
+    ("", ""), ("Plain == INSTANCE Inner WITH x <- x, y <- y", "Plain!"), ("Same == INSTANCE Inner WITH x <- y, y <- y", "Same!")
+    ("Next1(k) == INSTANCE Inner WITH x <- (x + k) % 3, y <- x", "Next1(1)!"), ("Fixed == INSTANCE Inner WITH x <- 1, y <- y", "Fixed!")
+]
+
+fn seen_in(place: u64, x: i32, y: i32) -> (i32, i32) {
+    match place {
+        2 => (y, y)
+        3 => ((x + 1) % 3, x)
+        4 => (1, y)
+        _ => (x, y)
+    }
+}
+
+const FORMULAS: u64 = 6
+
+@timeout(ms: 120000)
+test "the clauses of random formulas have the truth that the operators define" (seed: u64) {
+    let w = World {
+        tape: std.tape.fresh(seed), nodes: [], globals: [], text: "", next_name: 0, numbers: [], formulas: [], operators: []
+        is_quantified: false, entries: [Opened { name: "", meaning: .Number(.Lit(0)), scope: 0, outer: 0 }]
+    }
+    let roots: Vec<u64> = []
+    for i in 0..FORMULAS {
+        let (node, text) = w.formula(3)
+        roots.push(node)
+        // `x` never is 9, so this only keeps the property in one piece.
+        w.text.push("T$i == <>(x = 9) \\/ $text\n")
+    }
+    for place in 0..PLACES.len() {
+        let (instance, prefix) = PLACES[place]
+        let spec = "Spec == x = 0 /\\ y = 0 /\\ [][UNCHANGED <<x, y>>]_<<x, y>>\n"
+        let names = [i for i in 0..FORMULAS]
+        let listed = std.text.join(["P$i" for i in names], " ")
+        let uses = std.text.join(["P$i == ${prefix}T$i\n" for i in names], "")
+        let header = "EXTENDS Integers\nVARIABLES x, y\n"
+        let modules: [(str, str); 2] = [
+            ("M", if place == 0 { "$header$spec${w.text}$uses" } else { "$header$spec$instance\n$uses" }), ("Inner", "$header${w.text}")
+        ]
+        let model = bound(modules, "SPECIFICATION Spec PROPERTIES $listed") catch {
+            Broken { reason } => {
+                dbg("$reason\n${w.text}")
+                fail Broken { reason }
+            }
+            error => {
+                dbg("$error\n${w.text}")
+                fail Broken { reason: "$error" }
+            }
+        }
+        let .Some(liveness) = model.liveness.clone() else { fail Broken { reason: "no liveness" } }
+        assert liveness.claimed.len() == FORMULAS
+        for _ in 0..4 {
+            let count = 1 + w.pick(4)
+            let run = Run { states: [], back: w.pick(count) }
+            let states: Vec<value.Value> = []
+            for _ in 0..count {
+                let (x, y) = (w.pick(3).to_i32(), w.pick(3).to_i32())
+                run.states.push(seen_in(place, x, y))
+                states.push(model.arena.tuple([model.arena.int(x), model.arena.int(y)]))
+            }
+            let found = truths(mut model, liveness, Lasso { states, back: run.back })?
+            for i in 0..FORMULAS {
+                let wanted = w.holds(roots[i], 0, run, 0)
+                let answer = found[liveness.claimed[i].index.to_u64()][0]
+                if answer != wanted {
+                    dbg("${prefix}T$i is $answer and not $wanted in ${run.states}, back to ${run.back}\n${w.text}")
+                    assert false
+                }
+            }
+        }
+    }
+}

@@ -6,8 +6,9 @@
 // MIT license, see THIRD-PARTY-NOTICES.md
 namespace model
 
-// There are two levels here. `bound_of` is TLC's estimate. It follows the replacements of the configuration, and it
-// decides what becomes of a conjunct. `level_of` is SANY's level, which goes by the text.
+// There are three levels here. `bound_of` is TLC's estimate. It follows the replacements of the configuration, and it
+// decides what becomes of a conjunct. `level_of` is SANY's level, which goes by the text. `highest_of` is never too
+// low, and decides how far `bind_liveness` divides a formula.
 
 priv fn higher(one: sema.Level, other: sema.Level) -> sema.Level { if one > other { one } else { other } }
 
@@ -24,9 +25,15 @@ priv fn learn_bounds(mut b: Binder) {
         if bounds[i] == .Constant && names_variable(b, sema.Definition.Id { index: i.to_u32() }) { bounds[i] = .State }
         for id in used { users[id.index.to_u64()].push(i.to_u32()) }
     }
+    spread_levels(mut bounds, users)
+    b.bounds = bounds
+}
+
+/// Gives each definition the highest level of those that it uses. `users[i]` are the users of `spec.definitions[i]`.
+priv fn spread_levels(mut bounds: Vec<sema.Level>, users: Vec<Vec<u32>>) {
     let levels: [sema.Level; 3] = [.Temporal, .Action, .State]
     for level in levels {
-        let waiting: Vec<u32> = [i.to_u32() for i in 0..count if bounds[i] == level]
+        let waiting: Vec<u32> = [i.to_u32() for i in 0..bounds.len() if bounds[i] == level]
         while waiting.try_pop() is .Some(id) {
             for user in users[id.to_u64()] {
                 if bounds[user.to_u64()] >= level { continue }
@@ -35,7 +42,6 @@ priv fn learn_bounds(mut b: Binder) {
             }
         }
     }
-    b.bounds = bounds
 }
 
 /// Whether the text that an `INSTANCE` copied has a name that is also a variable of the root module. TLC goes by
@@ -113,6 +119,98 @@ priv fn scan_bound(
                 }
                 pending.push((body, scope))
             }
+            _ => for child in sema.children(b.spec, expr) { pending.push((child, scope)) }
+        }
+    }
+    level
+}
+
+/// Fills `highest`, as `learn_bounds` does with `bounds`.
+priv fn learn_highest(mut b: Binder) {
+    let count = b.spec.definitions.len()
+    let nobody: Vec<u32> = []
+    let users: Vec<Vec<u32>> = [nobody.clone() for _ in 0..count]
+    let levels: Vec<sema.Level> = Vec.filled(count, .Constant)
+    for i in 0..count {
+        let .Expr(body) = b.spec.definitions[i].body else { continue }
+        let used: Vec<sema.Definition.Id> = []
+        levels[i] = scan_highest(b, body, MODULE_SCOPE, mut used)
+        for id in used { users[id.index.to_u64()].push(i.to_u32()) }
+    }
+    spread_levels(mut levels, users)
+    b.highest = levels
+}
+
+/// A level that the expression cannot exceed. `bound_of` can be too low: it overlooks an operator that is an argument,
+/// and everything in an operator with the name of a variable. Every argument counts here, also one that the operator
+/// ignores.
+priv fn highest_of(b: Binder, expr: sema.Expr.Id, scope: u32) -> sema.Level {
+    let used: Vec<sema.Definition.Id> = []
+    let level = scan_highest(b, expr, scope, mut used)
+    for id in used { level = higher(level, b.highest[id.index.to_u64()]) }
+    level
+}
+
+/// The level without what the definitions in `used` add.
+priv fn scan_highest(
+    b: Binder
+    start: sema.Expr.Id
+    start_scope: u32
+    mut used: Vec<sema.Definition.Id>
+) -> sema.Level {
+    let level: sema.Level = .Constant
+    let pending: Vec<(sema.Expr.Id, u32)> = [(start, start_scope)]
+    // The texts that a name leads to. Names can lead to one of them many times, and back to it.
+    let seen: Set<(u32, u32)> = Set.new()
+    while pending.try_pop() is .Some((id, scope)) {
+        let expr = expr_of(b, id)
+        match expr {
+            .Apply { operator: .Builtin(builtin), .. } => match builtin {
+                .Always | .Eventually | .LeadsTo | .PlusArrow => return .Temporal
+                .Prime | .Unchanged | .Cdot => level = higher(level, .Action)
+                .Enabled => level = higher(level, .State)
+                _ => for child in sema.children(b.spec, expr) { pending.push((child, scope)) }
+            }
+            .Apply { operator, arguments } => {
+                let symbols: Vec<sema.Symbol> = [operator]
+                for argument in b.spec.arguments.items(arguments) {
+                    match argument {
+                        .Expr(given) => pending.push((given, scope))
+                        .Operator(given) => symbols.push(given)
+                        .Lambda { body, .. } => pending.push((body, scope))
+                    }
+                }
+                for symbol in symbols {
+                    let text: (sema.Expr.Id, u32) = match resolve(b, symbol, scope) {
+                        (.Definition(found), home) => {
+                            if home == MODULE_SCOPE {
+                                used.push(found)
+                                continue
+                            }
+                            // A definition of a `LET` can use the names around it.
+                            let .Expr(body) = definition_of(b, found).body else { continue }
+                            (body, home)
+                        }
+                        (.Native(found), _) => {
+                            level = higher(level, eval.native_level(b.spec, found) ?? .Constant)
+                            continue
+                        }
+                        (.Expr { expr: given, scope: outer }, _) => (given, outer)
+                        (.Lambda { body, .. }, home) => (body, home)
+                        (.Itself, _) => {
+                            if symbol is .Variable(_) { level = higher(level, .State) }
+                            if symbol is .Definition(theorem) { used.push(theorem) }
+                            continue
+                        }
+                        (.Value(_) | .Literal(_) | .Table, _) => continue
+                    }
+                    if seen.insert((text.0.index, text.1)) { pending.push(text) }
+                }
+            }
+            .Fairness { .. } | .Temporal { .. } => return .Temporal
+            .BoxAction { .. } | .AngleAction { .. } => level = higher(level, .Action)
+            // Its definitions count where something uses them.
+            .Let { body, .. } => pending.push((body, scope))
             _ => for child in sema.children(b.spec, expr) { pending.push((child, scope)) }
         }
     }

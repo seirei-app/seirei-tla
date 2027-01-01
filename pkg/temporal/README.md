@@ -19,11 +19,40 @@ let finishes = formulas.eventually(is_done)
 let fair = formulas.weak_fair(ready, finish)
 let property = formulas.implies(fair, finishes)
 
-assert temporal.find_violation(graph, formulas, property) is .None
-assert temporal.find_violation(graph, formulas, finishes) is .Some(_)
+assert temporal.find_violation(graph, formulas, property)? is .None
+let found = temporal.find_violation(graph, formulas, finishes)?
+assert found is .Some(_)
 ```
 
 The second search returns a `Lasso`: a `stem` that runs once and a `cycle` that repeats forever. Here the stem is empty and the cycle is one stuttering position in `start`.
+
+`find_violation` is the short way for one search with the default limits. A caller that searches a graph while it grows makes the automaton once:
+
+```blood
+let automaton = temporal.Automaton.new(formulas, property, temporal.Limits.DEFAULT)?
+let now = automaton.find(graph)?
+```
+
+`holds(graph, formulas, formula, lasso)` judges one lasso. It evaluates the formula position by position and shares nothing with the automaton, so a caller can use it to check a lasso before it reports one.
+
+## Finite beginnings
+
+Some violations need no cycle. Once `x` is 2, no continuation satisfies `[](x # 2)`. `automaton.prefixes()` gives a search that finds such a beginning while the graph grows:
+
+```blood
+if automaton.prefixes() is .Some(prefixes) {
+    prefixes.add_initial(0)
+    let first = prefixes.explore(0, [ready], [1])
+    let second = prefixes.explore(1, [done], [])
+}
+```
+
+- Add the initial states first. Then explore each state once, in any order.
+- `explore` answers with a shortest beginning among the explored states as soon as there is one.
+- It looks only at states. A violation that an action predicate decides is left to `find`, also when another part of the formula needs no step.
+- There is no such search when only a whole behaviour or a step can violate the formula, or when it has a premise such as fairness that only a cycle decides. Then `prefixes` is `.None`.
+- It finds only a beginning that shows the violation by itself. `<>p /\ []~p` is false in every behaviour, but each half needs the whole behaviour, so `explore` never answers for it. `find` does.
+- `.None` from `explore` never means that the formula holds. Only `find` says that.
 
 ## Semantics
 
@@ -35,18 +64,33 @@ The second search returns a `Lasso`: a `stem` that runs once and a `cycle` that 
 - When no behaviour meets the fairness conditions, every property holds. TLC differs here. It checks `P`, `[]P` and `[][A]_v` without fairness, so it can report a violation that only an unfair behaviour reaches. To match TLC, check those parts on the states and steps instead.
 - A predicate that the graph does not declare traps. It never reads as false.
 
-## Cost
+## Cost and limits
 
-The search visits pairs of a state and a node of an automaton for the negated formula. That automaton can grow exponentially with the formula, and nothing limits it. Fairness does not make it grow when it is a premise of the whole formula, as in `implies(all([fair, ...]), property)`.
+The search visits pairs of a state and a node of an automaton for the negated formula. That automaton can grow exponentially with the formula. Fairness and `[]<>p` do not make it grow when they are premises of the whole formula, as in `implies(all([fair, ...]), property)`, and neither do `<>[]p` there and a property that is a disjunction of `<>[]p`. That needs a `p` that is a predicate or its negation for `[]<>p`, and any `p` for `<>[]p`.
+
+`Limits` bounds both parts. A search that needs more fails with `TooLarge`, which names the part and the limit. It never answers from an incomplete search. The limits count work and not time, so the same search fails or succeeds on every computer.
+
+| Limit | Counts | Default | What the default allows |
+|---|---|---|---|
+| `tableau` | Terms expanded, compared and stored for the automaton. A stored term counts 32 times. | 1,000,000,000 | Every formula that we tried failed within 1.6 seconds and 0.8 GB. |
+| `product` | Edges that one `find` tries | 100,000,000 | A graph of 5 million states and 50 million steps failed after 10 seconds and 2.3 GB, with the graph. |
+
+A conjunction of eight `<>p` or of six `p ~> q` on the left of `=>` fits. Seven `p ~> q` do not. On the right of `=>` the same conjunctions stay small, because their negation is a disjunction.
+
+The search for finite beginnings has no failure to report. After `product` edges it gives up and answers `.None` from then on. `find` still decides.
+
+With a million states, 5 million steps, weak fairness and `[]<>p`, the product has 2 million nodes and 18 million edges. `find` takes 2.7 seconds (median of 5 runs, 2.6 to 3.5) and the process peaks at 455 MB, which includes the graph. All of these are release builds on a shared 10-core Linux computer.
+
+A graph has fewer than 2^32 states and 2^32 steps.
 
 The lasso is not always the shortest one, but its cycle does not repeat itself and its stem does not end in a part of the cycle.
 
 ## How it works
 
-1. **Split.** The search looks for a behaviour that satisfies the negated formula. Fairness conditions that must hold as whole conjuncts leave the formula here. The rest goes to negation normal form.
+1. **Split.** The search looks for a behaviour that satisfies the negated formula. Fairness conditions and `[]<>p` with a literal `p` leave the formula here if they must hold as whole conjuncts, and all conjuncts `<>[]p`, `<>[]q` become one `<>[](p /\ q)`. The rest goes to negation normal form, where `[][]f` is `[]f`, `<><>f` is `<>f`, `<>[]<>f` is `[]<>f` and `[]<>[]f` is `<>[]f`. So nested signs cost nothing.
 2. **Tableau.** A node is a sorted set of terms that must all hold from the present on. An edge has a guard for the current state and step, the next node, and the `<>` terms that it postpones. A run is accepted when no `<>` term is postponed forever.
-3. **Product.** Breadth-first search pairs graph states with tableau nodes.
-4. **Fair cycle.** Tarjan's algorithm splits the product into components. A component is fair when its edges fulfil every postponed `<>` term and every fairness condition.
+3. **Product.** Breadth-first search pairs graph states with tableau nodes. An edge takes 12 bytes, because it stores no source: the edges of a node lie together, so a binary search finds it.
+4. **Fair cycle.** Tarjan's algorithm splits the product into components. A component is fair when its edges fulfil every postponed `<>` term and every condition that left the formula in the first step.
 
 Two reductions keep the tableau small, and each needs an argument:
 
@@ -54,6 +98,8 @@ Two reductions keep the tableau small, and each needs an argument:
 - **An edge is dropped when another edge of the node asks for a subset of its guard, next terms, and postponed terms.** At each position, a behaviour can take the edge that postpones only the `<>` terms that are still false there. The smaller edge is satisfied too, postpones no more, and leads to a node that the rest of the behaviour satisfies. So a term that comes true is never postponed forever.
 
 If a component never takes an action that strong fairness needs, a fair cycle in it can only avoid every state where that action is enabled. The search removes those states and splits what is left. If any other goal is unmet, no smaller part can meet it, so the search drops the component.
+
+A finite beginning decides the violation when it leads to the empty node, where nothing is left to satisfy. `Prefixes` follows only the guards on states. When a state is explored, it continues from every node that already waits there, so the order does not matter. It can leave out the stuttering steps: an edge of the tableau takes everything that one state can satisfy, so a repeated state never helps.
 
 No pass recurses. A formula always has a larger index than its parts, so the passes over formulas are loops over the indices. New code must keep that order.
 
@@ -67,7 +113,7 @@ blood lint
 blood test pkg/temporal
 ```
 
-The tests replay every lasso with an evaluator of their own. They also compare 10,000 random problems with a brute force that tries every lasso of up to 6 positions. To try other problems, pass more seeds:
+The tests replay every lasso with an evaluator of their own, and compare `holds` with it on 16,000 random lassos. They compare 10,000 random problems with a brute force that tries every lasso of up to 6 positions, and search 2,000 more with one automaton while the graph grows. They explore 20,000 random graphs in random order and compare every answer of `Prefixes` with a brute force over beginnings of up to 6 states. To try other problems, pass more seeds:
 
 ```sh
 blood test pkg/temporal/agreement_tests.blood --seeds 100:50 --release

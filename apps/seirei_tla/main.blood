@@ -79,13 +79,13 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
             },
             .Evaluate { include, file, names } => {
                 let spec = sema.load(file, include)?
-                provide { eval.World.Live } { print_values(spec, names)? }
+                provide { eval.World.Live, Environment(std.sys.Env.vars()) } { print_values(spec, names)? }
             },
             .States { include, init, next, allow_composition, file } => {
                 let spec = sema.load(file, include)?
-                provide { eval.World.Live } { print_states(spec, init, next, allow_composition)? }
+                provide { eval.World.Live, Environment(std.sys.Env.vars()) } { print_states(spec, init, next, allow_composition)? }
             },
-            .Bind { include, config, file } => provide { eval.World.Live } { bind(config, include, file)? },
+            .Bind { include, config, file } => provide { eval.World.Live, Environment(std.sys.Env.vars()) } { bind(config, include, file)? },
         }
     } catch {
         sema.Error { kind, path, location } => {

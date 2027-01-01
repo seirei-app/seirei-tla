@@ -2,11 +2,11 @@ namespace temporal
 
 /// A state in the `Graph` that made it.
 @derive(Copy, Eq, Hash, Show)
-pub struct State { priv index: u64 }
+pub struct State { priv index: u32 }
 
 /// A step in the `Graph` that made it. Two steps can join the same states with different labels.
 @derive(Copy, Eq, Hash, Show)
-pub struct Step { priv index: u64 }
+pub struct Step { priv index: u32 }
 
 /// The states and steps that a behaviour can take. Every state also has a stuttering step to itself
 /// that satisfies no action predicate. It is implicit, so do not add it.
@@ -22,7 +22,8 @@ priv struct Ends { priv source: State, priv target: State }
 
 /// A graph with no states. Its labels are the predicates with an `id` below `state_predicates` and
 /// below `action_predicates`. Any use of another `id` traps, because reading it as false could turn
-/// into a wrong verdict.
+/// into a wrong verdict. A graph has fewer than 2^32 states and fewer than 2^32 steps, and one more
+/// traps.
 pub fn Graph.new(state_predicates: u64, action_predicates: u64) -> Graph {
     Graph {
         state_labels: new_labels(state_predicates)
@@ -34,7 +35,7 @@ pub fn Graph.new(state_predicates: u64, action_predicates: u64) -> Graph {
 
 /// Adds a state where exactly `holding` are true. States are numbered from 0 in this order.
 pub fn Graph.add_state(mut graph: Graph, holding: [StatePredicate]) -> State {
-    State { index: graph.state_labels.add([predicate.id for predicate in holding]) }
+    State { index: std.arena.narrow_u32(graph.state_labels.add([predicate.id for predicate in holding])) }
 }
 
 pub fn Graph.add_initial(mut graph: Graph, state: State) {
@@ -44,30 +45,30 @@ pub fn Graph.add_initial(mut graph: Graph, state: State) {
 /// Adds a step that satisfies exactly `satisfied`. Steps are numbered from 0 in this order.
 pub fn Graph.add_step(mut graph: Graph, source: State, target: State, satisfied: [ActionPredicate]) -> Step {
     graph.ends.push(Ends { source: known_state(graph, source), target: known_state(graph, target) })
-    Step { index: graph.step_labels.add([predicate.id for predicate in satisfied]) }
+    Step { index: std.arena.narrow_u32(graph.step_labels.add([predicate.id for predicate in satisfied])) }
 }
 
 pub fn Graph.state_count(graph: Graph) -> u64 { graph.state_labels.rows }
 
 pub fn Graph.step_count(graph: Graph) -> u64 { graph.ends.len() }
 
-pub fn Graph.source(graph: Graph, step: Step) -> State { graph.ends[step.index].source }
+pub fn Graph.source(graph: Graph, step: Step) -> State { graph.ends[step.number()].source }
 
-pub fn Graph.target(graph: Graph, step: Step) -> State { graph.ends[step.index].target }
+pub fn Graph.target(graph: Graph, step: Step) -> State { graph.ends[step.number()].target }
 
 pub fn Graph.holds(graph: Graph, state: State, predicate: StatePredicate) -> bool {
-    graph.state_labels.contains(state.index, predicate.id)
+    graph.state_labels.contains(state.number(), predicate.id)
 }
 
 pub fn Graph.satisfies(graph: Graph, step: Step, predicate: ActionPredicate) -> bool {
-    graph.step_labels.contains(step.index, predicate.id)
+    graph.step_labels.contains(step.number(), predicate.id)
 }
 
 /// The position of `state` in the order that `add_state` was called.
-pub fn State.number(state: State) -> u64 { state.index }
+pub fn State.number(state: State) -> u64 { state.index.to_u64() }
 
 /// The position of `step` in the order that `add_step` was called.
-pub fn Step.number(step: Step) -> u64 { step.index }
+pub fn Step.number(step: Step) -> u64 { step.index.to_u64() }
 
 priv fn known_state(graph: Graph, state: State) -> State requires state.index < graph.state_labels.rows { state }
 
@@ -79,20 +80,22 @@ priv struct Labels {
 
 priv fn new_labels(columns: u64) -> Labels { Labels { columns, rows: 0, words: [] } }
 
-priv fn Labels.stride(labels: Labels) -> u64 { (labels.columns + 63) / 64 }
+fn Labels.stride(labels: Labels) -> u64 { (labels.columns + 63) / 64 }
 
-priv fn Labels.add(mut labels: Labels, columns: [u64]) -> u64 {
-    let start = labels.words.len()
+fn Labels.add(mut labels: Labels, columns: [u64]) -> u64 {
+    let row = labels.rows
     for _ in 0..labels.stride() { labels.words.push(0) }
-    for column in columns {
-        assert column < labels.columns
-        labels.words[start + column / 64] |= 1 << (column % 64)
-    }
     labels.rows += 1
-    labels.rows - 1
+    for column in columns { labels.set(row, column) }
+    row
 }
 
-priv fn Labels.contains(labels: Labels, row: u64, column: u64) -> bool {
+fn Labels.set(mut labels: Labels, row: u64, column: u64) {
+    assert row < labels.rows && column < labels.columns
+    labels.words[row * labels.stride() + column / 64] |= 1 << (column % 64)
+}
+
+fn Labels.contains(labels: Labels, row: u64, column: u64) -> bool {
     assert row < labels.rows && column < labels.columns
     labels.words[row * labels.stride() + column / 64] >> (column % 64) & 1 == 1
 }

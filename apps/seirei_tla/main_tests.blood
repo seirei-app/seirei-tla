@@ -306,10 +306,10 @@ test "check takes the arguments of the oracle and writes the messages of -tool" 
 
 test "check refuses what it cannot do, also as a message" {
     provide { std.sys.MemFs } {
-        let settings = "INIT Init\nNEXT Next\nPROPERTY Live"
-        let refused = check_root("$CYCLE\nLive == <>(x = 2)", settings, ["-tool"])?
+        let settings = "INIT Init\nNEXT Next\nVIEW Small"
+        let refused = check_root(CYCLE, settings, ["-tool"])?
         assert refused.status == 255
-        assert refused.out.contains("@!@!@STARTMSG 2156:1 @!@!@\nseirei-tla does not check the temporal property Live yet.\n")
+        assert refused.out.contains("@!@!@STARTMSG 2156:1 @!@!@\nseirei-tla does not check VIEW Small yet.\n")
         assert check_root(CYCLE, "INIT Init", ["--workers", "2"])?.status == 1
         let incomplete = check_root(CYCLE, "NEXT Next", ["--tool"])?
         assert incomplete.status == 151
@@ -318,6 +318,54 @@ test "check refuses what it cannot do, also as a message" {
         assert broken.status == 150
         assert broken.out.contains("@!@!@STARTMSG 3002:1 @!@!@\n")
         assert broken.err.contains("`nowhere` is not defined")
+    }
+}
+
+test "check shows a behavior without an end that violates a temporal property" {
+    provide { std.sys.MemFs } {
+        let ran = check_root("$CYCLE\nSpec == Init /\\ [][Next]_x\nLive == <>(x = 2)", "SPECIFICATION Spec\nPROPERTY Live", ["--verify-trace"])?
+        assert ran.status == 13
+        assert ran.err == ""
+        assert ran.out == "The model has 1 temporal property.
+Computing initial states...
+Finished computing initial states: 1 distinct state generated.
+Progress(3): 4 states generated, 3 distinct states found, 0 states left on queue.
+Checking temporal properties for the complete state space with 3 total distinct states.
+Error: Temporal property Live was violated.
+Error: The following behavior constitutes a counter-example:
+State 1: <Initial predicate>
+x = 0
+
+State 2: <Next line 5, col 9 to line 5, col 24 of module Root>
+x = 1
+
+State 3: Stuttering
+
+Finished checking temporal properties in 00s.
+4 states generated, 3 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 3.
+"
+        let back = check_root("$CYCLE\nSpec == Init /\\ [][Next]_x /\\ WF_x(Next)\nLive == <>[](x = 2)", "SPECIFICATION Spec\nPROPERTY Live", ["-tool"])?
+        assert back.status == 13
+        assert back.out.contains("@!@!@STARTMSG 2116:1 @!@!@\nTemporal property Live was violated.\n\n@!@!@ENDMSG 2116 @!@!@\n")
+        assert back.out.contains("@!@!@STARTMSG 2122:4 @!@!@\n1: Back to state: <Next line 5, col 9 to line 5, col 24 of module Root>\n\n@!@!@ENDMSG 2122 @!@!@\n")
+        assert back.out.contains("@!@!@STARTMSG 2267:0 @!@!@\nFinished checking temporal properties in 00s at ")
+    }
+}
+
+test "the time of a check has the words of TLC" {
+    let cases: [(u64, str); 4] = [(0, "00s"), (59, "59s"), (67, "01min 07s"), (7380, "02h 03min")]
+    for (seconds, wanted) in cases { assert checked_text(seconds) == "Finished checking temporal properties in $wanted" }
+}
+
+test "check tells IOEnv the environment variables and that it composes actions" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/spec")?
+        std.sys.write_text("/spec/IOUtils.tla", "---- MODULE IOUtils ----\nIOEnv == CHOOSE r \\in [STRING -> STRING] : TRUE\n====\n")?
+        let body = "LOCAL INSTANCE IOUtils\nASSUME DOMAIN IOEnv = {} /\\ TLCGet(\"-Dtlc2.tool.impl.Tool.cdot\") = \"true\"\nInit == x = 0\nNext == (x' = x + 1) \\cdot (x' = x % 2)"
+        let ran = check_root(body, "INIT Init\nNEXT Next", [])?
+        assert ran.status == 0
+        assert ran.out.contains("5 states generated, 2 distinct states found")
     }
 }
 

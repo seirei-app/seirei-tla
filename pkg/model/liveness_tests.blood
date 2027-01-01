@@ -1,0 +1,233 @@
+// What becomes of temporal formulas: the truth of their clauses in behaviors, and what `bind` refuses.
+namespace model
+
+/// Binds `Spec` with a PROPERTY whose text is `formula`, and compares its truth in each behavior. A property can be
+/// several conjuncts.
+fn check_claim(definitions: str, formula: str, settings: str, runs: [(str, str)]) fails { Error, Broken } {
+    let text = "$definitions\nClaim == $formula"
+    let model = bound_counter(text, "SPECIFICATION Spec PROPERTY Claim $settings")?
+    for (behavior, wanted) in runs {
+        let parts = claims(mut model, behavior)?
+        assert !parts.is_empty()
+        let found = if parts.contains("F") { "F" } else { "T" }
+        if found != wanted { dbg("$formula is $found in $behavior, and not $wanted") }
+        assert found == wanted
+    }
+}
+
+test "every temporal operator has its meaning" {
+    let cases: [(str, [(str, str); 3]); 17] = [
+        ("<>(x = 2)", [("0 (1 2)", "T"), ("(0)", "F"), ("2 (0)", "T")])
+        ("[]<>(x = 2)", [("0 (1 2)", "T"), ("(0)", "F"), ("2 (0)", "F")])
+        ("<>[](x = 2)", [("0 (1 2)", "F"), ("0 (2)", "T"), ("2 (0)", "F")])
+        ("x = 1 ~> x = 2", [("0 (1 2)", "T"), ("0 (1)", "F"), ("1 2 (0)", "T")])
+        ("x = 0 => <>(x = 2)", [("0 (1)", "F"), ("1 (0)", "T"), ("0 (2)", "T")])
+        ("<>(x = 1) <=> <>(x = 2)", [("0 (1)", "F"), ("(0)", "T"), ("0 1 (2)", "T")])
+        ("~<>(x = 1)", [("0 (1)", "F"), ("(0)", "T"), ("1 (0)", "F")])
+        ("<>(x = 1) \\/ []<>(x = 2)", [("0 (0)", "F"), ("1 (0)", "T"), ("0 (2)", "T")])
+        ("<>((x = 1) /\\ <>(x = 2))", [("1 (2)", "T"), ("2 (1)", "F"), ("(2 1)", "T")])
+        ("\\/ <>(x = 1)\n         \\/ /\\ <>(x = 2)\n            /\\ <>(x = 3)", [("1 (0)", "T"), ("2 (0)", "F"), ("2 (3)", "T")])
+        ("IF x = 0 THEN <>(x = 1) ELSE <>(x = 2)", [("0 (1)", "T"), ("0 (2)", "F"), ("1 (2)", "T")])
+        ("[][x' = x + 1]_x => <>(x = 9)", [("0 (1)", "F"), ("0 (2)", "T"), ("0 2 (9)", "T")])
+        ("<><<x' = x + 1>>_x", [("0 (1)", "T"), ("0 (2)", "F"), ("(0)", "F")])
+        ("<>[][x' = x + 1]_x", [("2 (0)", "T"), ("0 (1 2)", "F"), ("(0 1)", "F")])
+        ("WF_x(x' = x + 1)", [("0 (1)", "F"), ("0 (1 2)", "T"), ("(0 2)", "F")])
+        ("WF_x(x = 0 /\\ x' = 1)", [("(0)", "F"), ("(0 2)", "T"), ("(2)", "T")])
+        ("SF_x(x = 0 /\\ x' = 1)", [("(0)", "F"), ("(0 2)", "F"), ("(2)", "T")])
+    ]
+    for (formula, runs) in cases { check_claim("", formula, "", runs)? }
+}
+
+test "the bound value reaches every part under nested quantifiers and tuples" {
+    check_claim("", "\\A n \\in 1..2 : \\E m \\in {n, n + 2} : <>(x = m)", "", [
+        ("0 1 (2)", "T"), ("0 3 (4)", "T"), ("0 1 (3)", "F"), ("1 (4)", "T"), ("(1)", "F")
+    ])?
+    check_claim("", "\\A <<a, b>> \\in {<<0, 1>>, <<1, 2>>}, c \\in {5} : x = a ~> x = b \\/ x = c", "", [
+        ("0 1 (2)", "T"), ("0 (1)", "F"), ("0 (5)", "T"), ("(0)", "F"), ("(3)", "T")
+    ])?
+    check_claim("Go(n) == x = n /\\ x' = n + 1", "\\A n \\in 0..1 : WF_<<x, n>>(Go(n))", "", [
+        ("0 1 (2)", "T"), ("(0)", "F"), ("0 (1)", "F"), ("(0 1)", "T")
+    ])?
+    check_claim("Go(n) == x = n /\\ x' = n + 1", "\\E n \\in 0..1 : SF_x(Go(n))", "", [
+        ("(0 2)", "T"), ("(0 2 1 3)", "F"), ("(1 0 2)", "F"), ("(0 2 1)", "F")
+    ])?
+    check_claim("", "<>(x = 1) => \\A n \\in {} : <>(x = n)", "", [("(1)", "T")])?
+    check_claim("", "<>(x = 1) \\/ \\E n \\in {} : <>(x = n)", "", [("(0)", "F"), ("(1)", "T")])?
+}
+
+test "a quantifier over no element of a set is a constant" {
+    let model = bound_counter("Claim == <>(x = 1) \\/ \\E n \\in {} : <>(x = n)", "SPECIFICATION Spec PROPERTY Claim")?
+    assert model.liveness is .Some(liveness) && liveness.clauses.contains(.Constant(false))
+}
+
+test "a definition of a LET keeps the names around it" {
+    check_claim("", "\\A n \\in 1..2 : LET soon == <>(x = n) IN soon /\\ <>(x = n + 2 /\\ soon)", "", [("(1 2 3 4)", "T"), ("1 2 3 (4)", "F")])?
+}
+
+test "operators, LET, labels and recursion keep the values around a formula" {
+    check_claim("Leads(P, Q) == P ~> Q\nSoon(n) == <>(x = n)", "LET two == 2 IN Leads(x = 1, x = two) /\\ Soon(two + 1)", "", [
+        ("1 2 (3)", "T"), ("1 (3)", "F"), ("1 2 (4)", "F")
+    ])?
+    check_claim("Use(F(_), n) == F(n)", "LET two == 2 IN Use(LAMBDA k : <>(x = k + two), 1)", "", [("0 (3)", "T"), ("0 (2)", "F")])?
+    check_claim("Use(F(_), n) == F(n)\nSoon(k) == <>(x = k)", "Use(Soon, 1)", "", [("0 (1)", "T"), ("0 (2)", "F")])?
+    check_claim("", "\\A n \\in 1..2 : LET Soon(k) == <>(x = k + n) IN again(n) :: Soon(1)", "", [("2 (3)", "T"), ("0 (2)", "F")])?
+    check_claim("Inf(P) == []<>P", "Inf(<<x' = 1>>_x)", "", [("(0 1)", "T"), ("1 (0)", "F")])?
+    let all = "RECURSIVE Each(_)\nEach(n) == IF n = 0 THEN <>[](x = 0) ELSE <>(x = n) /\\ Each(n - 1)"
+    check_claim(all, "Each(3)", "", [("3 1 2 (0)", "T"), ("3 2 (0)", "F"), ("3 1 2 (0 4)", "F")])?
+    // The parameter of the last call is not the one that the LAMBDA means.
+    let passed = "RECURSIVE Last(_, _)\nLast(P(_), n) == IF n = 0 THEN <>(x = P(0)) ELSE Last(LAMBDA k : n + k, n - 1)"
+    check_claim(passed, "Last(LAMBDA k : 7, 2)", "", [("0 (1)", "T"), ("(0)", "F"), ("0 (2)", "F")])?
+    check_claim("", "[](LET q == 2 IN [x' = q]_x /\\ x < 9)", "", [("0 (2)", "T"), ("0 (1)", "F"), ("9 (2)", "F")])?
+}
+
+test "what the configuration replaces is what the clauses mean" {
+    let definitions = "CONSTANTS C, Members, F(_)\nFour == 4\nReal(n) == <>(x = n)\nFake(n) == TRUE\nSome == {1, 2}\nSoon(n) == x' = n"
+    check_claim(definitions, "<>(x = C) /\\ \\A m \\in Members : Fake(m) /\\ <>(x = F(m))", "CONSTANTS C <- Four Members <- Some Fake <- Real F(1) = 5 F(2) = 6", [
+        ("1 2 4 5 (6)", "T"), ("1 2 4 (5)", "F"), ("2 4 5 (6)", "F"), ("1 2 5 (6)", "F")
+    ])?
+    check_claim(definitions, "WF_x(Soon(C))", "CONSTANTS C = 3 Members = {1} F(1) = 5", [("(0)", "F"), ("0 (3)", "T")])?
+}
+
+test "what a replaced operator of an instance means" {
+    let modules: [(str, str); 2] = [
+        ("M", "EXTENDS Integers\nVARIABLE x\nOwn == <>(x = 1)\nOwnAt(k) == <>(x = k)\nAt(n) == INSTANCE Other WITH v <- x + n\nSpec == x = 0 /\\ [][x' = 1]_x\nClaim == At(5)!Live\nClaimAt == At(5)!LiveAt(1)")
+        ("Other", "EXTENDS Integers\nVARIABLE v\nLive == <>(v = 9)\nLiveAt(k) == <>(v = 8 + k)")
+    ]
+    let plain = bound(modules, "SPECIFICATION Spec PROPERTY Claim")?
+    assert [claims(mut plain, run)? for run in ["0 (1)", "0 (4)"]] == ["F", "T"]
+    let replaced = bound(modules, "SPECIFICATION Spec PROPERTY Claim CONSTANT Live <- [Other] Own")?
+    assert [claims(mut replaced, run)? for run in ["0 (1)", "0 (4)"]] == ["T", "F"]
+    let argued = bound(modules, "SPECIFICATION Spec PROPERTY ClaimAt CONSTANT LiveAt <- [Other] OwnAt")?
+    assert [claims(mut argued, run)? for run in ["0 (1)", "0 (5)"]] == ["T", "F"]
+}
+
+test "the conjuncts of the specification are assumed in the order of fairness and temporal" {
+    let definitions = "Full == Spec /\\ <>(x = 1) /\\ (\\A n \\in 1..2 : WF_x(x' = n)) /\\ SF_x(x' = 0)\nClaim == <>(x = 9) /\\ [](x < 9) /\\ [](x = 1 => <>(x = 0))"
+    let model = bound_counter(definitions, "SPECIFICATION Full PROPERTY Claim")?
+    assert model.fairness.len() == 2 && model.temporal.len() == 1 && model.implied_temporals.len() == 2
+    assert assumptions(mut model, "(0 1 2)")? == "TTT"
+    assert assumptions(mut model, "2 (1 0)")? == "FTT"
+    assert assumptions(mut model, "0 (2)")? == "FFF"
+    assert claims(mut model, "0 1 (9 0)")? == "TT"
+    assert claims(mut model, "0 (1)")? == "FF"
+}
+
+test "without a temporal property there is no liveness, and nothing refuses the specification" {
+    let definitions = "Odd == Spec /\\ (CASE x = 0 -> <>(x = 1) [] OTHER -> TRUE)\nClaim == [](x < 9) /\\ [][x' > x]_x"
+    assert bound_counter(definitions, "SPECIFICATION Odd PROPERTY Claim INVARIANT Small")?.liveness.is_none()
+    assert refusal("$definitions\nLive == <>(x = 1)", "SPECIFICATION Odd PROPERTY Live")?.starts_with("255 2213 ")
+}
+
+/// A module with two variables. In `Both`, they have different values in the next state.
+const INNER: str = "EXTENDS Integers
+VARIABLES u, v
+Both == u' = 1 /\\ v' = 2
+Weak == WF_<<u, v>>(Both)
+Strong == SF_<<u, v>>(Both)
+Up == WF_u(u' = u + 1)
+Given(p) == WF_<<u, v>>(p /\\ v' = 2)
+Never == Given(v' = 1)
+Sure == Given(u' = 1)
+RECURSIVE Steps(_)
+Steps(n) == IF n = 0 THEN u' = 1 ELSE Steps(n - 1) /\\ v' = n + 1
+Once == WF_<<u, v>>(Steps(1))
+Twice == WF_<<u, v>>(Steps(2))
+EachOf(S) == \\A n \\in S : WF_<<u, v>>(u' = n /\\ v' = n + 1)"
+
+fn mapped(claim: str) -> Model fails { Error, Broken } {
+    bound([
+        ("M", "EXTENDS Integers\nVARIABLE x\nSpec == x = 0 /\\ [][x' = (x + 1) % 3]_x\nSame == INSTANCE Inner WITH u <- x, v <- x\nNext1 == INSTANCE Inner WITH u <- x + 1, v <- x\nHalf(n) == INSTANCE Inner WITH u <- x \\div n, v <- x\nFixed == INSTANCE Inner WITH u <- 7, v <- x\nMiddle == INSTANCE Outer WITH w <- x\nFlat == WF_<<x, x>>(x' = 1 /\\ x' = 2)\nClaim == $claim")
+        ("Inner", INNER)
+        ("Outer", "EXTENDS Integers\nVARIABLE w\nI == INSTANCE Inner WITH u <- w, v <- w\nWeak == I!Weak")
+    ], "SPECIFICATION Spec PROPERTY Claim")?
+}
+
+// `ENABLED <<Both>>_<<u, v>>` is always true: the module can give `u` and `v` any values. No step of `x` is such a step,
+// because `x` stands for both. So the condition is false. Somebody who writes `x` for `u` and `v` first gets `Flat`,
+// which is never enabled and always true.
+test "the fairness of an instance is about the variables of its module" {
+    let cases: [(str, str); 12] = [
+        ("Flat", "T"), ("Same!Weak", "F"), ("Same!Strong", "F"), ("Next1!Weak", "F"), ("Half(2)!Weak", "T")
+        ("Fixed!Up", "F"), ("Same!Up", "T"), ("Same!Never", "T"), ("Same!Sure", "F"), ("Same!Once", "F")
+        ("Same!Twice", "T"), ("Middle!Weak", "F")
+    ]
+    for (claim, wanted) in cases {
+        let model = mapped(claim)?
+        let found = claims(mut model, "(0 1 2)")?
+        if found != wanted { dbg("$claim is $found") }
+        assert found == wanted
+    }
+    // 2 is the half of 4, and 5 is one more.
+    let each = mapped("Half(2)!EachOf({2}) /\\ Half(1)!EachOf({0, 1})")?
+    assert each.implied_temporals.len() >= 1
+    assert claims(mut each, "(0 5)")?.contains("F")
+}
+
+test "the states of ENABLED do not get the values of the step" {
+    let model = mapped("Same!Weak")?
+    let .Some(liveness) = model.liveness.clone() else { return }
+    let at = liveness.claimed[0].index.to_u64()
+    let .Fair { enabled, step, .. } = liveness.clauses[at] else { return }
+    assert holds_in(mut model, enabled, 0)? == "TRUE"
+    assert model.spec.levels_of(step.action.formula).level == .Action
+    let flat = mapped("Flat")?
+    let .Some(other) = flat.liveness.clone() else { return }
+    let .Fair { enabled: never, .. } = other.clauses[other.claimed[0].index.to_u64()] else { return }
+    assert holds_in(mut flat, never, 0)? == "FALSE"
+}
+
+test "the same formula has one definition in every clause" {
+    let definitions = "Fair == WF_vars(Next)\nFull == Spec /\\ Fair /\\ <>Small\nClaim == WF_vars(Next) => []<>Small /\\ \\A n \\in 1..3 : SF_vars(Next) \\/ <>(x < 4)"
+    let model = bound_counter(definitions, "SPECIFICATION Full PROPERTY Claim")?
+    let .Some(liveness) = model.liveness.clone() else { return }
+    let found: Set<(u32, u32, u32)> = Set.new()
+    let states: Set<u32> = Set.new()
+    for clause in liveness.clauses {
+        if clause is .Fair { step, enabled, .. } {
+            found.insert((step.action.formula.index, step.subscript.formula.index, enabled.formula.index))
+        }
+        if clause is .State(part) { states.insert(part.formula.index) }
+    }
+    assert found.len() == 1 && states.len() == 2
+}
+
+test "a temporal formula that cannot be divided is refused at its place" {
+    let definitions = "RECURSIVE Until(_)\nUntil(n) == IF n = 0 THEN <>(x = 1) ELSE Until(n - 1)\nStub(P(_), n) == TRUE\nReal(P(_), n) == IF n = 0 THEN P(0) ELSE Stub(LAMBDA k : <>(x = n + k), n - 1)\nBad == 1 = \"a\"\nStep == x' = 1\nYes == TRUE\nAgain == <>(x = 1)"
+    let prefix = "Claim == <>(x = 9) \\/ "
+    // The formula, what the configuration adds, and the status, the code, the place from the start of the formula and
+    // a part of the message.
+    let cases: [(str, str, str, u64, u64, str); 19] = [
+        ("(x = 0 -+-> x = 1)", "", "255 2213", 2, 17, "`-+->`")
+        ("(\\EE y : <>(x = y))", "", "255 2213", 2, 18, "`\\EE`")
+        ("(\\AA y : <>(x = y))", "", "255 2213", 2, 18, "`\\AA`")
+        ("[](x = 0 => \\EE y : x = y)", "", "255 2213", 13, 25, "`\\EE`")
+        ("CASE x = 0 -> <>(x = 1) [] OTHER -> TRUE", "", "255 2213", 1, 40, "`CASE`")
+        ("\\A n \\in {x} : <>(x = n)", "", "255 2213", 1, 24, "a set that is not constant")
+        ("\\E n \\in 0..x, m \\in {} : <>(x = n)", "", "255 2213", 1, 35, "a set that is not constant")
+        ("\\A n \\in Nat : <>(x = n)", "", "255 2213", 1, 24, "without a list of elements")
+        ("\\A n \\in {1, \"a\"} : <>(x = n)", "", "255 2213", 1, 29, "without a list of elements")
+        ("\\A <<n, m>> \\in {1} : <>(x = n)", "", "255 2213", 1, 31, "its tuple of names")
+        ("\\A n : <>(x = n)", "", "255 2213", 1, 16, "a quantifier without a set")
+        ("<>Bad", "", "255 1000", 3, 5, "has no value: ")
+        ("<>(3)", "", "255 2215", 4, 4, "is 3, not a boolean")
+        ("(IF 1 = \"a\" THEN <>(x = 1) ELSE TRUE)", "", "255 1000", 5, 11, "has no value: ")
+        ("Until(x)", "", "255 1005", 0, 0, "lead back to themselves")
+        ("Until(200)", "", "255 1005", 0, 0, "lead back to themselves")
+        ("[]<>Yes", "CONSTANT Yes <- Step", "255 2213", 0, 0, "neither `[A]_v` nor `<<A>>_v`")
+        ("Stub(LAMBDA k : TRUE, 2)", "CONSTANT Stub <- Real", "255 2213", 0, 0, "recursion passes on")
+        ("Again", "CONSTANT Again <- Claim", "255 1005", 0, 0, "lead back to themselves")
+    ]
+    for (formula, settings, wanted, from, to, message) in cases {
+        let found = refusal("$definitions\n$prefix$formula", "SPECIFICATION Spec PROPERTY Claim $settings")?
+        let line = COUNTER.split("\n").len() + definitions.split("\n").len() + 1
+        let place = if to == 0 { "of module M" } else { "line $line, col ${prefix.len() + from} to line $line, col ${prefix.len() + to} of module M" }
+        let fits = found.starts_with("$wanted ") && found.contains(message) && found.ends_with(place)
+        if !fits { dbg("$formula at $place: $found") }
+        assert fits
+    }
+}
+
+test "the limit for clauses stops a formula that grows without end" {
+    let definitions = "RECURSIVE Tree(_)\nTree(n) == IF n = 0 THEN <>(x = 1) ELSE Tree(n - 1) /\\ [](Tree(n - 1))\nClaim == <>(x = 1) /\\ Tree(40)"
+    assert refusal(definitions, "SPECIFICATION Spec PROPERTY Claim")?.starts_with("255 - the temporal formulas are too large")
+}

@@ -1,0 +1,295 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/liveness/Liveness.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/liveness/OrderOfSolution.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, simplify, classifyExpr and hasEmptyPEMAndBoxFreePromises only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// What the temporal properties of a model ask of its states and steps. Without such a property every list is empty.
+priv struct Question {
+    /// The predicates on states, by their numbers.
+    priv states: Vec<StatePart>
+    /// The predicates on steps, by their numbers.
+    priv steps: Vec<StepPart>
+    /// What `steps` refers to. Several predicates share an action or a subscript.
+    priv actions: Vec<Formula>
+    priv subscripts: Vec<Formula>
+    /// The action that is the next-state relation itself. Each step that the search finds satisfies it, so the search does
+    /// not evaluate it, unless a `Print` or a register could show that.
+    priv relation: Option<u64>
+    priv formulas: temporal.Formulas
+    /// The fairness and the other temporal conjuncts of the specification.
+    priv assumed: Vec<temporal.Formula>
+    priv claims: Vec<Claim>
+}
+
+/// One temporal property.
+priv struct Claim {
+    priv name: str
+    priv formula: temporal.Formula
+    /// For the property under what the specification assumes.
+    priv automaton: temporal.Automaton
+    /// A lasso that ends in stuttering may only show that fairness is missing.
+    priv needs_fairness: bool
+}
+
+@derive(Copy)
+priv struct StatePart {
+    priv formula: Formula
+    /// TLC evaluates it when it generates a state. It evaluates the others when it explores the state.
+    priv is_early: bool
+}
+
+/// A step that changes the subscript, and in which the action has the value `wanted`. `<<A>>_v` wants true. `[A]_v` is
+/// the negation of the one that wants false.
+@derive(Copy)
+priv struct StepPart {
+    priv action: u64
+    priv subscript: u64
+    priv wanted: bool
+}
+
+/// No search can answer the question.
+priv struct Refusal { priv code: u32, priv text: str }
+
+priv fn no_question() -> Question {
+    Question { states: [], steps: [], actions: [], subscripts: [], relation: .None, formulas: temporal.Formulas.new(), assumed: [], claims: [] }
+}
+
+/// The numbers that the definitions got so far.
+priv struct Numbers {
+    priv question: Question
+    priv states: Map<u32, u64>
+    priv actions: Map<u32, u64>
+    priv subscripts: Map<u32, u64>
+    priv steps: Map<(u64, u64, bool), u64>
+}
+
+priv fn question_of(bound: model.Model, limits: temporal.Limits) -> Question fails { Refusal } {
+    let .Some(liveness) = bound.liveness else { return no_question() }
+    if is_tautology(liveness) {
+        fail Refusal { code: TAUTOLOGY, text: "Temporal formula is a tautology (its negation is unsatisfiable)." }
+    }
+    let n = Numbers { question: no_question(), states: Map.new(), actions: Map.new(), subscripts: Map.new(), steps: Map.new() }
+    let known: Vec<temporal.Formula> = []
+    for clause in liveness.clauses { known.push(n.formula(clause, known)) }
+    let shape = shape_of(liveness.clauses)
+    for id in early_parts(liveness, shape) {
+        let .State(part) = liveness.clauses[id] else { continue }
+        let predicate = n.state(part)
+        n.question.states[predicate.id].is_early = true
+    }
+    let question = n.question
+    if bound.next is .Some(next) && !eval.leaves_traces(bound.program) { question.relation = n.actions.lookup(next.formula.index) }
+    question.assumed = [known[id.index] for id in liveness.assumed]
+    for i in 0..liveness.claimed.len() {
+        let id = liveness.claimed[i]
+        let property = bound.implied_temporals[i]
+        let premise = question.formulas.all(question.assumed)
+        let whole = question.formulas.implies(premise, known[id.index])
+        let automaton = temporal.Automaton.new(question.formulas, whole, limits) catch {
+            temporal.TooLarge { limit, .. } => {
+                let place = eval.place_text(bound.program, property.part.place)
+                fail Refusal {
+                    code: UNSUPPORTED
+                    text: "The temporal property ${property.listed_as}, $place, is too large. Together with the temporal formulas of the specification it takes more than $limit steps to prepare, and seirei-tla stops there. Divide it into several properties, or give the constants in its quantifiers fewer elements."
+                }
+            }
+        }
+        question.claims.push(Claim {
+            name: property.listed_as.clone(), formula: known[id.index], automaton
+            needs_fairness: shape[id.index].denied.is_cyclic || shape[id.index].denied.has_box_in_promise
+        })
+    }
+    question
+}
+
+/// Each clause comes after its parts, so `known` has those.
+fn Numbers.formula(mut n: Numbers, clause: model.Clause, known: [temporal.Formula]) -> temporal.Formula {
+    match clause {
+        .Constant(value) => if value { n.question.formulas.all([]) } else { n.question.formulas.any([]) }
+        .State(part) => {
+            let predicate = n.state(part)
+            n.question.formulas.state(predicate)
+        }
+        .Angle(step) => {
+            let predicate = n.step(step, true)
+            n.question.formulas.action(predicate)
+        }
+        .Box(step) => {
+            let predicate = n.step(step, false)
+            let broken = n.question.formulas.action(predicate)
+            n.question.formulas.not(broken)
+        }
+        .Not(id) => n.question.formulas.not(known[id.index])
+        .All(ids) => n.question.formulas.all([known[id.index] for id in ids])
+        .Any(ids) => n.question.formulas.any([known[id.index] for id in ids])
+        .Always(id) => n.question.formulas.always(known[id.index])
+        .Eventually(id) => n.question.formulas.eventually(known[id.index])
+        .Fair { strength, step, enabled } => {
+            let condition = n.state(enabled)
+            let action = n.step(step, true)
+            if strength == .Weak { n.question.formulas.weak_fair(condition, action) } else { n.question.formulas.strong_fair(condition, action) }
+        }
+    }
+}
+
+fn Numbers.state(mut n: Numbers, part: model.Part) -> temporal.StatePredicate {
+    let id = n.states.ensure(part.formula.index, n.question.states.len())
+    if id == n.question.states.len() { n.question.states.push(StatePart { formula: formula_of(part), is_early: false }) }
+    temporal.StatePredicate { id }
+}
+
+fn Numbers.step(mut n: Numbers, step: model.Step, wanted: bool) -> temporal.ActionPredicate {
+    let action = n.actions.ensure(step.action.formula.index, n.question.actions.len())
+    if action == n.question.actions.len() { n.question.actions.push(formula_of(step.action)) }
+    let subscript = n.subscripts.ensure(step.subscript.formula.index, n.question.subscripts.len())
+    if subscript == n.question.subscripts.len() { n.question.subscripts.push(formula_of(step.subscript)) }
+    let id = n.steps.ensure((action, subscript, wanted), n.question.steps.len())
+    if id == n.question.steps.len() { n.question.steps.push(StepPart { action, subscript, wanted }) }
+    temporal.ActionPredicate { id }
+}
+
+/// Whether the constants alone make every property true. Like TLC this looks only through the operators of logic.
+priv fn is_tautology(liveness: model.Liveness) -> bool {
+    let values: Vec<Option<bool>> = []
+    for clause in liveness.clauses {
+        values.push(match clause {
+            .Constant(value) => .Some(value)
+            .Not(id) => if values[id.index] is .Some(value) { .Some(!value) } else { .None }
+            .All(ids) => joined([values[id.index] for id in ids], false)
+            .Any(ids) => joined([values[id.index] for id in ids], true)
+            _ => .None
+        })
+    }
+    let assumed = joined([values[id.index] for id in liveness.assumed], false)
+    assumed == .Some(false) || joined([values[id.index] for id in liveness.claimed], false) == .Some(true)
+}
+
+/// The value of a list of operands, of which one that is `decisive` decides.
+priv fn joined(values: [Option<bool>], decisive: bool) -> Option<bool> {
+    if std.slice.any(values, { value => value == .Some(decisive) }) { return .Some(decisive) }
+    if std.slice.any(values, { value => value is .None }) { return .None }
+    .Some(!decisive)
+}
+
+/// What TLC makes of a clause after it has moved each `~` to the predicates.
+@derive(Copy)
+priv struct Side {
+    /// `[]` is in it.
+    priv has_box: bool
+    /// `[]` is in a `<>` of it.
+    priv has_box_in_promise: bool
+    /// Joined by the operators of logic it has an `[]<>p` or `<>[]p`, where a state or a step decides `p`.
+    priv is_cyclic: bool
+}
+
+@derive(Copy)
+priv struct Shape {
+    /// A state or a step decides it.
+    priv is_plain: bool
+    priv affirmed: Side
+    /// The same for its negation.
+    priv denied: Side
+}
+
+priv const NOTHING: Side = Side { has_box: false, has_box_in_promise: false, is_cyclic: false }
+
+fn Shape.side(shape: Shape, denied: bool) -> Side { if denied { shape.denied } else { shape.affirmed } }
+
+/// One for each clause.
+priv fn shape_of(clauses: [model.Clause]) -> Vec<Shape> {
+    let shapes: Vec<Shape> = []
+    for at in 0..clauses.len() {
+        let shape = match clauses[at] {
+            .Constant(_) | .State(_) | .Angle(_) | .Box(_) => Shape { is_plain: true, affirmed: NOTHING, denied: NOTHING }
+            .Not(id) => {
+                let inner = shapes[id.index]
+                Shape { is_plain: inner.is_plain, affirmed: inner.denied, denied: inner.affirmed }
+            }
+            .All(ids) | .Any(ids) => Shape {
+                is_plain: std.slice.all(ids, { id => shapes[id.index].is_plain })
+                affirmed: union([shapes[id.index].affirmed for id in ids]), denied: union([shapes[id.index].denied for id in ids])
+            }
+            .Always(_) | .Eventually(_) => Shape {
+                is_plain: false, affirmed: repeated(clauses, shapes, at, false), denied: repeated(clauses, shapes, at, true)
+            }
+            .Fair { .. } => {
+                let side = Side { has_box: true, has_box_in_promise: true, is_cyclic: true }
+                Shape { is_plain: false, affirmed: side, denied: side }
+            }
+        }
+        shapes.push(shape)
+    }
+    shapes
+}
+
+priv fn union(sides: [Side]) -> Side {
+    Side {
+        has_box: std.slice.any(sides, { side => side.has_box })
+        has_box_in_promise: std.slice.any(sides, { side => side.has_box_in_promise })
+        is_cyclic: std.slice.any(sides, { side => side.is_cyclic })
+    }
+}
+
+/// For a `[]` or `<>` at `at`.
+priv fn repeated(clauses: [model.Clause], shapes: [Shape], at: u64, denied: bool) -> Side {
+    let (is_box, part) = operator_at(clauses, at, denied) ?? return NOTHING
+    let inner = shapes[part.0].side(part.1)
+    Side {
+        has_box: is_box || inner.has_box
+        has_box_in_promise: inner.has_box_in_promise || !is_box && inner.has_box
+        is_cyclic: is_cycle_condition(clauses, shapes, at, denied)
+    }
+}
+
+/// Whether the clause at `start`, or its negation, is a `[]` and not a `<>`. Then the clause inside of it, and whether that
+/// one is negated. `.None` for any other clause.
+priv fn operator_at(clauses: [model.Clause], start: u64, is_denied: bool) -> Option<(bool, (u64, bool))> {
+    let at = start
+    let denied = is_denied
+    while clauses[at] is .Not(id) {
+        at = id.index.to_u64()
+        denied = !denied
+    }
+    match clauses[at] {
+        .Always(id) => .Some((!denied, (id.index.to_u64(), denied)))
+        .Eventually(id) => .Some((denied, (id.index.to_u64(), denied)))
+        _ => .None
+    }
+}
+
+/// Whether it is `[]<>p` or `<>[]p` with a plain `p`. `[][]` counts as `[]`, and `<><>` as `<>`.
+priv fn is_cycle_condition(clauses: [model.Clause], shapes: [Shape], at: u64, denied: bool) -> bool {
+    let (is_box, part) = operator_at(clauses, at, denied) ?? return false
+    loop {
+        let (inner_is_box, inner) = operator_at(clauses, part.0, part.1) ?? return false
+        part = inner
+        if inner_is_box != is_box { break }
+    }
+    while operator_at(clauses, part.0, part.1) is .Some((inner_is_box, inner)) && inner_is_box != is_box { part = inner }
+    shapes[part.0].is_plain
+}
+
+/// The clauses that TLC evaluates in its tableau, which it does for each state that it generates. Those of a cycle
+/// condition wait until the state is explored.
+priv fn early_parts(liveness: model.Liveness, shapes: [Shape]) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let seen: Set<(u64, bool, bool)> = Set.new()
+    let pending: Vec<(u64, bool, bool)> = [(id.index.to_u64(), false, false) for id in liveness.assumed]
+    for id in liveness.claimed { pending.push((id.index.to_u64(), true, false)) }
+    while pending.try_pop() is .Some((at, denied, is_inside)) {
+        if !seen.insert((at, denied, is_inside)) { continue }
+        match liveness.clauses[at] {
+            .State(_) => found.push(at)
+            .Not(id) => pending.push((id.index.to_u64(), !denied, is_inside))
+            .All(ids) | .Any(ids) => for id in ids { pending.push((id.index.to_u64(), denied, is_inside)) }
+            .Always(id) | .Eventually(id) => {
+                if is_inside || !is_cycle_condition(liveness.clauses, shapes, at, denied) { pending.push((id.index.to_u64(), denied, true)) }
+            }
+            .Constant(_) | .Angle(_) | .Box(_) | .Fair { .. } => {}
+        }
+    }
+    found
+}
