@@ -135,7 +135,7 @@ The files differ from those of the translator in their order and their permissio
 
 ## Checks
 
-Run these in `pkg/pcal` with BLOOD v0.0.29.
+Run these in `pkg/pcal` with BLOOD v0.0.30.
 
 ```sh
 blood check

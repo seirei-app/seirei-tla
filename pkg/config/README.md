@@ -34,7 +34,7 @@ The parser refuses some files that `ModelConfig.parse` accepts. TLC fails on the
 
 ## Checks
 
-Run these in `pkg/config` with BLOOD v0.0.29.
+Run these in `pkg/config` with BLOOD v0.0.30.
 
 ```sh
 blood check

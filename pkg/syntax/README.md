@@ -79,7 +79,7 @@ The deepest module in `tlaplus/Examples` has a height of 39.
 
 ## Checks
 
-Run these in `pkg/syntax` with BLOOD v0.0.29. `blood test` does not type-check functions that no test calls, so `blood check` is not optional.
+Run these in `pkg/syntax` with BLOOD v0.0.30. `blood test` does not type-check functions that no test calls, so `blood check` is not optional.
 
 ```sh
 blood check
@@ -104,4 +104,4 @@ The comparison does not check `ast.locations`. The tests of this package check t
 
 ## Compiler version
 
-`package.blood` has no `toolchain` field. BLOOD v0.0.29 accepts that field in a member package only when there is no `workspace.blood` above it, so the pin belongs in the root `workspace.blood`.
+`package.blood` has no `toolchain` field. BLOOD v0.0.30 accepts that field in a member package only when there is no `workspace.blood` above it, so the pin belongs in the root `workspace.blood`.
