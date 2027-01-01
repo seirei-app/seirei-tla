@@ -1,0 +1,119 @@
+// The truth of clauses in a given behavior. It comes from the meaning of the operators alone, so the tests can compare
+// it with what the formula says.
+namespace model
+
+/// An endless behavior: after the last state comes the one at `back` again.
+struct Lasso {
+    states: Vec<value.Value>
+    back: u64
+}
+
+/// Reads `0,1 (1,1 2,1)`: the numbers of each state, in the order of the variables. What is in parentheses repeats.
+fn lasso_of(mut model: Model, text: str) -> Lasso fails { Broken } {
+    let states: Vec<value.Value> = []
+    let back: u64 = 0
+    for word in text.split(" ") {
+        if word.starts_with("(") { back = states.len() }
+        let values: Vec<value.Value> = []
+        for digits in word.replace("(", "").replace(")", "").split(",") {
+            let number = std.num.parse_i64(digits) catch { _ => fail Broken { reason: "$digits is no number" } }
+            values.push(model.arena.int(number.to_i32()))
+        }
+        states.push(model.arena.tuple(values))
+    }
+    Lasso { states, back }
+}
+
+fn Lasso.after(lasso: Lasso, at: u64) -> u64 { if at + 1 < lasso.states.len() { at + 1 } else { lasso.back } }
+
+/// Whether the part is true in a state, or in the step to the next one.
+fn is_true(mut model: Model, part: Part, lasso: Lasso, at: u64, is_step: bool) -> bool fails { Broken } {
+    provide { Quiet } {
+        let (now, next) = (lasso.states[at], lasso.states[lasso.after(at)])
+        let found = if is_step {
+            try eval.evaluate_step(model.program, mut model.arena, .Definition(part.formula), now, next)
+        } else {
+            try eval.evaluate(model.program, mut model.arena, .Definition(part.formula), .Some(now))
+        }
+        match found {
+            .Ok(v) => {
+                let .Bool { value: answer } = model.arena.view(v) else { fail Broken { reason: "${part.name} is no boolean" } }
+                answer
+            }
+            .Err(e) => fail Broken { reason: "${part.name}: ${eval.message(model.program, mut model.arena, e, model.strings)}" }
+        }
+    }
+}
+
+fn changes(mut model: Model, subscript: Part, lasso: Lasso, at: u64) -> bool fails { Broken } {
+    provide { Quiet } {
+        let values: Vec<value.Value> = []
+        for state in [lasso.states[at], lasso.states[lasso.after(at)]] {
+            values.push(eval.evaluate(model.program, mut model.arena, .Definition(subscript.formula), .Some(state)) catch {
+                e => fail Broken { reason: "${subscript.name}: ${eval.message(model.program, mut model.arena, e, model.strings)}" }
+            })
+        }
+        let same = eval.equal(model.program, mut model.arena, values[0], values[1]) catch {
+            _ => fail Broken { reason: "${subscript.name} cannot be compared" }
+        }
+        !same
+    }
+}
+
+fn is_angle(mut model: Model, step: Step, lasso: Lasso, at: u64) -> bool fails { Broken } {
+    is_true(mut model, step.action, lasso, at, true)? && changes(mut model, step.subscript, lasso, at)?
+}
+
+/// For each clause, whether it holds from each state of the behavior on.
+fn truths(mut model: Model, liveness: Liveness, lasso: Lasso) -> Vec<Vec<bool>> fails { Broken } {
+    let found: Vec<Vec<bool>> = []
+    let count = lasso.states.len()
+    for clause in liveness.clauses {
+        let row: Vec<bool> = []
+        for at in 0..count {
+            // The states that come from here on.
+            let first = std.num.min(at, lasso.back)
+            row.push(match clause {
+                .Constant(answer) => answer
+                .State(part) => is_true(mut model, part, lasso, at, false)?
+                .Angle(step) => is_angle(mut model, step, lasso, at)?
+                .Box(step) => !changes(mut model, step.subscript, lasso, at)? || is_true(mut model, step.action, lasso, at, true)?
+                .Not(one) => !found[one.index.to_u64()][at]
+                .All(list) => std.slice.all(list, { one => found[one.index.to_u64()][at] })
+                .Any(list) => std.slice.any(list, { one => found[one.index.to_u64()][at] })
+                .Always(one) => !found[one.index.to_u64()].slice(first, count).contains(false)
+                .Eventually(one) => found[one.index.to_u64()].slice(first, count).contains(true)
+                .Fair { strength, step, enabled } => {
+                    let (taken, is_enabled, is_disabled) = (false, false, false)
+                    for i in lasso.back..count {
+                        if is_angle(mut model, step, lasso, i)? { taken = true }
+                        if is_true(mut model, enabled, lasso, i, false)? { is_enabled = true } else { is_disabled = true }
+                    }
+                    taken || (if strength == .Weak { is_disabled } else { !is_enabled })
+                }
+            })
+        }
+        found.push(row)
+    }
+    found
+}
+
+/// For each of `clauses`, `T` or `F`.
+fn judged(mut model: Model, clauses: [Clause.Id], behavior: str) -> str fails { Broken } {
+    let .Some(liveness) = model.liveness.clone() else { fail Broken { reason: "nothing to judge" } }
+    let lasso = lasso_of(mut model, behavior)?
+    let found = truths(mut model, liveness, lasso)?
+    let text = ""
+    for id in clauses { text.push(if found[id.index.to_u64()][0] { "T" } else { "F" }) }
+    text
+}
+
+fn claims(mut model: Model, behavior: str) -> str fails { Broken } {
+    let .Some(liveness) = model.liveness.clone() else { fail Broken { reason: "nothing to judge" } }
+    judged(mut model, liveness.claimed, behavior)?
+}
+
+fn assumptions(mut model: Model, behavior: str) -> str fails { Broken } {
+    let .Some(liveness) = model.liveness.clone() else { fail Broken { reason: "nothing to judge" } }
+    judged(mut model, liveness.assumed, behavior)?
+}

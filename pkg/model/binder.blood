@@ -40,6 +40,12 @@ priv struct Binder {
     priv specification: Option<sema.Definition.Id>
     /// Whether every temporal part comes from a formula that a PROPERTY names.
     priv only_assumed_properties: bool
+    /// `highest[i]` belongs to `spec.definitions[i]`, see `highest_of`. Only `bind_liveness` needs it.
+    priv highest: Vec<sema.Level>
+    /// The formulas of `parts.fairness`, `parts.temporal` and `parts.implied_temporals`, each in the same order.
+    priv assumed_fairness: Vec<Task>
+    priv assumed_temporal: Vec<Task>
+    priv claimed: Vec<Task>
     priv parts: Parts
 }
 
@@ -112,6 +118,10 @@ priv fn new_binder(move spec: sema.Spec, settings: config.Config) -> Binder {
         new_constants: []
         specification: .None
         only_assumed_properties: true
+        highest: []
+        assumed_fairness: []
+        assumed_temporal: []
+        claimed: []
         parts: Parts {
             init: [], next: .None, fairness: [], temporal: [], invariants: [], implied_inits: [], implied_actions: []
             implied_temporals: [], constraints: [], action_constraints: [], postconditions: [], possible: []
@@ -120,7 +130,7 @@ priv fn new_binder(move spec: sema.Spec, settings: config.Config) -> Binder {
     }
 }
 
-priv fn finish(move b: Binder) -> Model fails { Error } {
+priv fn finish(move b: Binder, move liveness: Option<Liveness>) -> Model fails { Error } {
     add_formulas(mut b)?
     let constants: Vec<(sema.Constant.Id, eval.Meaning)> = []
     for id in root_module(b).constants {
@@ -146,6 +156,7 @@ priv fn finish(move b: Binder) -> Model fails { Error } {
         implied_inits: parts.implied_inits
         implied_actions: parts.implied_actions
         implied_temporals: parts.implied_temporals
+        liveness
         constraints: parts.constraints
         action_constraints: parts.action_constraints
         postconditions: parts.postconditions

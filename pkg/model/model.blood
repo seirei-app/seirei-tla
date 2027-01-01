@@ -26,6 +26,8 @@ pub struct Model {
     /// `[A]_v`, for each step.
     pub implied_actions: Vec<Property>
     pub implied_temporals: Vec<Property>
+    /// What `fairness`, `temporal` and `implied_temporals` are made of, if there are implied ones.
+    pub liveness: Option<Liveness>
     pub constraints: Vec<Part>
     pub action_constraints: Vec<Part>
     pub postconditions: Vec<Part>
@@ -118,6 +120,13 @@ impl std.Show for Warning {
 /// Binds `settings` to `spec`, as TLC does before it explores a model. It does not evaluate the assumptions, see
 /// `check_assumptions`.
 pub fn bind(move spec: sema.Spec, settings: config.Config) -> Model needs { eval.World } fails { Error } {
+    let b = bind_sections(move spec, settings)?
+    let liveness = bind_liveness(mut b)?
+    finish(move b, move liveness)?
+}
+
+/// Everything but the liveness. TLC looks at that after all sections.
+priv fn bind_sections(move spec: sema.Spec, settings: config.Config) -> Binder needs { eval.World } fails { Error } {
     let b = new_binder(move spec, settings)
     if (try bind_names(mut b)) is .Err(error) {
         // TLC reads the numbers of all modules first.
@@ -133,7 +142,7 @@ pub fn bind(move spec: sema.Spec, settings: config.Config) -> Model needs { eval
     bind_properties(mut b)?
     refuse_missing_behavior(b)?
     bind_other_sections(mut b)?
-    finish(move b)?
+    b
 }
 
 /// Evaluates the assumptions of the root module and of the modules that it extends, in their order. An `AXIOM`

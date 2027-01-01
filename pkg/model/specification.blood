@@ -321,7 +321,13 @@ priv fn add_temporal(mut b: Binder, task: Task) {
     if expr_of(b, task.text) is .Apply { operator: .Builtin(.Always), .. } { b.only_assumed_properties = false }
     let is_fair = is_fairness(mut b, task)
     let part = task_part(mut b, task)
-    if is_fair { b.parts.fairness.push(part) } else { b.parts.temporal.push(part) }
+    if is_fair {
+        b.parts.fairness.push(part)
+        b.assumed_fairness.push(task.clone())
+    } else {
+        b.parts.temporal.push(part)
+        b.assumed_temporal.push(task.clone())
+    }
 }
 
 /// Whether the formula is made of `WF_v(A)` and `SF_v(A)` with conjunctions and `\A` only.

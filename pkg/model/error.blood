@@ -115,6 +115,14 @@ pub enum Error.Kind {
     PropertyIsAction { name: str, form: ActionForm }
     /// `\A x \in S : P` in a property, where `S` is empty.
     EmptyBound { name: str }
+    /// A temporal formula with a construct that `bind_liveness` cannot divide.
+    Untranslatable { construct: str }
+    /// A part of a temporal formula that does not depend on the state, and has no value.
+    ConstantFailed { reason: str }
+    /// The same, with a value that is no boolean.
+    NotBoolean { value: str }
+    /// More than `MAX_CLAUSES`.
+    TooManyClauses
     NotAnAction { name: str }
     NotPermutations { name: str }
     SymmetryFailed { name: str, reason: str }
@@ -160,15 +168,16 @@ pub fn Error.Kind.tlc_code(kind: Error.Kind) -> Option<u32> {
         .NotConstant { .. } => .Some(2281)
         .TheoremNotCheckable { .. } => .Some(2288)
         .TemporalQuantifier => .Some(2301)
-        .AlwaysPredicate => .Some(2213)
+        .AlwaysPredicate | .Untranslatable { .. } => .Some(2213)
+        .NotBoolean { .. } => .Some(2215)
         .InvariantLevel { .. } => .Some(2146)
         .AssumptionFalse => .Some(2104)
         .AssumptionFailed { .. } => .Some(2105)
         .TooDeep => .Some(1005)
-        .NotAnAction { .. } | .NotPermutations { .. } => .Some(1000)
+        .NotAnAction { .. } | .NotPermutations { .. } | .ConstantFailed { .. } => .Some(1000)
         // TLC has the code of whatever failed inside of the set.
         .SymmetryFailed { .. } => .None
-        .Incomparable { .. } | .LevelTooHigh { .. } | .Unsupported { .. } | .NotCompiled { .. } => .None
+        .Incomparable { .. } | .LevelTooHigh { .. } | .Unsupported { .. } | .NotCompiled { .. } | .TooManyClauses => .None
     }
 }
 
@@ -180,6 +189,7 @@ pub fn Error.exit_status(error: Error) -> u8 {
         .InvariantLevel { .. } => 76
         .EmptyBound { .. } => 77
         .TooDeep | .AlwaysPredicate | .TemporalQuantifier | .NumberTooBig { .. } | .NotAnAction { .. }
+            | .Untranslatable { .. } | .ConstantFailed { .. } | .NotBoolean { .. } | .TooManyClauses
             | .NotPermutations { .. } | .SymmetryFailed { .. } | .Unsupported { .. } | .NotCompiled { .. } => 255
         _ => 151
     }
@@ -257,6 +267,10 @@ priv fn describe(kind: Error.Kind) -> str {
             "the property `$name` is an action. $advice"
         }
         .EmptyBound { name } => "the property `$name` is always true, because it quantifies over an empty set"
+        .Untranslatable { construct } => "seirei-tla cannot check $construct"
+        .ConstantFailed { reason } => "a constant part of a temporal formula has no value: $reason"
+        .NotBoolean { value } => "a constant part of a temporal formula is $value, not a boolean"
+        .TooManyClauses => "the temporal formulas are too large. Together they can have $MAX_CLAUSES parts."
         .NotAnAction { name } => "the next-state action `$name` is not a boolean expression"
         .NotPermutations { name } => "the symmetry set `$name` is not a set of permutations"
         .SymmetryFailed { name, reason } => "the symmetry set `$name` has no value: $reason"

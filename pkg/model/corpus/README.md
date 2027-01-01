@@ -28,7 +28,7 @@ A case is a `.cfg`. Its first line, `\* MODULE Other`, names its module. Without
 | `Assumptions*` | ASSUME, ASSUMPTION and AXIOM |
 | `Literal*` | Literals in a module that TLC cannot read |
 
-Many modules define `Show == \A shown \in {<<1, C>>, ...} : [](x # shown)`. TLC unrolls the quantifier while it binds, so every element of the set becomes the parameter of an invariant, and the recorded bindings hold its value. When TLC cannot evaluate the set, `Show` stays whole as an `implied-temporal`.
+Many modules define `Show == \A shown \in {<<1, C>>, ...} : [](x # shown)`. TLC unrolls the quantifier while it binds, so every element of the set becomes the parameter of an invariant, and the recorded bindings hold its value. When TLC cannot evaluate the set, `Show` stays whole as an `implied-temporal`. The recording ends there, and the command of TLC then refuses the formula with 2213 and status 255.
 
 ## Bindings
 

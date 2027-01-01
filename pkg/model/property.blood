@@ -122,34 +122,60 @@ priv fn divide_property_name(mut b: Binder, task: Task, operator: sema.Symbol) -
 priv fn unroll(mut b: Binder, listed_as: str, task: Task) -> Option<Vec<Task>> needs { eval.World } fails { Error } {
     let .Quantified { bounds, body, .. } = expr_of(b, task.expr) else { return .None }
     let .Quantified { bounds: text_bounds, body: text, .. } = expr_of(b, task.text) else { return .None }
+    let .Ok(wheels) = wheels_of(mut b, text_bounds, task.scope)? else { return .None }
+    if std.slice.any(wheels, { wheel => wheel.is_empty() }) {
+        fail blame_expr(b, task.text, .EmptyBound { name: listed_as.clone() })
+    }
+    let places: Vec<u64> = Vec.filled(wheels.len(), 0)
+    let tasks: Vec<Task> = []
+    while true {
+        let .Some(scope) = open_elements(mut b, bounds, text_bounds, wheels, places, task.scope) else { return .None }
+        tasks.push(named_by_place(b, Task { scope, ..task.inner(b, body, text) }, task.text))
+        if !turn(mut places, wheels) { break }
+    }
+    .Some(tasks)
+}
+
+/// The elements that each name or tuple of names goes through.
+priv fn wheels_of(
+    mut b: Binder
+    bounds: syntax.List<sema.Bound>
+    scope: u32
+) -> Result<Vec<Vec<value.Value>>, eval.Error> needs { eval.World } fails { Error } {
     let wheels: Vec<Vec<value.Value>> = []
-    for bound in b.spec.bounds.items(text_bounds).to_vec() {
-        let .Some(elements) = elements_of(mut b, bound.domain, task.scope)? else { return .None }
+    for bound in b.spec.bounds.items(bounds).to_vec() {
+        let elements = match elements_of(mut b, bound.domain, scope)? {
+            .Ok(found) => found
+            .Err(e) => return .Err(e)
+        }
         match bound.binder {
             .Names(names) => for _ in 0..names.count { wheels.push(elements.clone()) }
             .Tuple(_) => wheels.push(elements)
         }
     }
-    if std.slice.any(wheels, { wheel => wheel.is_empty() }) {
-        fail blame_expr(b, task.text, .EmptyBound { name: listed_as.clone() })
+    .Ok(wheels)
+}
+
+/// The scope in which the bound names are the elements at `places`. `.None` when an element is no tuple for its
+/// pattern. The formula and its text both need the elements, and their names differ inside of an instance.
+priv fn open_elements(
+    mut b: Binder
+    bounds: syntax.List<sema.Bound>
+    text_bounds: syntax.List<sema.Bound>
+    wheels: Vec<Vec<value.Value>>
+    places: Vec<u64>
+    outer: u32
+) -> Option<u32> {
+    let parameters = bound_names(b, bounds)
+    let elements = [wheels[i][places[i]] for i in 0..wheels.len()]
+    let .Some(arguments) = bind_elements(mut b, bounds, elements) else { return .None }
+    if bounds != text_bounds {
+        parameters.append_move(bound_names(b, text_bounds))
+        arguments.append_copy(arguments.clone())
     }
-    // Both the formula and its text need the elements, and their names differ inside of an instance.
-    let names = bound_names(b, bounds)
-    let is_copy = bounds != text_bounds
-    if is_copy { names.append_move(bound_names(b, text_bounds)) }
-    let places: Vec<u64> = Vec.filled(wheels.len(), 0)
-    let tasks: Vec<Task> = []
-    while true {
-        let elements = [wheels[i][places[i]] for i in 0..wheels.len()]
-        let .Some(arguments) = bind_elements(mut b, bounds, elements) else { return .None }
-        if is_copy { arguments.append_copy(arguments.clone()) }
-        let depth = b.scopes[task.scope.to_u64()].depth + 1
-        b.scopes.push(Scope { outer: task.scope, depth, parameters: names.clone(), arguments, definitions: [], originals: [], use: .None })
-        let scope = (b.scopes.len() - 1).to_u32()
-        tasks.push(named_by_place(b, Task { scope, ..task.inner(b, body, text) }, task.text))
-        if !turn(mut places, wheels) { break }
-    }
-    .Some(tasks)
+    let depth = b.scopes[outer.to_u64()].depth + 1
+    b.scopes.push(Scope { outer, depth, parameters, arguments, definitions: [], originals: [], use: .None })
+    .Some((b.scopes.len() - 1).to_u32())
 }
 
 priv fn bound_names(b: Binder, bounds: syntax.List<sema.Bound>) -> Vec<sema.Local.Id> {
@@ -171,20 +197,23 @@ priv fn turn(mut places: Vec<u64>, wheels: Vec<Vec<value.Value>>) -> bool {
     false
 }
 
-/// The elements of a set in the order in which TLC takes them, if the set has a value.
-priv fn elements_of(mut b: Binder, set: sema.Expr.Id, scope: u32) -> Option<Vec<value.Value>> needs { eval.World } fails { Error } {
+/// The elements of a set in the order in which TLC takes them, or why the set has no list of them.
+priv fn elements_of(
+    mut b: Binder
+    set: sema.Expr.Id
+    scope: u32
+) -> Result<Vec<value.Value>, eval.Error> needs { eval.World } fails { Error } {
     let id = add_formula(mut b, "bound", set, scope, has_names(b, scope))
     add_formulas(mut b)?
     let found = match evaluate_constant(mut b, id) {
         .Ok(known) => known
         .Err(e) => {
             if e.kind is .TooDeep { fail blame_expr(b, set, .TooDeep) }
-            return .None
+            return .Err(e)
         }
     }
-    let .Some(program) = b.program else { return .None }
-    let elements: Option<Vec<value.Value>> = try eval.elements(program, mut b.arena, found, .Written)
-    elements
+    let .Some(program) = b.program else { return .Err(eval.placeless(.NotAnExpression)) }
+    try eval.elements(program, mut b.arena, found, .Written)
 }
 
 /// One constant for each name that the bounds bind, or `.None` when an element is no tuple for its pattern.
@@ -220,11 +249,16 @@ priv fn add_always(mut b: Binder, listed_as: str, task: Task) {
         return
     }
     if bound_of(b, inner.text, inner.scope) >= .Action {
-        b.parts.implied_temporals.push(property(mut b, listed_as, task))
+        add_implied_temporal(mut b, listed_as, task)
         return
     }
     if text is .Apply { operator, arguments } && arguments.count == 0 { inner.name = b.spec.name(operator) }
     b.parts.invariants.push(property(mut b, listed_as, inner))
+}
+
+priv fn add_implied_temporal(mut b: Binder, listed_as: str, task: Task) {
+    b.parts.implied_temporals.push(property(mut b, listed_as, task))
+    b.claimed.push(task.clone())
 }
 
 priv fn property(mut b: Binder, listed_as: str, task: Task) -> Property {
@@ -235,7 +269,7 @@ priv fn property(mut b: Binder, listed_as: str, task: Task) -> Property {
 priv fn add_property(mut b: Binder, listed_as: str, task: Task) fails { Error } {
     match bound_of(b, task.text, task.scope) {
         .Constant | .State => b.parts.implied_inits.push(property(mut b, listed_as, task))
-        .Temporal => b.parts.implied_temporals.push(property(mut b, listed_as, task))
+        .Temporal => add_implied_temporal(mut b, listed_as, task)
         .Action => {
             let form: ActionForm = match expr_of(b, task.text) {
                 .BoxAction { .. } => .Box
