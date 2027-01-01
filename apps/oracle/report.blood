@@ -35,10 +35,16 @@ priv fn differences(models: [Model], rows: [Row]) -> (str, str, bool) {
     let lines = ""
     let agree: u64 = 0
     let known: u64 = 0
+    let unsupported: u64 = 0
     let kinds: Vec<DifferenceKind> = []
     for i in 0..models.len() {
         let config = models[i].config.clone()
         let .Some(second) = rows[i].second else { continue }
+        if unsupported_reason(rows[i].oracle, second) is .Some(reason) {
+            unsupported += 1
+            lines.push("unsupported $config: $reason\n")
+            continue
+        }
         let found = classify(rows[i].oracle, second)
         if found.is_empty() { agree += 1 }
         for difference in found {
@@ -52,6 +58,12 @@ priv fn differences(models: [Model], rows: [Row]) -> (str, str, bool) {
     let totals = "compare: ${models.len()} models, $agree agree"
     let all: [DifferenceKind; 5] = [.Count, .Verdict, .Trace, .Timeout, .Crash]
     for kind in all { totals.push(", ${kinds.filter({ k => k == kind }).len()} $kind") }
-    totals.push(", $known known\n")
+    totals.push(", $known known, $unsupported unsupported\n")
     (lines, totals, kinds.is_empty())
+}
+
+/// Why the second command refused a model that the oracle answered. Without an answer of the oracle there is nothing
+/// to refuse, and `classify` reports both sides.
+priv fn unsupported_reason(oracle: Outcome, second: Outcome) -> Option<str> {
+    if oracle is .Finished { .. } && second is .Unsupported { reason } { .Some(reason.clone()) } else { .None }
 }

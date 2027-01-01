@@ -65,8 +65,32 @@ test "a known divergence is printed and does not fail the run" {
     let known = report_of([model(config, .None)], rows)
     assert known.clean
     assert known.text.contains("known divergence count $config: distinct: oracle 14, second command 15 (")
-    assert known.text.contains("0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 1 known")
+    assert known.text.contains("0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 1 known, 0 unsupported")
     assert !report_of([model("specifications/Other/Other.cfg", .None)], rows).clean
     let wrong_verdict = [Row { oracle: answer(.Success, 14, .None), second: .Some(answer(unsafe_verdict("Inv"), 14, .None)) }]
     assert !report_of([model(config, .None)], wrong_verdict).clean
+}
+
+test "a refusal of the second command is counted apart and does not fail the run" {
+    let models = [model("A.cfg", .Some(14)), model("B.cfg", .Some(14))]
+    let refused = Outcome.Unsupported { reason: "SYMMETRY is not supported." }
+    let answered = answer(.Success, 14, .None)
+    let report = report_of(models, [
+        Row { oracle: answered.clone(), second: .Some(answered.clone()) },
+        Row { oracle: answered.clone(), second: .Some(refused) },
+    ])
+    assert report.clean
+    assert report.text.contains("unsupported B.cfg: SYMMETRY is not supported.\n")
+    assert report.text.contains("compare: 2 models, 1 agree, 0 count, 0 verdict, 0 trace, 0 timeout, 0 crash, 0 known, 1 unsupported\n")
+}
+
+test "a refusal of the oracle fails the run, also when both sides refuse" {
+    let refused = Outcome.Unsupported { reason: "no" }
+    for second in [refused.clone(), answer(.Success, 14, .None)] {
+        let report = report_of([model("A.cfg", .Some(14))], [Row { oracle: refused.clone(), second: .Some(second.clone()) }])
+        assert !report.clean
+        assert report.text.contains("MISMATCH A.cfg: refused the model: no\n")
+        assert report.text.contains("DIFFERENCE crash A.cfg: oracle refused the model: no\n")
+        assert report.text.contains(", 0 unsupported\n")
+    }
 }

@@ -77,8 +77,8 @@ CMD ARG... -tool -workers 1 -noGenerateSpecTE -seed 1 -fp 0 -metadir DIR -config
 - A word of `CMD ARG...` that contains `/` and names an existing file is made absolute first.
 
 `fake/checker.sh` is a small second command for `DieHard.cfg`. It replays a recorded TLC run as it
-was (`same`) or with a wrong count (`count`). It can also report success (`verdict`), crash (`crash`)
-or hang (`hang`). From the repository root:
+was (`same`) or with a wrong count (`count`). It can also report success (`verdict`), refuse the model
+(`unsupported`), crash (`crash`) or hang (`hang`). From the repository root:
 
 ```sh
 blood run oracle.main -- compare --only DieHard/DieHard.cfg -- sh apps/oracle/fake/checker.sh count
@@ -93,6 +93,19 @@ blood run oracle.main -- compare --only DieHard/DieHard.cfg -- sh apps/oracle/fa
 | `trace` | The counterexample has another length, or another ending: finite, stuttering, or back to a state. |
 | `timeout` | A side ran past the time limit. |
 | `crash` | A side was killed, did not start, exited with a status that states no verdict, or exited 0 without state counts or with an error message. |
+
+A second command refuses a model with a construct that it does not have by an error message (class 1) of code 2156,
+whose text names the construct, and a status other than 0:
+
+```text
+@!@!@STARTMSG 2156:1 @!@!@
+SYMMETRY is not supported.
+@!@!@ENDMSG 2156 @!@!@
+```
+
+The report then has a line `unsupported CONFIG: REASON`, and the summary counts these models apart from those that agree
+and from the differences. They do not fail the run, so look at the count. With status 0 the same message is a
+`crash`. If TLC itself refuses a model, that is a mismatch and a `crash`.
 
 A crash or a timeout is reported for either side, also when both sides fail. `KNOWN_DIVERGENCES` in
 `classify.blood` lists the differences that are expected of any other checker. They are printed as

@@ -66,6 +66,7 @@ pub enum Reproduction {
 pub fn reproduction(expected: Expected, outcome: Outcome) -> Reproduction {
     match outcome {
         .Finished { verdict, counts, .. } => finished_reproduction(expected, verdict, counts),
+        .Unsupported { reason } => .Mismatched { detail: "refused the model: $reason" },
         .TimedOut => .Mismatched { detail: "timed out" },
         .Crashed { reason } => .Mismatched { detail: reason.clone() },
     }
