@@ -19,6 +19,10 @@ priv struct Builder {
     priv text_indexes: Map<str, Text>
     /// `heights[i]` is the height of `spec.exprs[i]`.
     priv heights: Vec<u32>
+    /// `copied[i]` is the index of the expression that `spec.exprs[i]` is a copy of, or `i` if it is none.
+    priv copied: Vec<u32>
+    /// The local that a local is a copy of.
+    priv copied_locals: Map<Local.Id, Local.Id>
     /// For an expression that a path such as `Op!1` selected, what another path finds in it. A path
     /// that selects such an expression adds a layer at the end.
     priv selections: Map<u32, Vec<Selection>>
@@ -38,21 +42,17 @@ priv struct Builder {
     priv holes: Set<u32>
     /// The copies that can bind the shadows of an instance. See `refuse_reentry`.
     priv binders: Set<Definition.Id>
-    /// The values that an `INSTANCE` put in the place of a name. A path can end at such a value, but not go
-    /// into it.
-    priv substituted: Map<u32, Substituted>
+    /// The values that an `INSTANCE` put in the place of a name, with the place of the name. A path can end at such
+    /// a value, but not go into it.
+    priv substituted: Map<u32, Place>
+    /// The parts that a path selected in what an `INSTANCE` made, with their place in the text. SANY puts a node for the
+    /// substitution around them, so another path can end there, but not go into them.
+    priv instance_parts: Map<u32, Place>
     /// See `MAX_EXPORTS`.
     priv exports: u64
     /// An error for the end, when nothing else is wrong.
     priv postponed: Option<Error>
     priv outline: Outline
-}
-
-/// A name in the text of an instantiated module.
-@derive(Copy)
-priv struct Substituted {
-    priv target: Symbol
-    priv place: Place
 }
 
 @derive(Copy, Eq)
@@ -76,6 +76,8 @@ priv fn new_builder(files: Vec<File>) -> Builder {
         paths: [file.path.clone() for file in files]
         text_indexes: Map.new()
         heights: []
+        copied: []
+        copied_locals: Map.new()
         selections: Map.new()
         field_places: Map.new()
         index_counts: Map.new()
@@ -85,6 +87,7 @@ priv fn new_builder(files: Vec<File>) -> Builder {
         holes: Set.new()
         binders: Set.new()
         substituted: Map.new()
+        instance_parts: Map.new()
         exports: 0
         postponed: .None
         outline: new_outline()
@@ -126,6 +129,7 @@ priv fn add_expr(mut b: Builder, expr: Expr, place: Place) -> Expr.Id fails { Er
     b.spec.exprs.push(expr)
     b.spec.places.push(place)
     b.heights.push(height)
+    b.copied.push(id.index)
     id
 }
 
@@ -181,7 +185,11 @@ priv fn pass_all(mut b: Builder, ids: Vec<Local.Id>, place: Place) -> syntax.Lis
     store(mut b.spec.arguments, arguments)
 }
 
-priv fn fresh_local(mut b: Builder, id: Local.Id) -> Local.Id { add_local(mut b, local_of(b, id)) }
+priv fn fresh_local(mut b: Builder, id: Local.Id) -> Local.Id {
+    let copy = add_local(mut b, local_of(b, id))
+    b.copied_locals.insert(copy, id)
+    copy
+}
 
 priv fn fresh_locals(mut b: Builder, ids: Vec<Local.Id>) -> Vec<Local.Id> {
     let fresh: Vec<Local.Id> = []

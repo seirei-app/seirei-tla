@@ -167,3 +167,24 @@ test "an instance lists the values that its WITH clause leaves out" {
         assert std.text.join(found, ", ") == "F <- F true, x <- y false, y <- y true"
     }
 }
+
+/// The path of `Part` takes the `LET` along, which is no step for the path of `First`. TLC gives these values too.
+test "a path into what another path selected starts at the selected part" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([("Root", r"VARIABLE x
+Op == <<LET d == x IN <<<<d, 1>>, 2>>, 3>>
+Whole == Op!1
+Part == Whole!1!1
+Same == Part!1
+First == Part!1!1
+Value == First!1!1")])?
+        let e = new_evaluator(spec, .Exact)
+        let inner: Value = .Tuple([Value.Int(7), .Int(1)].to_vec())
+        let part: Value = .Tuple([inner.clone(), .Int(2)].to_vec())
+        for (name, expected) in [
+            ("Whole", part.clone()), ("Part", part.clone()), ("Same", part), ("First", inner), ("Value", Value.Int(7))
+        ] {
+            assert value_of(mut e, name, [("x", 7)])? == expected
+        }
+    }
+}

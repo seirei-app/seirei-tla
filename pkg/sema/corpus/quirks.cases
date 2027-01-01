@@ -8519,6 +8519,1410 @@ module	Order1	constant
 module	Order3	constant
 module	Order4	constant
 module	RootOrderOfInstances	constant
+parts/RootLabelAsConstant.tla	4244	oracle/quirks/parts/RootLabelAsConstant.tla	oracle/quirks/parts	34
+4244	RootLabelAsConstant:5:1-5:42
+parts/RootPartAsConstant.tla	4244	oracle/quirks/parts/RootPartAsConstant.tla	oracle/quirks/parts	33
+4244	RootPartAsConstant:6:1-6:42
+parts/RootPartOfDirectInstance.tla	ok	oracle/quirks/parts/RootPartOfDirectInstance.tla	oracle/quirks/parts	4500
+Parts:10:31	variable	u	Parts:4:10
+Parts:10:36	definition	d	Parts:10:26
+Parts:11:20	variable	u	Parts:4:10
+Parts:11:36	definition	d	Parts:11:15
+Parts:12:10	variable	u	Parts:4:10
+Parts:13:22	definition	Other	Parts:12:1
+Parts:13:31	definition	d	Parts:13:17
+Parts:14:19	variable	u	Parts:4:10
+Parts:14:26	definition	d	Parts:14:14
+Parts:14:38	definition	d	Parts:14:14
+Parts:15:37	variable	u	Parts:4:10
+Parts:15:40	local	y	Parts:15:14
+Parts:15:47	definition	d	Parts:15:30
+Parts:15:49	builtin	=
+Parts:15:51	definition	d	Parts:15:30
+Parts:16:46	local	n	Parts:16:37
+Parts:16:48	builtin	=
+Parts:16:57	variable	u	Parts:4:10
+Parts:16:64	definition	f	Parts:16:35
+Parts:16:66	local	n	Parts:16:37
+Parts:16:72	definition	f	Parts:16:35
+Parts:17:37	variable	u	Parts:4:10
+Parts:17:40	local	n	Parts:17:21
+Parts:17:47	definition	f	Parts:17:19
+Parts:5:22	variable	u	Parts:4:10
+Parts:5:29	definition	d	Parts:5:17
+Parts:6:27	variable	u	Parts:4:10
+Parts:6:30	local	a	Parts:6:19
+Parts:6:37	definition	d	Parts:6:17
+Parts:7:27	local	a	Parts:7:19
+Parts:7:34	definition	d	Parts:7:17
+Parts:7:36	variable	u	Parts:4:10
+Parts:8:23	variable	u	Parts:4:10
+Parts:8:32	definition	d	Parts:8:18
+Parts:8:41	definition	e	Parts:8:25
+Parts:9:22	variable	u	Parts:4:10
+Parts:9:38	definition	d	Parts:9:17
+Parts:9:45	definition	e	Parts:9:33
+Parts:9:50	definition	d	Parts:9:17
+RootPartOfDirectInstance:10:56	local	p	RootPartOfDirectInstance:10:25
+RootPartOfDirectInstance:10:61	definition	K!Inside	Parts:5:1
+RootPartOfDirectInstance:10:61	selection	K!Inside	Parts:5:13
+RootPartOfDirectInstance:10:63	builtin	ENABLED
+RootPartOfDirectInstance:10:71	local	q	RootPartOfDirectInstance:10:13
+RootPartOfDirectInstance:3:34	builtin	ENABLED
+RootPartOfDirectInstance:3:42	local	p	RootPartOfDirectInstance:3:3
+RootPartOfDirectInstance:4:14	definition	J!Inside	Parts:5:1
+RootPartOfDirectInstance:4:14	selection	J!Inside	Parts:5:13
+RootPartOfDirectInstance:4:16	local	q	RootPartOfDirectInstance:4:8
+RootPartOfDirectInstance:5:14	definition	J!Called	Parts:6:1
+RootPartOfDirectInstance:5:14	selection	J!Called	Parts:6:13
+RootPartOfDirectInstance:5:16	local	q	RootPartOfDirectInstance:5:8
+RootPartOfDirectInstance:6:15	definition	J!Labeled	Parts:10:1
+RootPartOfDirectInstance:6:15	selection	J!Labeled	Parts:10:22
+RootPartOfDirectInstance:6:17	local	q	RootPartOfDirectInstance:6:9
+RootPartOfDirectInstance:7:14	definition	J!Global	Parts:13:1
+RootPartOfDirectInstance:7:14	selection	J!Global	Parts:13:13
+RootPartOfDirectInstance:7:16	local	q	RootPartOfDirectInstance:7:8
+RootPartOfDirectInstance:8:47	builtin	ENABLED
+RootPartOfDirectInstance:8:55	local	q	RootPartOfDirectInstance:8:7
+RootPartOfDirectInstance:8:60	definition	K!Inside	Parts:5:1
+RootPartOfDirectInstance:8:60	selection	K!Inside	Parts:5:13
+RootPartOfDirectInstance:9:52	builtin	ENABLED
+RootPartOfDirectInstance:9:60	local	q	RootPartOfDirectInstance:9:12
+RootPartOfDirectInstance:9:65	definition	K!Inside	Parts:5:1
+level	Parts	Binder	1	-	u;u=2,y=3;;;u;
+level	Parts	Called	1	-	u;u=2;;;u;
+level	Parts	Chained	1	-	u;u=2;;;u;
+level	Parts	Deep	1	-	u;u=2;;;u;
+level	Parts	Function	1	-	u;n=3,u=2;;;u;
+level	Parts	Global	1	-	u;u=2;;;u;
+level	Parts	Inside	1	-	u;u=2;;;u;
+level	Parts	Labeled	1	-	u;u=2;;;u;
+level	Parts	Nested	1	-	u;u=2;;;u;
+level	Parts	Other	1	-	u;;;;u;
+level	Parts	Passed	1	-	u;u=2;;;u;
+level	Parts	Recursive	1	-	u;u=2;;;u;
+level	Parts	Whole	1	-	u;u=2;;;u;
+level	RootPartOfDirectInstance	Called	1	3,0,0,,	-
+level	RootPartOfDirectInstance	Global	1	3,0,0,,	-
+level	RootPartOfDirectInstance	InLet	1	3,0,1,,	;n=3,y=3;;;;
+level	RootPartOfDirectInstance	InLetPassed	1	2,0,1,,	;n=3,y=3;;;;
+level	RootPartOfDirectInstance	InLetWhole	1	3,0,1,,	;n=3,y=3;;;;
+level	RootPartOfDirectInstance	Inside	1	3,0,0,,	-
+level	RootPartOfDirectInstance	J!Binder	1	3,0,0,,	;y=3;;;;
+level	RootPartOfDirectInstance	J!Called	1	3,0,0,,	-
+level	RootPartOfDirectInstance	J!Chained	1	3,0,0,,	-
+level	RootPartOfDirectInstance	J!Deep	1	3,0,0,,	-
+level	RootPartOfDirectInstance	J!Function	1	3,0,0,,	;n=3;;;;
+level	RootPartOfDirectInstance	J!Global	1	3,0,0,,	-
+level	RootPartOfDirectInstance	J!Inside	1	3,0,0,,	-
+level	RootPartOfDirectInstance	J!Labeled	1	3,0,0,,	-
+level	RootPartOfDirectInstance	J!Nested	1	3,0,0,,	-
+level	RootPartOfDirectInstance	J!Other	1	3,0,0,,	-
+level	RootPartOfDirectInstance	J!Passed	1	3,0,0,,	-
+level	RootPartOfDirectInstance	J!Recursive	1	3,0,0,,	-
+level	RootPartOfDirectInstance	J!Whole	1	3,0,0,,	-
+level	RootPartOfDirectInstance	Labeled	1	3,0,0,,	-
+module	Parts	other
+module	RootPartOfDirectInstance	other
+parts/RootPartOfInstancePart.tla	4003	oracle/quirks/parts/RootPartOfInstancePart.tla	oracle/quirks/parts	38
+4003	RootPartOfInstancePart:6:19-6:19
+parts/RootPartOfLocal.tla	ok	oracle/quirks/parts/RootPartOfLocal.tla	oracle/quirks/parts	7236
+PartsOfLocals:10:11	definition	Plain	PartsOfLocals:9:1
+PartsOfLocals:10:11	selection	Plain	PartsOfLocals:9:12
+PartsOfLocals:11:8	definition	PlainP	PartsOfLocals:10:1
+PartsOfLocals:11:8	selection	PlainP	PartsOfLocals:9:26
+PartsOfLocals:12:9	definition	PlainP	PartsOfLocals:10:1
+PartsOfLocals:12:9	selection	PlainP	PartsOfLocals:9:47
+PartsOfLocals:13:10	definition	D	PartsOfLocals:9:16
+PartsOfLocals:13:21	constant	C	PartsOfLocals:3:10
+PartsOfLocals:14:21	definition	OfD1	PartsOfLocals:12:1
+PartsOfLocals:14:33	definition	f	PartsOfLocals:14:16
+PartsOfLocals:14:36	variable	u	PartsOfLocals:4:10
+PartsOfLocals:15:11	definition	Again	PartsOfLocals:14:1
+PartsOfLocals:15:11	selection	Again	PartsOfLocals:14:12
+PartsOfLocals:16:12	definition	AgainP	PartsOfLocals:15:1
+PartsOfLocals:16:12	selection	AgainP	PartsOfLocals:14:29
+PartsOfLocals:5:40	variable	u	PartsOfLocals:4:10
+PartsOfLocals:5:43	local	b	PartsOfLocals:5:21
+PartsOfLocals:5:54	definition	e	PartsOfLocals:5:33
+PartsOfLocals:5:57	local	a	PartsOfLocals:5:7
+PartsOfLocals:5:74	definition	D	PartsOfLocals:5:19
+PartsOfLocals:6:6	definition	Outer	PartsOfLocals:5:1
+PartsOfLocals:7:15	local	a	PartsOfLocals:7:3
+PartsOfLocals:7:9	definition	Outer	PartsOfLocals:5:1
+PartsOfLocals:7:9	selection	Outer	PartsOfLocals:5:15
+PartsOfLocals:8:10	definition	Outer	PartsOfLocals:5:1
+PartsOfLocals:8:10	selection	Outer	PartsOfLocals:5:15
+PartsOfLocals:8:16	local	a	PartsOfLocals:8:4
+PartsOfLocals:9:37	variable	u	PartsOfLocals:4:10
+PartsOfLocals:9:40	local	b	PartsOfLocals:9:18
+PartsOfLocals:9:51	definition	e	PartsOfLocals:9:30
+PartsOfLocals:9:71	definition	D	PartsOfLocals:9:16
+RootPartOfLocal:10:13	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:10:13	selection	P	PartsOfLocals:9:12
+RootPartOfLocal:10:19	local	q	RootPartOfLocal:10:4
+RootPartOfLocal:11:13	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:11:13	selection	P	PartsOfLocals:9:71
+RootPartOfLocal:11:19	local	q	RootPartOfLocal:11:4
+RootPartOfLocal:12:13	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:12:13	selection	P	PartsOfLocals:9:26
+RootPartOfLocal:12:19	local	q	RootPartOfLocal:12:4
+RootPartOfLocal:12:33	local	r	RootPartOfLocal:12:7
+RootPartOfLocal:13:14	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:13:14	selection	P	PartsOfLocals:9:49
+RootPartOfLocal:13:20	local	q	RootPartOfLocal:13:5
+RootPartOfLocal:13:34	local	r	RootPartOfLocal:13:8
+RootPartOfLocal:14:14	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:14:14	selection	P	PartsOfLocals:12:20
+RootPartOfLocal:14:20	local	q	RootPartOfLocal:14:5
+RootPartOfLocal:15:14	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:15:14	selection	P	PartsOfLocals:14:12
+RootPartOfLocal:15:20	local	q	RootPartOfLocal:15:5
+RootPartOfLocal:16:14	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:16:14	selection	P	PartsOfLocals:14:29
+RootPartOfLocal:16:20	local	q	RootPartOfLocal:16:5
+RootPartOfLocal:17:14	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:17:14	selection	P	RootPartOfLocal:17:14
+RootPartOfLocal:17:20	local	q	RootPartOfLocal:17:5
+RootPartOfLocal:18:14	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:18:14	selection	P	PartsOfLocals:14:29
+RootPartOfLocal:18:20	local	q	RootPartOfLocal:18:5
+RootPartOfLocal:19:14	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:19:14	selection	P	PartsOfLocals:14:31
+RootPartOfLocal:19:20	local	q	RootPartOfLocal:19:5
+RootPartOfLocal:20:14	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:20:14	selection	P	PartsOfLocals:14:29
+RootPartOfLocal:20:20	local	q	RootPartOfLocal:20:5
+RootPartOfLocal:21:14	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:21:14	selection	P	PartsOfLocals:14:31
+RootPartOfLocal:21:20	local	q	RootPartOfLocal:21:5
+RootPartOfLocal:22:14	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:22:14	selection	P	PartsOfLocals:5:15
+RootPartOfLocal:22:20	local	q	RootPartOfLocal:22:5
+RootPartOfLocal:22:29	local	r	RootPartOfLocal:22:8
+RootPartOfLocal:23:14	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:23:14	selection	P	PartsOfLocals:5:29
+RootPartOfLocal:23:20	local	q	RootPartOfLocal:23:5
+RootPartOfLocal:23:29	local	r	RootPartOfLocal:23:8
+RootPartOfLocal:23:36	local	r	RootPartOfLocal:23:8
+RootPartOfLocal:24:14	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:24:14	selection	P	PartsOfLocals:5:50
+RootPartOfLocal:24:20	local	q	RootPartOfLocal:24:5
+RootPartOfLocal:24:29	local	r	RootPartOfLocal:24:8
+RootPartOfLocal:2:57	builtin	ENABLED
+RootPartOfLocal:2:65	local	p	RootPartOfLocal:2:18
+RootPartOfLocal:2:78	definition	J!P	PartsOfLocals:6:1
+RootPartOfLocal:3:6	definition	Outer	RootPartOfLocal:2:1
+RootPartOfLocal:3:6	selection	Outer	RootPartOfLocal:2:12
+RootPartOfLocal:4:13	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:4:13	selection	P	PartsOfLocals:9:12
+RootPartOfLocal:4:19	local	q	RootPartOfLocal:4:4
+RootPartOfLocal:5:13	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:5:13	selection	P	PartsOfLocals:9:71
+RootPartOfLocal:5:19	local	q	RootPartOfLocal:5:4
+RootPartOfLocal:6:13	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:6:13	selection	P	RootPartOfLocal:6:13
+RootPartOfLocal:6:19	local	q	RootPartOfLocal:6:4
+RootPartOfLocal:7:13	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:7:13	selection	P	PartsOfLocals:9:26
+RootPartOfLocal:7:19	local	q	RootPartOfLocal:7:4
+RootPartOfLocal:7:32	local	r	RootPartOfLocal:7:7
+RootPartOfLocal:8:13	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:8:13	selection	P	PartsOfLocals:9:47
+RootPartOfLocal:8:19	local	q	RootPartOfLocal:8:4
+RootPartOfLocal:8:32	local	r	RootPartOfLocal:8:7
+RootPartOfLocal:9:13	definition	P	RootPartOfLocal:3:1
+RootPartOfLocal:9:13	selection	P	RootPartOfLocal:9:13
+RootPartOfLocal:9:19	local	q	RootPartOfLocal:9:4
+RootPartOfLocal:9:32	local	r	RootPartOfLocal:9:7
+level	PartsOfLocals	Again	1	-	u;u=2;;;u;
+level	PartsOfLocals	AgainP	1	-	u;u=2;;;u;
+level	PartsOfLocals	AgainPP	1	-	u;u=2;;;u;
+level	PartsOfLocals	DD	1	2,1,1,,	u;u=2;;;u;
+level	PartsOfLocals	OfD	1	-	u;u=2;;;u;
+level	PartsOfLocals	OfD1	1	-	u;u=2;;;u;
+level	PartsOfLocals	OfOfD	1	-	C,u;C=2,u=2;;;C,u;
+level	PartsOfLocals	Outer	1	2,1,1,,	u;u=2;;;u;
+level	PartsOfLocals	P	1	-	u;u=2;;;u;
+level	PartsOfLocals	Plain	1	-	u;u=2;;;u;
+level	PartsOfLocals	PlainP	1	-	u;u=2;;;u;
+level	PartsOfLocals	Q	1	2,1,1,,	u;u=2;;;u;
+level	RootPartOfLocal	A1	1	3,0,0,,;3,0,1,,	-
+level	RootPartOfLocal	A10	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfLocal	A14	0	3,0,1,,;3,0,1,,	-
+level	RootPartOfLocal	A15	1	3,0,0,,;3,0,1,,	-
+level	RootPartOfLocal	A16	1	3,0,0,,;3,0,1,,	-
+level	RootPartOfLocal	A17	1	3,0,0,,;3,0,1,,	-
+level	RootPartOfLocal	A18	1	3,0,0,,;3,0,1,,	-
+level	RootPartOfLocal	A19	1	3,0,0,,;3,0,1,,	-
+level	RootPartOfLocal	A2	1	3,0,0,,;3,0,1,,	-
+level	RootPartOfLocal	A20	1	3,0,0,,;3,0,1,,	-
+level	RootPartOfLocal	A21	1	3,0,0,,;3,0,1,,	-
+level	RootPartOfLocal	A22	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfLocal	A23	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfLocal	A24	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfLocal	A3	1	3,0,0,,;3,0,1,,	-
+level	RootPartOfLocal	A4	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfLocal	A5	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfLocal	A6	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfLocal	A7	1	3,0,0,,;3,0,1,,	-
+level	RootPartOfLocal	A8	1	3,0,0,,;3,0,1,,	-
+level	RootPartOfLocal	A9	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfLocal	Outer	1	-	-
+level	RootPartOfLocal	P	1	-	-
+module	PartsOfLocals	other
+module	RootPartOfLocal	other
+parts/RootPartOfParameter.tla	ok	oracle/quirks/parts/RootPartOfParameter.tla	oracle/quirks/parts	5470
+Parts:10:31	variable	u	Parts:4:10
+Parts:10:36	definition	d	Parts:10:26
+Parts:11:20	variable	u	Parts:4:10
+Parts:11:36	definition	d	Parts:11:15
+Parts:12:10	variable	u	Parts:4:10
+Parts:13:22	definition	Other	Parts:12:1
+Parts:13:31	definition	d	Parts:13:17
+Parts:14:19	variable	u	Parts:4:10
+Parts:14:26	definition	d	Parts:14:14
+Parts:14:38	definition	d	Parts:14:14
+Parts:15:37	variable	u	Parts:4:10
+Parts:15:40	local	y	Parts:15:14
+Parts:15:47	definition	d	Parts:15:30
+Parts:15:49	builtin	=
+Parts:15:51	definition	d	Parts:15:30
+Parts:16:46	local	n	Parts:16:37
+Parts:16:48	builtin	=
+Parts:16:57	variable	u	Parts:4:10
+Parts:16:64	definition	f	Parts:16:35
+Parts:16:66	local	n	Parts:16:37
+Parts:16:72	definition	f	Parts:16:35
+Parts:17:37	variable	u	Parts:4:10
+Parts:17:40	local	n	Parts:17:21
+Parts:17:47	definition	f	Parts:17:19
+Parts:5:22	variable	u	Parts:4:10
+Parts:5:29	definition	d	Parts:5:17
+Parts:6:27	variable	u	Parts:4:10
+Parts:6:30	local	a	Parts:6:19
+Parts:6:37	definition	d	Parts:6:17
+Parts:7:27	local	a	Parts:7:19
+Parts:7:34	definition	d	Parts:7:17
+Parts:7:36	variable	u	Parts:4:10
+Parts:8:23	variable	u	Parts:4:10
+Parts:8:32	definition	d	Parts:8:18
+Parts:8:41	definition	e	Parts:8:25
+Parts:9:22	variable	u	Parts:4:10
+Parts:9:38	definition	d	Parts:9:17
+Parts:9:45	definition	e	Parts:9:33
+Parts:9:50	definition	d	Parts:9:17
+RootPartOfParameter:10:17	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:10:17	selection	P	Parts:9:29
+RootPartOfParameter:10:23	local	q	RootPartOfParameter:10:11
+RootPartOfParameter:11:15	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:11:15	selection	P	Parts:10:22
+RootPartOfParameter:11:21	local	q	RootPartOfParameter:11:9
+RootPartOfParameter:12:12	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:12:12	selection	P	Parts:11:34
+RootPartOfParameter:12:18	local	q	RootPartOfParameter:12:6
+RootPartOfParameter:13:14	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:13:14	selection	P	Parts:13:13
+RootPartOfParameter:13:20	local	q	RootPartOfParameter:13:8
+RootPartOfParameter:14:13	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:14:13	selection	P	RootPartOfParameter:14:13
+RootPartOfParameter:14:19	local	q	RootPartOfParameter:14:7
+RootPartOfParameter:15:18	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:15:18	selection	P	Parts:14:36
+RootPartOfParameter:15:24	local	q	RootPartOfParameter:15:12
+RootPartOfParameter:16:14	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:16:14	selection	P	Parts:15:26
+RootPartOfParameter:16:20	local	q	RootPartOfParameter:16:8
+RootPartOfParameter:17:17	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:17:17	selection	P	Parts:16:16
+RootPartOfParameter:17:23	local	q	RootPartOfParameter:17:11
+RootPartOfParameter:18:16	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:18:16	selection	P	Parts:17:15
+RootPartOfParameter:18:22	local	q	RootPartOfParameter:18:10
+RootPartOfParameter:2:49	builtin	ENABLED
+RootPartOfParameter:2:57	local	p	RootPartOfParameter:2:18
+RootPartOfParameter:2:62	definition	J!Inside	Parts:5:1
+RootPartOfParameter:3:6	definition	Outer	RootPartOfParameter:2:1
+RootPartOfParameter:3:6	selection	Outer	RootPartOfParameter:2:12
+RootPartOfParameter:4:14	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:4:14	selection	P	Parts:5:13
+RootPartOfParameter:4:20	local	q	RootPartOfParameter:4:8
+RootPartOfParameter:5:18	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:5:18	selection	P	Parts:5:27
+RootPartOfParameter:5:24	local	q	RootPartOfParameter:5:12
+RootPartOfParameter:6:14	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:6:14	selection	P	Parts:6:13
+RootPartOfParameter:6:20	local	q	RootPartOfParameter:6:8
+RootPartOfParameter:7:14	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:7:14	selection	P	Parts:7:13
+RootPartOfParameter:7:20	local	q	RootPartOfParameter:7:8
+RootPartOfParameter:8:15	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:8:15	selection	P	Parts:8:14
+RootPartOfParameter:8:21	local	q	RootPartOfParameter:8:9
+RootPartOfParameter:9:14	definition	P	RootPartOfParameter:3:1
+RootPartOfParameter:9:14	selection	P	Parts:9:13
+RootPartOfParameter:9:20	local	q	RootPartOfParameter:9:8
+level	Parts	Binder	1	-	u;u=2,y=3;;;u;
+level	Parts	Called	1	-	u;u=2;;;u;
+level	Parts	Chained	1	-	u;u=2;;;u;
+level	Parts	Deep	1	-	u;u=2;;;u;
+level	Parts	Function	1	-	u;n=3,u=2;;;u;
+level	Parts	Global	1	-	u;u=2;;;u;
+level	Parts	Inside	1	-	u;u=2;;;u;
+level	Parts	Labeled	1	-	u;u=2;;;u;
+level	Parts	Nested	1	-	u;u=2;;;u;
+level	Parts	Other	1	-	u;;;;u;
+level	Parts	Passed	1	-	u;u=2;;;u;
+level	Parts	Recursive	1	-	u;u=2;;;u;
+level	Parts	Whole	1	-	u;u=2;;;u;
+level	RootPartOfParameter	Binder	1	3,0,0,,	-
+level	RootPartOfParameter	Called	1	3,0,0,,	-
+level	RootPartOfParameter	Chained	1	3,0,0,,	-
+level	RootPartOfParameter	Deep	1	3,0,0,,	-
+level	RootPartOfParameter	Function	1	3,0,0,,	;n=3;;;;
+level	RootPartOfParameter	Global	1	3,0,0,,	-
+level	RootPartOfParameter	Inside	1	3,0,0,,	-
+level	RootPartOfParameter	InsideBody	1	3,0,0,,	-
+level	RootPartOfParameter	Labeled	1	3,0,0,,	-
+level	RootPartOfParameter	Nested	1	3,0,0,,	-
+level	RootPartOfParameter	NestedLet	1	3,0,0,,	-
+level	RootPartOfParameter	Outer	1	-	;n=3,y=3;;;;
+level	RootPartOfParameter	P	1	-	;n=3,y=3;;;;
+level	RootPartOfParameter	Passed	1	3,0,0,,	-
+level	RootPartOfParameter	Recursive	1	3,0,0,,	-
+level	RootPartOfParameter	Whole	1	3,0,0,,	-
+level	RootPartOfParameter	WholeLabel	1	3,0,0,,	-
+module	Parts	other
+module	RootPartOfParameter	other
+parts/RootPartOfPart.tla	ok	oracle/quirks/parts/RootPartOfPart.tla	oracle/quirks/parts	12195
+PartsOfParts:10:13	definition	Deep	PartsOfParts:9:1
+PartsOfParts:10:13	selection	Deep	PartsOfParts:9:11
+PartsOfParts:11:14	definition	DeepPart	PartsOfParts:10:1
+PartsOfParts:11:14	selection	DeepPart	PartsOfParts:9:13
+PartsOfParts:12:20	definition	PartOf	PartsOfParts:7:1
+PartsOfParts:12:20	selection	PartOf	PartsOfParts:6:25
+PartsOfParts:12:36	definition	e	PartsOfParts:12:15
+PartsOfParts:13:41	variable	u	PartsOfParts:4:10
+PartsOfParts:13:44	local	y	PartsOfParts:13:13
+PartsOfParts:13:55	definition	d	PartsOfParts:13:34
+PartsOfParts:13:58	local	y	PartsOfParts:13:13
+PartsOfParts:13:72	builtin	=
+PartsOfParts:13:74	local	y	PartsOfParts:13:13
+PartsOfParts:14:17	definition	Bound	PartsOfParts:13:1
+PartsOfParts:14:17	selection	Bound	PartsOfParts:13:28
+PartsOfParts:14:24	local	z	PartsOfParts:14:11
+PartsOfParts:15:18	definition	BoundPart	PartsOfParts:14:1
+PartsOfParts:15:18	selection	BoundPart	PartsOfParts:14:24
+PartsOfParts:15:28	local	z	PartsOfParts:15:12
+PartsOfParts:16:21	constant	F	PartsOfParts:3:13
+PartsOfParts:16:23	variable	u	PartsOfParts:4:10
+PartsOfParts:16:31	definition	d	PartsOfParts:16:16
+PartsOfParts:17:24	constant	F	PartsOfParts:3:13
+PartsOfParts:17:26	variable	u	PartsOfParts:4:10
+PartsOfParts:18:22	constant	C	PartsOfParts:3:10
+PartsOfParts:18:29	definition	d	PartsOfParts:18:17
+PartsOfParts:19:39	variable	u	PartsOfParts:4:10
+PartsOfParts:19:46	definition	d	PartsOfParts:19:34
+PartsOfParts:19:49	local	i	PartsOfParts:19:11
+PartsOfParts:19:54	local	j	PartsOfParts:19:14
+PartsOfParts:20:14	definition	Index	PartsOfParts:19:1
+PartsOfParts:20:31	variable	u	PartsOfParts:4:10
+PartsOfParts:20:36	definition	d	PartsOfParts:20:26
+PartsOfParts:21:36	local	G	PartsOfParts:21:24
+PartsOfParts:21:38	local	a	PartsOfParts:21:30
+PartsOfParts:21:44	definition	ap	PartsOfParts:21:21
+PartsOfParts:21:60	local	b	PartsOfParts:21:54
+PartsOfParts:21:63	variable	u	PartsOfParts:4:10
+PartsOfParts:22:32	local	G	PartsOfParts:22:9
+PartsOfParts:22:34	variable	u	PartsOfParts:4:10
+PartsOfParts:22:42	definition	d	PartsOfParts:22:27
+PartsOfParts:22:45	local	a	PartsOfParts:22:15
+PartsOfParts:23:38	local	w	PartsOfParts:23:11
+PartsOfParts:23:41	variable	u	PartsOfParts:4:10
+PartsOfParts:23:50	definition	d	PartsOfParts:23:31
+PartsOfParts:23:53	local	w	PartsOfParts:23:11
+PartsOfParts:23:58	local	w	PartsOfParts:23:11
+PartsOfParts:25:25	local	n	PartsOfParts:25:5
+PartsOfParts:25:27	builtin	=
+PartsOfParts:25:36	variable	u	PartsOfParts:4:10
+PartsOfParts:25:43	definition	Rec	PartsOfParts:25:1
+PartsOfParts:25:47	local	n	PartsOfParts:25:5
+PartsOfParts:25:55	definition	d	PartsOfParts:25:17
+PartsOfParts:25:58	local	n	PartsOfParts:25:5
+PartsOfParts:26:32	local	n	PartsOfParts:26:5
+PartsOfParts:26:35	variable	u	PartsOfParts:4:10
+PartsOfParts:26:38	local	Fun	PartsOfParts:26:1
+PartsOfParts:26:49	definition	d	PartsOfParts:26:25
+PartsOfParts:26:52	local	n	PartsOfParts:26:5
+PartsOfParts:5:27	variable	u	PartsOfParts:4:10
+PartsOfParts:5:30	local	a	PartsOfParts:5:8
+PartsOfParts:5:41	definition	d	PartsOfParts:5:20
+PartsOfParts:5:49	local	a	PartsOfParts:5:8
+PartsOfParts:6:20	variable	u	PartsOfParts:4:10
+PartsOfParts:6:29	definition	d	PartsOfParts:6:15
+PartsOfParts:7:11	definition	Part	PartsOfParts:6:1
+PartsOfParts:7:11	selection	Part	PartsOfParts:6:11
+PartsOfParts:8:15	definition	PartOf	PartsOfParts:7:1
+PartsOfParts:8:15	selection	PartOf	PartsOfParts:6:25
+PartsOfParts:9:22	variable	u	PartsOfParts:4:10
+PartsOfParts:9:31	definition	d	PartsOfParts:9:17
+RootPartOfPart:10:15	definition	P	RootPartOfPart:4:1
+RootPartOfPart:10:15	selection	P	PartsOfParts:6:25
+RootPartOfPart:10:21	local	q	RootPartOfPart:10:9
+RootPartOfPart:11:15	definition	P	RootPartOfPart:4:1
+RootPartOfPart:11:15	selection	P	PartsOfParts:6:27
+RootPartOfPart:11:21	local	q	RootPartOfPart:11:9
+RootPartOfPart:12:18	definition	P	RootPartOfPart:4:1
+RootPartOfPart:12:18	selection	P	PartsOfParts:6:25
+RootPartOfPart:12:24	local	q	RootPartOfPart:12:12
+RootPartOfPart:13:19	definition	P	RootPartOfPart:4:1
+RootPartOfPart:13:19	selection	P	PartsOfParts:6:27
+RootPartOfPart:13:25	local	q	RootPartOfPart:13:13
+RootPartOfPart:14:16	definition	P	RootPartOfPart:4:1
+RootPartOfPart:14:16	selection	P	PartsOfParts:9:11
+RootPartOfPart:14:22	local	q	RootPartOfPart:14:10
+RootPartOfPart:15:17	definition	P	RootPartOfPart:4:1
+RootPartOfPart:15:17	selection	P	PartsOfParts:9:13
+RootPartOfPart:15:23	local	q	RootPartOfPart:15:11
+RootPartOfPart:16:18	definition	P	RootPartOfPart:4:1
+RootPartOfPart:16:18	selection	P	PartsOfParts:9:27
+RootPartOfPart:16:24	local	q	RootPartOfPart:16:12
+RootPartOfPart:17:17	definition	P	RootPartOfPart:4:1
+RootPartOfPart:17:17	selection	P	PartsOfParts:9:13
+RootPartOfPart:17:23	local	q	RootPartOfPart:17:11
+RootPartOfPart:18:18	definition	P	RootPartOfPart:4:1
+RootPartOfPart:18:18	selection	P	PartsOfParts:9:27
+RootPartOfPart:18:24	local	q	RootPartOfPart:18:12
+RootPartOfPart:19:12	definition	P	RootPartOfPart:4:1
+RootPartOfPart:19:12	selection	P	PartsOfParts:12:11
+RootPartOfPart:19:18	local	q	RootPartOfPart:19:6
+RootPartOfPart:20:13	definition	P	RootPartOfPart:4:1
+RootPartOfPart:20:13	selection	P	PartsOfParts:12:36
+RootPartOfPart:20:19	local	q	RootPartOfPart:20:7
+RootPartOfPart:21:13	definition	P	RootPartOfPart:4:1
+RootPartOfPart:21:13	selection	P	RootPartOfPart:21:13
+RootPartOfPart:21:19	local	q	RootPartOfPart:21:7
+RootPartOfPart:22:16	definition	P	RootPartOfPart:4:1
+RootPartOfPart:22:16	selection	P	PartsOfParts:13:30
+RootPartOfPart:22:22	local	q	RootPartOfPart:22:7
+RootPartOfPart:22:32	local	r	RootPartOfPart:22:10
+RootPartOfPart:23:17	definition	P	RootPartOfPart:4:1
+RootPartOfPart:23:17	selection	P	PartsOfParts:13:53
+RootPartOfPart:23:23	local	q	RootPartOfPart:23:8
+RootPartOfPart:23:33	local	r	RootPartOfPart:23:11
+RootPartOfPart:24:20	definition	P	RootPartOfPart:4:1
+RootPartOfPart:24:20	selection	P	PartsOfParts:14:24
+RootPartOfPart:24:26	local	q	RootPartOfPart:24:11
+RootPartOfPart:24:39	local	r	RootPartOfPart:24:14
+RootPartOfPart:25:21	definition	P	RootPartOfPart:4:1
+RootPartOfPart:25:21	selection	P	PartsOfParts:15:28
+RootPartOfPart:25:27	local	q	RootPartOfPart:25:12
+RootPartOfPart:25:41	local	r	RootPartOfPart:25:15
+RootPartOfPart:26:13	definition	P	RootPartOfPart:4:1
+RootPartOfPart:26:13	selection	P	PartsOfParts:16:12
+RootPartOfPart:26:19	local	q	RootPartOfPart:26:7
+RootPartOfPart:27:18	definition	P	RootPartOfPart:4:1
+RootPartOfPart:27:18	selection	P	PartsOfParts:17:24
+RootPartOfPart:27:24	local	q	RootPartOfPart:27:12
+RootPartOfPart:28:14	definition	P	RootPartOfPart:4:1
+RootPartOfPart:28:14	selection	P	PartsOfParts:18:13
+RootPartOfPart:28:20	local	q	RootPartOfPart:28:8
+RootPartOfPart:29:16	definition	P	RootPartOfPart:4:1
+RootPartOfPart:29:16	selection	P	PartsOfParts:19:30
+RootPartOfPart:29:22	local	q	RootPartOfPart:29:7
+RootPartOfPart:29:32	local	r	RootPartOfPart:29:10
+RootPartOfPart:2:12	local	a	RootPartOfPart:2:6
+RootPartOfPart:30:17	definition	P	RootPartOfPart:4:1
+RootPartOfPart:30:17	selection	P	PartsOfParts:19:28
+RootPartOfPart:30:23	local	q	RootPartOfPart:30:8
+RootPartOfPart:30:36	local	r	RootPartOfPart:30:11
+RootPartOfPart:31:15	definition	P	RootPartOfPart:4:1
+RootPartOfPart:31:15	selection	P	PartsOfParts:20:14
+RootPartOfPart:31:21	local	q	RootPartOfPart:31:9
+RootPartOfPart:32:16	definition	P	RootPartOfPart:4:1
+RootPartOfPart:32:16	selection	P	PartsOfParts:20:14
+RootPartOfPart:32:22	local	q	RootPartOfPart:32:10
+RootPartOfPart:33:17	definition	P	RootPartOfPart:4:1
+RootPartOfPart:33:17	selection	P	PartsOfParts:20:20
+RootPartOfPart:33:23	local	q	RootPartOfPart:33:11
+RootPartOfPart:34:18	definition	P	RootPartOfPart:4:1
+RootPartOfPart:34:18	selection	P	PartsOfParts:21:17
+RootPartOfPart:34:24	local	q	RootPartOfPart:34:12
+RootPartOfPart:35:16	definition	P	RootPartOfPart:4:1
+RootPartOfPart:35:16	selection	P	PartsOfParts:23:27
+RootPartOfPart:35:22	local	q	RootPartOfPart:35:7
+RootPartOfPart:35:32	local	r	RootPartOfPart:35:10
+RootPartOfPart:36:14	definition	P	RootPartOfPart:4:1
+RootPartOfPart:36:14	selection	P	PartsOfParts:25:13
+RootPartOfPart:36:20	local	q	RootPartOfPart:36:5
+RootPartOfPart:36:27	local	r	RootPartOfPart:36:8
+RootPartOfPart:37:14	definition	P	RootPartOfPart:4:1
+RootPartOfPart:37:14	selection	P	PartsOfParts:26:21
+RootPartOfPart:37:20	local	q	RootPartOfPart:37:5
+RootPartOfPart:37:28	local	r	RootPartOfPart:37:8
+RootPartOfPart:38:13	definition	Part	RootPartOfPart:8:1
+RootPartOfPart:38:18	local	q	RootPartOfPart:38:7
+RootPartOfPart:3:103	definition	J!Part	PartsOfParts:6:1
+RootPartOfPart:3:56	builtin	ENABLED
+RootPartOfPart:3:64	local	p	RootPartOfPart:3:18
+RootPartOfPart:3:93	local	a	RootPartOfPart:3:87
+RootPartOfPart:4:6	definition	Outer	RootPartOfPart:3:1
+RootPartOfPart:4:6	selection	Outer	RootPartOfPart:3:12
+RootPartOfPart:5:15	definition	P	RootPartOfPart:4:1
+RootPartOfPart:5:15	selection	P	PartsOfParts:5:16
+RootPartOfPart:5:21	local	q	RootPartOfPart:5:9
+RootPartOfPart:6:18	definition	P	RootPartOfPart:4:1
+RootPartOfPart:6:18	selection	P	PartsOfParts:5:37
+RootPartOfPart:6:24	local	q	RootPartOfPart:6:9
+RootPartOfPart:6:34	local	r	RootPartOfPart:6:12
+RootPartOfPart:7:18	definition	P	RootPartOfPart:4:1
+RootPartOfPart:7:18	selection	P	PartsOfParts:5:39
+RootPartOfPart:7:24	local	q	RootPartOfPart:7:9
+RootPartOfPart:7:34	local	r	RootPartOfPart:7:12
+RootPartOfPart:8:12	definition	P	RootPartOfPart:4:1
+RootPartOfPart:8:12	selection	P	PartsOfParts:6:11
+RootPartOfPart:8:18	local	q	RootPartOfPart:8:6
+RootPartOfPart:9:14	definition	P	RootPartOfPart:4:1
+RootPartOfPart:9:14	selection	P	PartsOfParts:6:11
+RootPartOfPart:9:20	local	q	RootPartOfPart:9:8
+level	PartsOfParts	Arrow	1	-	u;u=2,w=3;;;u;
+level	PartsOfParts	Bound	1	-	u;u=2,y=3;;;u;
+level	PartsOfParts	BoundPart	1	2,1,1,,	u;u=2;;;u;
+level	PartsOfParts	BoundPart2	0	3,1,1,,	-
+level	PartsOfParts	Deep	1	-	u;u=2;;;u;
+level	PartsOfParts	DeepPart	1	-	u;u=2;;;u;
+level	PartsOfParts	DeepPart2	1	-	u;u=2;;;u;
+level	PartsOfParts	Fun	1	-	u;Fun=3,n=3,u=2;;;u;
+level	PartsOfParts	Held	1	-	u;u=2;;;u;
+level	PartsOfParts	Index	1	-	u;i=3,j=3,u=2;;;u;
+level	PartsOfParts	Indexed	1	-	u;i=3,j=3,u=2;;;u;
+level	PartsOfParts	Inside	1	2,1,1,,	u;u=2;;;u;
+level	PartsOfParts	Part	1	-	u;u=2;;;u;
+level	PartsOfParts	PartOf	1	-	u;u=2;;;u;
+level	PartsOfParts	PartOfPart	1	-	u;u=2;;;u;
+level	PartsOfParts	Rec	1	2,1,1,,	u;u=2;;;u;
+level	PartsOfParts	Unclear	1	2,1,1,1,;2,1,1,,	u;u=2;;G/0/u;u;
+level	PartsOfParts	Value	1	-	F,u;F=2,u=2;F/0=1;F/0/u;F,u;
+level	PartsOfParts	ValueC	0	-	C;C=2;;;C;
+level	PartsOfParts	ValueLabel	1	-	F,u;F=2,u=2;F/0=1;F/0/u;F,u;
+level	PartsOfParts	WithLambda	1	-	u;u=2;;;u;
+level	RootPartOfPart	Arrow	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPart	Bound	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPart	Bound1	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPart	BoundPart	0	3,0,1,,;3,1,1,,	-
+level	RootPartOfPart	BoundPart2	0	3,0,1,,;3,1,1,,	-
+level	RootPartOfPart	DeepPart	1	3,0,0,,	-
+level	RootPartOfPart	DeepPart1	1	3,0,0,,	-
+level	RootPartOfPart	DeepPart11	1	3,0,0,,	-
+level	RootPartOfPart	DeepPart2	1	3,0,0,,	-
+level	RootPartOfPart	DeepPart21	1	3,0,0,,	-
+level	RootPartOfPart	Fun	1	3,0,0,,;2,1,1,,	Fun;Fun=2;;;Fun;
+level	RootPartOfPart	Held	1	3,0,0,,	-
+level	RootPartOfPart	Held1	1	3,0,0,,	-
+level	RootPartOfPart	HeldE	1	3,0,0,,	-
+level	RootPartOfPart	Index	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPart	Index2	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPart	Indexed	1	3,0,0,,	;i=3,j=3;;;;
+level	RootPartOfPart	Indexed2	1	3,0,0,,	-
+level	RootPartOfPart	Indexed21	1	3,0,0,,	-
+level	RootPartOfPart	InsideA	1	3,0,0,,	-
+level	RootPartOfPart	InsideB	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPart	InsideC	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPart	Keep	0	3,1,1,,	-
+level	RootPartOfPart	Outer	1	-	;Fun=3,i=3,j=3,n=3,w=3,y=3;;;;
+level	RootPartOfPart	P	1	-	;Fun=3,i=3,j=3,n=3,w=3,y=3;;;;
+level	RootPartOfPart	Part	1	3,0,0,,	-
+level	RootPartOfPart	PartOf	1	3,0,0,,	-
+level	RootPartOfPart	PartOf1	1	3,0,0,,	-
+level	RootPartOfPart	PartOf2	1	3,0,0,,	-
+level	RootPartOfPart	PartOfPart	1	3,0,0,,	-
+level	RootPartOfPart	PartOfPart1	1	3,0,0,,	-
+level	RootPartOfPart	Rec	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPart	Third	1	3,0,0,,	-
+level	RootPartOfPart	Value	1	3,0,0,,	-
+level	RootPartOfPart	ValueC	0	3,0,1,,	-
+level	RootPartOfPart	ValueLabel	1	3,0,0,,	-
+level	RootPartOfPart	WithLambda	1	3,0,0,,	-
+module	PartsOfParts	other
+module	RootPartOfPart	other
+parts/RootPartOfPartAlone.tla	ok	oracle/quirks/parts/RootPartOfPartAlone.tla	oracle/quirks/parts	1649
+RootPartOfPartAlone:10:11	definition	Flat	RootPartOfPartAlone:9:1
+RootPartOfPartAlone:10:11	selection	Flat	RootPartOfPartAlone:9:11
+RootPartOfPartAlone:11:15	definition	FlatOf	RootPartOfPartAlone:10:1
+RootPartOfPartAlone:11:15	selection	FlatOf	RootPartOfPartAlone:9:13
+RootPartOfPartAlone:12:19	definition	FlatOfFlat	RootPartOfPartAlone:11:1
+RootPartOfPartAlone:12:19	selection	FlatOfFlat	RootPartOfPartAlone:9:13
+RootPartOfPartAlone:4:20	variable	u	RootPartOfPartAlone:3:10
+RootPartOfPartAlone:4:29	definition	d	RootPartOfPartAlone:4:15
+RootPartOfPartAlone:5:11	definition	Part	RootPartOfPartAlone:4:1
+RootPartOfPartAlone:5:11	selection	Part	RootPartOfPartAlone:4:11
+RootPartOfPartAlone:6:15	definition	PartOf	RootPartOfPartAlone:5:1
+RootPartOfPartAlone:6:15	selection	PartOf	RootPartOfPartAlone:4:25
+RootPartOfPartAlone:7:19	definition	PartOfPart	RootPartOfPartAlone:6:1
+RootPartOfPartAlone:7:19	selection	PartOfPart	RootPartOfPartAlone:4:25
+RootPartOfPartAlone:8:19	definition	PartOfPart	RootPartOfPartAlone:6:1
+RootPartOfPartAlone:8:19	selection	PartOfPart	RootPartOfPartAlone:4:27
+RootPartOfPartAlone:9:15	variable	u	RootPartOfPartAlone:3:10
+level	RootPartOfPartAlone	Flat	1	-	u;u=2;;;u;
+level	RootPartOfPartAlone	FlatOf	1	-	u;u=2;;;u;
+level	RootPartOfPartAlone	FlatOfFlat	1	-	u;u=2;;;u;
+level	RootPartOfPartAlone	FlatOfFlat0	1	3,0,1,,	u;u=2;;;u;
+level	RootPartOfPartAlone	Part	1	-	u;u=2;;;u;
+level	RootPartOfPartAlone	PartOf	1	-	u;u=2;;;u;
+level	RootPartOfPartAlone	PartOfPart	1	-	u;u=2;;;u;
+level	RootPartOfPartAlone	PartOfPart0	1	3,0,1,,	u;u=2;;;u;
+level	RootPartOfPartAlone	PartOfPart1	1	3,0,1,,	u;u=2;;;u;
+module	RootPartOfPartAlone	other
+parts/RootPartOfPartDirect.tla	ok	oracle/quirks/parts/RootPartOfPartDirect.tla	oracle/quirks/parts	14704
+PartsOfParts:10:13	definition	Deep	PartsOfParts:9:1
+PartsOfParts:10:13	selection	Deep	PartsOfParts:9:11
+PartsOfParts:11:14	definition	DeepPart	PartsOfParts:10:1
+PartsOfParts:11:14	selection	DeepPart	PartsOfParts:9:13
+PartsOfParts:12:20	definition	PartOf	PartsOfParts:7:1
+PartsOfParts:12:20	selection	PartOf	PartsOfParts:6:25
+PartsOfParts:12:36	definition	e	PartsOfParts:12:15
+PartsOfParts:13:41	variable	u	PartsOfParts:4:10
+PartsOfParts:13:44	local	y	PartsOfParts:13:13
+PartsOfParts:13:55	definition	d	PartsOfParts:13:34
+PartsOfParts:13:58	local	y	PartsOfParts:13:13
+PartsOfParts:13:72	builtin	=
+PartsOfParts:13:74	local	y	PartsOfParts:13:13
+PartsOfParts:14:17	definition	Bound	PartsOfParts:13:1
+PartsOfParts:14:17	selection	Bound	PartsOfParts:13:28
+PartsOfParts:14:24	local	z	PartsOfParts:14:11
+PartsOfParts:15:18	definition	BoundPart	PartsOfParts:14:1
+PartsOfParts:15:18	selection	BoundPart	PartsOfParts:14:24
+PartsOfParts:15:28	local	z	PartsOfParts:15:12
+PartsOfParts:16:21	constant	F	PartsOfParts:3:13
+PartsOfParts:16:23	variable	u	PartsOfParts:4:10
+PartsOfParts:16:31	definition	d	PartsOfParts:16:16
+PartsOfParts:17:24	constant	F	PartsOfParts:3:13
+PartsOfParts:17:26	variable	u	PartsOfParts:4:10
+PartsOfParts:18:22	constant	C	PartsOfParts:3:10
+PartsOfParts:18:29	definition	d	PartsOfParts:18:17
+PartsOfParts:19:39	variable	u	PartsOfParts:4:10
+PartsOfParts:19:46	definition	d	PartsOfParts:19:34
+PartsOfParts:19:49	local	i	PartsOfParts:19:11
+PartsOfParts:19:54	local	j	PartsOfParts:19:14
+PartsOfParts:20:14	definition	Index	PartsOfParts:19:1
+PartsOfParts:20:31	variable	u	PartsOfParts:4:10
+PartsOfParts:20:36	definition	d	PartsOfParts:20:26
+PartsOfParts:21:36	local	G	PartsOfParts:21:24
+PartsOfParts:21:38	local	a	PartsOfParts:21:30
+PartsOfParts:21:44	definition	ap	PartsOfParts:21:21
+PartsOfParts:21:60	local	b	PartsOfParts:21:54
+PartsOfParts:21:63	variable	u	PartsOfParts:4:10
+PartsOfParts:22:32	local	G	PartsOfParts:22:9
+PartsOfParts:22:34	variable	u	PartsOfParts:4:10
+PartsOfParts:22:42	definition	d	PartsOfParts:22:27
+PartsOfParts:22:45	local	a	PartsOfParts:22:15
+PartsOfParts:23:38	local	w	PartsOfParts:23:11
+PartsOfParts:23:41	variable	u	PartsOfParts:4:10
+PartsOfParts:23:50	definition	d	PartsOfParts:23:31
+PartsOfParts:23:53	local	w	PartsOfParts:23:11
+PartsOfParts:23:58	local	w	PartsOfParts:23:11
+PartsOfParts:25:25	local	n	PartsOfParts:25:5
+PartsOfParts:25:27	builtin	=
+PartsOfParts:25:36	variable	u	PartsOfParts:4:10
+PartsOfParts:25:43	definition	Rec	PartsOfParts:25:1
+PartsOfParts:25:47	local	n	PartsOfParts:25:5
+PartsOfParts:25:55	definition	d	PartsOfParts:25:17
+PartsOfParts:25:58	local	n	PartsOfParts:25:5
+PartsOfParts:26:32	local	n	PartsOfParts:26:5
+PartsOfParts:26:35	variable	u	PartsOfParts:4:10
+PartsOfParts:26:38	local	Fun	PartsOfParts:26:1
+PartsOfParts:26:49	definition	d	PartsOfParts:26:25
+PartsOfParts:26:52	local	n	PartsOfParts:26:5
+PartsOfParts:5:27	variable	u	PartsOfParts:4:10
+PartsOfParts:5:30	local	a	PartsOfParts:5:8
+PartsOfParts:5:41	definition	d	PartsOfParts:5:20
+PartsOfParts:5:49	local	a	PartsOfParts:5:8
+PartsOfParts:6:20	variable	u	PartsOfParts:4:10
+PartsOfParts:6:29	definition	d	PartsOfParts:6:15
+PartsOfParts:7:11	definition	Part	PartsOfParts:6:1
+PartsOfParts:7:11	selection	Part	PartsOfParts:6:11
+PartsOfParts:8:15	definition	PartOf	PartsOfParts:7:1
+PartsOfParts:8:15	selection	PartOf	PartsOfParts:6:25
+PartsOfParts:9:22	variable	u	PartsOfParts:4:10
+PartsOfParts:9:31	definition	d	PartsOfParts:9:17
+RootPartOfPartDirect:10:15	definition	J!PartOf	PartsOfParts:7:1
+RootPartOfPartDirect:10:15	selection	J!PartOf	PartsOfParts:6:27
+RootPartOfPartDirect:10:17	local	q	RootPartOfPartDirect:10:9
+RootPartOfPartDirect:11:18	definition	J!PartOfPart	PartsOfParts:8:1
+RootPartOfPartDirect:11:18	selection	J!PartOfPart	PartsOfParts:6:25
+RootPartOfPartDirect:11:20	local	q	RootPartOfPartDirect:11:12
+RootPartOfPartDirect:12:19	definition	J!PartOfPart	PartsOfParts:8:1
+RootPartOfPartDirect:12:19	selection	J!PartOfPart	PartsOfParts:6:27
+RootPartOfPartDirect:12:21	local	q	RootPartOfPartDirect:12:13
+RootPartOfPartDirect:13:16	definition	J!DeepPart	PartsOfParts:10:1
+RootPartOfPartDirect:13:16	selection	J!DeepPart	PartsOfParts:9:11
+RootPartOfPartDirect:13:18	local	q	RootPartOfPartDirect:13:10
+RootPartOfPartDirect:14:17	definition	J!DeepPart	PartsOfParts:10:1
+RootPartOfPartDirect:14:17	selection	J!DeepPart	PartsOfParts:9:13
+RootPartOfPartDirect:14:19	local	q	RootPartOfPartDirect:14:11
+RootPartOfPartDirect:15:18	definition	J!DeepPart	PartsOfParts:10:1
+RootPartOfPartDirect:15:18	selection	J!DeepPart	PartsOfParts:9:27
+RootPartOfPartDirect:15:20	local	q	RootPartOfPartDirect:15:12
+RootPartOfPartDirect:16:17	definition	J!DeepPart2	PartsOfParts:11:1
+RootPartOfPartDirect:16:17	selection	J!DeepPart2	PartsOfParts:9:13
+RootPartOfPartDirect:16:19	local	q	RootPartOfPartDirect:16:11
+RootPartOfPartDirect:17:18	definition	J!DeepPart2	PartsOfParts:11:1
+RootPartOfPartDirect:17:18	selection	J!DeepPart2	PartsOfParts:9:27
+RootPartOfPartDirect:17:20	local	q	RootPartOfPartDirect:17:12
+RootPartOfPartDirect:18:12	definition	J!Held	PartsOfParts:12:1
+RootPartOfPartDirect:18:12	selection	J!Held	PartsOfParts:12:11
+RootPartOfPartDirect:18:14	local	q	RootPartOfPartDirect:18:6
+RootPartOfPartDirect:19:13	definition	J!Held	PartsOfParts:12:1
+RootPartOfPartDirect:19:13	selection	J!Held	PartsOfParts:12:36
+RootPartOfPartDirect:19:15	local	q	RootPartOfPartDirect:19:7
+RootPartOfPartDirect:20:13	definition	J!Held	PartsOfParts:12:1
+RootPartOfPartDirect:20:13	selection	J!Held	RootPartOfPartDirect:20:13
+RootPartOfPartDirect:20:15	local	q	RootPartOfPartDirect:20:7
+RootPartOfPartDirect:21:16	definition	J!Bound	PartsOfParts:13:1
+RootPartOfPartDirect:21:16	selection	J!Bound	PartsOfParts:13:30
+RootPartOfPartDirect:21:18	local	q	RootPartOfPartDirect:21:7
+RootPartOfPartDirect:21:28	local	r	RootPartOfPartDirect:21:10
+RootPartOfPartDirect:22:17	definition	J!Bound	PartsOfParts:13:1
+RootPartOfPartDirect:22:17	selection	J!Bound	PartsOfParts:13:53
+RootPartOfPartDirect:22:19	local	q	RootPartOfPartDirect:22:8
+RootPartOfPartDirect:22:29	local	r	RootPartOfPartDirect:22:11
+RootPartOfPartDirect:23:20	definition	J!BoundPart	PartsOfParts:14:1
+RootPartOfPartDirect:23:20	selection	J!BoundPart	PartsOfParts:14:24
+RootPartOfPartDirect:23:22	local	q	RootPartOfPartDirect:23:11
+RootPartOfPartDirect:23:35	local	r	RootPartOfPartDirect:23:14
+RootPartOfPartDirect:24:21	definition	J!BoundPart2	PartsOfParts:15:1
+RootPartOfPartDirect:24:21	selection	J!BoundPart2	PartsOfParts:15:28
+RootPartOfPartDirect:24:23	local	q	RootPartOfPartDirect:24:12
+RootPartOfPartDirect:24:37	local	r	RootPartOfPartDirect:24:15
+RootPartOfPartDirect:25:13	definition	J!Value	PartsOfParts:16:1
+RootPartOfPartDirect:25:13	selection	J!Value	PartsOfParts:16:12
+RootPartOfPartDirect:25:15	local	q	RootPartOfPartDirect:25:7
+RootPartOfPartDirect:26:18	definition	J!ValueLabel	PartsOfParts:17:1
+RootPartOfPartDirect:26:18	selection	J!ValueLabel	PartsOfParts:17:24
+RootPartOfPartDirect:26:20	local	q	RootPartOfPartDirect:26:12
+RootPartOfPartDirect:27:14	definition	J!ValueC	PartsOfParts:18:1
+RootPartOfPartDirect:27:14	selection	J!ValueC	PartsOfParts:18:13
+RootPartOfPartDirect:27:16	local	q	RootPartOfPartDirect:27:8
+RootPartOfPartDirect:28:16	definition	J!Index	PartsOfParts:19:1
+RootPartOfPartDirect:28:16	selection	J!Index	PartsOfParts:19:30
+RootPartOfPartDirect:28:18	local	q	RootPartOfPartDirect:28:7
+RootPartOfPartDirect:28:28	local	r	RootPartOfPartDirect:28:10
+RootPartOfPartDirect:29:17	definition	J!Index	PartsOfParts:19:1
+RootPartOfPartDirect:29:17	selection	J!Index	PartsOfParts:19:28
+RootPartOfPartDirect:29:19	local	q	RootPartOfPartDirect:29:8
+RootPartOfPartDirect:29:32	local	r	RootPartOfPartDirect:29:11
+RootPartOfPartDirect:2:12	local	a	RootPartOfPartDirect:2:6
+RootPartOfPartDirect:30:15	definition	J!Indexed	PartsOfParts:20:1
+RootPartOfPartDirect:30:15	selection	J!Indexed	PartsOfParts:20:14
+RootPartOfPartDirect:30:17	local	q	RootPartOfPartDirect:30:9
+RootPartOfPartDirect:31:16	definition	J!Indexed	PartsOfParts:20:1
+RootPartOfPartDirect:31:16	selection	J!Indexed	PartsOfParts:20:14
+RootPartOfPartDirect:31:18	local	q	RootPartOfPartDirect:31:10
+RootPartOfPartDirect:32:17	definition	J!Indexed	PartsOfParts:20:1
+RootPartOfPartDirect:32:17	selection	J!Indexed	PartsOfParts:20:20
+RootPartOfPartDirect:32:19	local	q	RootPartOfPartDirect:32:11
+RootPartOfPartDirect:33:18	definition	J!WithLambda	PartsOfParts:21:1
+RootPartOfPartDirect:33:18	selection	J!WithLambda	PartsOfParts:21:17
+RootPartOfPartDirect:33:20	local	q	RootPartOfPartDirect:33:12
+RootPartOfPartDirect:34:16	definition	J!Arrow	PartsOfParts:23:1
+RootPartOfPartDirect:34:16	selection	J!Arrow	PartsOfParts:23:27
+RootPartOfPartDirect:34:18	local	q	RootPartOfPartDirect:34:7
+RootPartOfPartDirect:34:28	local	r	RootPartOfPartDirect:34:10
+RootPartOfPartDirect:35:14	definition	J!Rec	PartsOfParts:25:1
+RootPartOfPartDirect:35:14	selection	J!Rec	PartsOfParts:25:13
+RootPartOfPartDirect:35:16	local	q	RootPartOfPartDirect:35:5
+RootPartOfPartDirect:35:23	local	r	RootPartOfPartDirect:35:8
+RootPartOfPartDirect:36:14	definition	J!Fun	PartsOfParts:26:1
+RootPartOfPartDirect:36:14	selection	J!Fun	PartsOfParts:26:21
+RootPartOfPartDirect:36:16	local	q	RootPartOfPartDirect:36:5
+RootPartOfPartDirect:36:24	local	r	RootPartOfPartDirect:36:8
+RootPartOfPartDirect:37:13	definition	Part	RootPartOfPartDirect:7:1
+RootPartOfPartDirect:37:18	local	q	RootPartOfPartDirect:37:7
+RootPartOfPartDirect:3:41	builtin	ENABLED
+RootPartOfPartDirect:3:49	local	p	RootPartOfPartDirect:3:3
+RootPartOfPartDirect:3:65	definition	Keep	RootPartOfPartDirect:2:1
+RootPartOfPartDirect:4:15	definition	J!Inside	PartsOfParts:5:1
+RootPartOfPartDirect:4:15	selection	J!Inside	PartsOfParts:5:16
+RootPartOfPartDirect:4:17	local	q	RootPartOfPartDirect:4:9
+RootPartOfPartDirect:5:18	definition	J!Inside	PartsOfParts:5:1
+RootPartOfPartDirect:5:18	selection	J!Inside	PartsOfParts:5:37
+RootPartOfPartDirect:5:20	local	q	RootPartOfPartDirect:5:9
+RootPartOfPartDirect:5:30	local	r	RootPartOfPartDirect:5:12
+RootPartOfPartDirect:6:18	definition	J!Inside	PartsOfParts:5:1
+RootPartOfPartDirect:6:18	selection	J!Inside	PartsOfParts:5:39
+RootPartOfPartDirect:6:20	local	q	RootPartOfPartDirect:6:9
+RootPartOfPartDirect:6:30	local	r	RootPartOfPartDirect:6:12
+RootPartOfPartDirect:7:12	definition	J!Part	PartsOfParts:6:1
+RootPartOfPartDirect:7:12	selection	J!Part	PartsOfParts:6:11
+RootPartOfPartDirect:7:14	local	q	RootPartOfPartDirect:7:6
+RootPartOfPartDirect:8:14	definition	J!PartOf	PartsOfParts:7:1
+RootPartOfPartDirect:8:14	selection	J!PartOf	PartsOfParts:6:11
+RootPartOfPartDirect:8:16	local	q	RootPartOfPartDirect:8:8
+RootPartOfPartDirect:9:15	definition	J!PartOf	PartsOfParts:7:1
+RootPartOfPartDirect:9:15	selection	J!PartOf	PartsOfParts:6:25
+RootPartOfPartDirect:9:17	local	q	RootPartOfPartDirect:9:9
+level	PartsOfParts	Arrow	1	-	u;u=2,w=3;;;u;
+level	PartsOfParts	Bound	1	-	u;u=2,y=3;;;u;
+level	PartsOfParts	BoundPart	1	2,1,1,,	u;u=2;;;u;
+level	PartsOfParts	BoundPart2	0	3,1,1,,	-
+level	PartsOfParts	Deep	1	-	u;u=2;;;u;
+level	PartsOfParts	DeepPart	1	-	u;u=2;;;u;
+level	PartsOfParts	DeepPart2	1	-	u;u=2;;;u;
+level	PartsOfParts	Fun	1	-	u;Fun=3,n=3,u=2;;;u;
+level	PartsOfParts	Held	1	-	u;u=2;;;u;
+level	PartsOfParts	Index	1	-	u;i=3,j=3,u=2;;;u;
+level	PartsOfParts	Indexed	1	-	u;i=3,j=3,u=2;;;u;
+level	PartsOfParts	Inside	1	2,1,1,,	u;u=2;;;u;
+level	PartsOfParts	Part	1	-	u;u=2;;;u;
+level	PartsOfParts	PartOf	1	-	u;u=2;;;u;
+level	PartsOfParts	PartOfPart	1	-	u;u=2;;;u;
+level	PartsOfParts	Rec	1	2,1,1,,	u;u=2;;;u;
+level	PartsOfParts	Unclear	1	2,1,1,1,;2,1,1,,	u;u=2;;G/0/u;u;
+level	PartsOfParts	Value	1	-	F,u;F=2,u=2;F/0=1;F/0/u;F,u;
+level	PartsOfParts	ValueC	0	-	C;C=2;;;C;
+level	PartsOfParts	ValueLabel	1	-	F,u;F=2,u=2;F/0=1;F/0/u;F,u;
+level	PartsOfParts	WithLambda	1	-	u;u=2;;;u;
+level	RootPartOfPartDirect	Arrow	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartDirect	Bound	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartDirect	Bound1	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartDirect	BoundPart	0	3,0,1,,;3,1,1,,	-
+level	RootPartOfPartDirect	BoundPart2	0	3,0,1,,;3,1,1,,	-
+level	RootPartOfPartDirect	DeepPart	1	3,0,0,,	-
+level	RootPartOfPartDirect	DeepPart1	1	3,0,0,,	-
+level	RootPartOfPartDirect	DeepPart11	1	3,0,0,,	-
+level	RootPartOfPartDirect	DeepPart2	1	3,0,0,,	-
+level	RootPartOfPartDirect	DeepPart21	1	3,0,0,,	-
+level	RootPartOfPartDirect	Fun	1	3,0,0,,;2,1,1,,	Fun;Fun=2;;;Fun;
+level	RootPartOfPartDirect	Held	1	3,0,0,,	-
+level	RootPartOfPartDirect	Held1	1	3,0,0,,	-
+level	RootPartOfPartDirect	HeldE	1	3,0,0,,	-
+level	RootPartOfPartDirect	Index	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartDirect	Index2	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartDirect	Indexed	1	3,0,0,,	;i=3,j=3;;;;
+level	RootPartOfPartDirect	Indexed2	1	3,0,0,,	-
+level	RootPartOfPartDirect	Indexed21	1	3,0,0,,	-
+level	RootPartOfPartDirect	InsideA	1	3,0,0,,	-
+level	RootPartOfPartDirect	InsideB	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartDirect	InsideC	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartDirect	J!Arrow	1	3,0,0,,	;w=3;;;;
+level	RootPartOfPartDirect	J!Bound	1	3,0,0,,	;y=3;;;;
+level	RootPartOfPartDirect	J!BoundPart	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartDirect	J!BoundPart2	0	3,0,1,,;3,1,1,,	-
+level	RootPartOfPartDirect	J!Deep	1	3,0,0,,	-
+level	RootPartOfPartDirect	J!DeepPart	1	3,0,0,,	-
+level	RootPartOfPartDirect	J!DeepPart2	1	3,0,0,,	-
+level	RootPartOfPartDirect	J!Fun	1	3,0,0,,	;Fun=3,n=3;;;;
+level	RootPartOfPartDirect	J!Held	1	3,0,0,,	-
+level	RootPartOfPartDirect	J!Index	1	3,0,0,,	;i=3,j=3;;;;
+level	RootPartOfPartDirect	J!Indexed	1	3,0,0,,	;i=3,j=3;;;;
+level	RootPartOfPartDirect	J!Inside	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartDirect	J!Part	1	3,0,0,,	-
+level	RootPartOfPartDirect	J!PartOf	1	3,0,0,,	-
+level	RootPartOfPartDirect	J!PartOfPart	1	3,0,0,,	-
+level	RootPartOfPartDirect	J!Rec	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartDirect	J!Unclear	1	3,0,0,,;2,1,1,1,;2,1,1,,	;;;G/0/u;;
+level	RootPartOfPartDirect	J!Value	1	3,0,0,,	-
+level	RootPartOfPartDirect	J!ValueC	0	3,0,1,,	-
+level	RootPartOfPartDirect	J!ValueLabel	1	3,0,0,,	-
+level	RootPartOfPartDirect	J!WithLambda	1	3,0,0,,	-
+level	RootPartOfPartDirect	Keep	0	3,1,1,,	-
+level	RootPartOfPartDirect	Part	1	3,0,0,,	-
+level	RootPartOfPartDirect	PartOf	1	3,0,0,,	-
+level	RootPartOfPartDirect	PartOf1	1	3,0,0,,	-
+level	RootPartOfPartDirect	PartOf2	1	3,0,0,,	-
+level	RootPartOfPartDirect	PartOfPart	1	3,0,0,,	-
+level	RootPartOfPartDirect	PartOfPart1	1	3,0,0,,	-
+level	RootPartOfPartDirect	Rec	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartDirect	Third	1	3,0,0,,	-
+level	RootPartOfPartDirect	Value	1	3,0,0,,	-
+level	RootPartOfPartDirect	ValueC	0	3,0,1,,	-
+level	RootPartOfPartDirect	ValueLabel	1	3,0,0,,	-
+level	RootPartOfPartDirect	WithLambda	1	3,0,0,,	-
+module	PartsOfParts	other
+module	RootPartOfPartDirect	other
+parts/RootPartOfPartNested.tla	ok	oracle/quirks/parts/RootPartOfPartNested.tla	oracle/quirks/parts	14874
+PartsOfParts:10:13	definition	Deep	PartsOfParts:9:1
+PartsOfParts:10:13	selection	Deep	PartsOfParts:9:11
+PartsOfParts:11:14	definition	DeepPart	PartsOfParts:10:1
+PartsOfParts:11:14	selection	DeepPart	PartsOfParts:9:13
+PartsOfParts:12:20	definition	PartOf	PartsOfParts:7:1
+PartsOfParts:12:20	selection	PartOf	PartsOfParts:6:25
+PartsOfParts:12:36	definition	e	PartsOfParts:12:15
+PartsOfParts:13:41	variable	u	PartsOfParts:4:10
+PartsOfParts:13:44	local	y	PartsOfParts:13:13
+PartsOfParts:13:55	definition	d	PartsOfParts:13:34
+PartsOfParts:13:58	local	y	PartsOfParts:13:13
+PartsOfParts:13:72	builtin	=
+PartsOfParts:13:74	local	y	PartsOfParts:13:13
+PartsOfParts:14:17	definition	Bound	PartsOfParts:13:1
+PartsOfParts:14:17	selection	Bound	PartsOfParts:13:28
+PartsOfParts:14:24	local	z	PartsOfParts:14:11
+PartsOfParts:15:18	definition	BoundPart	PartsOfParts:14:1
+PartsOfParts:15:18	selection	BoundPart	PartsOfParts:14:24
+PartsOfParts:15:28	local	z	PartsOfParts:15:12
+PartsOfParts:16:21	constant	F	PartsOfParts:3:13
+PartsOfParts:16:23	variable	u	PartsOfParts:4:10
+PartsOfParts:16:31	definition	d	PartsOfParts:16:16
+PartsOfParts:17:24	constant	F	PartsOfParts:3:13
+PartsOfParts:17:26	variable	u	PartsOfParts:4:10
+PartsOfParts:18:22	constant	C	PartsOfParts:3:10
+PartsOfParts:18:29	definition	d	PartsOfParts:18:17
+PartsOfParts:19:39	variable	u	PartsOfParts:4:10
+PartsOfParts:19:46	definition	d	PartsOfParts:19:34
+PartsOfParts:19:49	local	i	PartsOfParts:19:11
+PartsOfParts:19:54	local	j	PartsOfParts:19:14
+PartsOfParts:20:14	definition	Index	PartsOfParts:19:1
+PartsOfParts:20:31	variable	u	PartsOfParts:4:10
+PartsOfParts:20:36	definition	d	PartsOfParts:20:26
+PartsOfParts:21:36	local	G	PartsOfParts:21:24
+PartsOfParts:21:38	local	a	PartsOfParts:21:30
+PartsOfParts:21:44	definition	ap	PartsOfParts:21:21
+PartsOfParts:21:60	local	b	PartsOfParts:21:54
+PartsOfParts:21:63	variable	u	PartsOfParts:4:10
+PartsOfParts:22:32	local	G	PartsOfParts:22:9
+PartsOfParts:22:34	variable	u	PartsOfParts:4:10
+PartsOfParts:22:42	definition	d	PartsOfParts:22:27
+PartsOfParts:22:45	local	a	PartsOfParts:22:15
+PartsOfParts:23:38	local	w	PartsOfParts:23:11
+PartsOfParts:23:41	variable	u	PartsOfParts:4:10
+PartsOfParts:23:50	definition	d	PartsOfParts:23:31
+PartsOfParts:23:53	local	w	PartsOfParts:23:11
+PartsOfParts:23:58	local	w	PartsOfParts:23:11
+PartsOfParts:25:25	local	n	PartsOfParts:25:5
+PartsOfParts:25:27	builtin	=
+PartsOfParts:25:36	variable	u	PartsOfParts:4:10
+PartsOfParts:25:43	definition	Rec	PartsOfParts:25:1
+PartsOfParts:25:47	local	n	PartsOfParts:25:5
+PartsOfParts:25:55	definition	d	PartsOfParts:25:17
+PartsOfParts:25:58	local	n	PartsOfParts:25:5
+PartsOfParts:26:32	local	n	PartsOfParts:26:5
+PartsOfParts:26:35	variable	u	PartsOfParts:4:10
+PartsOfParts:26:38	local	Fun	PartsOfParts:26:1
+PartsOfParts:26:49	definition	d	PartsOfParts:26:25
+PartsOfParts:26:52	local	n	PartsOfParts:26:5
+PartsOfParts:5:27	variable	u	PartsOfParts:4:10
+PartsOfParts:5:30	local	a	PartsOfParts:5:8
+PartsOfParts:5:41	definition	d	PartsOfParts:5:20
+PartsOfParts:5:49	local	a	PartsOfParts:5:8
+PartsOfParts:6:20	variable	u	PartsOfParts:4:10
+PartsOfParts:6:29	definition	d	PartsOfParts:6:15
+PartsOfParts:7:11	definition	Part	PartsOfParts:6:1
+PartsOfParts:7:11	selection	Part	PartsOfParts:6:11
+PartsOfParts:8:15	definition	PartOf	PartsOfParts:7:1
+PartsOfParts:8:15	selection	PartOf	PartsOfParts:6:25
+PartsOfParts:9:22	variable	u	PartsOfParts:4:10
+PartsOfParts:9:31	definition	d	PartsOfParts:9:17
+PartsOfPartsOuter:2:12	local	a	PartsOfPartsOuter:2:6
+PartsOfPartsOuter:5:38	builtin	ENABLED
+PartsOfPartsOuter:5:46	variable	v	PartsOfPartsOuter:4:10
+RootPartOfPartNested:10:15	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:10:15	selection	P	PartsOfParts:6:25
+RootPartOfPartNested:10:21	local	q	RootPartOfPartNested:10:9
+RootPartOfPartNested:11:15	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:11:15	selection	P	PartsOfParts:6:27
+RootPartOfPartNested:11:21	local	q	RootPartOfPartNested:11:9
+RootPartOfPartNested:12:18	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:12:18	selection	P	PartsOfParts:6:25
+RootPartOfPartNested:12:24	local	q	RootPartOfPartNested:12:12
+RootPartOfPartNested:13:19	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:13:19	selection	P	PartsOfParts:6:27
+RootPartOfPartNested:13:25	local	q	RootPartOfPartNested:13:13
+RootPartOfPartNested:14:16	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:14:16	selection	P	PartsOfParts:9:11
+RootPartOfPartNested:14:22	local	q	RootPartOfPartNested:14:10
+RootPartOfPartNested:15:17	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:15:17	selection	P	PartsOfParts:9:13
+RootPartOfPartNested:15:23	local	q	RootPartOfPartNested:15:11
+RootPartOfPartNested:16:18	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:16:18	selection	P	PartsOfParts:9:27
+RootPartOfPartNested:16:24	local	q	RootPartOfPartNested:16:12
+RootPartOfPartNested:17:17	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:17:17	selection	P	PartsOfParts:9:13
+RootPartOfPartNested:17:23	local	q	RootPartOfPartNested:17:11
+RootPartOfPartNested:18:18	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:18:18	selection	P	PartsOfParts:9:27
+RootPartOfPartNested:18:24	local	q	RootPartOfPartNested:18:12
+RootPartOfPartNested:19:12	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:19:12	selection	P	PartsOfParts:12:11
+RootPartOfPartNested:19:18	local	q	RootPartOfPartNested:19:6
+RootPartOfPartNested:20:13	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:20:13	selection	P	PartsOfParts:12:36
+RootPartOfPartNested:20:19	local	q	RootPartOfPartNested:20:7
+RootPartOfPartNested:21:13	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:21:13	selection	P	RootPartOfPartNested:21:13
+RootPartOfPartNested:21:19	local	q	RootPartOfPartNested:21:7
+RootPartOfPartNested:22:16	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:22:16	selection	P	PartsOfParts:13:30
+RootPartOfPartNested:22:22	local	q	RootPartOfPartNested:22:7
+RootPartOfPartNested:22:34	local	r	RootPartOfPartNested:22:10
+RootPartOfPartNested:23:17	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:23:17	selection	P	PartsOfParts:13:53
+RootPartOfPartNested:23:23	local	q	RootPartOfPartNested:23:8
+RootPartOfPartNested:23:35	local	r	RootPartOfPartNested:23:11
+RootPartOfPartNested:24:20	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:24:20	selection	P	PartsOfParts:14:24
+RootPartOfPartNested:24:26	local	q	RootPartOfPartNested:24:11
+RootPartOfPartNested:24:41	local	r	RootPartOfPartNested:24:14
+RootPartOfPartNested:25:21	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:25:21	selection	P	PartsOfParts:15:28
+RootPartOfPartNested:25:27	local	q	RootPartOfPartNested:25:12
+RootPartOfPartNested:25:43	local	r	RootPartOfPartNested:25:15
+RootPartOfPartNested:26:13	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:26:13	selection	P	PartsOfParts:16:12
+RootPartOfPartNested:26:19	local	q	RootPartOfPartNested:26:7
+RootPartOfPartNested:27:18	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:27:18	selection	P	PartsOfParts:17:24
+RootPartOfPartNested:27:24	local	q	RootPartOfPartNested:27:12
+RootPartOfPartNested:28:14	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:28:14	selection	P	PartsOfParts:18:13
+RootPartOfPartNested:28:20	local	q	RootPartOfPartNested:28:8
+RootPartOfPartNested:29:16	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:29:16	selection	P	PartsOfParts:19:30
+RootPartOfPartNested:29:22	local	q	RootPartOfPartNested:29:7
+RootPartOfPartNested:29:34	local	r	RootPartOfPartNested:29:10
+RootPartOfPartNested:2:12	local	a	RootPartOfPartNested:2:6
+RootPartOfPartNested:30:17	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:30:17	selection	P	PartsOfParts:19:28
+RootPartOfPartNested:30:23	local	q	RootPartOfPartNested:30:8
+RootPartOfPartNested:30:38	local	r	RootPartOfPartNested:30:11
+RootPartOfPartNested:31:15	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:31:15	selection	P	PartsOfParts:20:14
+RootPartOfPartNested:31:21	local	q	RootPartOfPartNested:31:9
+RootPartOfPartNested:32:16	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:32:16	selection	P	PartsOfParts:20:14
+RootPartOfPartNested:32:22	local	q	RootPartOfPartNested:32:10
+RootPartOfPartNested:33:17	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:33:17	selection	P	PartsOfParts:20:20
+RootPartOfPartNested:33:23	local	q	RootPartOfPartNested:33:11
+RootPartOfPartNested:34:18	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:34:18	selection	P	PartsOfParts:21:17
+RootPartOfPartNested:34:24	local	q	RootPartOfPartNested:34:12
+RootPartOfPartNested:35:16	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:35:16	selection	P	PartsOfParts:23:27
+RootPartOfPartNested:35:22	local	q	RootPartOfPartNested:35:7
+RootPartOfPartNested:35:34	local	r	RootPartOfPartNested:35:10
+RootPartOfPartNested:36:14	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:36:14	selection	P	PartsOfParts:25:13
+RootPartOfPartNested:36:20	local	q	RootPartOfPartNested:36:5
+RootPartOfPartNested:36:29	local	r	RootPartOfPartNested:36:8
+RootPartOfPartNested:37:14	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:37:14	selection	P	PartsOfParts:26:21
+RootPartOfPartNested:37:20	local	q	RootPartOfPartNested:37:5
+RootPartOfPartNested:37:30	local	r	RootPartOfPartNested:37:8
+RootPartOfPartNested:38:13	definition	Part	RootPartOfPartNested:8:1
+RootPartOfPartNested:38:18	local	q	RootPartOfPartNested:38:7
+RootPartOfPartNested:3:61	local	p	RootPartOfPartNested:3:18
+RootPartOfPartNested:3:88	local	a	RootPartOfPartNested:3:84
+RootPartOfPartNested:3:93	definition	J!I!Part	PartsOfParts:6:1
+RootPartOfPartNested:4:6	definition	Outer	RootPartOfPartNested:3:1
+RootPartOfPartNested:4:6	selection	Outer	RootPartOfPartNested:3:12
+RootPartOfPartNested:5:15	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:5:15	selection	P	PartsOfParts:5:16
+RootPartOfPartNested:5:21	local	q	RootPartOfPartNested:5:9
+RootPartOfPartNested:6:18	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:6:18	selection	P	PartsOfParts:5:37
+RootPartOfPartNested:6:24	local	q	RootPartOfPartNested:6:9
+RootPartOfPartNested:6:36	local	r	RootPartOfPartNested:6:12
+RootPartOfPartNested:7:18	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:7:18	selection	P	PartsOfParts:5:39
+RootPartOfPartNested:7:24	local	q	RootPartOfPartNested:7:9
+RootPartOfPartNested:7:36	local	r	RootPartOfPartNested:7:12
+RootPartOfPartNested:8:12	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:8:12	selection	P	PartsOfParts:6:11
+RootPartOfPartNested:8:18	local	q	RootPartOfPartNested:8:6
+RootPartOfPartNested:9:14	definition	P	RootPartOfPartNested:4:1
+RootPartOfPartNested:9:14	selection	P	PartsOfParts:6:11
+RootPartOfPartNested:9:20	local	q	RootPartOfPartNested:9:8
+level	PartsOfParts	Arrow	1	-	u;u=2,w=3;;;u;
+level	PartsOfParts	Bound	1	-	u;u=2,y=3;;;u;
+level	PartsOfParts	BoundPart	1	2,1,1,,	u;u=2;;;u;
+level	PartsOfParts	BoundPart2	0	3,1,1,,	-
+level	PartsOfParts	Deep	1	-	u;u=2;;;u;
+level	PartsOfParts	DeepPart	1	-	u;u=2;;;u;
+level	PartsOfParts	DeepPart2	1	-	u;u=2;;;u;
+level	PartsOfParts	Fun	1	-	u;Fun=3,n=3,u=2;;;u;
+level	PartsOfParts	Held	1	-	u;u=2;;;u;
+level	PartsOfParts	Index	1	-	u;i=3,j=3,u=2;;;u;
+level	PartsOfParts	Indexed	1	-	u;i=3,j=3,u=2;;;u;
+level	PartsOfParts	Inside	1	2,1,1,,	u;u=2;;;u;
+level	PartsOfParts	Part	1	-	u;u=2;;;u;
+level	PartsOfParts	PartOf	1	-	u;u=2;;;u;
+level	PartsOfParts	PartOfPart	1	-	u;u=2;;;u;
+level	PartsOfParts	Rec	1	2,1,1,,	u;u=2;;;u;
+level	PartsOfParts	Unclear	1	2,1,1,1,;2,1,1,,	u;u=2;;G/0/u;u;
+level	PartsOfParts	Value	1	-	F,u;F=2,u=2;F/0=1;F/0/u;F,u;
+level	PartsOfParts	ValueC	0	-	C;C=2;;;C;
+level	PartsOfParts	ValueLabel	1	-	F,u;F=2,u=2;F/0=1;F/0/u;F,u;
+level	PartsOfParts	WithLambda	1	-	u;u=2;;;u;
+level	PartsOfPartsOuter	I!Arrow	1	-	;w=3;;;v;v
+level	PartsOfPartsOuter	I!Bound	1	-	;y=3;;;v;v
+level	PartsOfPartsOuter	I!BoundPart	1	2,1,1,,	;;;;v;v
+level	PartsOfPartsOuter	I!BoundPart2	0	3,1,1,,	-
+level	PartsOfPartsOuter	I!Deep	1	-	;;;;v;v
+level	PartsOfPartsOuter	I!DeepPart	1	-	;;;;v;v
+level	PartsOfPartsOuter	I!DeepPart2	1	-	;;;;v;v
+level	PartsOfPartsOuter	I!Fun	1	-	;Fun=3,n=3;;;v;v
+level	PartsOfPartsOuter	I!Held	1	-	;;;;v;v
+level	PartsOfPartsOuter	I!Index	1	-	;i=3,j=3;;;v;v
+level	PartsOfPartsOuter	I!Indexed	1	-	;i=3,j=3;;;v;v
+level	PartsOfPartsOuter	I!Inside	1	2,1,1,,	;;;;v;v
+level	PartsOfPartsOuter	I!Part	1	-	;;;;v;v
+level	PartsOfPartsOuter	I!PartOf	1	-	;;;;v;v
+level	PartsOfPartsOuter	I!PartOfPart	1	-	;;;;v;v
+level	PartsOfPartsOuter	I!Rec	1	2,1,1,,	;;;;v;v
+level	PartsOfPartsOuter	I!Unclear	1	2,1,1,1,;2,1,1,,	;;;G/0/u;v;v
+level	PartsOfPartsOuter	I!Value	1	-	F;F=0;F/0=1;;F,v;v
+level	PartsOfPartsOuter	I!ValueC	0	-	C;C=0;;;C;
+level	PartsOfPartsOuter	I!ValueLabel	1	-	F;F=0;F/0=1;;F,v;v
+level	PartsOfPartsOuter	I!WithLambda	1	-	;;;;v;v
+level	PartsOfPartsOuter	Keep	0	3,1,1,,	-
+level	RootPartOfPartNested	Arrow	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartNested	Bound	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartNested	Bound1	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartNested	BoundPart	0	3,0,1,,;3,1,1,,	-
+level	RootPartOfPartNested	BoundPart2	0	3,0,1,,;3,1,1,,	-
+level	RootPartOfPartNested	DeepPart	1	3,0,0,,	-
+level	RootPartOfPartNested	DeepPart1	1	3,0,0,,	-
+level	RootPartOfPartNested	DeepPart11	1	3,0,0,,	-
+level	RootPartOfPartNested	DeepPart2	1	3,0,0,,	-
+level	RootPartOfPartNested	DeepPart21	1	3,0,0,,	-
+level	RootPartOfPartNested	Fun	1	3,0,0,,;2,1,1,,	Fun;Fun=2;;;Fun;
+level	RootPartOfPartNested	Held	1	3,0,0,,	-
+level	RootPartOfPartNested	Held1	1	3,0,0,,	-
+level	RootPartOfPartNested	HeldE	1	3,0,0,,	-
+level	RootPartOfPartNested	Index	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartNested	Index2	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartNested	Indexed	1	3,0,0,,	;i=3,j=3;;;;
+level	RootPartOfPartNested	Indexed2	1	3,0,0,,	-
+level	RootPartOfPartNested	Indexed21	1	3,0,0,,	-
+level	RootPartOfPartNested	InsideA	1	3,0,0,,	-
+level	RootPartOfPartNested	InsideB	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartNested	InsideC	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartNested	Keep	0	3,1,1,,	-
+level	RootPartOfPartNested	Outer	1	-	;Fun=3,i=3,j=3,n=3,w=3,y=3;;;;
+level	RootPartOfPartNested	P	1	-	;Fun=3,i=3,j=3,n=3,w=3,y=3;;;;
+level	RootPartOfPartNested	Part	1	3,0,0,,	-
+level	RootPartOfPartNested	PartOf	1	3,0,0,,	-
+level	RootPartOfPartNested	PartOf1	1	3,0,0,,	-
+level	RootPartOfPartNested	PartOf2	1	3,0,0,,	-
+level	RootPartOfPartNested	PartOfPart	1	3,0,0,,	-
+level	RootPartOfPartNested	PartOfPart1	1	3,0,0,,	-
+level	RootPartOfPartNested	Rec	1	3,0,0,,;2,1,1,,	-
+level	RootPartOfPartNested	Third	1	3,0,0,,	-
+level	RootPartOfPartNested	Value	1	3,0,0,,	-
+level	RootPartOfPartNested	ValueC	0	3,0,1,,	-
+level	RootPartOfPartNested	ValueLabel	1	3,0,0,,	-
+level	RootPartOfPartNested	WithLambda	1	3,0,0,,	-
+module	PartsOfParts	other
+module	PartsOfPartsOuter	other
+module	RootPartOfPartNested	other
+parts/RootPartOfUnnamedInstance.tla	ok	oracle/quirks/parts/RootPartOfUnnamedInstance.tla	oracle/quirks/parts	5529
+Parts:10:31	variable	u	Parts:4:10
+Parts:10:36	definition	d	Parts:10:26
+Parts:11:20	variable	u	Parts:4:10
+Parts:11:36	definition	d	Parts:11:15
+Parts:12:10	variable	u	Parts:4:10
+Parts:13:22	definition	Other	Parts:12:1
+Parts:13:31	definition	d	Parts:13:17
+Parts:14:19	variable	u	Parts:4:10
+Parts:14:26	definition	d	Parts:14:14
+Parts:14:38	definition	d	Parts:14:14
+Parts:15:37	variable	u	Parts:4:10
+Parts:15:40	local	y	Parts:15:14
+Parts:15:47	definition	d	Parts:15:30
+Parts:15:49	builtin	=
+Parts:15:51	definition	d	Parts:15:30
+Parts:16:46	local	n	Parts:16:37
+Parts:16:48	builtin	=
+Parts:16:57	variable	u	Parts:4:10
+Parts:16:64	definition	f	Parts:16:35
+Parts:16:66	local	n	Parts:16:37
+Parts:16:72	definition	f	Parts:16:35
+Parts:17:37	variable	u	Parts:4:10
+Parts:17:40	local	n	Parts:17:21
+Parts:17:47	definition	f	Parts:17:19
+Parts:5:22	variable	u	Parts:4:10
+Parts:5:29	definition	d	Parts:5:17
+Parts:6:27	variable	u	Parts:4:10
+Parts:6:30	local	a	Parts:6:19
+Parts:6:37	definition	d	Parts:6:17
+Parts:7:27	local	a	Parts:7:19
+Parts:7:34	definition	d	Parts:7:17
+Parts:7:36	variable	u	Parts:4:10
+Parts:8:23	variable	u	Parts:4:10
+Parts:8:32	definition	d	Parts:8:18
+Parts:8:41	definition	e	Parts:8:25
+Parts:9:22	variable	u	Parts:4:10
+Parts:9:38	definition	d	Parts:9:17
+Parts:9:45	definition	e	Parts:9:33
+Parts:9:50	definition	d	Parts:9:17
+PartsBetween:4:26	variable	v	PartsBetween:3:10
+PartsBetween:5:9	definition	Inside	Parts:5:1
+PartsBetween:5:9	selection	Inside	Parts:5:13
+PartsBetween:6:10	definition	Labeled	Parts:10:1
+PartsBetween:6:10	selection	Labeled	Parts:10:22
+RootPartOfUnnamedInstance:10:6	definition	Outer	RootPartOfUnnamedInstance:9:1
+RootPartOfUnnamedInstance:10:6	selection	Outer	RootPartOfUnnamedInstance:9:12
+RootPartOfUnnamedInstance:11:15	definition	P	RootPartOfUnnamedInstance:10:1
+RootPartOfUnnamedInstance:11:15	selection	P	Parts:5:13
+RootPartOfUnnamedInstance:11:21	local	q	RootPartOfUnnamedInstance:11:9
+RootPartOfUnnamedInstance:12:16	definition	P	RootPartOfUnnamedInstance:10:1
+RootPartOfUnnamedInstance:12:16	selection	P	Parts:10:22
+RootPartOfUnnamedInstance:12:22	local	q	RootPartOfUnnamedInstance:12:10
+RootPartOfUnnamedInstance:13:13	definition	J!Path	PartsBetween:5:1
+RootPartOfUnnamedInstance:13:19	local	q	RootPartOfUnnamedInstance:13:7
+RootPartOfUnnamedInstance:3:38	builtin	ENABLED
+RootPartOfUnnamedInstance:3:46	variable	x	RootPartOfUnnamedInstance:2:10
+RootPartOfUnnamedInstance:4:11	definition	I!Inside	Parts:5:1
+RootPartOfUnnamedInstance:4:11	selection	I!Inside	Parts:5:13
+RootPartOfUnnamedInstance:5:12	definition	I!Labeled	Parts:10:1
+RootPartOfUnnamedInstance:5:12	selection	I!Labeled	Parts:10:22
+RootPartOfUnnamedInstance:6:11	definition	I!Global	Parts:13:1
+RootPartOfUnnamedInstance:6:11	selection	I!Global	Parts:13:13
+RootPartOfUnnamedInstance:7:9	definition	I!Path	PartsBetween:5:1
+RootPartOfUnnamedInstance:8:10	definition	I!Path2	PartsBetween:6:1
+RootPartOfUnnamedInstance:9:56	builtin	ENABLED
+RootPartOfUnnamedInstance:9:64	local	p	RootPartOfUnnamedInstance:9:18
+RootPartOfUnnamedInstance:9:69	definition	J!Inside	Parts:5:1
+level	Parts	Binder	1	-	u;u=2,y=3;;;u;
+level	Parts	Called	1	-	u;u=2;;;u;
+level	Parts	Chained	1	-	u;u=2;;;u;
+level	Parts	Deep	1	-	u;u=2;;;u;
+level	Parts	Function	1	-	u;n=3,u=2;;;u;
+level	Parts	Global	1	-	u;u=2;;;u;
+level	Parts	Inside	1	-	u;u=2;;;u;
+level	Parts	Labeled	1	-	u;u=2;;;u;
+level	Parts	Nested	1	-	u;u=2;;;u;
+level	Parts	Other	1	-	u;;;;u;
+level	Parts	Passed	1	-	u;u=2;;;u;
+level	Parts	Recursive	1	-	u;u=2;;;u;
+level	Parts	Whole	1	-	u;u=2;;;u;
+level	PartsBetween	Binder	1	-	v;v=1,y=3;;;v;
+level	PartsBetween	Called	1	-	v;v=1;;;v;
+level	PartsBetween	Chained	1	-	v;v=1;;;v;
+level	PartsBetween	Deep	1	-	v;v=1;;;v;
+level	PartsBetween	Function	1	-	v;n=3,v=1;;;v;
+level	PartsBetween	Global	1	-	v;v=1;;;v;
+level	PartsBetween	Inside	1	-	v;v=1;;;v;
+level	PartsBetween	Labeled	1	-	v;v=1;;;v;
+level	PartsBetween	Nested	1	-	v;v=1;;;v;
+level	PartsBetween	Other	1	-	v;;;;v;
+level	PartsBetween	Passed	1	-	v;v=1;;;v;
+level	PartsBetween	Path	1	-	v;v=1;;;v;
+level	PartsBetween	Path2	1	-	v;v=3;;;v;
+level	PartsBetween	Recursive	1	-	v;v=1;;;v;
+level	PartsBetween	Whole	1	-	v;v=1;;;v;
+level	RootPartOfUnnamedInstance	Global	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	I!Binder	1	-	;y=3;;;x;x
+level	RootPartOfUnnamedInstance	I!Called	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	I!Chained	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	I!Deep	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	I!Function	1	-	;n=3;;;x;x
+level	RootPartOfUnnamedInstance	I!Global	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	I!Inside	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	I!Labeled	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	I!Nested	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	I!Other	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	I!Passed	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	I!Path	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	I!Path2	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	I!Recursive	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	I!Whole	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	Inside	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	Inside2	1	3,0,0,,	-
+level	RootPartOfUnnamedInstance	Labeled	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	Labeled2	1	3,0,0,,	-
+level	RootPartOfUnnamedInstance	Outer	1	-	;n=3,y=3;;;;
+level	RootPartOfUnnamedInstance	P	1	-	;n=3,y=3;;;;
+level	RootPartOfUnnamedInstance	Path	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	Path2	1	-	;;;;x;x
+level	RootPartOfUnnamedInstance	Path3	1	3,0,0,,	-
+module	Parts	other
+module	PartsBetween	other
+module	RootPartOfUnnamedInstance	other
+parts/RootPartOfVariable.tla	ok	oracle/quirks/parts/RootPartOfVariable.tla	oracle/quirks/parts	3267
+Parts:10:31	variable	u	Parts:4:10
+Parts:10:36	definition	d	Parts:10:26
+Parts:11:20	variable	u	Parts:4:10
+Parts:11:36	definition	d	Parts:11:15
+Parts:12:10	variable	u	Parts:4:10
+Parts:13:22	definition	Other	Parts:12:1
+Parts:13:31	definition	d	Parts:13:17
+Parts:14:19	variable	u	Parts:4:10
+Parts:14:26	definition	d	Parts:14:14
+Parts:14:38	definition	d	Parts:14:14
+Parts:15:37	variable	u	Parts:4:10
+Parts:15:40	local	y	Parts:15:14
+Parts:15:47	definition	d	Parts:15:30
+Parts:15:49	builtin	=
+Parts:15:51	definition	d	Parts:15:30
+Parts:16:46	local	n	Parts:16:37
+Parts:16:48	builtin	=
+Parts:16:57	variable	u	Parts:4:10
+Parts:16:64	definition	f	Parts:16:35
+Parts:16:66	local	n	Parts:16:37
+Parts:16:72	definition	f	Parts:16:35
+Parts:17:37	variable	u	Parts:4:10
+Parts:17:40	local	n	Parts:17:21
+Parts:17:47	definition	f	Parts:17:19
+Parts:5:22	variable	u	Parts:4:10
+Parts:5:29	definition	d	Parts:5:17
+Parts:6:27	variable	u	Parts:4:10
+Parts:6:30	local	a	Parts:6:19
+Parts:6:37	definition	d	Parts:6:17
+Parts:7:27	local	a	Parts:7:19
+Parts:7:34	definition	d	Parts:7:17
+Parts:7:36	variable	u	Parts:4:10
+Parts:8:23	variable	u	Parts:4:10
+Parts:8:32	definition	d	Parts:8:18
+Parts:8:41	definition	e	Parts:8:25
+Parts:9:22	variable	u	Parts:4:10
+Parts:9:38	definition	d	Parts:9:17
+Parts:9:45	definition	e	Parts:9:33
+Parts:9:50	definition	d	Parts:9:17
+RootPartOfVariable:10:11	definition	P	RootPartOfVariable:5:1
+RootPartOfVariable:10:11	selection	P	Parts:13:13
+RootPartOfVariable:11:11	definition	P	RootPartOfVariable:5:1
+RootPartOfVariable:11:11	selection	P	Parts:15:26
+RootPartOfVariable:12:10	definition	P	RootPartOfVariable:5:1
+RootPartOfVariable:12:10	selection	P	Parts:14:24
+RootPartOfVariable:4:46	builtin	ENABLED
+RootPartOfVariable:4:54	variable	x	RootPartOfVariable:2:10
+RootPartOfVariable:4:59	definition	J!Inside	Parts:5:1
+RootPartOfVariable:5:6	definition	Outer	RootPartOfVariable:4:1
+RootPartOfVariable:5:6	selection	Outer	RootPartOfVariable:4:12
+RootPartOfVariable:6:11	definition	P	RootPartOfVariable:5:1
+RootPartOfVariable:6:11	selection	P	Parts:5:13
+RootPartOfVariable:7:11	definition	P	RootPartOfVariable:5:1
+RootPartOfVariable:7:11	selection	P	Parts:6:13
+RootPartOfVariable:8:12	definition	P	RootPartOfVariable:5:1
+RootPartOfVariable:8:12	selection	P	Parts:8:14
+RootPartOfVariable:9:12	definition	P	RootPartOfVariable:5:1
+RootPartOfVariable:9:12	selection	P	Parts:10:22
+level	Parts	Binder	1	-	u;u=2,y=3;;;u;
+level	Parts	Called	1	-	u;u=2;;;u;
+level	Parts	Chained	1	-	u;u=2;;;u;
+level	Parts	Deep	1	-	u;u=2;;;u;
+level	Parts	Function	1	-	u;n=3,u=2;;;u;
+level	Parts	Global	1	-	u;u=2;;;u;
+level	Parts	Inside	1	-	u;u=2;;;u;
+level	Parts	Labeled	1	-	u;u=2;;;u;
+level	Parts	Nested	1	-	u;u=2;;;u;
+level	Parts	Other	1	-	u;;;;u;
+level	Parts	Passed	1	-	u;u=2;;;u;
+level	Parts	Recursive	1	-	u;u=2;;;u;
+level	Parts	Whole	1	-	u;u=2;;;u;
+level	RootPartOfVariable	Binder	1	-	;;;;x;x
+level	RootPartOfVariable	Called	1	-	;;;;x;x
+level	RootPartOfVariable	Chained	1	-	;;;;x;x
+level	RootPartOfVariable	Global	1	-	;;;;x;x
+level	RootPartOfVariable	Inside	1	-	;;;;x;x
+level	RootPartOfVariable	Labeled	1	-	;;;;x;x
+level	RootPartOfVariable	Outer	1	-	;n=3,y=3;;;x;
+level	RootPartOfVariable	P	1	-	;n=3,y=3;;;x;
+level	RootPartOfVariable	Whole	1	-	;;;;x;x
+module	Parts	other
+module	RootPartOfVariable	other
 proofs/RootArgumentsInDefinitionClause.tla	4003,4005,4200	oracle/quirks/proofs/RootArgumentsInDefinitionClause.tla	oracle/quirks/proofs	158
 4003	RootArgumentsInDefinitionClause:4:3-4:16	proof
 4005	RootArgumentsInDefinitionClause:4:10-4:10	proof

@@ -306,8 +306,13 @@ priv fn copy_expr(mut b: Builder, mut c: Copier, id: Expr.Id, links: u32, mode: 
         expr => copy_construct(mut b, mut c, expr, links, mode, place_of(b.spec, id))?
     }
     copy_notes(mut b, id, copy)
+    b.copied[copy.index.to_u64()] = id.index
     if b.outline.parts.contains(copy.index) {
-        b.outline.parts.push_entry(copy.index, .Renamed(renames_in(c, links)))
+        let renames = renames_in(c, links)
+        b.outline.parts.modify(copy.index) { part =>
+            part.steps.push(.Renamed(renames.clone()))
+            part.hops += 1
+        }
     }
     c.depth -= 1
     copy
@@ -324,7 +329,8 @@ priv fn copy_notes(mut b: Builder, from: Expr.Id, to: Expr.Id) {
     if b.selections.lookup(from.index) is .Some(layers) { b.selections.insert(to.index, layers) }
     if b.outline.function_names.lookup(from.index) is .Some(name) { b.outline.function_names.insert(to.index, name) }
     if b.substituted.lookup(from.index) is .Some(name) { b.substituted.insert(to.index, name) }
-    if b.outline.parts.lookup(from.index) is .Some(steps) { b.outline.parts.insert(to.index, steps) }
+    if b.instance_parts.lookup(from.index) is .Some(place) { b.instance_parts.insert(to.index, place) }
+    if b.outline.parts.lookup(from.index) is .Some(part) { b.outline.parts.insert(to.index, part) }
     if b.outline.added_lets.contains(from.index) { b.outline.added_lets.insert(to.index) }
     if b.outline.steps.lookup(from.index) is .Some(step) { b.outline.steps.insert(to.index, step) }
     if b.outline.let_instances.lookup(from.index) is .Some(instances) {
@@ -728,7 +734,7 @@ priv fn copy_declared_call(
         copy = add_expr(mut b, .Replaced { shadow, use, value: copy }, place_of(b.spec, copy))?
     }
     if value.is_some() || expr_of(b.spec, copy) is .Replaced { .. } {
-        b.substituted.insert(copy.index, Substituted { target: operator, place })
+        b.substituted.insert(copy.index, place)
     }
     copy
 }

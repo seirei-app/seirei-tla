@@ -151,6 +151,8 @@ pub enum Error.Selection {
     NeedsArguments
     /// `F!1` inside the definition of `F`.
     InsideItself
+    /// SANY has no path into what another path selected in a definition of an `INSTANCE`.
+    OfInstance
     /// `!:` takes its place only right after a name.
     MisplacedColon
     /// `!name` after a part that is not a `LET`.
@@ -173,7 +175,7 @@ pub enum Error.Selection {
 pub fn Error.Kind.sany_code(kind: Error.Kind) -> Option<u32> {
     match kind {
         .Syntax(_) | .Unreadable(_) | .Unsupported { .. } | .TooDeep | .TooLarge | .BadSelection(.BadNumber) => .None
-        .OperatorAsExpression { .. } | .ModuleNotYetDefined { .. } => .Some(4003)
+        .OperatorAsExpression { .. } | .ModuleNotYetDefined { .. } | .BadSelection(.OfInstance) => .Some(4003)
         .UndefinedOperator { .. } | .OperatorValueExpected { .. } | .ImplicitOperator { .. } | .UnknownLabel { .. }
             | .LabeledSequent | .BadSelection(.NeedsArguments) => .Some(4004)
         .BadSelection(_) | .MixedBoxes => .Some(4005)
@@ -378,6 +380,7 @@ priv fn selection_message(reason: Error.Selection) -> str {
         .WrongArgumentCount => "the number of arguments differs from the number of bound variables"
         .NeedsArguments => "`!@` can only be part of an operator argument"
         .InsideItself => "the operator is not defined yet"
+        .OfInstance => "no path can go into a part that another path selected in an `INSTANCE`"
         .MisplacedColon => "`!:` must follow a name"
         .NoLet => "a name can only select from a `LET` here"
         .CaseNeedsTwo => "a part of a `CASE` needs two numbers, and `OTHER` has no condition"

@@ -807,9 +807,10 @@ priv fn levels_of(b: Builder, mut c: Checker, root: Expr.Id) -> Levels fails { E
             .Learn(id) => learn_let(b, mut c, id)?
             .At { except, index } => learn_at(b, mut c, mut done, except, index.to_u64())?
             .Finish(id) => {
-                let levels = finish_expr(b, mut c, mut done, id)?
-                if b.outline.parts.get_view(id.index) is .Some(steps) {
-                    levels = levels_of_part(b, mut c, levels, steps.to_owned())?
+                let levels = if b.outline.parts.get_view(id.index) is .Some(part) {
+                    levels_of_part(b, mut c, part)?
+                } else {
+                    finish_expr(b, mut c, mut done, id)?
                 }
                 if is_whole_selection(b, id) { allow_all_levels(mut levels) }
                 done.insert(id.index, levels)
@@ -821,7 +822,7 @@ priv fn levels_of(b: Builder, mut c: Checker, root: Expr.Id) -> Levels fails { E
 
 priv fn enter_expr(b: Builder, c: Checker, id: Expr.Id, mut visits: Vec<Visit>) {
     let next: Vec<Visit> = []
-    if b.outline.function_names.contains(id.index) || b.substituted.contains(id.index) {
+    if b.outline.function_names.contains(id.index) || b.outline.parts.contains(id.index) {
         visits.push(.Finish(id))
         return
     }
@@ -886,7 +887,6 @@ priv fn finish_expr(b: Builder, mut c: Checker, mut done: Map<u32, Levels>, id: 
     fails { Error }
 {
     if b.outline.function_names.lookup(id.index) is .Some(name) { return use_unknown(b, .Local(name), []) }
-    if b.substituted.lookup(id.index) is .Some(name) { return use_unknown(b, name.target, []) }
     match expr_of(b.spec, id) {
         .Integer { .. } | .Decimal(_) | .String(_) => constant_levels()
         .Apply { operator, arguments } => finish_use(b, mut c, mut done, operator, arguments, id)?
@@ -928,11 +928,10 @@ priv fn is_whole_selection(b: Builder, id: Expr.Id) -> bool {
     b.selections.get_view(id.index) is .Some(layers) && std.slice.any(layers.view_of(), { layer => layer is .Whole(_) })
 }
 
-/// The levels of a part that a path selected in the body of a copy. SANY reads the part as the text has it, and
-/// then substitutes. So `finish_expr` takes each value in it for the name that it replaces.
-priv fn levels_of_part(b: Builder, mut c: Checker, part: Levels, steps: Vec<PartStep>) -> Levels fails { Error } {
-    let levels = part.clone()
-    for step in steps {
+/// The levels of a part that a path selected in the body of a copy.
+priv fn levels_of_part(b: Builder, mut c: Checker, part: CopiedPart) -> Levels fails { Error } {
+    let levels = levels_of(b, mut c, part.source)?
+    for step in part.steps {
         levels = match step {
             .Owner(id) => levels_in_copy(b, mut c, levels, id)?
             .Renamed(renames) => rename_levels(renames, levels)

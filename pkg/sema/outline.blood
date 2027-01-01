@@ -18,9 +18,8 @@ priv struct Outline {
     priv function_names: Map<u32, Local.Id>
     /// The steps that `resolve_step` turned into an expression.
     priv steps: Map<u32, StepKind>
-    /// The expressions that a path selected in the body of a copied definition, each with what happened to the
-    /// text since the module, in that order.
-    priv parts: Map<u32, Vec<PartStep>>
+    /// The expressions that a path selected in the body of a copied definition.
+    priv parts: Map<u32, CopiedPart>
     /// The copies of the definitions in a `LET`.
     priv moved: Map<Definition.Id, Moved>
     /// The definitions that an `INSTANCE` without a name took over with their body, and the copies of a
@@ -86,10 +85,20 @@ priv struct SectionMember {
     priv is_read_twice: bool
 }
 
+/// SANY does not copy. It reads the part in the text of its module, and substitutes afterwards.
+priv struct CopiedPart {
+    /// The part in the text.
+    priv source: Expr.Id
+    /// How often it was copied since then. See `Builder.copied`.
+    priv hops: u32
+    /// What happened to it since then, in that order.
+    priv steps: Vec<PartStep>
+}
+
 priv enum PartStep {
     /// What made this copy.
     Owner(Definition.Id)
-    /// The selected part was copied again.
+    /// Locals got other ids.
     Renamed(Vec<Rename>)
 }
 
