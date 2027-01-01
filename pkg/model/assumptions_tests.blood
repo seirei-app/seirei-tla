@@ -1,0 +1,34 @@
+namespace model
+
+test "an assumption that is false or has no value fails with status 10" {
+    assert refusal("ASSUME 1 + 1 = 2\nASSUME FALSE", "SPECIFICATION Spec")?
+        == "10 2104 an assumption is false\nline 10, col 8 to line 10, col 12 of module M"
+    assert refusal("ASSUME 1 = \"a\"", "SPECIFICATION Spec")?.starts_with("10 2105 an assumption has no value: Attempted")
+    assert refusal("ASSUME 3", "SPECIFICATION Spec")?.starts_with("10 2105 an assumption has no value: its value is")
+}
+
+test "an axiom is taken for granted" {
+    assert refusal("AXIOM FALSE", "SPECIFICATION Spec")? == "accepted"
+    assert refusal("ASSUMPTION FALSE", "SPECIFICATION Spec")?.starts_with("10 2104")
+}
+
+test "an assumption sees the values of the configuration, also in an extended module" {
+    let modules: [(str, str); 2] = [("M", "EXTENDS Limits\nASSUME N > 1"), ("Limits", "EXTENDS Integers\nCONSTANT N\nASSUME N < 9")]
+    for (settings, wanted) in [("CONSTANT N = 5", "holds"), ("CONSTANT N = 1", "module M"), ("CONSTANT N = 9", "module Limits")] {
+        let model = bound(modules, settings)?
+        let answer = match try check_bound(mut model) {
+            .Ok(_) => "holds"
+            .Err(error) => if error.place is .Some(place) { place.text.clone() } else { "no place" }
+        }
+        assert answer.ends_with(wanted)
+    }
+}
+
+test "an operator that is not there yet is no failed assumption" {
+    assert refusal("S == INSTANCE TLCExt\nASSUME S!TLCModelValue(\"a\") = 1", "SPECIFICATION Spec")?.starts_with("255 - seirei-tla does not evaluate")
+}
+
+test "a number that is too big and a decimal number fail before anything is evaluated" {
+    assert refusal("Big == 2147483648", "SPECIFICATION Spec")? == "255 2265 the number 2147483648 is above 2147483647\nline 9, col 8 of module M"
+    assert refusal("Half == 1.5", "SPECIFICATION Spec")? == "151 2244 the number 1.5 is not an integer\nline 9, col 9 of module M"
+}

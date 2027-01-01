@@ -1,0 +1,293 @@
+// How SPECIFICATION, INIT, NEXT and the sections about formulas become parts.
+namespace model
+
+test "INIT and NEXT are definitions of the sources" {
+    let model = bound_counter("", "INIT Init NEXT Next INVARIANT Small CHECK_DEADLOCK FALSE")?
+    assert part_names(model.init) == "Init"
+    assert model.next is .Some(next) && next.name == "Next"
+    assert property_names(model.invariants) == "Small:Small"
+    assert !model.check_deadlock
+    assert holds_in(mut model, model.init[0], 0)? == "TRUE"
+    assert holds_in(mut model, model.init[0], 1)? == "FALSE"
+}
+
+test "a specification is divided into its initial predicate, its steps and its temporal conjuncts" {
+    let definitions = "Live == <>(x = 1)\nFair == WF_vars(Next) /\\ SF_vars(Next)\nEach == \\A n \\in 0..1 : WF_vars(Next /\\ x = n)\nFull == Spec /\\ x \\in Int /\\ Fair /\\ Each /\\ Live"
+    let model = bound_counter(definitions, "SPECIFICATION Full")?
+    assert part_names(model.init) == "Init line 12, col 17 to line 12, col 25 of module M"
+    assert model.next is .Some(next) && next.name == "Next"
+    assert model.fairness.len() == 3
+    assert model.temporal.len() == 1
+    assert model.warnings.is_empty()
+}
+
+test "a part inside of an operator keeps its arguments" {
+    let definitions = "Start(n, m) == x = n + m\nRun(n, Step) == Start(n, n) /\\ [][Step]_vars\nShifted == LET two == 2 IN Run(two, x' = x + two)"
+    let model = bound_counter(definitions, "SPECIFICATION Shifted")?
+    assert holds_in(mut model, model.init[0], 4)? == "TRUE"
+    assert holds_in(mut model, model.init[0], 2)? == "FALSE"
+    let .Some(next) = model.next else { return }
+    let name = model.spec.name(.Definition(next.formula))
+    assert name.contains("$")
+    assert model.spec.levels_of(next.formula).level == .Action
+}
+
+test "a part through an instance has the substitutions" {
+    let modules: [(str, str); 2] = [
+        ("M", "EXTENDS Integers\nVARIABLE x\nI(n) == INSTANCE Other WITH v <- x + n\nSpec == x = 0 /\\ [][x' = x]_x\nAll == I(5)!Spec")
+        ("Other", "EXTENDS Integers\nVARIABLE v\nSpec == v = 5 /\\ [][v' = v]_v /\\ [](v > 4)")
+    ]
+    let model = bound(modules, "SPECIFICATION Spec PROPERTY All")?
+    assert property_names(model.implied_inits) == "All:line 4, col 9 to line 4, col 13 of module Other"
+    assert model.implied_actions.len() == 1
+    assert holds_in(mut model, model.implied_inits[0].part, 0)? == "TRUE"
+    assert holds_in(mut model, model.implied_inits[0].part, 1)? == "FALSE"
+    assert holds_in(mut model, model.invariants[0].part, 0)? == "TRUE"
+    assert holds_in(mut model, model.invariants[0].part, -1)? == "FALSE"
+}
+
+test "a property is divided by what each conjunct says" {
+    let definitions = "Steps == [][x' # x]_vars\nLive == <>(x = 1)\nAll == x = 0 /\\ []Small /\\ Steps /\\ Live"
+    let model = bound_counter(definitions, "SPECIFICATION Spec PROPERTY All")?
+    assert model.implied_inits.len() == 1
+    assert property_names(model.invariants) == "All:Small"
+    assert property_names(model.implied_actions) == "All:Steps"
+    assert property_names(model.implied_temporals) == "All:Live"
+}
+
+test "a property for each element of a set has one part for each element" {
+    let definitions = "Below(n) == [](x < n)\nAll == \\A n \\in 3..4, m \\in {1, 2} : Below(n + m)"
+    let model = bound_counter(definitions, "SPECIFICATION Spec PROPERTY All")?
+    assert model.invariants.len() == 4
+    // The first name takes its next element first: 3 + 1, 4 + 1, 3 + 2 and 4 + 2.
+    assert [holds_in(mut model, one.part, 4)? for one in model.invariants.clone()] == ["FALSE", "TRUE", "TRUE", "TRUE"]
+    assert [holds_in(mut model, one.part, 5)? for one in model.invariants.clone()] == ["FALSE", "FALSE", "FALSE", "TRUE"]
+}
+
+test "a theorem can be a property if it is about the specification" {
+    let definitions = "THEOREM Safe == Spec => []Small\nTHEOREM Other == Init => []Small"
+    let model = bound_counter(definitions, "SPECIFICATION Spec PROPERTY Safe")?
+    assert property_names(model.invariants) == "Safe:Small"
+    assert refusal(definitions, "SPECIFICATION Spec PROPERTY Other")?.starts_with("151 2288 ")
+    assert refusal(definitions, "SPECIFICATION Spec INVARIANT Safe")?.starts_with("151 2288 ")
+}
+
+test "the other sections have the formulas that they name" {
+    let definitions = "Near == x < 9\nStep == x' # x\nShown == [x |-> x]\nSeen == <<x>>\nDone == 1 = \"a\"\nSym == {}"
+    let model = bound_counter(
+        definitions, "SPECIFICATION Spec CONSTRAINT Near ACTION_CONSTRAINT Step VIEW Seen ALIAS Shown POSTCONDITION Done _POSSIBLE Step SYMMETRY Sym"
+    )?
+    assert part_names(model.constraints) == "Near"
+    assert part_names(model.action_constraints) == "Step"
+    assert part_names(model.postconditions) == "Done"
+    assert part_names(model.possible) == "Step"
+    assert model.view is .Some(view) && holds_in(mut model, view, 3)? == "<<3>>"
+    assert model.alias is .Some(alias) && holds_in(mut model, alias, 3)? == "[x |-> 3]"
+    assert model.symmetry is .Some(symmetry) && symmetry.name == "Sym"
+}
+
+test "a formula that is constant needs no check, or is a mistake" {
+    let definitions = "True == 1 + 1 = 2\nFalse == 1 = 2"
+    let model = bound_counter(definitions, "SPECIFICATION Spec INVARIANT True CONSTRAINT True PROPERTY True")?
+    assert model.invariants.is_empty() && model.constraints.is_empty() && model.implied_inits.is_empty()
+    assert model.warnings == [.ConstantInvariant { name: "True" }]
+    for section in ["INVARIANT", "CONSTRAINT", "ACTION_CONSTRAINT", "PROPERTY"] {
+        assert refusal(definitions, "SPECIFICATION Spec $section False")?.starts_with("151 2230 ")
+    }
+}
+
+test "the warnings are about a subscript, a state property and an assumed property" {
+    let definitions = "VARIABLE y\nLive == <>(x = 1)\nPart == x = 0 /\\ y = 0 /\\ [][x' = y']_x /\\ Live"
+    let model = bound_counter(definitions, "SPECIFICATION Part PROPERTY Live")?
+    assert model.warnings == [
+        Warning.MissingInSubscript { variable: "y" }
+        .AssumedProperty {
+            property: "Live", property_at: "line 10, col 1 to line 10, col 17 of module M", specification: "Part"
+            specification_at: "line 11, col 1 to line 11, col 47 of module M"
+        }
+    ]
+    assert bound_counter("", "SPECIFICATION Spec PROPERTY Small")?.warnings == [.StateProperty { name: "Small" }]
+}
+
+test "each mistake in a formula has TLC's status" {
+    let definitions = "Needs(a) == x = a\nStep == x' = 1\nLive == []Small\nBoth == Spec /\\ [][Next]_x\nHidden == Init /\\ Step\nOnly == Init /\\ []Small\nBound == \\EE y : y = x\nEmpty == \\A n \\in {} : [](x = n)\nLoop == Init\nLoops == Loop /\\ Live\nFalse == FALSE\nOff == Init /\\ [][Next]_x /\\ False\nThree == 3\nBroken == 1 + \"a\""
+    let cases: [(str, str); 28] = [
+        ("INIT Gone NEXT Next", "151 2229 1:6: the initial predicate `Gone` is not defined")
+        ("INIT Needs NEXT Next", "151 2228 1:6: the initial predicate `Needs` needs arguments")
+        ("INIT Step NEXT Next", "151 - 1:6: the initial predicate `Step` has action level, and the highest level here is state")
+        ("INIT Init NEXT Live", "151 - 1:16: the next-state action `Live` has temporal level, and the highest level here is action")
+        ("INIT Init NEXT False", "151 2233 1:16: the next-state action `False` is a constant")
+        ("INIT Init NEXT Three", "255 1000 1:16: the next-state action `Three` is not a boolean expression")
+        ("NEXT Next", "151 2231 the configuration names no initial predicate")
+        ("INIT Init INVARIANT Small", "151 2232 the configuration names no next-state action")
+        ("SPECIFICATION Gone", "151 2229 1:15: the specification `Gone` is not defined")
+        ("SPECIFICATION Both", "151 2240 the specification has more than one conjunct of the form `[][A]_v`\nline 12, col 17 to line 12, col 26 of module M")
+        ("SPECIFICATION Hidden", "151 2239 this conjunct of the specification is an action. An action goes into `[][A]_v`.\nline 10, col 9 to line 10, col 14 of module M")
+        ("SPECIFICATION Only", "255 2213 this conjunct of the specification has the form `[]P`, where `P` is a predicate on states\nline 14, col 19 to line 14, col 23 of module M")
+        ("SPECIFICATION Bound", "255 2301 a specification with `\\EE` or `\\AA` cannot be checked\nline 15, col 10 to line 15, col 22 of module M")
+        ("SPECIFICATION Off", "151 2237 the formula is false in every behavior, because `False` is false\nline 20, col 30 to line 20, col 34 of module M")
+        ("SPECIFICATION Loops CONSTANT Loop <- Loops", "255 1005 ")
+        ("SPECIFICATION Spec INVARIANT Gone", "151 2229 1:30: the invariant `Gone` is not defined")
+        ("SPECIFICATION Spec INVARIANT Needs", "151 2228 1:30: the invariant `Needs` needs arguments")
+        ("SPECIFICATION Spec INVARIANT Step", "76 2146 1:30: the invariant `Step` has action level, so it is no predicate on states. PROPERTY takes temporal formulas.")
+        ("SPECIFICATION Spec PROPERTY Step", "151 2272 the property `Step` is an action. To check every step, write `[][A]_v`.\nline 10, col 9 to line 10, col 14 of module M")
+        ("SPECIFICATION Spec PROPERTY Empty", "77 2253 ")
+        ("SPECIFICATION Spec CONSTRAINT Step", "151 - 1:31: the constraint `Step` has action level, and the highest level here is state")
+        ("SPECIFICATION Spec ACTION_CONSTRAINT Gone", "151 2229 1:38: the action constraint `Gone` is not defined")
+        ("SPECIFICATION Spec VIEW Gone", "151 2229 1:25: the view `Gone` is not defined")
+        ("SPECIFICATION Spec SYMMETRY Broken", "255 - 1:29: the symmetry set `Broken` has no value: ")
+        ("SPECIFICATION Spec SYMMETRY Three", "255 1000 1:29: the symmetry set `Three` is not a set of permutations")
+        ("SPECIFICATION Spec ALIAS Gone", "151 2229 1:26: the alias `Gone` is not defined")
+        ("SPECIFICATION Spec POSTCONDITION Small", "151 - 1:34: the postcondition `Small` has state level, and the highest level here is constant")
+        ("SPECIFICATION Spec _POSSIBLE Live", "151 2230 1:30: the possible predicate `Live` has temporal level, and the highest level here is action")
+    ]
+    for (settings, wanted) in cases { assert refusal(definitions, settings)?[0..wanted.len()] == wanted }
+}
+
+test "a symmetry set that nothing can evaluate yet gives a warning" {
+    let definitions = "S == INSTANCE TLCExt\nSym == {S!TLCModelValue(\"a\")}"
+    let model = bound_counter(definitions, "SPECIFICATION Spec SYMMETRY Sym")?
+    assert model.warnings == [.UncheckedSymmetry { name: "Sym", construct: "TLCExt!TLCModelValue" }]
+    assert model.symmetry is .Some(part) && part.name == "Sym"
+}
+
+test "an operator behind an instance keeps its arguments and its substitutions" {
+    let target = "EXTENDS Integers\nVARIABLE v\nStart(k) == v = 4 /\\ k\nBoth(k(_)) == v = 4 /\\ k(0)\nEach(S) == \\A i \\in S : [](v < i)"
+    let root = "EXTENDS Integers\nVARIABLE x\nY(n) == INSTANCE Target WITH v <- x + n\nInit == x = 0\nNext == x' = x\nSpec == Y(1)!Start(x > 2) /\\ [][Next]_x\nLimits == Y(1)!Each({5, 7})\nAlways == Y(1)!Both(LAMBDA t : [](x = t))"
+    let model = bound([("M", root), ("Target", target)], "SPECIFICATION Spec PROPERTY Limits Always")?
+    assert [holds_in(mut model, part, 3)? for part in model.init.clone()] == ["TRUE", "TRUE"]
+    assert [holds_in(mut model, part, 2)? for part in model.init.clone()] == ["FALSE", "FALSE"]
+    assert [holds_in(mut model, part, 9)? for part in model.init.clone()] == ["FALSE", "TRUE"]
+    assert [holds_in(mut model, one.part, 4)? for one in model.invariants.clone()] == ["FALSE", "TRUE"]
+    assert [holds_in(mut model, one.part, 3)? for one in model.implied_inits.clone()] == ["TRUE"]
+    assert model.implied_temporals.len() == 1
+}
+
+test "a constant cannot be replaced with something that depends on the state, also when nothing can evaluate it yet" {
+    for body in ["x' = x", "ENABLED Next", "S!Len(x)"] {
+        let definitions = "CONSTANT C\nS == INSTANCE Sequences\nD == $body"
+        assert refusal(definitions, "SPECIFICATION Spec CONSTANT C <- D")?.starts_with("151 2281 1:29: the constant `C`")
+    }
+}
+
+test "calls inside each other have a limit" {
+    let cases: [(u64, str); 2] = [(90, "accepted"), (5000, "255 1005 ")]
+    for (count, wanted) in cases {
+        let definitions = "D0(a) == x = a\n"
+        for i in 1..count { definitions.push("D$i(a) == D${i - 1}(a)\n") }
+        definitions.push("Deep == D${count - 1}(1) /\\ [][Next]_x")
+        assert refusal(definitions, "SPECIFICATION Deep")?.starts_with(wanted)
+    }
+}
+
+/// Whether the parts hold in the states where `x` is 0, 1 and 2.
+fn in_three_states(mut model: Model, parts: [Part]) -> Vec<str> fails { Broken } {
+    let found: Vec<str> = []
+    for part in parts { for x: i32 in 0..3 { found.push(holds_in(mut model, part, x)?) } }
+    found
+}
+
+test "a `LET` inside an instance keeps the substitutions" {
+    let target = "EXTENDS Integers\nCONSTANT N\nVARIABLE v\nStart == LET first == v = N IN first /\\ v < 5\nSpec == Start /\\ LET step == [][v' = N]_v IN step"
+    let root = "EXTENDS Integers\nVARIABLE x\nI == INSTANCE Target WITH N <- 1, v <- x\nSpec == I!Spec\nP == I!Start"
+    let model = bound([("M", root), ("Target", target)], "SPECIFICATION Spec PROPERTY P")?
+    assert model.warnings == [.StateProperty { name: "P" }]
+    let wanted = ["FALSE", "TRUE", "FALSE", "TRUE", "TRUE", "TRUE"]
+    assert in_three_states(mut model, model.init.clone())? == wanted
+    assert in_three_states(mut model, [one.part.clone() for one in model.implied_inits])? == wanted
+}
+
+test "a set inside an instance that needs a `LET` gives one part for each element" {
+    let target = "EXTENDS Integers\nCONSTANT N\nVARIABLE v\nP == \\A k \\in {1, 2} : LET near(j) == {j, k} IN \\A n \\in near(1) : v < N + n"
+    let root = "EXTENDS Integers, Target\nVARIABLE x\nI == INSTANCE Target WITH N <- 0, v <- x\nIP == I!P\nInit == x = 0 /\\ v = 0\nNext == x' = x /\\ v' = v"
+    let model = bound([("M", root), ("Target", target)], "INIT Init NEXT Next INVARIANT P PROPERTY IP CONSTANT N = 100")?
+    assert holds_in(mut model, model.invariants[0].part, 0)? == "TRUE"
+    assert model.implied_inits.len() == 3
+    let first = [model.implied_inits[0].part.clone()]
+    assert in_three_states(mut model, first)? == ["TRUE", "FALSE", "FALSE"]
+}
+
+test "TLCEval does not remember a value where an operator with arguments is around it" {
+    let definitions = "VARIABLE x\nInit == x = 0\nNext == x' = x\nASSUME TLCSet(1, 0)\nCounts(n) == [](TLCEval(TLCGet(1)) < 2 /\\ TLCSet(1, TLCGet(1) + 1))\nP == Counts(3)"
+    let model = bound([("M", "EXTENDS Integers, TLC\n$definitions")], "INIT Init NEXT Next PROPERTY P")?
+    check_bound(mut model)?
+    assert in_three_states(mut model, [model.invariants[0].part.clone()])? == ["TRUE", "TRUE", "FALSE"]
+}
+
+test "a definition that replaces a constant keeps the value that it had then" {
+    let modules: [(str, str); 2] = [("M", "EXTENDS Integers, Low\nCONSTANT C\nASSUME <<Two, C>> = <<2, 2>>"), ("Low", "EXTENDS Integers\nTwo == 1 + 1\nOne == 1")]
+    let model = bound(modules, "CONSTANT C <- Two CONSTANT Two <- [Low] One")?
+    check_bound(mut model)?
+}
+
+test "a `LAMBDA` that leads back to the parameter that it stands for does not stop `bind`" {
+    let root = "EXTENDS Integers\nVARIABLE x\nL == INSTANCE Low\nInit == x = 0\nNext == x' = x\nP == L!Ap(LAMBDA a : LET J == INSTANCE Low IN a)"
+    let model = bound([("M", root), ("Low", "EXTENDS Integers\nAp(N(_)) == N(3) = 3")], "INIT Init NEXT Next INVARIANT P")?
+    assert model.warnings == [.ConstantInvariant { name: "P" }]
+}
+
+test "what TLC takes for a constant has a value, also when a variable is in its text" {
+    let ignored = "Ignore(F(_), r) == r\nBad == Ignore(LAMBDA k : x, FALSE)"
+    assert refusal(ignored, "SPECIFICATION Spec INVARIANT Bad")?.starts_with("151 2230 ")
+    let replaced = "CONSTANT N\nFive == LET unused == x IN 5\nBad == Five > 9"
+    assert refusal(replaced, "SPECIFICATION Spec INVARIANT Bad CONSTANT N <- Five")?.starts_with("151 2230 ")
+}
+
+test "a parameter of an instance can have the name of a variable" {
+    let modules: [(str, str); 3] = [
+        ("M", "EXTENDS Integers, Sub\nVARIABLE y\nInit == y = 0\nNext == y' = y\nP == B(1, 2)!Is(1)")
+        ("Sub", "EXTENDS Integers\nB(c, y) == INSTANCE Low WITH Op <- LAMBDA k : 0 + 1"), ("Low", "EXTENDS Integers\nCONSTANT Op(_)\nIs(a) == Op(1) = a")
+    ]
+    assert bound(modules, "INIT Init NEXT Next INVARIANT P")?.warnings == [.ConstantInvariant { name: "P" }]
+}
+
+test "a definition whose whole text an instance replaces has its place in the module" {
+    let modules: [(str, str); 2] = [("M", "${COUNTER}I == INSTANCE Low WITH v <- x < 2\nProp == [](I!All)"), ("Low", "VARIABLE v\nAll == v")]
+    let model = bound(modules, "SPECIFICATION Spec PROPERTY Prop")?
+    assert in_three_states(mut model, [model.invariants[0].part.clone()])? == ["TRUE", "TRUE", "FALSE"]
+    let initial = bound([("M", "${COUNTER}I == INSTANCE Low WITH v <- x < 2\nStart == I!All /\\ [][Next]_x"), ("Low", "VARIABLE v\nAll == v")], "SPECIFICATION Start")?
+    assert eval.place_text(initial.program, initial.init[0].place) == "line 3, col 8 to line 3, col 8 of module Low"
+}
+
+test "the next-state relation splits into the actions of the text, as TLC prints them" {
+    let definitions = "Move(n) == x' = x + n\nRest == x' = x\nBoth(a) == Init /\\ [][Move(a) \\/ Rest]_x\nNumber == Both(2)\nSum == Both(1 + 1)\nLocal == LET k == 2 IN Both(k)\nPlain == Init /\\ [][Next \\/ Rest]_x"
+    let cases: [(str, str); 5] = [
+        ("Number", "Move(2) Rest"), ("Sum", "Move(2) Rest"), ("Local", "Move(2) Rest"), ("Plain", "Next Rest"), ("Spec", "Next")
+    ]
+    for (name, wanted) in cases {
+        let model = bound_counter(definitions, "SPECIFICATION $name")?
+        let .Some(next) = model.next else { fail Broken { reason: "no next" } }
+        provide { Quiet } {
+            let found = eval.actions(model.program, mut model.arena, .Definition(next.formula)) catch { _ => fail Broken { reason: "no actions" } }
+            let names: Vec<str> = []
+            for one in found { names.push(eval.print_action(model.program, mut model.arena, one, model.strings) ?? "error") }
+            assert std.text.join(names, " ") == wanted
+        }
+    }
+}
+
+test "a replaced definition of a module that a `LET` instantiates" {
+    let head = "EXTENDS Integers\nVARIABLE x\nInit == x = 0\nNext == x' = x\nOther == x = 1\n"
+    // A `LET` that is evaluated as a whole has the text that the instance copied. Everything else sees the replacement.
+    let cases: [(str, str, str); 4] = [
+        ("I!Kept", "INVARIANT P", "TRUE TRUE TRUE"), ("I!Use", "INVARIANT P", "FALSE TRUE FALSE")
+        ("[]I!Kept", "PROPERTY P", "FALSE TRUE FALSE"), ("[](I!Use \\/ x = 2)", "PROPERTY P", "FALSE TRUE TRUE")
+    ]
+    for (formula, section, wanted) in cases {
+        let modules: [(str, str); 2] = [
+            ("M", "${head}P == LET I == INSTANCE Low WITH z <- 1 + 1 IN $formula"), ("Low", "EXTENDS Integers\nVARIABLE z\nKept == z = 2\nUse == Kept")
+        ]
+        let model = bound(modules, "INIT Init NEXT Next $section CONSTANT Kept <- [Low] Other")?
+        let found = in_three_states(mut model, [model.invariants[0].part.clone()])?
+        assert std.text.join(found, " ") == wanted
+    }
+}
+
+test "an operator with the name of a variable counts as a predicate on states" {
+    let modules: [(str, str); 2] = [
+        ("M", "${COUNTER}I == INSTANCE Low WITH z <- x\nP == I!Named"), ("Low", "EXTENDS Integers\nVARIABLE z\nx(a) == WF_z(a)\nNamed == x(z' = 1)")
+    ]
+    let model = bound(modules, "SPECIFICATION Spec PROPERTY P")?
+    assert property_names(model.implied_inits) == "P:I!Named"
+    assert model.implied_temporals.is_empty()
+}

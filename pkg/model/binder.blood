@@ -1,0 +1,196 @@
+namespace model
+
+/// The state of `bind`.
+priv struct Binder {
+    priv spec: sema.Spec
+    priv settings: config.Config
+    /// There is one from `compile_spec` on.
+    priv program: Option<eval.Program>
+    priv arena: value.Arena
+    priv strings: value.Strings
+    /// What a name in the configuration stands for. TLC has one table for all modules, and each step of `bind`
+    /// can put a later entry over an earlier one.
+    priv names: Map<str, Entry>
+    /// The same without the values of the constant definitions.
+    priv unprocessed: Map<str, Entry>
+    /// What the configuration gives a symbol. It is complete after `bind_names`.
+    priv given: Map<sema.Symbol, Entry>
+    priv tables: Vec<Vec<eval.Row>>
+    /// The first definition for each body.
+    priv texts: Map<u32, sema.Definition.Id>
+    /// The definitions that TLC evaluated before it reads the sections.
+    priv values: Map<sema.Definition.Id, value.Value>
+    /// `bounds[i]` is the level bound of the text of `spec.definitions[i]`.
+    priv bounds: Vec<sema.Level>
+    /// The names of the variables of the root module.
+    priv variable_names: Set<u32>
+    /// The places that declare the parameters of `INSTANCE` statements, as a file and the start.
+    priv instance_parameters: Set<(u32, u32)>
+    /// Whether `spec.definitions[i]` belongs to a `LET`.
+    priv in_let: Vec<bool>
+    /// Whether the sources use `TLCEval`, which remembers a value only where no names are bound.
+    priv uses_tlc_eval: bool
+    /// How many constants the sources declare.
+    priv declared_constants: u32
+    /// Index 0 is the scope of a module.
+    priv scopes: Vec<Scope>
+    /// The definitions that `program` does not know yet, and the constants.
+    priv new_formulas: Vec<eval.Addition>
+    priv new_constants: Vec<(sema.Symbol, eval.Meaning)>
+    priv specification: Option<sema.Definition.Id>
+    /// Whether every temporal part comes from a formula that a PROPERTY names.
+    priv only_assumed_properties: bool
+    priv parts: Parts
+}
+
+/// The parts of the model as far as they are bound.
+priv struct Parts {
+    priv init: Vec<Part>
+    priv next: Option<Part>
+    priv fairness: Vec<Part>
+    priv temporal: Vec<Part>
+    priv invariants: Vec<Property>
+    priv implied_inits: Vec<Property>
+    priv implied_actions: Vec<Property>
+    priv implied_temporals: Vec<Property>
+    priv constraints: Vec<Part>
+    priv action_constraints: Vec<Part>
+    priv postconditions: Vec<Part>
+    priv possible: Vec<Part>
+    priv view: Option<Part>
+    priv symmetry: Option<Part>
+    priv alias: Option<Part>
+    priv periodic: Option<Part>
+    priv rl_reward: Option<Part>
+    priv warnings: Vec<Warning>
+}
+
+priv fn new_binder(move spec: sema.Spec, settings: config.Config) -> Binder {
+    let in_let = Vec.filled(spec.definitions.len(), false)
+    for id in spec.definition_lists { in_let[id.index.to_u64()] = true }
+    let variable_names: Set<u32> = Set.new()
+    for id in spec.modules[spec.root.index.to_u64()].variables {
+        variable_names.insert(spec.variables[id.index.to_u64()].name.index)
+    }
+    let instance_parameters: Set<(u32, u32)> = Set.new()
+    for instance in spec.instances {
+        for local in spec.local_lists.items(instance.parameters) {
+            let place = spec.locals[local.index.to_u64()].place
+            instance_parameters.insert((place.file.index, place.start))
+        }
+    }
+    let texts: Map<u32, sema.Definition.Id> = Map.new()
+    for i in 0..spec.definitions.len() {
+        if spec.definitions[i].body is .Expr(body) && !texts.contains(body.index) {
+            texts.insert(body.index, sema.Definition.Id { index: i.to_u32() })
+        }
+    }
+    let uses_tlc_eval = std.slice.any(spec.references, { reference =>
+        reference.target is .Symbol(.Definition(id)) && spec.name(.Definition(id)) == "TLCEval"
+    })
+    let declared_constants = spec.constants.len().to_u32()
+    Binder {
+        spec
+        settings: settings.clone()
+        program: .None
+        arena: value.Arena.new()
+        strings: value.Strings.new()
+        names: Map.new()
+        unprocessed: Map.new()
+        given: Map.new()
+        tables: []
+        texts
+        values: Map.new()
+        bounds: []
+        variable_names
+        instance_parameters
+        in_let
+        uses_tlc_eval
+        declared_constants
+        scopes: [Scope { outer: 0, depth: 0, parameters: [], arguments: [], definitions: [], originals: [], use: .None }]
+        new_formulas: []
+        new_constants: []
+        specification: .None
+        only_assumed_properties: true
+        parts: Parts {
+            init: [], next: .None, fairness: [], temporal: [], invariants: [], implied_inits: [], implied_actions: []
+            implied_temporals: [], constraints: [], action_constraints: [], postconditions: [], possible: []
+            view: .None, symmetry: .None, alias: .None, periodic: .None, rl_reward: .None, warnings: []
+        }
+    }
+}
+
+priv fn finish(move b: Binder) -> Model fails { Error } {
+    add_formulas(mut b)?
+    let constants: Vec<(sema.Constant.Id, eval.Meaning)> = []
+    for id in root_module(b).constants {
+        if b.given.lookup(.Constant(id)) is .Some(entry) { constants.push((id, meaning_of(b, entry))) }
+    }
+    for index in b.declared_constants..b.spec.constants.len().to_u32() {
+        let id = sema.Constant.Id { index }
+        if b.given.lookup(.Constant(id)) is .Some(entry) { constants.push((id, meaning_of(b, entry))) }
+    }
+    let .Some(program) = std.mem.take(mut b.program) else { fail error_of(.TooDeep) }
+    let parts = b.parts
+    Model {
+        spec: b.spec
+        program
+        arena: b.arena
+        strings: b.strings
+        constants
+        init: parts.init
+        next: parts.next
+        fairness: parts.fairness
+        temporal: parts.temporal
+        invariants: parts.invariants
+        implied_inits: parts.implied_inits
+        implied_actions: parts.implied_actions
+        implied_temporals: parts.implied_temporals
+        constraints: parts.constraints
+        action_constraints: parts.action_constraints
+        postconditions: parts.postconditions
+        possible: parts.possible
+        view: parts.view
+        symmetry: parts.symmetry
+        alias: parts.alias
+        periodic: parts.periodic
+        rl_reward: parts.rl_reward
+        check_deadlock: b.settings.check_deadlock ?? true
+        warnings: parts.warnings
+    }
+}
+
+priv fn root_module(b: Binder) -> view sema.Module { b.spec.modules[b.spec.root.index.to_u64()] }
+
+priv fn definition_of(b: Binder, id: sema.Definition.Id) -> sema.Definition { b.spec.definitions[id.index.to_u64()] }
+
+priv fn expr_of(b: Binder, id: sema.Expr.Id) -> sema.Expr { b.spec.exprs[id.index.to_u64()] }
+
+priv fn place_of(b: Binder, id: sema.Expr.Id) -> sema.Place { b.spec.places[id.index.to_u64()] }
+
+priv fn error_of(move kind: Error.Kind) -> Error { Error { kind, position: .None, place: .None } }
+
+/// The error for a name in the configuration.
+priv fn blame(name: config.Name, move kind: Error.Kind) -> Error {
+    Error { kind, position: .Some(name.position), place: .None }
+}
+
+/// The error for an expression.
+priv fn blame_expr(b: Binder, id: sema.Expr.Id, move kind: Error.Kind) -> Error {
+    let place = place_of(b, id)
+    Error { kind, position: .None, place: .Some(Error.Place { place, text: place_text(b, place) }) }
+}
+
+priv fn place_text(b: Binder, place: sema.Place) -> str {
+    if b.program is .Some(program) { eval.place_text(program, place) } else { "" }
+}
+
+/// What TLC calls an expression without a name: its place, or a number as written.
+priv fn text_name(b: Binder, id: sema.Expr.Id) -> str {
+    if b.program is .Some(program) { eval.location(program, place_of(b, id)) } else { "" }
+}
+
+/// Keeps a warning once, as TLC does.
+priv fn warn(mut b: Binder, warning: Warning) {
+    if !b.parts.warnings.contains(warning) { b.parts.warnings.push(warning.clone()) }
+}

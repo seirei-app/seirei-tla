@@ -1,0 +1,229 @@
+namespace model
+
+/// A part whose text is the whole definition `id`, found in `scope`. `is_bound` tells whether TLC has names bound
+/// around it.
+priv fn definition_part(
+    mut b: Binder
+    id: sema.Definition.Id
+    scope: u32
+    is_bound: bool
+) -> Part fails { Error } {
+    let name = b.spec.name(.Definition(id))
+    let .Expr(body) = definition_of(b, id).body else { fail error_of(.TooDeep) }
+    // An `INSTANCE` can have replaced the whole text. Its place is in the module.
+    let source = original(b, id)
+    let .Expr(text) = definition_of(b, source).body else { fail error_of(.TooDeep) }
+    let place = place_inside(b.spec, text, whole_place(b, source))
+    if is_closed(b, id) && !(is_bound && b.uses_tlc_eval) { return Part { name, formula: id, place } }
+    Part { name: name.clone(), formula: add_formula(mut b, name, body, scope, is_bound), place }
+}
+
+/// A part for an expression in `scope`. It is a definition of the sources if the expression only names one.
+priv fn expr_part(mut b: Binder, expr: sema.Expr.Id, scope: u32, is_bound: bool) -> Part {
+    let place = place_of(b, expr)
+    let name = text_name(b, expr)
+    if expr_of(b, expr) is .Apply { operator, arguments } && has_only_uses(b, arguments) {
+        if look_up(b, operator, scope) is .Definition(id) && is_closed(b, id) {
+            name = b.spec.name(.Definition(id))
+            if arguments.count == 0 && !(is_bound && b.uses_tlc_eval) { return Part { name, formula: id, place } }
+        }
+    }
+    Part { name, formula: add_formula(mut b, "part", expr, scope, is_bound), place }
+}
+
+/// Whether the text has no arguments there.
+priv fn has_only_uses(b: Binder, arguments: syntax.List<sema.Argument>) -> bool {
+    std.slice.all(b.spec.arguments.items(arguments), { argument =>
+        argument is .Expr(id) && expr_of(b, id) is .Apply { operator: .Local(local), .. } && is_use(b, local)
+    })
+}
+
+/// Where `whole` has the expression. A path such as `Op!2` has the place of what it selects, and TLC goes by the
+/// place of the path.
+priv fn place_inside(spec: sema.Spec, id: sema.Expr.Id, whole: sema.Place) -> sema.Place {
+    let place = spec.places[id.index.to_u64()]
+    if holds(whole, place) { return place }
+    for reference in spec.references {
+        if reference.target is .Selection { selected, .. } && selected == place && holds(whole, reference.place) {
+            return reference.place
+        }
+    }
+    place
+}
+
+priv fn holds(outer: sema.Place, inner: sema.Place) -> bool {
+    outer.file == inner.file && outer.start <= inner.start && inner.end <= outer.end
+}
+
+/// The place of the whole definition, whose name is at `Definition.place`.
+priv fn whole_place(b: Binder, id: sema.Definition.Id) -> sema.Place {
+    let name = definition_of(b, id).place
+    let whole = name
+    for location in b.spec.files[name.file.index.to_u64()].ast.locations.definitions {
+        let (start, end) = (location.span.start.to_u32(), location.span.end.to_u32())
+        if start > name.start || end < name.end { continue }
+        if whole != name && end - start >= whole.end - whole.start { continue }
+        let (line, column) = (location.position.line.to_u32(), location.position.column.to_u32())
+        whole = sema.Place { file: name.file, start, end, line, column }
+    }
+    whole
+}
+
+/// Whether the definition needs no arguments and no names of a scope.
+priv fn is_closed(b: Binder, id: sema.Definition.Id) -> bool {
+    b.spec.arity(.Definition(id)) == 0 && !b.in_let[id.index.to_u64()]
+}
+
+/// Adds a definition for an expression in `scope`. The text of the definition repeats what the expression needs from
+/// around it: `LET F(p) == e IN F(a)` for an operator with the parameter `p` that was called with `a`, and the whole
+/// `LET` for a definition of one. `a` stays outside of `F`, so it cannot capture a name.
+priv fn add_formula(
+    mut b: Binder
+    name: str
+    expr: sema.Expr.Id
+    scope: u32
+    is_bound: bool
+) -> sema.Definition.Id {
+    let body = close(mut b, expr, scope)
+    let id = add_definition(mut b, "$name$${b.spec.definitions.len()}", [], body)
+    b.new_formulas.push(eval.Addition { id, is_bound })
+    id
+}
+
+priv fn close(mut b: Binder, expr: sema.Expr.Id, scope: u32) -> sema.Expr.Id {
+    if scope == MODULE_SCOPE { return expr }
+    let mentioned: Set<sema.Symbol> = Set.new()
+    collect_names(b, expr, mut mentioned)
+    let result = expr
+    let at = scope
+    while at != MODULE_SCOPE {
+        let one = b.scopes[at.to_u64()].clone()
+        at = one.outer
+        if one.use is .Some(use) && mentioned.contains(.Local(use)) {
+            let place = place_of(b, result)
+            result = add_expr(mut b.spec, .Enters { use, body: result }, place)
+        }
+        for definitions in [one.definitions, one.originals] {
+            if !std.slice.any(definitions, { id => mentioned.contains(.Definition(id)) }) { continue }
+            // TLC does not evaluate this `LET` anymore, so nothing hides what the configuration gives to a text in it.
+            let own = [id for id in definitions if !b.given.contains(.Definition(id))]
+            for id in own {
+                if definition_of(b, id).body is .Expr(body) { collect_names(b, body, mut mentioned) }
+            }
+            if !own.is_empty() { result = add_let(mut b, own, result) }
+        }
+        let parameters: Vec<sema.Local.Id> = []
+        let arguments: Vec<sema.Argument> = []
+        for i in 0..one.parameters.len() {
+            if !mentioned.contains(.Local(one.parameters[i])) { continue }
+            parameters.push(one.parameters[i])
+            arguments.push(one.arguments[i])
+        }
+        if parameters.is_empty() { continue }
+        for argument in arguments { collect_in_argument(b, argument, mut mentioned) }
+        let called = add_definition(mut b, "with$${b.spec.definitions.len()}", parameters, result)
+        b.in_let[called.index.to_u64()] = true
+        let place = place_of(b, expr)
+        let list = append(mut b.spec.arguments, arguments)
+        let call = add_expr(mut b.spec, .Apply { operator: .Definition(called), arguments: list }, place)
+        result = add_let(mut b, [called], call)
+    }
+    result
+}
+
+priv fn append<T: std.Clone>(mut pool: Vec<T>, items: [T]) -> syntax.List<T> {
+    let list = syntax.List<T> { start: pool.len().to_u32(), count: items.len().to_u32() }
+    for item in items { pool.push(item.clone()) }
+    list
+}
+
+priv fn add_expr(mut spec: sema.Spec, expr: sema.Expr, place: sema.Place) -> sema.Expr.Id {
+    spec.exprs.push(expr)
+    spec.places.push(place)
+    sema.Expr.Id { index: (spec.exprs.len() - 1).to_u32() }
+}
+
+/// `LET definitions IN body`, with the place of `body`.
+priv fn add_let(mut b: Binder, definitions: [sema.Definition.Id], body: sema.Expr.Id) -> sema.Expr.Id {
+    let place = place_of(b, body)
+    let list = append(mut b.spec.definition_lists, definitions)
+    add_expr(mut b.spec, .Let { definitions: list, body }, place)
+}
+
+priv fn add_text(mut spec: sema.Spec, text: str) -> sema.Text {
+    spec.texts.push(text.clone())
+    sema.Text { index: (spec.texts.len() - 1).to_u32() }
+}
+
+/// Adds `name(parameters) == body` to the specification, with its levels. No module knows the name.
+priv fn add_definition(
+    mut b: Binder
+    name: str
+    parameters: [sema.Local.Id]
+    body: sema.Expr.Id
+) -> sema.Definition.Id {
+    let text = add_text(mut b.spec, name)
+    let list = append(mut b.spec.local_lists, parameters)
+    let start = b.spec.parameter_levels.len().to_u32()
+    for _ in parameters { b.spec.parameter_levels.push(sema.Definition.ParameterLevel { maximum: .Temporal, counts: true }) }
+    let level = level_of(b.spec, body)
+    b.spec.definitions.push(sema.Definition {
+        name: text, kind: .Operator, module: b.spec.root, parameters: list, body: .Expr(body), local: true
+        recursive: false, place: place_of(b, body), origin: .None
+    })
+    b.spec.levels.push(sema.Definition.Levels {
+        level, parameters: syntax.List { start, count: parameters.len().to_u32() }
+    })
+    b.in_let.push(false)
+    sema.Definition.Id { index: (b.spec.definitions.len() - 1).to_u32() }
+}
+
+/// Adds a constant with a value, for the variable `local` of a quantifier, and gives a use of it.
+priv fn add_constant(mut b: Binder, local: sema.Local.Id, v: value.Value, place: sema.Place) -> sema.Expr.Id {
+    let name = add_text(mut b.spec, "${b.spec.name(.Local(local))}$${b.spec.constants.len()}")
+    b.spec.constants.push(sema.Constant { name, arity: 0, module: b.spec.root, place })
+    let id = sema.Constant.Id { index: (b.spec.constants.len() - 1).to_u32() }
+    b.given.insert(.Constant(id), .Value(v))
+    b.new_constants.push((.Constant(id), .Value(v)))
+    add_expr(mut b.spec, .Apply { operator: .Constant(id), arguments: syntax.List { start: 0, count: 0 } }, place)
+}
+
+/// Adds the locals and the definitions of a `LET` that the expression mentions. Those that it binds itself are
+/// there too, which does no harm, because every binder has its own id.
+priv fn collect_names(b: Binder, start: sema.Expr.Id, mut mentioned: Set<sema.Symbol>) {
+    let pending: Vec<sema.Expr.Id> = [start]
+    while pending.try_pop() is .Some(id) {
+        let expr = expr_of(b, id)
+        match expr {
+            .Apply { operator, arguments } => {
+                collect_symbol(b, operator, mut mentioned)
+                for argument in b.spec.arguments.items(arguments) {
+                    if argument is .Operator(symbol) { collect_symbol(b, symbol, mut mentioned) }
+                }
+            }
+            .Let { definitions, .. } => for one in b.spec.definition_lists.items(definitions) {
+                if definition_of(b, one).body is .Expr(body) { pending.push(body) }
+            }
+            .Binds { use, .. } | .Replaced { use, .. } => { mentioned.insert(.Local(use)) }
+            _ => {}
+        }
+        pending.append_move(sema.children(b.spec, expr))
+    }
+}
+
+priv fn collect_symbol(b: Binder, symbol: sema.Symbol, mut mentioned: Set<sema.Symbol>) {
+    let is_scoped = match symbol {
+        .Local(_) => true
+        .Definition(id) => b.in_let[id.index.to_u64()]
+        _ => false
+    }
+    if is_scoped { let _ = mentioned.insert(symbol) }
+}
+
+priv fn collect_in_argument(b: Binder, argument: sema.Argument, mut mentioned: Set<sema.Symbol>) {
+    match argument {
+        .Expr(id) => collect_names(b, id, mut mentioned)
+        .Operator(symbol) => collect_symbol(b, symbol, mut mentioned)
+        .Lambda { body, .. } => collect_names(b, body, mut mentioned)
+    }
+}

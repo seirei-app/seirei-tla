@@ -1,0 +1,358 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/SpecProcessor.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, processConfigInitAndNext, processConfigSpec and
+// isSpecification only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace model
+
+/// How many definitions, arguments and conjuncts can be inside each other on the way to one part. TLC ends with a
+/// stack overflow when a replacement makes a formula part of itself.
+pub const MAX_STEPS: u32 = 10000
+
+/// How many operators with arguments and `LET`s can be around one part. Each of them becomes a `LET` around its
+/// formula, and code that walks an expression can recurse. See `sema.MAX_HEIGHT`.
+pub const MAX_SCOPES: u32 = 100
+
+/// A formula that still has to be divided.
+priv struct Task {
+    /// The formula with the substitutions of the instances around it. This is what the model gets.
+    priv expr: sema.Expr.Id
+    /// The same formula without them, as the instantiated module writes it. TLC only looks at this one.
+    priv text: sema.Expr.Id
+    /// Where the formula is, if `text` does not say so.
+    priv place: sema.Place
+    priv scope: u32
+    /// The `INSTANCE` statements with substitutions on the way, the outermost first.
+    priv instances: Vec<sema.Instance.Id>
+    /// The name that TLC gives the parts.
+    priv name: str
+    /// Whether the way leads through a formula that a PROPERTY names.
+    priv is_property: bool
+    priv steps: u32
+}
+
+priv fn start_task(b: Binder, id: sema.Definition.Id, name: str) -> Option<Task> {
+    let .Expr(expr) = definition_of(b, id).body else { return .None }
+    let .Expr(text) = definition_of(b, original(b, id)).body else { return .None }
+    .Some(Task {
+        expr, text, place: place_inside(b.spec, text, whole_place(b, original(b, id))), scope: MODULE_SCOPE, instances: instances_of(b, id), name: name.clone(), is_property: false, steps: 0
+    })
+}
+
+/// The `INSTANCE` statements whose substitutions the text of a definition needs, the outermost first.
+priv fn instances_of(b: Binder, id: sema.Definition.Id) -> Vec<sema.Instance.Id> {
+    let found: Vec<sema.Instance.Id> = []
+    let at = id
+    while definition_of(b, at).origin is .Some(origin) {
+        if b.spec.instances[origin.instance.index.to_u64()].substitutions.count > 0 { found.push(origin.instance) }
+        at = origin.source
+    }
+    found
+}
+
+/// The next formula on the same way.
+fn Task.inner(task: Task, b: Binder, expr: sema.Expr.Id, text: sema.Expr.Id) -> Task {
+    Task { expr, text, place: place_of(b, text), steps: task.steps + 1, ..task.clone() }
+}
+
+/// The task without an `Enters` around its formula, which no text has. Each part gets one again, see `close`.
+priv fn without_enters(mut b: Binder, task: Task) -> Task {
+    let inner = task.clone()
+    while expr_of(b, inner.expr) is .Enters { use, body } {
+        inner.scope = open_use(mut b, use, inner.scope)
+        if inner.text == inner.expr { inner.text = body }
+        inner.expr = body
+    }
+    inner
+}
+
+priv fn refuse_endless(b: Binder, task: Task) fails { Error } {
+    if task.steps > MAX_STEPS || b.scopes[task.scope.to_u64()].depth > MAX_SCOPES { fail blame_expr(b, task.text, .TooDeep) }
+}
+
+priv fn bind_behavior(mut b: Binder) needs { eval.World } fails { Error } {
+    match b.settings.behavior.clone() {
+        .InitNext { init, next } => bind_init_and_next(mut b, init, next)?
+        .Specification(name) => {
+            let text = name.text.clone()
+            match b.names.lookup(text) {
+                .None => fail blame(name, .Undefined { role: .Specification, name: text })
+                .Some(.Definition(id)) => {
+                    if b.spec.arity(.Definition(id)) > 0 {
+                        fail blame(name, .NeedsArguments { role: .Specification, name: text })
+                    }
+                    b.specification = .Some(id)
+                    if start_task(b, id, text) is .Some(task) { divide_specification(mut b, task)? }
+                }
+                .Some(entry) => {
+                    fail blame(name, .HasValue { role: .Specification, name: text, value: show_entry(mut b, entry) })
+                }
+            }
+        }
+    }
+}
+
+/// Takes the conjuncts of the specification apart, in the order of the text.
+priv fn divide_specification(mut b: Binder, start: Task) needs { eval.World } fails { Error } {
+    let pending: Vec<Task> = [start.clone()]
+    while pending.try_pop() is .Some(next) {
+        let task = without_enters(mut b, next)
+        refuse_endless(b, task)?
+        match expr_of(b, task.text) {
+            .Let { .. } => pending.push(enter_let(mut b, task))
+            .Conjunction(_) => push_reversed(mut pending, conjuncts(b, task))
+            .Apply { operator: .Builtin(.And), .. } => push_reversed(mut pending, conjuncts(b, task))
+            .Apply { operator: .Builtin(.Always), .. } => divide_always(mut b, task)?
+            .Apply { operator, arguments } => {
+                if arguments.count == 0 {
+                    if divide_name(mut b, task, operator)? is .Some(next) { pending.push(next) }
+                } else if enter_call(mut b, task, operator) is .Some(next) {
+                    pending.push(next)
+                } else {
+                    add_conjunct(mut b, task)?
+                }
+            }
+            .Temporal { .. } => fail blame_expr(b, task.text, .TemporalQuantifier)
+            _ => add_conjunct(mut b, task)?
+        }
+    }
+}
+
+priv fn push_reversed(mut pending: Vec<Task>, move tasks: Vec<Task>) {
+    while tasks.try_pop() is .Some(task) { pending.push(task) }
+}
+
+priv fn enter_let(mut b: Binder, task: Task) -> Task {
+    let .Let { definitions: originals, body: text } = expr_of(b, task.text) else { return task.clone() }
+    let .Let { definitions, body } = expr_of(b, task.expr) else { return task.clone() }
+    Task { scope: open_let(mut b, definitions, originals, task.scope), ..task.inner(b, body, text) }
+}
+
+/// The operands of the operator, one task for each.
+priv fn conjuncts(b: Binder, task: Task) -> Vec<Task> {
+    let texts = sema.children(b.spec, expr_of(b, task.text))
+    let exprs = sema.children(b.spec, expr_of(b, task.expr))
+    [task.inner(b, exprs[i], texts[i]) for i in 0..texts.len()]
+}
+
+/// `name` alone. `.None` when nothing is left to divide.
+priv fn divide_name(mut b: Binder, task: Task, operator: sema.Symbol) -> Option<Task> needs { eval.World } fails { Error } {
+    let name = b.spec.name(operator)
+    match look_up(b, operator, task.scope) {
+        .Definition(id) => {
+            if b.spec.arity(.Definition(id)) > 0 { fail blame_expr(b, task.text, .OperatorNeedsArguments { name }) }
+            let .Some(inner) = enter_definition(mut b, task, id) else { return .None }
+            // TLC applies the substitutions of the instance that `id` comes from, and not those further out.
+            let is_local = b.in_let[id.index.to_u64()]
+            let bound = if is_local { bound_of(b, inner.text, inner.scope) } else { bound_of_definition(b, id) }
+            if bound != .State {
+                let listed = std.slice.any(b.settings.properties, { property => property.text == name })
+                return .Some(Task { is_property: task.is_property || listed, ..inner })
+            }
+            let part = whole_part(mut b, inner, id)?
+            b.parts.init.push(part)
+            .None
+        }
+        .Expr { expr, scope } => .Some(Task { scope, ..task.inner(b, expr, expr) })
+        found => {
+            refuse_value(mut b, task, .Specification, name, found)?
+            .None
+        }
+    }
+}
+
+/// Accepts a name that stands for `TRUE`, which adds nothing to a conjunction.
+priv fn refuse_value(mut b: Binder, task: Task, role: Role, name: str, found: Found) needs { eval.World } fails { Error } {
+    let shown = match found {
+        .Value(v) => {
+            if v == b.arena.bool(true) { return }
+            if v == b.arena.bool(false) { fail blame_expr(b, task.text, .AlwaysFalse { name: name.clone() }) }
+            print_value(mut b, v)
+        }
+        .Literal(_) => "a number or a string"
+        .Native(_) | .Table | .Lambda { .. } => "an operator with a value of its own"
+        _ => "declared and not defined"
+    }
+    fail blame_expr(b, task.text, .OperatorHasValue { role, name: name.clone(), value: shown })
+}
+
+/// The text of a definition that `task` names.
+priv fn enter_definition(mut b: Binder, task: Task, id: sema.Definition.Id) -> Option<Task> {
+    let .Some(start) = start_task(b, id, task.name) else { return .None }
+    let instances = task.instances.clone()
+    instances.append_copy(start.instances)
+    let inner = Task { instances, place: start.place, ..task.inner(b, start.expr, start.text) }
+    // The copy that an instance made has the parameters of the instance first. In a `LET` nothing tells of what a
+    // definition is a copy, but both formulas name the same one here.
+    if expr_of(b, task.expr) is .Apply { operator: .Definition(copy), arguments } && copy != id
+        && (original(b, copy) == original(b, id) || b.in_let[copy.index.to_u64()] && b.in_let[id.index.to_u64()])
+        && definition_of(b, copy).body is .Expr(body)
+    {
+        inner.expr = body
+        if arguments.count > 0 { inner.scope = open_copy(mut b, copy, arguments, task.scope) }
+    }
+    .Some(inner)
+}
+
+/// The scope in the definition `copy`, whose arguments are the parameters of the instance around the call.
+priv fn open_copy(
+    mut b: Binder
+    copy: sema.Definition.Id
+    arguments: syntax.List<sema.Argument>
+    scope: u32
+) -> u32 {
+    let parameters = b.spec.local_lists.items(definition_of(b, copy).parameters).to_vec()
+    let given = b.spec.arguments.items(arguments).to_vec()
+    let (names, values): (Vec<sema.Local.Id>, Vec<sema.Argument>) = ([], [])
+    let outer: Option<u32> = .None
+    for i in 0..parameters.len() {
+        if is_use(b, parameters[i]) { continue }
+        names.push(parameters[i])
+        if given[i] is .Expr(id) && expr_of(b, id) is .Apply { operator: .Local(local), .. }
+            && look_up_local(b, local, scope) is .Expr { expr, scope: found } && (outer ?? found) == found
+        {
+            values.push(.Expr(expr))
+            outer = .Some(found)
+        } else {
+            return open_call(mut b, definition_of(b, copy).parameters, arguments, scope)
+        }
+    }
+    let inner = scope
+    if !names.is_empty() {
+        let (own, passed) = (append(mut b.spec.local_lists, names), append(mut b.spec.arguments, values))
+        inner = open_call(mut b, own, passed, outer ?? scope)
+    }
+    // No state around a part has the shadows of this use, so a new one means the same.
+    for local in parameters { if is_use(b, local) { inner = open_use(mut b, local, inner) } }
+    inner
+}
+
+/// The scope in the definition `id`, for its formula and for the text that an `INSTANCE` copied. The parameters of
+/// the two are different. Those of the instance come first, and the text does not have them.
+priv fn open_definition(
+    mut b: Binder
+    id: sema.Definition.Id
+    arguments: syntax.List<sema.Argument>
+    outer: u32
+) -> u32 {
+    let scope = open_call(mut b, definition_of(b, id).parameters, arguments, outer)
+    let source = original(b, id)
+    if source == id { return scope }
+    let parameters = b.spec.local_lists.items(definition_of(b, source).parameters).to_vec()
+    let given = b.spec.arguments.items(arguments).to_vec()
+    b.scopes[scope.to_u64()].parameters.append_copy(parameters)
+    b.scopes[scope.to_u64()].arguments.append_copy(given.slice(given.len() - parameters.len(), given.len()))
+    scope
+}
+
+/// The part for the whole text of the definition `id`, which `task` just entered.
+priv fn whole_part(mut b: Binder, task: Task, id: sema.Definition.Id) -> Part fails { Error } {
+    if definition_of(b, id).body == .Expr(task.expr) { return definition_part(mut b, id, task.scope, is_bound(b, task))? }
+    task_part(mut b, task)
+}
+
+priv fn task_part(mut b: Binder, task: Task) -> Part {
+    let place = task.place
+    Part { place, ..expr_part(mut b, task.expr, task.scope, is_bound(b, task)) }
+}
+
+/// Whether TLC has names bound around the formula: parameters, or what an `INSTANCE` replaces.
+priv fn is_bound(b: Binder, task: Task) -> bool { has_names(b, task.scope) || !task.instances.is_empty() }
+
+/// The text of an operator that gets arguments, or `.None` when TLC takes the call as it is. It does not look
+/// into a recursive operator, and inside of an instance not into any.
+priv fn enter_call(mut b: Binder, task: Task, operator: sema.Symbol) -> Option<Task> {
+    if !task.instances.is_empty() { return .None }
+    let .Apply { arguments, .. } = expr_of(b, task.expr) else { return .None }
+    match look_up(b, operator, task.scope) {
+        .Definition(id) => {
+            let definition = definition_of(b, id)
+            if definition.recursive || definition.parameters.count != arguments.count { return .None }
+            let .Some(inner) = enter_definition(mut b, task, id) else { return .None }
+            .Some(Task { scope: open_definition(mut b, id, arguments, task.scope), ..inner })
+        }
+        .Lambda { parameters, body } => {
+            if parameters.count != arguments.count { return .None }
+            .Some(Task { scope: open_call(mut b, parameters, arguments, task.scope), ..task.inner(b, body, body) })
+        }
+        _ => .None
+    }
+}
+
+/// `[]P`
+priv fn divide_always(mut b: Binder, task: Task) fails { Error } {
+    let inner = without_enters(mut b, conjuncts(b, task)[0])
+    let text = expr_of(b, inner.text)
+    if is_application(text) && level_of(b.spec, inner.text) <= .State {
+        fail blame_expr(b, inner.text, .AlwaysPredicate)
+    }
+    if text is .BoxAction { action, .. } && expr_of(b, inner.expr) is .BoxAction { action: real, subscript } {
+        check_subscript(mut b, subscript, inner.scope)
+        if b.parts.next.is_some() { fail blame_expr(b, task.text, .SecondNext) }
+        let step = Task { place: place_inside(b.spec, action, place_of(b, inner.text)), ..inner.inner(b, real, action) }
+        b.parts.next = .Some(task_part(mut b, step))
+        return
+    }
+    add_temporal(mut b, task)
+}
+
+/// Whether SANY has an `OpApplNode` for the expression. Only these have names and operands for TLC.
+priv fn is_application(expr: sema.Expr) -> bool {
+    match expr {
+        .Integer { .. } | .Decimal(_) | .String(_) | .Let { .. } | .Label { .. } => false
+        _ => true
+    }
+}
+
+/// A conjunct that is no conjunction. Its level decides what it is.
+priv fn add_conjunct(mut b: Binder, task: Task) fails { Error } {
+    match bound_of(b, task.text, task.scope) {
+        .Constant | .State => b.parts.init.push(task_part(mut b, task))
+        .Action => fail blame_expr(b, task.text, .ActionConjunct)
+        .Temporal => {
+            if !task.is_property { b.only_assumed_properties = false }
+            add_temporal(mut b, task)
+        }
+    }
+}
+
+priv fn add_temporal(mut b: Binder, task: Task) {
+    if expr_of(b, task.text) is .Apply { operator: .Builtin(.Always), .. } { b.only_assumed_properties = false }
+    let is_fair = is_fairness(mut b, task)
+    let part = task_part(mut b, task)
+    if is_fair { b.parts.fairness.push(part) } else { b.parts.temporal.push(part) }
+}
+
+/// Whether the formula is made of `WF_v(A)` and `SF_v(A)` with conjunctions and `\A` only.
+priv fn is_fairness(mut b: Binder, start: Task) -> bool {
+    let pending: Vec<Task> = [Task { text: start.expr, ..start.clone() }]
+    let steps: u32 = 0
+    while pending.try_pop() is .Some(next) {
+        let task = without_enters(mut b, next)
+        steps += 1
+        if steps > MAX_STEPS { return false }
+        match expr_of(b, task.expr) {
+            .Fairness { .. } => {}
+            .Conjunction(_) | .Apply { operator: .Builtin(.And), .. } => pending.append_move(conjuncts(b, task))
+            .Quantified { quantifier: .ForAll, body, .. } | .Label { body, .. } | .Binds { body, .. } => pending.push(task.inner(b, body, body))
+            .Let { .. } => pending.push(enter_let(mut b, task))
+            .Apply { operator, arguments } => {
+                let next: Option<Task> = match look_up(b, operator, task.scope) {
+                    .Definition(id) => match definition_of(b, id).body {
+                        .Expr(body) => {
+                            let scope = open_call(mut b, definition_of(b, id).parameters, arguments, task.scope)
+                            .Some(Task { scope, ..task.inner(b, body, body) })
+                        }
+                        .Sequent(_) => .None
+                    }
+                    .Expr { expr, scope } => .Some(Task { scope, ..task.inner(b, expr, expr) })
+                    _ => .None
+                }
+                if next is .Some(inner) { pending.push(inner) } else { return false }
+            }
+            _ => return false
+        }
+    }
+    true
+}

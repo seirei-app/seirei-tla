@@ -1,0 +1,271 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/output/EC.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the codes and errorConstantToExitStatus only.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace model
+
+/// Why a configuration does not fit its specification, or why an assumption does not hold.
+@derive(Eq)
+pub struct Error {
+    pub kind: Error.Kind
+    /// Where the configuration names what is to blame.
+    pub position: Option<config.Position>
+    pub place: Option<Error.Place>
+}
+
+/// A place in the specification, and how TLC writes it: `line 3, col 7 to line 3, col 11 of module M`.
+@derive(Eq)
+pub struct Error.Place {
+    pub place: sema.Place
+    pub text: str
+}
+
+/// What the configuration uses a name for.
+@derive(Copy, Eq, Show)
+pub enum Role {
+    Specification
+    Init
+    Next
+    Invariant
+    Property
+    Constraint
+    ActionConstraint
+    View
+    Symmetry
+    Alias
+    Postcondition
+    Possible
+    Periodic
+    Reward
+}
+
+pub fn Role.text(role: Role) -> str {
+    match role {
+        .Specification => "specification"
+        .Init => "initial predicate"
+        .Next => "next-state action"
+        .Invariant => "invariant"
+        .Property => "property"
+        .Constraint => "constraint"
+        .ActionConstraint => "action constraint"
+        .View => "view"
+        .Symmetry => "symmetry set"
+        .Alias => "alias"
+        .Postcondition => "postcondition"
+        .Possible => "possible predicate"
+        .Periodic => "periodic check"
+        .Reward => "reward"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ActionForm {
+    /// `[A]_v`
+    Box
+    /// `<<A>>_v`
+    Angle
+    Other
+}
+
+/// A `name` that belongs to the specification is spelled as there.
+@derive(Eq)
+pub enum Error.Kind {
+    /// The configuration says nothing about the constant.
+    Unassigned { name: str }
+    /// `A <- B` together with `B <- C`.
+    ReplacedReplacement { name: str }
+    /// `name <- replacement`, where the root module does not define `replacement`. A variable is no definition.
+    UndefinedReplacement { name: str, replacement: str }
+    /// The left side of a `<-` is not in the specification.
+    UnknownName { name: str }
+    /// `[M]`, where no module is called `M`.
+    UnknownModule { name: str }
+    /// `what` takes another number of arguments: `its value`, or a replacement in backquotes.
+    WrongArity { name: str, expected: u32, what: str, found: u32 }
+    /// The lines `f(1) = 2` and `f(1, 2) = 3` in one configuration.
+    InconsistentArity { name: str }
+    /// A constant whose replacement depends on the state.
+    NotConstant { name: str, replacement: str, reason: str }
+    /// A set in the configuration whose elements have no order, such as `{1, "a"}`.
+    Incomparable { name: str, reason: str }
+    Undefined { role: Role, name: str }
+    NeedsArguments { role: Role, name: str }
+    /// Only `TRUE` can stand for a formula that the checker has to evaluate in the states.
+    HasValue { role: Role, name: str, value: str }
+    /// A definition with a constant value, or a native operator, where a formula is needed.
+    IsConstant { role: Role, name: str }
+    /// `found` is the level of the definition.
+    LevelTooHigh { role: Role, name: str, found: sema.Level, maximum: sema.Level }
+    InvariantLevel { name: str, found: sema.Level }
+    MissingInit
+    MissingNext
+    /// A part of a SPECIFICATION or a PROPERTY that is an operator without its arguments.
+    OperatorNeedsArguments { name: str }
+    OperatorHasValue { role: Role, name: str, value: str }
+    AlwaysFalse { name: str }
+    /// A theorem can only be checked as a property `Spec => P`.
+    TheoremNotCheckable { role: Role, name: str }
+    /// A conjunct of the specification that is an action.
+    ActionConjunct
+    /// A second conjunct of the form `[][A]_v`.
+    SecondNext
+    /// `[]P` in the specification, where `P` is a predicate on states.
+    AlwaysPredicate
+    /// `\EE` or `\AA`
+    TemporalQuantifier
+    PropertyIsAction { name: str, form: ActionForm }
+    /// `\A x \in S : P` in a property, where `S` is empty.
+    EmptyBound { name: str }
+    NotAnAction { name: str }
+    NotPermutations { name: str }
+    SymmetryFailed { name: str, reason: str }
+    /// Definitions that lead back to themselves, or more than `MAX_STEPS` of them.
+    TooDeep
+    AssumptionFalse
+    AssumptionFailed { reason: str }
+    /// A construct that `eval` does not evaluate yet.
+    Unsupported { construct: str }
+    NumberTooBig { digits: str }
+    Decimal { digits: str }
+    /// `eval` refused the specification for another reason.
+    NotCompiled { reason: str }
+}
+
+/// The code that TLC has for the same mistake. There is none where TLC starts to run the model, or crashes.
+pub fn Error.Kind.tlc_code(kind: Error.Kind) -> Option<u32> {
+    match kind {
+        .Unassigned { .. } => .Some(2222)
+        .ReplacedReplacement { .. } => .Some(2223)
+        .UndefinedReplacement { .. } => .Some(2224)
+        .WrongArity { .. } => .Some(2225)
+        .UnknownName { .. } => .Some(2226)
+        .NeedsArguments { .. } => .Some(2228)
+        .Undefined { .. } => .Some(2229)
+        .HasValue { .. } | .LevelTooHigh { role: .Possible, .. } => .Some(2230)
+        .MissingInit => .Some(2231)
+        .MissingNext => .Some(2232)
+        .IsConstant { .. } => .Some(2233)
+        .OperatorNeedsArguments { .. } => .Some(2234)
+        .OperatorHasValue { .. } => .Some(2236)
+        .AlwaysFalse { .. } => .Some(2237)
+        .ActionConjunct => .Some(2239)
+        .SecondNext => .Some(2240)
+        .InconsistentArity { .. } => .Some(2242)
+        .Decimal { .. } => .Some(2244)
+        .UnknownModule { .. } => .Some(2245)
+        .EmptyBound { .. } => .Some(2253)
+        .NumberTooBig { .. } => .Some(2265)
+        .PropertyIsAction { form: .Other, .. } => .Some(2272)
+        .PropertyIsAction { form: .Box, .. } => .Some(2273)
+        .PropertyIsAction { form: .Angle, .. } => .Some(2274)
+        .NotConstant { .. } => .Some(2281)
+        .TheoremNotCheckable { .. } => .Some(2288)
+        .TemporalQuantifier => .Some(2301)
+        .AlwaysPredicate => .Some(2213)
+        .InvariantLevel { .. } => .Some(2146)
+        .AssumptionFalse => .Some(2104)
+        .AssumptionFailed { .. } => .Some(2105)
+        .TooDeep => .Some(1005)
+        .NotAnAction { .. } | .NotPermutations { .. } => .Some(1000)
+        // TLC has the code of whatever failed inside of the set.
+        .SymmetryFailed { .. } => .None
+        .Incomparable { .. } | .LevelTooHigh { .. } | .Unsupported { .. } | .NotCompiled { .. } => .None
+    }
+}
+
+/// The status of TLC for the same mistake. 151 stands for a mistake in the configuration, 10 for an assumption,
+/// 76 and 77 for an invariant and a property that it cannot check, and 255 for everything else.
+pub fn Error.exit_status(error: Error) -> u8 {
+    match error.kind {
+        .AssumptionFalse | .AssumptionFailed { .. } => 10
+        .InvariantLevel { .. } => 76
+        .EmptyBound { .. } => 77
+        .TooDeep | .AlwaysPredicate | .TemporalQuantifier | .NumberTooBig { .. } | .NotAnAction { .. }
+            | .NotPermutations { .. } | .SymmetryFailed { .. } | .Unsupported { .. } | .NotCompiled { .. } => 255
+        _ => 151
+    }
+}
+
+priv fn level_text(level: sema.Level) -> str {
+    match level {
+        .Constant => "constant"
+        .State => "state"
+        .Action => "action"
+        .Temporal => "temporal"
+    }
+}
+
+priv fn count_text(count: u32) -> str {
+    match count {
+        0 => "no arguments"
+        1 => "1 argument"
+        _ => "$count arguments"
+    }
+}
+
+/// `3:10: the constant `N` has no value in the configuration`. The place in the specification comes last.
+impl std.Show for Error {
+    fn show(x: Self, mut s: str) {
+        if x.position is .Some(position) { s.push("${position.line}:${position.column}: ") }
+        s.push(describe(x.kind))
+        if x.place is .Some(place) { s.push("\n${place.text}") }
+    }
+}
+
+priv fn describe(kind: Error.Kind) -> str {
+    match kind {
+        .Unassigned { name } => "the constant `$name` has no value in the configuration"
+        .ReplacedReplacement { name } => "`$name` replaces another name, so `$name <-` is not allowed"
+        .UndefinedReplacement { name, replacement } => "`$name` is replaced with `$replacement`, which is not defined"
+        .UnknownName { name } => "the specification does not define `$name`"
+        .UnknownModule { name } => "no module of the specification is called `$name`"
+        .WrongArity { name, expected, what, found } => {
+            "`$name` takes ${count_text(expected)}, and $what takes ${count_text(found)}"
+        }
+        .InconsistentArity { name } => "`$name` has lines with different numbers of arguments"
+        .NotConstant { name, replacement, reason } => {
+            "the constant `$name` is replaced with `$replacement`, which is not constant: $reason"
+        }
+        .Incomparable { name, reason } => "the value of `$name` holds a set whose elements cannot be compared: $reason"
+        .Undefined { role, name } => "the ${role.text()} `$name` is not defined"
+        .NeedsArguments { role, name } => "the ${role.text()} `$name` needs arguments"
+        .HasValue { role, name, value } => "the ${role.text()} `$name` is the constant $value"
+        .IsConstant { role, name } => "the ${role.text()} `$name` is a constant"
+        .LevelTooHigh { role, name, found, maximum } => {
+            "the ${role.text()} `$name` has ${level_text(found)} level, and the highest level here is ${level_text(maximum)}"
+        }
+        .InvariantLevel { name, found } => {
+            "the invariant `$name` has ${level_text(found)} level, so it is no predicate on states. PROPERTY takes temporal formulas."
+        }
+        .MissingInit => "the configuration names no initial predicate"
+        .MissingNext => "the configuration names no next-state action"
+        .OperatorNeedsArguments { name } => "the operator `$name` needs arguments"
+        .OperatorHasValue { role, name, value } => "`$name` is $value, which is no part of a ${role.text()}"
+        .AlwaysFalse { name } => "the formula is false in every behavior, because `$name` is false"
+        .TheoremNotCheckable { role, name } => {
+            "the ${role.text()} `$name` is a theorem. Only a theorem `Spec => P` about the SPECIFICATION can be checked, as a PROPERTY."
+        }
+        .ActionConjunct => "this conjunct of the specification is an action. An action goes into `[][A]_v`."
+        .SecondNext => "the specification has more than one conjunct of the form `[][A]_v`"
+        .AlwaysPredicate => "this conjunct of the specification has the form `[]P`, where `P` is a predicate on states"
+        .TemporalQuantifier => "a specification with `\\EE` or `\\AA` cannot be checked"
+        .PropertyIsAction { name, form } => {
+            let advice = match form {
+                .Box => "To check every step, put `[]` in front of it."
+                .Angle => "To check that such steps happen infinitely often, put `[]<>` in front of it."
+                .Other => "To check every step, write `[][A]_v`."
+            }
+            "the property `$name` is an action. $advice"
+        }
+        .EmptyBound { name } => "the property `$name` is always true, because it quantifies over an empty set"
+        .NotAnAction { name } => "the next-state action `$name` is not a boolean expression"
+        .NotPermutations { name } => "the symmetry set `$name` is not a set of permutations"
+        .SymmetryFailed { name, reason } => "the symmetry set `$name` has no value: $reason"
+        .TooDeep => "the definitions lead back to themselves, or are nested too deeply"
+        .AssumptionFalse => "an assumption is false"
+        .AssumptionFailed { reason } => "an assumption has no value: $reason"
+        .Unsupported { construct } => "seirei-tla does not evaluate $construct yet"
+        .NumberTooBig { digits } => "the number $digits is above 2147483647"
+        .Decimal { digits } => "the number $digits is not an integer"
+        .NotCompiled { reason } => reason.clone()
+    }
+}

@@ -1,0 +1,302 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/SpecProcessor.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, processSpec and processModuleOverrides only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace model
+
+/// What a name stands for. TLC keeps the same four things in its table `defns`.
+@derive(Copy, Eq)
+priv enum Entry {
+    Value(value.Value)
+    Definition(sema.Definition.Id)
+    /// An operator that TLC runs in Java, whatever its text says.
+    Native(sema.Definition.Id)
+    /// An index into `Binder.tables`.
+    Table(u32)
+}
+
+/// Finds out what every name stands for. The steps and their order are those of TLC. A name that two steps
+/// give a meaning has the later one, and a replacement takes the meaning that its right side has at its step:
+///
+/// 1. The constants and the definitions of the root module, with the values that the configuration gives them.
+/// 2. The native operators of every module, also of those that the root module cannot see.
+/// 3. `C <- D` for constants, and then for definitions, of the root module.
+/// 4. `D <- [M] E`
+///
+/// A value or a replacement for a name of the root module belongs to the definition. All modules that `EXTENDS`
+/// connects share the definition, and an `INSTANCE` makes new ones. With `[M]` it belongs to the text instead, so
+/// the definitions that an `INSTANCE` makes from it have it too.
+priv fn bind_names(mut b: Binder) fails { Error } {
+    let assigned = read_assignments(mut b)?
+    bind_root_names(mut b, assigned)?
+    let texts: Map<sema.Definition.Id, Entry> = Map.new()
+    bind_module_values(mut b, assigned, mut texts)?
+    bind_native_names(mut b)
+    replace_root_names(mut b, assigned)?
+    replace_module_names(mut b, assigned, mut texts)?
+    spread_texts(mut b, texts)
+    b.unprocessed = b.names.clone()
+}
+
+priv fn bind_root_names(mut b: Binder, assigned: Assignments) fails { Error } {
+    let (yes, no) = (b.arena.bool(true), b.arena.bool(false))
+    b.names.insert("TRUE", .Value(yes))
+    b.names.insert("FALSE", .Value(no))
+    b.names.insert("BOOLEAN", .Value(b.arena.booleans()))
+    b.names.insert("STRING", .Value(b.arena.strings()))
+    for id in root_module(b).constants.clone() {
+        let name = b.spec.name(.Constant(id))
+        if assigned.root.values.get_view(name) is .Some(given) {
+            check_assigned(b, name, .Constant(id), given)?
+            b.given.insert(.Constant(id), given.entry)
+            b.names.insert(name, given.entry)
+        } else if !assigned.root.replacements.contains(name) {
+            fail error_of(.Unassigned { name })
+        }
+    }
+    for (name, id) in operators_in(b, b.spec.root) {
+        if assigned.root.values.get_view(name) is .Some(given) {
+            check_assigned(b, name, .Definition(id), given)?
+            b.given.insert(.Definition(id), given.entry)
+            b.names.insert(name.clone(), given.entry)
+        } else {
+            b.names.insert(name.clone(), .Definition(id))
+        }
+    }
+    for given in assigned.root.values.values() {
+        if !is_bindable(b, b.spec.root, given.name.text) { warn_unused(mut b, given.name) }
+    }
+}
+
+priv fn warn_unused(mut b: Binder, name: config.Name) {
+    warn(mut b, .UnusedValue { name: name.text.clone(), position: name.position })
+}
+
+/// Whether the module has a constant or an operator with this name.
+priv fn is_bindable(b: Binder, module: sema.Module.Id, name: str) -> bool {
+    let scope = b.spec.modules[module.index.to_u64()].scope
+    match scope.names.lookup(name) {
+        .Some(entry) => match entry.named {
+            .Symbol(.Constant(_)) => module == b.spec.root
+            .Symbol(.Definition(id)) => definition_of(b, id).kind == .Operator
+            _ => false
+        }
+        .None => false
+    }
+}
+
+/// The operators that a module defines, extends or instantiates, by their names.
+priv fn operators_in(b: Binder, module: sema.Module.Id) -> Vec<(str, sema.Definition.Id)> {
+    let found: Vec<(str, sema.Definition.Id)> = []
+    let names = b.spec.modules[module.index.to_u64()].scope.names
+    for name in names.keys_view() {
+        if names.lookup(name) is .Some(entry) && entry.named is .Symbol(.Definition(id))
+            && definition_of(b, id).kind == .Operator
+        {
+            found.push((name.clone(), id))
+        }
+    }
+    found
+}
+
+/// `name = [M] value`. TLC puts its native operators over these values, so they have no effect there.
+priv fn bind_module_values(
+    mut b: Binder
+    assigned: Assignments
+    mut texts: Map<sema.Definition.Id, Entry>
+) fails { Error } {
+    for module in module_ids(b) {
+        let name = b.spec.modules[module.index.to_u64()].name.clone()
+        let .Some(given) = assigned.modules.get_view(name) else { continue }
+        for (operator, id) in operators_in(b, module) {
+            let .Some(one) = given.values.get_view(operator) else { continue }
+            check_assigned(b, operator, .Definition(id), one)?
+            if eval.native_level(b.spec, id).is_none() { texts.insert(text_of(b, id), one.entry) }
+        }
+    }
+    for name in assigned.modules.keys_view() {
+        let module = module_named(b, name)
+        let .Some(given) = assigned.modules.get_view(name) else { continue }
+        for one in given.values.values() {
+            if module is .Some(id) && is_bindable(b, id, one.name.text) { continue }
+            warn_unused(mut b, one.name)
+        }
+    }
+}
+
+/// The modules that are not inside another one.
+priv fn module_ids(b: Binder) -> Vec<sema.Module.Id> {
+    let found: Vec<sema.Module.Id> = []
+    for i in 0..b.spec.modules.len() {
+        if b.spec.modules[i].outer.is_none() { found.push(sema.Module.Id { index: i.to_u32() }) }
+    }
+    found
+}
+
+priv fn module_named(b: Binder, name: str) -> Option<sema.Module.Id> {
+    for id in module_ids(b) { if b.spec.modules[id.index.to_u64()].name == name { return .Some(id) } }
+    .None
+}
+
+priv fn bind_native_names(mut b: Binder) {
+    for module in module_ids(b) {
+        for id in b.spec.modules[module.index.to_u64()].definitions.clone() {
+            if definition_of(b, id).origin.is_some() || eval.native_level(b.spec, id).is_none() { continue }
+            b.names.insert(b.spec.name(.Definition(id)), .Native(id))
+        }
+    }
+}
+
+priv fn replace_root_names(mut b: Binder, assigned: Assignments) fails { Error } {
+    let replacements = assigned.root.replacements
+    for id in root_module(b).constants.clone() {
+        let name = b.spec.name(.Constant(id))
+        if replacements.get_view(name) is .Some(replacement) {
+            replace_name(mut b, replacements, .Constant(id), name, replacement)?
+        }
+    }
+    for (name, id) in operators_in(b, b.spec.root) {
+        if replacements.get_view(name) is .Some(replacement) {
+            replace_name(mut b, replacements, .Definition(id), name, replacement)?
+        }
+    }
+    for replacement in replacements.values() {
+        if !is_bindable(b, b.spec.root, replacement.name.text) {
+            fail blame(replacement.name, .UnknownName { name: replacement.name.text.clone() })
+        }
+    }
+}
+
+priv fn replace_name(
+    mut b: Binder
+    replacements: Map<str, Replacement>
+    symbol: sema.Symbol
+    name: str
+    replacement: Replacement
+) fails { Error } {
+    let entry = replacement_of(b, replacements, symbol, name, replacement)?
+    b.given.insert(symbol, entry)
+    b.names.insert(name.clone(), entry)
+}
+
+/// What the right side of `name <- by` stands for now.
+priv fn replacement_of(
+    b: Binder
+    replacements: Map<str, Replacement>
+    symbol: sema.Symbol
+    name: str
+    replacement: Replacement
+) -> Entry fails { Error } {
+    let by = replacement.by
+    if replacements.contains(by.text) { fail blame(by, .ReplacedReplacement { name: by.text.clone() }) }
+    let .Some(entry) = b.names.lookup(by.text) else {
+        fail blame(by, .UndefinedReplacement { name: name.clone(), replacement: by.text.clone() })
+    }
+    check_arity(b, name, symbol, entry, by)?
+    entry
+}
+
+priv fn replace_module_names(
+    mut b: Binder
+    assigned: Assignments
+    mut texts: Map<sema.Definition.Id, Entry>
+) fails { Error } {
+    for module in module_ids(b) {
+        let name = b.spec.modules[module.index.to_u64()].name.clone()
+        let .Some(given) = assigned.modules.get_view(name) else { continue }
+        for (operator, id) in operators_in(b, module) {
+            let .Some(replacement) = given.replacements.get_view(operator) else { continue }
+            let entry = replacement_of(b, given.replacements, .Definition(id), operator, replacement)?
+            texts.insert(text_of(b, id), entry)
+        }
+        for replacement in given.replacements.values() {
+            let wanted = replacement.name.text
+            if b.spec.modules[module.index.to_u64()].scope.names.lookup(wanted) is .Some(entry)
+                && entry.named is .Symbol(.Definition(id)) && definition_of(b, id).kind == .Operator
+            {
+                continue
+            }
+            fail blame(replacement.name, .UnknownName { name: wanted.clone() })
+        }
+    }
+    for given in assigned.modules.values() {
+        for replacement in given.replacements.values() {
+            let .Some(module) = replacement.module else { continue }
+            if module_named(b, module.text).is_none() { fail blame(module, .UnknownModule { name: module.text.clone() }) }
+        }
+    }
+}
+
+/// The first definition with the text of `id`. An `INSTANCE` of a module without constants and variables makes new
+/// definitions for the same text.
+priv fn text_of(b: Binder, id: sema.Definition.Id) -> sema.Definition.Id {
+    let at = id
+    while definition_of(b, at).origin is .Some(origin) {
+        if b.spec.instances[origin.instance.index.to_u64()].substitutions.count > 0 { break }
+        at = origin.source
+    }
+    if definition_of(b, at).origin is .None && definition_of(b, at).body is .Expr(body) {
+        return b.texts.lookup(body.index) ?? at
+    }
+    at
+}
+
+/// The definition that an `INSTANCE` copied to make the text `id`.
+priv fn source_of(b: Binder, id: sema.Definition.Id) -> Option<sema.Definition.Id> {
+    if definition_of(b, id).origin is .Some(origin) { .Some(origin.source) } else { .None }
+}
+
+/// Gives each definition what belongs to its text, unless it has something of its own.
+priv fn spread_texts(mut b: Binder, texts: Map<sema.Definition.Id, Entry>) {
+    if texts.len() == 0 { return }
+    for i in 0..b.spec.definitions.len() {
+        let id = sema.Definition.Id { index: i.to_u32() }
+        if b.given.contains(.Definition(id)) { continue }
+        let at: Option<sema.Definition.Id> = .Some(id)
+        while at is .Some(one) {
+            let text = text_of(b, one)
+            if texts.lookup(text) is .Some(entry) {
+                b.given.insert(.Definition(id), entry)
+                break
+            }
+            at = source_of(b, text)
+        }
+    }
+}
+
+priv fn check_assigned(b: Binder, name: str, symbol: sema.Symbol, given: Assigned) fails { Error } {
+    if given.incomparable is .Some(reason) {
+        fail blame(given.name, .Incomparable { name: name.clone(), reason: reason.clone() })
+    }
+    check_arity(b, name, symbol, given.entry, given.name)?
+}
+
+/// TLC accepts `C = 3` for an operator `C(_)`, and a table for a name with another number of arguments. Here
+/// both are mistakes.
+priv fn check_arity(
+    b: Binder
+    name: str
+    symbol: sema.Symbol
+    entry: Entry
+    blamed: config.Name
+) fails { Error } {
+    let expected = b.spec.arity(symbol)
+    let found: u32 = match entry {
+        .Value(_) => 0
+        .Definition(id) | .Native(id) => b.spec.arity(.Definition(id))
+        .Table(index) => b.tables[index.to_u64()][0].arguments.len().to_u32()
+    }
+    if expected == found { return }
+    let what = if blamed.text == name { "its value" } else { "`${blamed.text}`" }
+    fail blame(blamed, .WrongArity { name: name.clone(), expected, what, found })
+}
+
+/// What `eval` needs to know of an entry.
+priv fn meaning_of(b: Binder, entry: Entry) -> eval.Meaning {
+    match entry {
+        .Value(v) => .Value(v)
+        .Definition(id) | .Native(id) => .Definition(id)
+        .Table(index) => .Table(b.tables[index.to_u64()].clone())
+    }
+}

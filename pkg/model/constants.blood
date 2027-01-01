@@ -1,0 +1,135 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/SpecProcessor.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, processConstantDefns only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace model
+
+priv fn compile_spec(mut b: Binder) needs { eval.World } fails { Error } {
+    let given: Vec<(sema.Symbol, eval.Meaning)> = []
+    for symbol in b.given.keys_view() {
+        if b.given.lookup(symbol) is .Some(entry) { given.push((symbol, meaning_of(b, entry))) }
+    }
+    let program = eval.compile(b.spec, given, mut b.arena, b.strings) catch { e => fail compile_error(b, e) }
+    eval.prepare_search(program, mut b.arena, b.strings)
+    b.program = .Some(program)
+}
+
+priv fn compile_error(b: Binder, e: eval.Error) -> Error {
+    let kind: Error.Kind = match e.kind {
+        .NumberTooBig { digits } => .NumberTooBig { digits: digits.clone() }
+        .Decimal { digits } => .Decimal { digits: digits.clone() }
+        .NameNotInterned { name } => .NotCompiled { reason: "the name `$name` has no number" }
+        _ => .NotCompiled { reason: "the specification cannot be compiled" }
+    }
+    let .Some(place) = e.place else { return error_of(kind) }
+    // No program knows the end of the line yet.
+    let text = "line ${place.line}, col ${place.column} of module ${b.spec.files[place.file.index.to_u64()].name}"
+    Error { kind, position: .None, place: .Some(Error.Place { place, text }) }
+}
+
+/// Makes the program know the formulas that `bind` added since the last time.
+priv fn add_formulas(mut b: Binder) fails { Error } {
+    if b.new_formulas.is_empty() { return }
+    let .Some(program) = std.mem.take(mut b.program) else { return }
+    let roots = std.mem.replace(mut b.new_formulas, [])
+    let given = std.mem.replace(mut b.new_constants, [])
+    b.program = .Some(eval.extend(b.spec, move program, roots, given, mut b.arena, b.strings) catch {
+        e => fail compile_error(b, e)
+    })
+}
+
+/// Evaluates a definition without parameters outside of every state. `.None` without a program.
+priv fn evaluate_constant(mut b: Binder, id: sema.Definition.Id) -> Result<value.Value, eval.Error> needs { eval.World } {
+    let .Some(program) = b.program else {
+        return .Err(eval.placeless(.NotAnExpression))
+    }
+    try eval.evaluate(program, mut b.arena, .Definition(id), .None)
+}
+
+priv fn eval_message(mut b: Binder, e: eval.Error) -> str needs { eval.World } {
+    if b.program is .Some(program) { eval.message(program, mut b.arena, e, b.strings) } else { "" }
+}
+
+priv fn print_value(mut b: Binder, v: value.Value) -> str needs { eval.World } {
+    let .Some(program) = b.program else { return "" }
+    match try eval.print(program, mut b.arena, v, b.strings) {
+        .Ok(text) => text
+        .Err(e) => eval.message(program, mut b.arena, e, b.strings)
+    }
+}
+
+/// TLC replaces a constant definition with its value before it reads the other sections. A later step then finds
+/// the value under the name, and not a formula. `eval.prepare` evaluated the definitions already, so this only
+/// finds out which of them TLC replaces. That also depends on the order: a definition that replaces a constant
+/// gets its value first, and TLC keeps the formula under the name.
+priv fn remember_values(mut b: Binder) needs { eval.World } fails { Error } {
+    for id in module_ids(b) {
+        if !is_open_module(b, id) { remember_module_values(mut b, id)? }
+    }
+}
+
+/// Whether the module has constants or variables and something instantiates it. Its definitions have no value of
+/// their own.
+priv fn is_open_module(b: Binder, id: sema.Module.Id) -> bool {
+    let module = b.spec.modules[id.index.to_u64()]
+    if module.constants.is_empty() && module.variables.is_empty() { return false }
+    std.slice.any(b.spec.instances, { instance => instance.module == id })
+}
+
+priv fn remember_module_values(mut b: Binder, module: sema.Module.Id) needs { eval.World } fails { Error } {
+    // Modules inside of this one come next, so no module waits on the stack for longer than its outer one.
+    let waiting: Vec<sema.Module.Id> = [module]
+    while waiting.try_pop() is .Some(at) {
+        for constant in b.spec.modules[at.index.to_u64()].constants.clone() { evaluate_replacement(mut b, constant)? }
+        for (_, id) in operators_in(b, at) { remember_value(mut b, id) }
+        for i in 0..b.spec.modules.len() {
+            if b.spec.modules[i].outer == .Some(at) { waiting.push(sema.Module.Id { index: i.to_u32() }) }
+        }
+    }
+}
+
+/// Checks that a definition that replaces a constant is constant itself.
+priv fn evaluate_replacement(mut b: Binder, constant: sema.Constant.Id) needs { eval.World } fails { Error } {
+    let .Some(.Definition(id)) = b.given.lookup(.Constant(constant)) else { return }
+    if b.spec.arity(.Definition(id)) > 0 { return }
+    match evaluate_constant(mut b, id) {
+        .Ok(found) => {
+            b.values.insert(id, found)
+            // TLC puts the value on `id` itself, where it wins over what `[M]` gives its text.
+            // After that, what uses `id` can be constant too.
+            if b.given.contains(.Definition(id)) || bound_of_definition(b, id) != .Constant {
+                b.given.insert(.Definition(id), .Value(found))
+                compile_spec(mut b)?
+                learn_bounds(mut b)
+            }
+        }
+        .Err(e) => {
+            if e.kind is .TooDeep { fail error_of(.TooDeep) }
+            // The checker meets the failure again where it needs the constant.
+            if bound_of_definition(b, id) == .Constant { return }
+            if e.kind is .Unsupported { construct } && b.spec.levels_of(id).level == .Constant {
+                fail error_of(.Unsupported { construct: construct.clone() })
+            }
+            let name = b.spec.name(.Constant(constant))
+            let replacement = b.spec.name(.Definition(id))
+            let reason = eval_message(mut b, e)
+            let position: Option<config.Position> = .None
+            for definition in b.settings.constants {
+                if definition.module.is_none() && definition.name.text == name { position = .Some(definition.name.position) }
+            }
+            fail Error { kind: .NotConstant { name, replacement, reason }, position, place: .None }
+        }
+    }
+}
+
+priv fn remember_value(mut b: Binder, id: sema.Definition.Id) {
+    if b.spec.arity(.Definition(id)) > 0 || is_open_module(b, definition_of(b, id).module) { return }
+    let .Definition(real) = look_up(b, .Definition(id), MODULE_SCOPE) else { return }
+    if bound_of_definition(b, real) != .Constant { return }
+    let .Some(program) = b.program else { return }
+    let .Some(found) = eval.remembered(program, b.arena, real) else { return }
+    b.values.insert(real, found)
+    let name = b.spec.name(.Definition(real))
+    if b.names.lookup(name) == .Some(.Definition(real)) { b.names.insert(name, .Value(found)) }
+}

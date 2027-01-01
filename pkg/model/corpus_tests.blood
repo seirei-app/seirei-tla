@@ -1,0 +1,768 @@
+// Replays what TLC 1.8.0 binds for the configurations in `corpus`. Its README describes the format.
+namespace model
+
+/// What we give instead of TLC's answer.
+@derive(Copy, Eq)
+enum Ours {
+    /// An error with this status.
+    Status(u8)
+    /// A model, where TLC crashes.
+    Model
+    /// The same lines without the warnings that a variable is not in a subscript.
+    FewerWarnings
+    /// The same lines apart from the numbers in them.
+    OtherNumbers
+}
+
+/// Where we decided to differ from TLC: the reason, what we give, and the names of the cases. A case with another
+/// answer fails the test, also when it agrees with TLC after all.
+priv const DECIDED: [(str, Ours, str); 11] = [
+    ("TLC gives a symmetry set without a value the code of what failed inside of it", .Status(255), """
+        SectionsSymmetryFailing
+    """),
+    ("a wrong number of arguments fails", .Status(151), """
+        ConstantsOperatorIsValue ConstantsTableForPlainConstant ConstantsTableOtherArity
+        ConstantsTableThenValue CopiesModuleNativeValue CopiesRootNativeValue NamesConstantLosesToHiddenNative
+        NamesDefinitionLosesToHiddenNative NamesDefinitionReplacedKeepsNative
+        NamesDefinitionWithValueLosesToNative NamesHiddenNative NamesHiddenNativeOfStandardModule
+        PropertiesReplacedCallByValue ReplacementsConstantWithTable ReplacementsDefinitionArityConstant
+        ReplacementsDefinitionArityNative ReplacementsDefinitionByDefinition ReplacementsDefinitionByNative
+        ReplacementsDefinitionIsOperatorValue ReplacementsDefinitionUnused ReplacementsOperatorByPlainNative
+        ReplacementsPlainByNativeOperator ReplacementsRecursiveOnLeft SectionsSymmetryArity
+        SpecificationsConstantDeclaredNative SpecificationsConstantOperatorValue
+    """),
+    ("a level that is too high fails", .Status(151), """
+        SectionsActionConstraintTemporal SectionsAliasTemporal SectionsConstraintAction
+        SectionsConstraintTemporal SectionsInitAction SectionsInitTemporal SectionsNextTemporal
+        SectionsPeriodicAction SectionsPeriodicState SectionsPeriodicTemporal SectionsPostconditionAction
+        SectionsPostconditionState SectionsPostconditionTemporal SectionsPostconditionTwo
+        SectionsRewardTemporal SectionsSymmetryState SectionsSymmetryTemporal SectionsViewAction
+        SectionsViewTemporal
+    """),
+    ("a mistake in ALIAS or POSTCONDITION shows before the model runs", .Status(151), """
+        SectionsAliasArity SectionsAliasRecord SectionsAliasTheorem SectionsAliasUnknown SectionsAliasValue
+        SectionsPostconditionArity SectionsPostconditionSecondUnknown SectionsPostconditionTheorem
+        SectionsPostconditionUnknown SectionsPostconditionValue
+    """),
+    ("a set whose elements cannot be compared is a typed error, and TLC crashes", .Status(151), """
+        ConstantsIncomparable ConstantsIncomparableInside ConstantsTypedModelValueAndNumber
+        ConstantsTypedModelValuesOfTwoTypes
+    """),
+    ("a line with arguments after one without is a typed error, and TLC crashes", .Status(151), """
+        ConstantsUnknownNameValueThenTable ConstantsValueThenTable
+    """),
+    ("`config.parse` refuses the file", .Status(151), """
+        ConstantsTooLarge RefinementExclamationInInvariant RefinementExclamationInProperty
+        ReplacementsBuiltinEquals SectionsInitAndSpecification SectionsNextAndSpecification
+    """),
+    ("TLC crashes when `[][A]_v` has a parameter for `A`", .Model, """
+        SpecificationsParameterNested SpecificationsParameters SpecificationsParametersInline
+        SpecificationsSubscriptParameter
+    """),
+    ("TLC crashes when a replaced text is used through an instance with parameters", .Model, """
+        CopiesModuleAsked CopiesModuleInstancedAsked
+    """),
+    ("TLC copies a module out of a file with several, and counts its lines from there", .OtherNumbers, """
+        braf.BufferedRandomAccessFile
+    """),
+    ("TLC does not find the variables of a subscript through two instances, and warns about them", .FewerWarnings, """
+        RefinementImplicationOfSpecificationThroughMiddle RefinementSpecificationMiddleAskedSpec
+        RefinementSpecificationMiddleInner RefinementSpecificationMiddleSpec
+    """),
+]
+
+priv const LEAST_CASES: u64 = 100
+
+struct Case {
+    name: str
+    root: str
+    config: str
+    recorded: str
+    /// The case that `oracle/mutate.sh` changed to make this one.
+    origin: Option<str>
+}
+
+struct Replay {
+    agree: u64
+    /// Names and differences.
+    decided: Vec<str>
+    /// Cases that TLC binds and then crashes on.
+    crashes: Vec<str>
+    unsupported: Vec<str>
+    mistakes: Vec<str>
+}
+
+/// `SEIREI_MODEL_CORPUS` names another folder with `bindings` and a file `cases.tsv`, whose lines have the
+/// name, the root module and the configuration of a case, as `oracle/examples.sh` makes them.
+/// `SEIREI_MODEL_LIBRARY` has the folders with more modules, separated by colons.
+@timeout(ms: 1200000)
+test "every configuration binds as in TLC" {
+    provide { std.sys.Host } {
+        let other = std.sys.Env.var("SEIREI_MODEL_CORPUS")
+        let library: Vec<str> = []
+        if std.sys.Env.var("SEIREI_MODEL_LIBRARY") is .Some(list) { library = list.split(":") }
+        let cases = if other is .Some(folder) { listed_cases(folder)? } else { corpus_cases()? }
+        let replay = Replay { agree: 0, decided: [], crashes: [], unsupported: [], mistakes: [] }
+        for case in cases {
+            provide { Quiet } { replay_case(case, library, mut replay)? }
+        }
+        for (title, list) in [
+            ("a decided difference", replay.decided.clone()), ("a crash of TLC", replay.crashes.clone())
+            ("unsupported", replay.unsupported.clone())
+            ("a mistake", replay.mistakes.clone())
+        ] {
+            for entry in list { std.sys.Stdio.eprintln("$title: $entry") }
+        }
+        std.sys.Stdio.eprintln(
+            "${cases.len()} cases: ${replay.agree} agree, ${replay.decided.len()} decided differences, ${replay.crashes.len()} crashes of TLC, ${replay.unsupported.len()} unsupported, ${replay.mistakes.len()} mistakes"
+        )
+        assert replay.mistakes.is_empty()
+        assert cases.len() >= (if other is .Some(_) { 1 } else { LEAST_CASES })
+    }
+}
+
+fn corpus_cases() -> Vec<Case> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, checkout.Outside } {
+    let folder = checkout.file("pkg/model/corpus")?
+    let cases: Vec<Case> = []
+    for entry in std.sys.Fs.list(folder)? {
+        if !entry.name.ends_with(".bindings") { continue }
+        let name = entry.name[0..entry.name.len() - 9].clone()
+        let config = std.path.join(folder, "$name.cfg")
+        let first = std.sys.Fs.read_text(config)?.lines()[0].clone()
+        let marker = "\\* MODULE "
+        let module = if first.starts_with(marker) { first[marker.len()..first.len()].trim() } else { name.clone() }
+        cases.push(Case {
+            name, root: std.path.join(folder, "$module.tla"), config, recorded: std.path.join(folder, entry.name), origin: .None
+        })
+    }
+    cases
+}
+
+fn listed_cases(folder: str) -> Vec<Case> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let cases: Vec<Case> = []
+    for line in std.sys.Fs.read_text(std.path.join(folder, "cases.tsv"))?.lines() {
+        let fields = line.split("\t")
+        let name = fields[0].clone()
+        let recorded = std.path.join(folder, "bindings/$name.bindings")
+        // TLC needs too long for some.
+        if !std.sys.Fs.exists(recorded)? { continue }
+        let marker = "\\* Made from "
+        let first = std.text.from_utf8_lossy(std.sys.Fs.read(fields[2])?).lines()
+        let origin: Option<str> = .None
+        if !first.is_empty() && first[0].starts_with(marker) { origin = .Some(first[0][marker.len()..first[0].len()].trim()) }
+        cases.push(Case { name, root: fields[1].clone(), config: fields[2].clone(), recorded, origin })
+    }
+    cases
+}
+
+fn replay_case(case: Case, library: [str], mut replay: Replay)
+    needs { eval.World, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed }
+{
+    let recorded = std.sys.Fs.read_text(case.recorded)?.lines()
+    let wanted = [line.clone() for line in recorded if !line.starts_with("value\t") && !line.starts_with("crash\t")]
+    let wanted_values = [line.clone() for line in recorded if line.starts_with("value\t")]
+    // `config` and `sema` have errors of their own, without these codes.
+    if wanted[0].starts_with("error\t50") { wanted = ["error\tconfig\t151"] }
+    if wanted[0].ends_with("\t150") { wanted = ["error\tsema\t150"] }
+    // An assumption without an answer in time would take us too long as well.
+    let has_timeout = wanted[wanted.len() - 1].ends_with("\ttimeout")
+    if has_timeout { wanted = [line.clone() for line in wanted if !line.starts_with("assume\t")] }
+    let source = std.sys.Fs.read(case.config)?
+    let bound = try {
+        // TLC reads the configuration first.
+        let settings = config.parse(source)?
+        bound_lines(sema.load(case.root, library)?, settings, wanted, has_timeout, !wanted_values.is_empty())
+    } catch {
+        sema.Error { .. } => refused("error\tsema\t150", move .None)
+        config.Error { .. } => refused("error\tconfig\t151", .Some("`config.parse` refuses the file"))
+    }
+    // TLC evaluates an assumption and the ones after it, and we cannot.
+    let stop = bound.lines.find_index { line => line.ends_with("\tunsupported") }
+    let is_cut = stop is .Some(count) && wanted.len() > count
+    if stop is .Some(count) && is_cut {
+        bound.lines.truncate(count)
+        wanted.truncate(count)
+    }
+    let differences = compare(wanted, bound.lines)
+    let harmless: Option<str> = if case.origin.is_some() && !differences.is_empty() { harmless_reason(wanted, bound) } else { .None }
+    if (differences.is_empty() || harmless.is_some()) && replay_values(case, wanted_values, bound.values, is_cut, mut replay)? {
+        return
+    }
+    if recorded.len() == 2 && bound.lines[0] == "ok" && crash_reason(recorded[1], case.config)? is .Some(why) {
+        replay.crashes.push("${case.name}: $why")
+        return
+    }
+    let reason: Option<str> = .None
+    for (why, ours, names) in DECIDED {
+        let listed = " $names ".replace("\n", " ")
+        if case.origin is .Some(origin) {
+            // A change can take the reason away.
+            if listed.contains(" $origin ") && is_ours(ours, wanted, bound.lines) { reason = .Some(why.clone()) }
+            continue
+        }
+        if !listed.contains(" ${case.name} ") { continue }
+        if !is_ours(ours, wanted, bound.lines) {
+            replay.mistakes.push("${case.name} is listed as a decided difference, and has another answer\n${std.text.join(differences, "\n")}")
+            return
+        }
+        reason = .Some(why.clone())
+    }
+    if reason.is_none() && case.origin.is_some() && !differences.is_empty() {
+        reason = if harmless.is_some() { harmless } else { bound.decided.clone() }
+    }
+    if differences.is_empty() {
+        replay.agree += 1
+        return
+    }
+    let shown = "${case.name}\n${std.text.join(differences, "\n")}"
+    if reason is .Some(why) {
+        replay.decided.push("${case.name}: $why")
+    } else if explains(bound.unevaluated, differences, wanted) {
+        replay.unsupported.push(shown)
+    } else {
+        replay.mistakes.push(shown)
+    }
+}
+
+/// Compares the values of the parts. Says whether they settle the case, because they differ or because `eval` cannot
+/// give all of them.
+fn replay_values(case: Case, wanted: [str], found: [str], is_cut: bool, mut replay: Replay) -> bool
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed }
+{
+    let (differences, is_partial) = compare_values(wanted, found)
+    let wrong: Vec<str> = []
+    let crash: Option<str> = .None
+    for line in differences {
+        if crash_reason(line, case.config)? is .Some(why) { crash = .Some(why) } else { wrong.push(line.clone()) }
+    }
+    // A Java operator hides where its argument crashed. Next to a crash that we know, it is the same one.
+    if crash.is_some() { wrong = [line.clone() for line in wrong if !line.contains("\tcrash\tIndexOutOfBoundsException\tunknown\n")] }
+    if !wrong.is_empty() {
+        replay.mistakes.push("${case.name}\n${std.text.join(wrong, "\n")}")
+    } else if crash is .Some(why) {
+        replay.crashes.push("${case.name}: $why")
+    } else if is_cut || is_partial {
+        replay.unsupported.push(case.name.clone())
+    } else {
+        return false
+    }
+    true
+}
+
+/// The values that differ, and whether there is one that `eval` cannot give yet.
+fn compare_values(wanted: [str], found: [str]) -> (Vec<str>, bool) {
+    let wrong: Vec<str> = []
+    let is_partial = false
+    for i in 0..std.num.max(wanted.len(), found.len()) {
+        let left = if i < wanted.len() { wanted[i].clone() } else { "" }
+        let right = if i < found.len() { found[i].clone() } else { "" }
+        if right.ends_with("\tunsupported") {
+            is_partial = true
+        } else if left != right {
+            wrong.push("  TLC:  $left\n  here: $right")
+        }
+    }
+    (wrong, is_partial)
+}
+
+/// Why TLC crashes on what we accept, by the place in its code. These are the crashes that the README lists. Any other
+/// one is a mistake until somebody looks at it.
+fn crash_reason(line: str, config: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if line.contains("\tClassCastException\tgetActionsAppl") {
+        return .Some("`[][A]_v` has a parameter or an operator constant for `A`")
+    }
+    let replaces_in_module = std.sys.Fs.read_text(config)?.contains("[")
+    if replaces_in_module && line.contains("\tArrayIndexOutOfBoundsException\tgetOpContext") {
+        return .Some("an instance with parameters uses a replaced text")
+    }
+    .None
+}
+
+/// Why the lines of a random specification can differ although the model is the same. The values of the parts still have
+/// to agree.
+fn harmless_reason(wanted: [str], bound: Bound) -> Option<str> {
+    let (left, right) = (in_order(wanted), in_order(bound.lines))
+    if bound.is_behind_two_instances {
+        left = [line.clone() for line in left if !line.starts_with("warning\t2140\t") || right.contains(line)]
+        if left == right { return .Some("TLC does not find the variables of a subscript through two instances") }
+    }
+    .None
+}
+
+/// Whether our lines are what `DECIDED` says, and not TLC's.
+fn is_ours(ours: Ours, wanted: [str], found: [str]) -> bool {
+    let differences = compare(wanted, found)
+    if differences.is_empty() { return false }
+    match ours {
+        .Status(status) => found.len() == 1 && found[0].starts_with("error\t") && found[0].ends_with("\t$status")
+        .Model => wanted[0].ends_with("\t255") && found[0] == "ok"
+        .FewerWarnings => std.slice.all(differences, { line => line.starts_with("  TLC:  warning\t2140\t") })
+        .OtherNumbers => compare([without_digits(line) for line in wanted], [without_digits(line) for line in found]).is_empty()
+    }
+}
+
+fn without_parameters(line: str) -> str {
+    std.text.join([field.clone() for field in line.split("\t") if !field.contains("=")], "\t")
+}
+
+fn without_digits(line: str) -> str {
+    let text = line.clone()
+    for digit in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] { text = text.replace(digit, "") }
+    text
+}
+
+struct Bound {
+    lines: Vec<str>
+    /// The constant definitions that the configuration names and that `eval` cannot evaluate yet. Sets that a property
+    /// quantifies over are there too.
+    unevaluated: Vec<str>
+    /// Why the error can differ from TLC's.
+    decided: Option<str>
+    /// The `value` lines, if the recorded file has some.
+    values: Vec<str>
+    /// Whether the next-state relation comes out of an instance inside of another one.
+    is_behind_two_instances: bool
+}
+
+fn refused(line: str, move decided: Option<str>) -> Bound {
+    Bound { lines: [line.clone()], unevaluated: [], decided, values: [], is_behind_two_instances: false }
+}
+
+/// The reasons of `DECIDED`, for random configurations that it cannot list.
+fn decided_reason(kind: Error.Kind) -> Option<str> {
+    match kind {
+        .WrongArity { .. } | .NeedsArguments { role: .Symmetry, .. } => .Some("a wrong number of arguments fails")
+        .LevelTooHigh { .. } => .Some("a level that is too high fails")
+        .Incomparable { .. } | .InconsistentArity { .. } | .IsConstant { role: .Periodic, .. } => {
+            .Some("a typed error where TLC crashes")
+        }
+        .Undefined { role: .Alias, .. } | .NeedsArguments { role: .Alias, .. } | .IsConstant { role: .Alias, .. }
+            | .Undefined { role: .Postcondition, .. } | .NeedsArguments { role: .Postcondition, .. }
+            | .IsConstant { role: .Postcondition, .. } => {
+            .Some("a mistake in ALIAS or POSTCONDITION shows before the model runs")
+        }
+        _ => .None
+    }
+}
+
+/// The lines that only one side has. The order of the constants and the warnings is that of a Java hash table.
+fn compare(wanted: [str], found: [str]) -> Vec<str> {
+    let (left, right) = (in_order(wanted), in_order(found))
+    if left == right { return [] }
+    let differences: Vec<str> = []
+    for line in left { if !right.contains(line) { differences.push("  TLC:  $line") } }
+    for line in right { if !left.contains(line) { differences.push("  here: $line") } }
+    if differences.is_empty() { differences.push("  the order or the number of the lines") }
+    differences
+}
+
+fn in_order(lines: [str]) -> Vec<str> {
+    let sorted: Vec<str> = []
+    let rest: Vec<str> = []
+    for line in lines {
+        if line.starts_with("constant\t") || line.starts_with("warning\t") { sorted.push(line.clone()) } else { rest.push(line.clone()) }
+    }
+    sorted.sort()
+    sorted.append_move(move rest)
+    sorted
+}
+
+/// What the recorded file would say. `wanted` only gives the order of the temporal parts, which the model keeps in two
+/// lists.
+fn bound_lines(move spec: sema.Spec, settings: config.Config, wanted: [str], has_timeout: bool, with_values: bool) -> Bound needs { eval.World } {
+    match try bind(move spec, settings) {
+        .Ok(model) => {
+            let lines = model_lines(mut model, wanted, has_timeout)
+            let unevaluated = unevaluated_names(mut model, settings)
+            let values = if with_values { value_lines(mut model) } else { [] }
+            Bound {
+                lines, unevaluated, decided: .None, values, is_behind_two_instances: is_behind_two_instances(model)
+            }
+        }
+        .Err(error) => {
+            let code = if error.kind.tlc_code() is .Some(number) { "$number" } else { "none" }
+            refused("error\t$code\t${error.exit_status()}", decided_reason(error.kind))
+        }
+    }
+}
+
+fn model_lines(mut model: Model, wanted: [str], has_timeout: bool) -> Vec<str> needs { eval.World } {
+    let lines: Vec<str> = ["ok"]
+    for (id, meaning) in model.constants.clone() {
+        let name = model.spec.name(.Constant(id))
+        if name.contains("$") { continue }
+        lines.push(match meaning {
+            .Value(v) => {
+                let shown = printed(mut model, v)
+                // TLC has a Java operator for this set.
+                let how = if shown == "STRING" { "definition" } else { "value" }
+                "constant\t${escape(name)}\t$how\t${escape(shown)}"
+            }
+            .Definition(by) => "constant\t${escape(name)}\tdefinition\t${escape(model.spec.name(.Definition(by)))}"
+            .Table(_) => "constant\t${escape(name)}\ttable"
+        })
+    }
+    for part in model.init.clone() { lines.push("init\t${part_fields(mut model, part)}") }
+    if model.next.clone() is .Some(part) { lines.push("next\t${part_fields(mut model, part)}") }
+    let fairness: Vec<str> = []
+    for part in model.fairness.clone() { fairness.push("temporal\t${part_fields(mut model, part)}") }
+    let temporal: Vec<str> = []
+    for part in model.temporal.clone() { temporal.push("temporal\t${part_fields(mut model, part)}") }
+    lines.append_move(interleave(wanted, fairness, temporal))
+    for (kind, list) in [
+        ("invariant", model.invariants.clone()), ("implied-init", model.implied_inits.clone())
+        ("implied-action", model.implied_actions.clone()), ("implied-temporal", model.implied_temporals.clone())
+    ] {
+        for one in list {
+            // The recorded name of an INVARIANT is that of the definition, which a replacement changes.
+            let is_listed = kind == "invariant" && one.name == one.listed_as && !one.part.name.starts_with("line ")
+            let listed_as = if is_listed { one.part.name.clone() } else { one.listed_as.clone() }
+            lines.push("$kind\t${escape(one.name)}\t${escape(listed_as)}\t${part_fields(mut model, one.part)}")
+        }
+    }
+    let sections: Vec<(str, Vec<Part>)> = [
+        ("constraint", model.constraints.clone()), ("action-constraint", model.action_constraints.clone())
+        ("periodic", as_list(model.periodic)), ("rl-reward", as_list(model.rl_reward)), ("view", as_list(model.view))
+        ("symmetry", as_list(model.symmetry)), ("alias", as_list(model.alias)), ("possible", model.possible.clone())
+        ("postcondition", model.postconditions.clone())
+    ]
+    for (kind, parts) in sections {
+        for part in parts { lines.push("$kind\t${escape(eval.place_text(model.program, part.place))}") }
+    }
+    for warning in model.warnings.clone() {
+        if warning.tlc_code() is .Some(code) { lines.push("warning\t$code${warning_fields(warning)}") }
+    }
+    if !has_timeout { lines.append_move(assumption_lines(mut model)) }
+    lines
+}
+
+fn is_behind_two_instances(model: Model) -> bool {
+    let .Some(next) = model.next else { return false }
+    for definition in model.spec.definitions {
+        if !holds(definition_text(model, definition), next.place) { continue }
+        let count: u32 = 0
+        let at = definition.origin
+        while at is .Some(origin) {
+            if model.spec.instances[origin.instance.index.to_u64()].substitutions.count > 0 { count += 1 }
+            at = model.spec.definitions[origin.source.index.to_u64()].origin
+        }
+        if count > 1 { return true }
+    }
+    false
+}
+
+fn definition_text(model: Model, definition: sema.Definition) -> sema.Place {
+    if definition.body is .Expr(body) { model.spec.places[body.index.to_u64()] } else { definition.place }
+}
+
+const STATES: i32 = 4
+
+/// The values of the parts that need no second state, in the states that `oracle/Bind.java` describes.
+fn value_lines(mut model: Model) -> Vec<str> needs { eval.World } {
+    let names = [model.spec.name(.Variable(id)) for id in model.spec.modules[model.spec.root.index.to_u64()].variables]
+    names.sort()
+    let lists: [(str, Vec<Part>)] = [
+        ("init", model.init.clone()), ("invariant", [one.part.clone() for one in model.invariants])
+        ("implied-init", [one.part.clone() for one in model.implied_inits]), ("constraint", model.constraints.clone())
+    ]
+    let lines: Vec<str> = []
+    for (kind, parts) in lists {
+        for i in 0..parts.len() {
+            for number in 0..STATES {
+                let values: Vec<value.Value> = []
+                for id in model.spec.modules[model.spec.root.index.to_u64()].variables.clone() {
+                    let place = names.find_index { name => name == model.spec.name(.Variable(id)) } ?? 0
+                    values.push(model.arena.int(number * (place.to_i32() + 1) % STATES))
+                }
+                let state = model.arena.tuple(values)
+                let text = match try eval.evaluate(model.program, mut model.arena, .Definition(parts[i].formula), .Some(state)) {
+                    .Ok(found) => eval.print(model.program, mut model.arena, found, model.strings) ?? "error"
+                    .Err(e) => if e.kind is .Unsupported { .. } { "unsupported" } else { "error" }
+                }
+                lines.push("value\t$kind\t${i + 1}\t$number\t${escape(text)}")
+            }
+        }
+    }
+    lines
+}
+
+fn as_list(part: Option<Part>) -> Vec<Part> { if part is .Some(one) { [one.clone()] } else { [] } }
+
+fn interleave(wanted: [str], fairness: Vec<str>, temporal: Vec<str>) -> Vec<str> {
+    let lines: Vec<str> = []
+    let (i, j): (u64, u64) = (0, 0)
+    for line in wanted {
+        let place = without_parameters(line)
+        if i < fairness.len() && without_parameters(fairness[i]) == place {
+            lines.push(fairness[i].clone())
+            i += 1
+        } else if j < temporal.len() && without_parameters(temporal[j]) == place {
+            lines.push(temporal[j].clone())
+            j += 1
+        }
+    }
+    lines.append_move(fairness.slice(i, fairness.len()))
+    lines.append_move(temporal.slice(j, temporal.len()))
+    lines
+}
+
+fn warning_fields(warning: Warning) -> str {
+    let fields: Vec<str> = match warning {
+        .UnusedValue { .. } | .UncheckedSymmetry { .. } | .UnknownSubscript => []
+        .ConstantInvariant { name } => [name.clone(), "TRUE"]
+        .StateProperty { name } => [name.clone()]
+        .MissingInSubscript { variable } => [variable.clone()]
+        .AssumedProperty { property, property_at, specification, specification_at } => {
+            [property.clone(), property_at.clone(), specification.clone(), specification_at.clone()]
+        }
+    }
+    let text = ""
+    for field in fields { text.push("\t${escape(field)}") }
+    text
+}
+
+fn printed(mut model: Model, v: value.Value) -> str needs { eval.World } {
+    eval.print(model.program, mut model.arena, v, model.strings) ?? "a value that cannot be printed"
+}
+
+/// The place, and the parameters that the formula mentions with what stands for them.
+fn part_fields(mut model: Model, part: Part) -> str needs { eval.World } {
+    let parameters: Vec<str> = []
+    if model.spec.definitions[part.formula.index.to_u64()].body is .Expr(body) {
+        add_parameters(mut model, body, mut parameters)
+    }
+    parameters.sort()
+    let text = escape(eval.place_text(model.program, part.place))
+    for i in 0..parameters.len() {
+        if i == 0 || parameters[i] != parameters[i - 1] { text.push("\t${escape(parameters[i])}") }
+    }
+    text
+}
+
+/// Reads the `LET`s around the expression that `bind` closed. They can hold parameters that the formula does not need,
+/// for example those of an instance, and the recorded file has only the others.
+fn add_parameters(mut model: Model, start: sema.Expr.Id, mut parameters: Vec<str>) needs { eval.World } {
+    let calls: Vec<(Vec<sema.Local.Id>, Vec<sema.Argument>)> = []
+    let at = start
+    while true {
+        if model.spec.exprs[at.index.to_u64()] is .Enters { body, .. } {
+            at = body
+            continue
+        }
+        let .Let { definitions, body } = model.spec.exprs[at.index.to_u64()] else { break }
+        let first = model.spec.definition_lists.items(definitions)[0]
+        let called = model.spec.definitions[first.index.to_u64()]
+        if !model.spec.text(called.name).starts_with("with$") {
+            at = body
+            continue
+        }
+        let .Apply { arguments, .. } = model.spec.exprs[body.index.to_u64()] else { return }
+        let .Expr(inner) = called.body else { return }
+        calls.push((model.spec.local_lists.items(called.parameters).to_vec(), model.spec.arguments.items(arguments).to_vec()))
+        at = inner
+    }
+    let known: Map<u32, Set<sema.Local.Id>> = Map.new()
+    let needed: Set<sema.Local.Id> = Set.new()
+    add_mentioned(model.spec, at, mut needed, mut known)
+    while calls.try_pop() is .Some((names, values)) {
+        for i in 0..names.len() {
+            if !needed.contains(names[i]) || model.spec.locals[names[i].index.to_u64()].kind == .Use { continue }
+            let value = meant(values[i], calls)
+            add_mentioned_by(model.spec, value, mut needed, mut known)
+            let name = model.spec.name(.Local(names[i]))
+            parameters.push(match value {
+                .Expr(id) => match added_value(model, id) {
+                    .Some(v) => "$name:=${printed(mut model, v)}"
+                    .None => "$name=${eval.place_text(model.program, model.spec.places[id.index.to_u64()])}"
+                }
+                .Operator(symbol) => "$name=${operator_name(model, symbol)}"
+                .Lambda { body: text, .. } => "$name=${eval.place_text(model.program, model.spec.places[text.index.to_u64()])}"
+            })
+        }
+    }
+}
+
+/// What an argument stands for, if it is an operator parameter of a call further out.
+fn meant(argument: sema.Argument, calls: [(Vec<sema.Local.Id>, Vec<sema.Argument>)]) -> sema.Argument {
+    let found = argument
+    let at = calls.len()
+    while at > 0 {
+        at -= 1
+        let .Operator(.Local(local)) = found else { return found }
+        let (names, values) = calls[at]
+        for i in 0..names.len() { if names[i] == local { found = values[i] } }
+    }
+    found
+}
+
+/// The parameters that an expression mentions, also through the definitions that it uses. A definition of a `LET` that
+/// nothing uses does not count. `known` has the answers for definitions.
+fn add_mentioned(
+    spec: sema.Spec
+    id: sema.Expr.Id
+    mut found: Set<sema.Local.Id>
+    mut known: Map<u32, Set<sema.Local.Id>>
+) {
+    let expr = spec.exprs[id.index.to_u64()]
+    let .Apply { operator, arguments } = expr else {
+        for child in sema.children(spec, expr) { add_mentioned(spec, child, mut found, mut known) }
+        return
+    }
+    add_mentioned_by(spec, .Operator(operator), mut found, mut known)
+    let values = spec.arguments.items(arguments).to_vec()
+    for i in 0..values.len() {
+        if !is_added_by_instance(spec, operator, values, i, known) { add_mentioned_by(spec, values[i], mut found, mut known) }
+    }
+}
+
+/// Whether `sema` passes the argument number `i` only because of an `INSTANCE` with parameters, to a definition that
+/// does not mention it. The text has no such argument. A copy such as `I!F` passes the parameters of `I` on to the
+/// other copies, and to the operator that `sema` makes of a `LAMBDA` in the `WITH`.
+fn is_added_by_instance(
+    spec: sema.Spec
+    operator: sema.Symbol
+    values: [sema.Argument]
+    i: u64
+    known: Map<u32, Set<sema.Local.Id>>
+) -> bool {
+    let .Definition(used) = operator else { return false }
+    if !spec.name(operator).contains("!") { return false }
+    let names = spec.local_lists.items(spec.definitions[used.index.to_u64()].parameters).to_vec()
+    let .Some(inside) = known.lookup(used.index) else { return false }
+    if i >= names.len() || inside.contains(names[i]) { return false }
+    let .Expr(id) = values[i] else { return false }
+    let .Apply { operator: .Local(passed), .. } = spec.exprs[id.index.to_u64()] else { return false }
+    // Each copy has parameters of its own, with the names of those of the instance.
+    spec.name(.Local(passed)) == spec.name(.Local(names[i]))
+}
+
+fn add_mentioned_by(
+    spec: sema.Spec
+    argument: sema.Argument
+    mut found: Set<sema.Local.Id>
+    mut known: Map<u32, Set<sema.Local.Id>>
+) {
+    match argument {
+        .Expr(id) => add_mentioned(spec, id, mut found, mut known)
+        .Lambda { body, .. } => add_mentioned(spec, body, mut found, mut known)
+        .Operator(.Local(local)) => { let _ = found.insert(local) }
+        .Operator(.Definition(used)) => {
+            if !known.contains(used.index) {
+                // A recursive definition adds nothing to what its text mentions outside of the recursion.
+                known.insert(used.index, Set.new())
+                let inside: Set<sema.Local.Id> = Set.new()
+                if spec.definitions[used.index.to_u64()].body is .Expr(body) {
+                    add_mentioned(spec, body, mut inside, mut known)
+                }
+                known.insert(used.index, inside)
+            }
+            if known.lookup(used.index) is .Some(inside) { for local in inside.items_view() { let _ = found.insert(local) } }
+        }
+        .Operator(_) => {}
+    }
+}
+
+/// The name of an operator, or of what the configuration gives it.
+fn operator_name(model: Model, symbol: sema.Symbol) -> str {
+    for (id, meaning) in model.constants {
+        if symbol != .Constant(id) { continue }
+        match meaning {
+            .Definition(by) => return model.spec.name(.Definition(by))
+            .Table(_) => return "table"
+            .Value(_) => {}
+        }
+    }
+    model.spec.name(symbol)
+}
+
+/// The value of a constant that `bind` added.
+fn added_value(model: Model, id: sema.Expr.Id) -> Option<value.Value> {
+    let .Apply { operator: .Constant(constant), .. } = model.spec.exprs[id.index.to_u64()] else { return .None }
+    if !model.spec.name(.Constant(constant)).contains("$") { return .None }
+    for (known, meaning) in model.constants {
+        if known == constant && meaning is .Value(v) { return .Some(v) }
+    }
+    .None
+}
+
+fn assumption_lines(mut model: Model) -> Vec<str> needs { eval.World } {
+    let result = try check_assumptions(mut model)
+    let (stop, outcome): (Option<sema.Place>, str) = match result {
+        .Ok(_) => (.None, "")
+        .Err(error) => {
+            let text = match error.kind {
+                .AssumptionFalse => "false"
+                .TooDeep => "overflow"
+                .Unsupported { .. } => "unsupported"
+                _ => "error"
+            }
+            (if error.place is .Some(place) { .Some(place.place) } else { .None }, text)
+        }
+    }
+    let lines: Vec<str> = []
+    for id in model.spec.modules[model.spec.root.index.to_u64()].assumptions {
+        let assumption = model.spec.assumptions[id.index.to_u64()]
+        let place = place_inside(model.spec, assumption.body, assumption.place)
+        let fails = stop == .Some(place) && !assumption.axiom
+        let shown = escape(eval.place_text(model.program, place))
+        if fails {
+            lines.push("assume\t$shown\t$outcome")
+            break
+        }
+        lines.push("assume\t$shown\t${if assumption.axiom { "axiom" } else { "true" }}")
+    }
+    lines
+}
+
+/// Whether an operator that is not there yet can be the reason for the differences.
+fn explains(unevaluated: [str], differences: [str], wanted: [str]) -> bool {
+    for name in unevaluated {
+        if name.starts_with("bound$") || wanted[0] != "ok" { return true }
+        if std.slice.any(differences, { line => "$line\t".contains("\t$name\t") }) { return true }
+    }
+    false
+}
+
+fn unevaluated_names(mut model: Model, settings: config.Config) -> Vec<str> needs { eval.World } {
+    let found: Vec<str> = []
+    let wanted = named_in(settings)
+    let names = model.spec.modules[model.spec.root.index.to_u64()].scope.names.clone()
+    for i in 0..model.spec.definitions.len() {
+        let id = sema.Definition.Id { index: i.to_u32() }
+        let name = model.spec.name(.Definition(id))
+        let is_wanted = wanted.contains(name) && names.lookup(name) is .Some(entry) && entry.named == .Symbol(.Definition(id))
+        if model.spec.arity(.Definition(id)) > 0 || !(is_wanted || name.starts_with("bound$")) { continue }
+        // TLC evaluates only these while it binds. A next-state relation has primes, and that explains nothing.
+        if model.spec.levels_of(id).level != .Constant { continue }
+        if (try eval.evaluate(model.program, mut model.arena, .Definition(id), .None)) is .Err(e)
+            && e.kind is .Unsupported { .. }
+        {
+            found.push(name)
+        }
+    }
+    found
+}
+
+fn named_in(settings: config.Config) -> Vec<str> {
+    let found: Vec<str> = []
+    for definition in settings.constants { if definition.meaning is .Replacement(by) { found.push(by.text.clone()) } }
+    for list in [
+        settings.invariants.clone(), settings.properties.clone(), settings.constraints.clone()
+        settings.action_constraints.clone(), settings.postconditions.clone(), settings.possible.clone()
+    ] {
+        for name in list { found.push(name.text.clone()) }
+    }
+    let single: Vec<Option<config.Name>> = [settings.symmetry.clone(), settings.view.clone(), settings.alias.clone()]
+    if settings.behavior.clone() is .InitNext { init, next } {
+        single.push(init)
+        single.push(next)
+    }
+    for section in single { if section is .Some(name) { found.push(name.text.clone()) } }
+    found
+}
+
+fn escape(text: str) -> str {
+    text.replace("%", "%25").replace("\t", "%09").replace("\n", "%0A").replace("\r", "%0D")
+}

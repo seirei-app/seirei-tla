@@ -1,0 +1,8 @@
+Package {
+    name: "model"
+    src: "."
+    deps: [Dep { name: "config" }, Dep { name: "syntax" }, Dep { name: "sema" }, Dep { name: "value" }, Dep { name: "eval" }]
+    test_deps: [Dep { name: "checkout", caps: [] }]
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+}
