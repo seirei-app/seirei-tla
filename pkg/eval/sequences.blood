@@ -1,0 +1,154 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Sequences.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/FiniteSets.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// The operators of `Sequences` that take values. A string works as the sequence of its UTF-16 units, except for
+/// `Head` and `Append`.
+priv fn sequence_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: Standard
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let s = values[0]
+    match operator {
+        .Seq => a.sequences(s)
+        .Len => {
+            if string_units(p, a, s) is .Some(units) { return a.int(units.len().to_i32()) }
+            a.int(items_of(mut a, mut m, operator, s, .OnlyArgument)?.len().to_i32())
+        }
+        .Head => {
+            let items = items_of(mut a, mut m, operator, s, .OnlyArgument)?
+            if items.is_empty() { fail m.refuse(.EmptySequence { operator: "Head" }) }
+            items[0]
+        }
+        .Tail => {
+            if string_units(p, a, s) is .Some(units) {
+                if units.is_empty() { fail m.refuse(.EmptySequence { operator: "Tail" }) }
+                return string_from(p, mut a, mut m, operator, units[1..])?
+            }
+            let items = items_of(mut a, mut m, operator, s, .OnlyArgument)?
+            if items.is_empty() { fail m.refuse(.EmptySequence { operator: "Tail" }) }
+            a.tuple(items[1..])
+        }
+        .Append => {
+            let items = items_of(mut a, mut m, operator, s, .Form)?
+            items.push(values[1])
+            a.tuple(items)
+        }
+        .Concat => concatenate(p, mut a, mut m, s, values[1])?
+        _ => subsequence(p, mut a, mut m, values)?
+    }
+}
+
+/// The items of `s`, or the error that it is no sequence. `s` is the first operand.
+priv fn items_of(
+    mut a: value.Arena
+    mut m: Machine
+    operator: Standard
+    s: value.Value
+    wording: Wording
+) -> Vec<value.Value> needs { value.Predicates } fails { value.Error } {
+    value.tuple_items(mut a, s)? ?? fail wrong_operand(mut m, operator.symbol(), 1, "a sequence", s, wording)
+}
+
+priv fn wrong_operand(
+    mut m: Machine
+    operator: str
+    operand: u32
+    wanted: str
+    found: value.Value
+    wording: Wording
+) -> value.Error {
+    m.refuse(.WrongOperand { operator: operator.clone(), operand, wanted: wanted.clone(), found, wording })
+}
+
+priv fn concatenate(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    s: value.Value
+    t: value.Value
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    if a.view(s) is .Str { name } {
+        let .Str { name: other } = a.view(t) else { fail wrong_operand(mut m, "\\o", 2, "a string", t, .Form) }
+        return string_value(p, mut a, "${a.text(name, p.strings)}${a.text(other, p.strings)}")
+    }
+    let items = items_of(mut a, mut m, .Concat, s, .Form)?
+    let others = value.tuple_items(mut a, t)? ?? fail wrong_operand(mut m, "\\o", 2, "a sequence", t, .Form)
+    items.append_move(move others)
+    a.tuple(items)
+}
+
+priv fn subsequence(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let s = values[0]
+    let units = string_units(p, a, s)
+    let items: Vec<value.Value> = if units is .None { items_of(mut a, mut m, .SubSeq, s, .Argument)? } else { [] }
+    let bounds: Vec<i32> = []
+    for i in 1..3 {
+        let .Some(bound) = integer(a, values[i]) else {
+            fail wrong_operand(mut m, "SubSeq", i.to_u32() + 1, "a natural number", values[i], .Argument)
+        }
+        bounds.push(bound)
+    }
+    let (first, last) = (bounds[0], bounds[1])
+    let length = if units is .Some(list) { list.len() } else { items.len() }
+    if first <= last {
+        for i in 0..2 {
+            if bounds[i] < 1 || bounds[i].to_u64() > length {
+                fail m.refuse(.NotAnIndex { operand: i.to_u32() + 2, sequence: s, index: values[i + 1] })
+            }
+        }
+    }
+    let (start, end): (u64, u64) = if first > last { (0, 0) } else { ((first - 1).to_u64(), last.to_u64()) }
+    if units is .Some(list) { return string_from(p, mut a, mut m, .SubSeq, list[start..end])? }
+    a.tuple(items[start..end])
+}
+
+/// The units that Java counts in a string, or `.None` if `v` is no string.
+priv fn string_units(p: Program, a: value.Arena, v: value.Value) -> Option<Vec<u16>> {
+    let .Str { name } = a.view(v) else { return .None }
+    .Some(std.utf16.utf8_to_utf16(a.text(name, p.strings)))
+}
+
+/// The string of `units`. Java can cut a character beyond U+FFFF in half, and no text here can hold one half.
+priv fn string_from(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: Standard
+    units: [u16]
+) -> value.Value needs { World } fails { value.Error } {
+    let text = std.utf16.utf16_to_utf8_strict(units) catch {
+        _ => fail m.refuse(.Unsupported { construct: "${operator.symbol()} of a string where it cuts a character in half" })
+    }
+    string_value(p, mut a, text)
+}
+
+/// The string `text`, which may be new.
+priv fn string_value(p: Program, mut a: value.Arena, text: str) -> value.Value needs { World } {
+    if p.strings.find(text) is .Some(name) { return a.string(name) }
+    a.late_string(World.number(text), text)
+}
+
+/// The operators of `FiniteSets`.
+priv fn finite_set_value(
+    mut a: value.Arena
+    mut m: Machine
+    operator: Standard
+    set: value.Value
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    if operator == .IsFiniteSet { return a.bool(value.is_finite(mut a, set)?) }
+    if !a.is_enumerable(set) { fail m.refuse(.NoCardinality { found: set }) }
+    a.int(value.size(mut a, set)?.to_i32())
+}

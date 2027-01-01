@@ -1,0 +1,32 @@
+namespace eval
+
+/// What an evaluation needs from outside the specification. All workers share one.
+pub shareable service World {
+    /// Shows the output of `Print` or `PrintT`: one line, or more if a value is long.
+    fn print(text: str) fails { std.sys.IoError };
+    /// The seconds since 1970, for `JavaTime`.
+    fn seconds() -> i64;
+    /// The number of a text that came up during an evaluation and that the specification does not contain. Every
+    /// worker gets the same one for the same text. The numbers go up from 0, by first use, and order the strings.
+    fn number(text: str) -> u32;
+    /// `TLCSet("exit", TRUE)`. Evaluations go on, and whoever starts them asks `is_stopped`.
+    fn stop();
+    fn is_stopped() -> bool;
+    /// The value of `TLCGet(name)` for a name that TLC itself knows, such as `"level"` or `"distinct"`. `.None`
+    /// makes the evaluation fail with `Error.Kind.Unsupported`.
+    fn fact(mut a: value.Arena, name: str) -> Option<value.Value>;
+}
+
+/// Prints to the standard output. It knows no facts, because those are about a search for states.
+pub layer World.Live: World needs { std.sys.Clock, std.sys.Stdio } {
+    let numbers: std.sync.Mutex<Map<str, ()>> = std.sync.Mutex.new(no_texts())
+    let stopped: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
+    fn print(text: str) fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }
+    fn seconds() -> i64 { std.time.wall_ns() / 1000000000 }
+    fn number(text: str) -> u32 { numbers.with { mut texts => texts.ensure_str(text, ()).to_u32() } }
+    fn stop() { stopped.with { mut flag => flag = true } }
+    fn is_stopped() -> bool { stopped.with { mut flag => flag } }
+    fn fact(mut a: value.Arena, name: str) -> Option<value.Value> { .None }
+}
+
+priv fn no_texts() -> Map<str, ()> { Map.new() }

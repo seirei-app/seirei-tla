@@ -1,0 +1,235 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/TLC.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/TLCEval.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/TLCGetSet.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// The operators of the module `TLC` that take values.
+priv fn tlc_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: Standard
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    match operator {
+        .JavaTime => a.int((World.seconds() & 0x7FFFFFFF).to_i32())
+        .Print => {
+            show(p, mut a, mut m, values)?
+            values[1]
+        }
+        .PrintT => {
+            show(p, mut a, mut m, values)?
+            a.bool(true)
+        }
+        .ToString => {
+            let text = value.print_strictly(mut a, values[0], p.strings)?
+            string_value(p, mut a, text)
+        }
+        .Assert => {
+            if a.view(values[0]) != (.Bool { value: true }) { fail m.refuse(.AssertionFailed { out: values[1] }) }
+            values[0]
+        }
+        .MakeFunction => a.sorted_function([(values[0], values[1])])
+        .Combine => combine(mut a, mut m, values)?
+        .Permutations => permutations(mut a, mut m, values[0])?
+        .RandomElement => random_element(mut a, mut m, values[0])?
+        .TlcEval => explicit(mut a, values[0])?
+        .TlcGet => read_register(p, mut a, mut m, values[0])?
+        _ => write_register(p, mut a, mut m, values)?
+    }
+}
+
+/// Prints the values on one line, if they are short. They are sorted first, which must not show in them later.
+priv fn show(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) needs { value.Predicates, World } fails { value.Error } {
+    let copies = [a.copy_deeply(v)? for v in values]
+    for copy in copies { value.sort_deeply(mut a, copy)? }
+    let texts = [value.wrap(value.print_strictly(mut a, copy, p.strings)?, value.DEFAULT_WIDTH) for copy in copies]
+    World.print(std.text.join(texts, "  ")) catch {
+        std.sys.IoError { kind, .. } => fail m.refuse(.NotPrinted { reason: std.sys.IoKind.message(kind) })
+    }
+}
+
+/// `f @@ g`
+priv fn combine(
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let left = value.function_pairs(mut a, values[0])?
+    let right = value.function_pairs(mut a, values[1])?
+    let .Some(pairs) = left else { fail wrong_operand(mut m, "@@", 1, "a function", values[0], .Argument) }
+    let .Some(others) = right else { fail wrong_operand(mut m, "@@", 2, "a function", values[1], .Argument) }
+    let known = pairs.len()
+    for pair in others {
+        if entry_of(mut a, pairs, known, pair.0)? is .None { pairs.push(pair) }
+    }
+    a.function(pairs)
+}
+
+/// The set of all functions that permute `set`. TLC makes room for them beforehand, so the limit for the size of a
+/// set does not apply.
+priv fn permutations(
+    mut a: value.Arena
+    mut m: Machine
+    set: value.Value
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let elements = value.sorted_elements(mut a, set)?
+        ?? fail wrong_operand(mut m, "Permutations", 1, "a finite set", set, .Applying)
+    let count: u64 = 1
+    for i in 0..elements.len() {
+        count *= i + 1
+        if count > value.MAX_FUNCTION_SIZE.to_u64() {
+            fail .SetTooLarge { limit: value.MAX_FUNCTION_SIZE }
+        }
+    }
+    let functions: Vec<value.Value> = []
+    let order = [i for i in 0..elements.len()]
+    while true {
+        functions.push(a.sorted_function([(elements[i], elements[order[i]]) for i in 0..order.len()]))
+        if !next_order(mut order) { break }
+    }
+    a.set(functions)
+}
+
+/// Moves on to the next permutation in lexicographic order.
+priv fn next_order(mut order: Vec<u64>) -> bool {
+    let at = order.len()
+    while at >= 2 && order[at - 2] > order[at - 1] { at -= 1 }
+    if at < 2 { return false }
+    let pivot = at - 2
+    let other = order.len() - 1
+    while order[other] < order[pivot] { other -= 1 }
+    order.swap(pivot, other)
+    let low = pivot + 1
+    let high = order.len() - 1
+    while low < high {
+        order.swap(low, high)
+        low += 1
+        high -= 1
+    }
+    true
+}
+
+/// What a call of `random_element` inside another one costs, in the terms of `value.STACK_BUDGET`.
+priv const RANDOM_COST: u32 = 2400
+
+/// A random element, which takes one number for each part of a set that is not listed.
+priv fn random_element(
+    mut a: value.Arena
+    mut m: Machine
+    set: value.Value
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    a.enter(RANDOM_COST)?
+    defer a.leave(RANDOM_COST)
+    match a.view(set) {
+        .Lazy { form: .Functions, .. } => {
+            value.sort(mut a, set)?
+            let keys = value.sorted_elements(mut a, a.item(set, 0))?
+                ?? fail wrong_operand(mut m, "RandomElement", 1, "a finite set", set, .Applying)
+            let pairs: Vec<(value.Value, value.Value)> = []
+            for key in keys { pairs.push((key, random_element(mut a, mut m, a.item(set, 1))?)) }
+            a.sorted_function(pairs)
+        }
+        .Lazy { form: .Records, len } => {
+            value.sort(mut a, set)?
+            let fields: Vec<(value.Name, value.Value)> = []
+            for i in 0..len { fields.push((a.field(set, i), random_element(mut a, mut m, a.item(set, i))?)) }
+            a.record(fields)
+        }
+        .Lazy { form: .Product, len } => {
+            value.sort(mut a, set)?
+            let items: Vec<value.Value> = []
+            for i in 0..len { items.push(random_element(mut a, mut m, a.item(set, i))?) }
+            a.tuple(items)
+        }
+        .Interval { low, .. } => {
+            let count = value.size(mut a, set)?
+            if count == 0 { fail m.refuse(.NothingToPick { set }) }
+            a.int((low.to_i64() + a.random_below(count).to_i64()).to_i32())
+        }
+        _ => {
+            let elements = value.sorted_elements(mut a, set)?
+                ?? fail wrong_operand(mut m, "RandomElement", 1, "a finite set", set, .Applying)
+            if elements.is_empty() { fail m.refuse(.NothingToPick { set }) }
+            elements[a.random_below(elements.len().to_u32()).to_u64()]
+        }
+    }
+}
+
+/// `TLCEval`: a set with its elements listed, or a function with its values.
+priv fn explicit(mut a: value.Arena, v: value.Value) -> value.Value needs { value.Predicates } fails { value.Error } {
+    if value.as_explicit_set(mut a, v)? is .Some(set) { return set }
+    if a.is_record(v) { return a.sorted_function(value.function_pairs(mut a, v)? ?? []) }
+    value.as_function(mut a, v)? ?? v
+}
+
+/// What `TLCGet` knows without a `TLCSet`.
+priv const FACTS: [str; 13] = [
+    "diameter", "generated", "distinct", "queue", "duration", "stats", "config", "revision", "spec", "level", "action", "all", "all:named",
+]
+
+priv const NAMED_REGISTER: str = "s:"
+
+/// A property of the Java system.
+priv const JAVA_PROPERTY: str = "-D"
+
+priv fn read_register(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    index: value.Value
+) -> value.Value needs { World } fails { value.Error } {
+    if integer(a, index) is .Some(number) && number >= 0 {
+        return a.register(.Number { index: number.to_u32() }) ?? fail m.refuse(.EmptyRegister { register: "$number" })
+    }
+    let .Str { name } = a.view(index) else {
+        fail wrong_operand(mut m, "TLCGet", 1, "a nonnegative integer", index, .OnlyArgument)
+    }
+    let text = a.text(name, p.strings).to_owned()
+    if std.slice.any(FACTS, { fact => fact == text }) {
+        return World.fact(mut a, text) ?? fail m.refuse(.Unsupported { construct: "TLCGet(\"$text\")" })
+    }
+    if text.starts_with(JAVA_PROPERTY) { fail m.refuse(.Unsupported { construct: "TLCGet(\"$text\")" }) }
+    a.register(.Named { name }) ?? fail m.refuse(.EmptyRegister { register: text })
+}
+
+priv fn write_register(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { World } fails { value.Error } {
+    let done = a.bool(true)
+    let is_true = a.view(values[1]) == (.Bool { value: true })
+    if integer(a, values[0]) is .Some(number) && number >= 0 {
+        a.set_register(.Number { index: number.to_u32() }, values[1])
+        return done
+    }
+    if a.view(values[0]) is .Str { name } {
+        let text = a.text(name, p.strings).to_owned()
+        if text == "exit" {
+            if is_true { World.stop() }
+            return done
+        }
+        if text.starts_with(NAMED_REGISTER) {
+            a.set_register(.Named { name }, values[1])
+            return done
+        }
+        // Only `TRUE` makes TLC wait for a key.
+        if text == "pause" && !is_true { return done }
+        if text == "pause" || text.starts_with(JAVA_PROPERTY) {
+            fail m.refuse(.Unsupported { construct: "TLCSet(\"$text\", ..)" })
+        }
+    }
+    fail wrong_operand(mut m, "TLCSet", 1, "a nonnegative integer", values[0], .Argument)
+}

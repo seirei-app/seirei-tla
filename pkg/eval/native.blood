@@ -1,8 +1,15 @@
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Naturals.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Integers.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Sequences.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/FiniteSets.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Bags.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/TLC.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/TLCEval.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/TLCGetSet.java
 // Revision 76957193632dfd942458f266b907ed32d591e4fd, the names of the operators only.
 // Copyright (c) 2003 Compaq Corporation.  All rights reserved.
 // Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
 // MIT license, see THIRD-PARTY-NOTICES.md
 namespace eval
 
@@ -11,18 +18,48 @@ namespace eval
 priv enum Native {
     Naturals
     Integers
+    Any
+    EmptyBag
     Primitive(Primitive)
+    /// Its last or first parameter is an operator.
+    Repeated(Repeated)
     /// It runs Java code that this package does not have yet.
     Missing
 }
 
-/// The definitions that TLC replaces with Java code, outside of `Naturals` and `Integers`: a module, and
-/// names between spaces.
-priv const MISSING: [(str, str); 12] = [
-    ("Sequences", " Seq Len \\o Append Head Tail SubSeq SelectSeq Cons SelectInSeq Remove Insert ")
-    ("FiniteSets", " IsFiniteSet Cardinality ")
-    ("Bags", r" EmptyBag IsABag BagCardinality BagIn CopiesIn \oplus \ominus BagUnion \sqsubseteq BagOfAll SubBag BagToSet SetToBag ")
-    ("TLC", " Print PrintT ToString Assert JavaTime :> @@ SortSeq Permutations RandomElement Any FApply FSum TLCEval TLCGet TLCSet ")
+/// The operators of `Sequences`, `FiniteSets`, `Bags` and `TLC` that take values and that TLC has in Java.
+@derive(Copy, Eq)
+priv enum Standard {
+    Seq, Len, Concat, Append, Head, Tail, SubSeq
+    IsFiniteSet, Cardinality
+    IsABag, BagCardinality, BagIn, CopiesIn, BagCup, BagDiff, BagUnion, SubBagEq, BagToSet, SetToBag
+    Print, PrintT, ToString, Assert, JavaTime, MakeFunction, Combine, Permutations, RandomElement
+    TlcEval, TlcGet, TlcSet
+}
+
+/// The operators that apply another one to several values.
+@derive(Copy, Eq)
+priv enum Repeated { SelectSeq, SortSeq, BagOfAll }
+
+priv const STANDARD: [(str, str, Standard); 31] = [
+    ("Sequences", "Seq", .Seq), ("Sequences", "Len", .Len), ("Sequences", "\\o", .Concat)
+    ("Sequences", "Append", .Append), ("Sequences", "Head", .Head), ("Sequences", "Tail", .Tail)
+    ("Sequences", "SubSeq", .SubSeq)
+    ("FiniteSets", "IsFiniteSet", .IsFiniteSet), ("FiniteSets", "Cardinality", .Cardinality)
+    ("Bags", "IsABag", .IsABag), ("Bags", "BagCardinality", .BagCardinality), ("Bags", "BagIn", .BagIn)
+    ("Bags", "CopiesIn", .CopiesIn), ("Bags", "\\oplus", .BagCup), ("Bags", "\\ominus", .BagDiff)
+    ("Bags", "BagUnion", .BagUnion), ("Bags", "\\sqsubseteq", .SubBagEq), ("Bags", "BagToSet", .BagToSet)
+    ("Bags", "SetToBag", .SetToBag)
+    ("TLC", "Print", .Print), ("TLC", "PrintT", .PrintT), ("TLC", "ToString", .ToString), ("TLC", "Assert", .Assert)
+    ("TLC", "JavaTime", .JavaTime), ("TLC", ":>", .MakeFunction), ("TLC", "@@", .Combine)
+    ("TLC", "Permutations", .Permutations), ("TLC", "RandomElement", .RandomElement)
+    ("TLC", "TLCEval", .TlcEval), ("TLC", "TLCGet", .TlcGet), ("TLC", "TLCSet", .TlcSet)
+]
+
+/// The definitions that TLC replaces with Java code and that are missing here: a module, and names between
+/// spaces. `Sequences` itself does not define the ones listed for it, only a module of the user with that name can.
+priv const MISSING: [(str, str); 9] = [
+    ("Sequences", " Cons SelectInSeq Insert ")
     ("TLCExt", " AssertError PickSuccessor ToTrace CounterExample Trace TLCDefer TLCNoOp TLCModelValue TLCCache TLCFP TLCEvalDefinition TLCGetOrDefault ")
     ("Json", " ToJson ToJsonArray ToJsonObject ndJsonDeserialize JsonDeserialize ndJsonSerialize JsonSerialize ")
     ("Randomization", " RandomSubset RandomSetOfSubsets RandomSubsetSet ")
@@ -37,6 +74,17 @@ priv const MISSING: [(str, str); 12] = [
 /// file of the user.
 priv fn native(module: str, name: str, has_integers: bool) -> Option<Native> {
     if module == "Naturals" || module == "Integers" { return number_operator(name, has_integers) }
+    for (owner, known, operator) in STANDARD {
+        if owner == module && known == name { return .Some(.Primitive(.Standard(operator))) }
+    }
+    match (module, name) {
+        ("Sequences", "SelectSeq") => return .Some(.Repeated(.SelectSeq))
+        ("TLC", "SortSeq") => return .Some(.Repeated(.SortSeq))
+        ("TLC", "Any") => return .Some(.Any)
+        ("Bags", "BagOfAll") => return .Some(.Repeated(.BagOfAll))
+        ("Bags", "EmptyBag") => return .Some(.EmptyBag)
+        _ => {}
+    }
     for (owner, names) in MISSING {
         if owner == module && names.contains(" $name ") { return .Some(.Missing) }
     }
@@ -62,6 +110,14 @@ priv fn number_operator(name: str, has_integers: bool) -> Option<Native> {
         _ => return .None
     }
     .Some(.Primitive(primitive))
+}
+
+/// The name of the operator in TLA+.
+fn Standard.symbol(standard: Standard) -> str {
+    for (_, name, operator) in STANDARD {
+        if operator == standard { return name.clone() }
+    }
+    ""
 }
 
 /// The name that messages give an operator on integers.

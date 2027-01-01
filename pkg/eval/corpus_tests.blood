@@ -3,6 +3,26 @@ namespace eval
 
 priv const LEAST_CASES: u64 = 300
 
+/// The world of `oracle/Record.java`: nothing is searched, and the level of the only state is 1.
+layer World.Recording: World, World.Recorded {
+    let output: std.sync.Mutex<str> = std.sync.Mutex.new("")
+    let numbers: std.sync.Mutex<Map<str, ()>> = std.sync.Mutex.new(no_texts())
+    fn print(text: str) fails { std.sys.IoError } { output.with { mut all => all.push("$text\n") } }
+    fn seconds() -> i64 { 1800000000 }
+    fn number(text: str) -> u32 { numbers.with { mut texts => texts.ensure_str(text, ()).to_u32() } }
+    fn stop() {}
+    fn is_stopped() -> bool { false }
+    fn fact(mut a: value.Arena, name: str) -> Option<value.Value> {
+        if name == "level" { .Some(a.int(1)) } else { .None }
+    }
+    fn take_output() -> str { output.with { mut all => std.mem.replace(mut all, "") } }
+}
+
+shareable service World.Recorded {
+    /// What was printed since the last call.
+    fn take_output() -> str;
+}
+
 struct Replay {
     cases: u64
     mistakes: Vec<str>
@@ -52,13 +72,13 @@ fn replay_folder(folder: str) -> Replay
     for entry in std.sys.Fs.list(folder)? {
         if !entry.name.ends_with(".answers") { continue }
         let module = entry.name[0..entry.name.len() - 8].clone()
-        replay_module(folder, module, mut replay)?
+        provide { World.Recording } { replay_module(folder, module, mut replay)? }
     }
     replay
 }
 
 fn replay_module(folder: str, module: str, mut replay: Replay)
-    needs { std.sys.Fs }
+    needs { std.sys.Fs, World, World.Recorded }
     fails { std.sys.IoError, std.Malformed, sema.Error, config.Error }
 {
     let spec = sema.load(std.path.join(folder, "$module.tla"), [])?
@@ -116,12 +136,14 @@ fn build(mut a: value.Arena, mut strings: value.Strings, given: config.Value) ->
 }
 
 /// The values of the definitions named `Value_`, sorted as TLC sorts constant definitions.
-fn Lab.initial_state(mut lab: Lab) -> Option<value.Value> fails { Refused } {
+fn Lab.initial_state(mut lab: Lab) -> Option<value.Value> needs { World } fails { Refused } {
     if lab.spec.variables.is_empty() { return .None }
     let values: Vec<value.Value> = []
-    for variable in lab.spec.variables {
-        if variable.owner is .Shadow(_) {
-            // Only `ENABLED` and `\cdot` give it a value.
+    let declared = lab.spec.modules[lab.spec.root.index.to_u64()].variables
+    for i in 0..lab.spec.variables.len() {
+        let variable = lab.spec.variables[i]
+        if !std.slice.any(declared, { id => id.index.to_u64() == i }) {
+            // An `INSTANCE` replaces it, or it is a shadow and only `ENABLED` and `\cdot` give it a value.
             values.push(lab.arena.bool(false))
             continue
         }
@@ -137,7 +159,15 @@ fn Lab.initial_state(mut lab: Lab) -> Option<value.Value> fails { Refused } {
 }
 
 /// The answer in the format of the corpus, without the name of the case.
-fn Lab.outcome(mut lab: Lab, name: str, state: Option<value.Value>) -> str {
+fn Lab.outcome(mut lab: Lab, name: str, state: Option<value.Value>) -> str needs { World, World.Recorded } {
+    let _ = World.Recorded.take_output()
+    lab.arena.seed_random(0)
+    let result = lab.evaluated(name, state)
+    let printed = World.Recorded.take_output()
+    if printed.is_empty() { result } else { "$result\tprinted\t${escape(printed)}" }
+}
+
+fn Lab.evaluated(mut lab: Lab, name: str, state: Option<value.Value>) -> str needs { World } {
     let root = root_named(lab, name) catch { Refused { message } => return message }
     let result = try evaluate(lab.program, mut lab.arena, root, state)
     let printed: Result<str, Error> = match result {
@@ -149,6 +179,12 @@ fn Lab.outcome(mut lab: Lab, name: str, state: Option<value.Value>) -> str {
         .Err(e) => match e.kind {
             .TooDeep => "overflow"
             .NotAnInteger { operator, .. } => "cast\t$operator"
+            // A null pointer comes up for what is no function at all, and a class cast for a count that is no integer.
+            .NotABag { operator, found, .. } => {
+                let is_cast = lab.arena.is_applicable(found) || operator == "BagUnion"
+                "${if is_cast { "cast" } else { "crash" }}\t$operator"
+            }
+            .NothingToPick { set } if !(lab.arena.view(set) is .Interval { .. }) => "crash\tRandomElement"
             _ => {
                 let class = if e.undecided(lab.arena) { "eval" } else { "assert" }
                 "error\t$class\t${escape(message(lab.program, mut lab.arena, e, lab.strings))}"

@@ -9,6 +9,9 @@ pub struct Error {
     pub calls: Vec<Use>
     /// How many calls around those of `calls` are left out.
     pub omitted: u64
+    /// It came up in a `TLCEval` or a `TLCGet`. TLC turns every error there into one of another class, so a
+    /// membership test does not report it as undecided.
+    pub wrapped: bool
 }
 
 /// The most entries of `Error.calls`.
@@ -52,6 +55,19 @@ pub enum Condition {
     Filter
 }
 
+/// How TLC words the error about an operand. The comments show an example.
+@derive(Copy, Eq, Show)
+pub enum Wording {
+    /// The second argument of SubSeq should be a natural number
+    Argument
+    /// The argument of Len should be a sequence
+    OnlyArgument
+    /// Evaluating an expression of the form Append(s, v) when s is not a sequence
+    Form
+    /// Applying BagCardinality to the following value, which is not a bag
+    Applying
+}
+
 pub enum Error.Kind {
     /// A question about values that has no answer.
     Value(value.Error)
@@ -78,6 +94,28 @@ pub enum Error.Kind {
     NoField { record: value.Value, name: value.Name }
     NotARecord { found: value.Value, name: value.Name }
     NoDomain { found: value.Value }
+    /// An operator of a standard module got something else than it takes. `operand` counts from 1, and `wanted` is a
+    /// text such as `a sequence`.
+    WrongOperand { operator: str, operand: u32, wanted: str, found: value.Value, wording: Wording }
+    /// An operator of `Bags` got something else than a bag, where a class cast or a null pointer stops TLC.
+    NotABag { operator: str, operand: u32, found: value.Value }
+    /// `Head` or `Tail` of an empty sequence or string.
+    EmptySequence { operator: str }
+    /// `SubSeq(s, m, n)` where `m` or `n`, by `operand`, is no index of `s`.
+    NotAnIndex { operand: u32, sequence: value.Value, index: value.Value }
+    /// An element of the operand of `BagUnion` is no bag.
+    UnionOfOthers { set: value.Value }
+    NoCardinality { found: value.Value }
+    /// `RandomElement({})`, where an index out of bounds stops TLC.
+    NothingToPick { set: value.Value }
+    /// The operator that `SelectSeq` applies, by its name, gave something else than a boolean.
+    NotAPredicate { operator: str, used: str }
+    /// `Assert(FALSE, out)`
+    AssertionFailed { out: value.Value }
+    /// `TLCGet(register)` before any `TLCSet`, or for a name that TLC does not know.
+    EmptyRegister { register: str }
+    /// The output of `Print` or `PrintT` could not be written.
+    NotPrinted { reason: str }
     SubsetOfNotEnumerable { set: value.Value }
     UnboundedChoose
     UnboundedQuantifier(syntax.Quantifier)
@@ -100,13 +138,28 @@ pub enum Error.Kind {
 /// Whether a membership test in a filtered set reports the error as `value.Error.Undecided`. TLC does so for
 /// the errors of its Java modules, its `EvalException`.
 pub fn Error.undecided(e: Error, a: value.Arena) -> bool {
+    if e.wrapped { return false }
     match e.kind {
-        .Arithmetic(_) | .NotComparable { .. } => true
+        .Arithmetic(_) | .NotComparable { .. } | .WrongOperand { .. } | .EmptySequence { .. } | .NotAnIndex { .. } => true
+        .UnionOfOthers { .. } | .NoCardinality { .. } | .NotAPredicate { .. } | .AssertionFailed { .. } => true
         .Value(inner) => value.is_undecided(a, inner)
         _ => false
     }
 }
 
+/// The status with which TLC ends after this error.
+pub fn Error.exit_status(e: Error) -> u8 {
+    match e.kind {
+        .Decimal { .. } => 151
+        .NumberTooBig { .. } => 255
+        _ => 75
+    }
+}
+
 priv fn refuse(kind: Error.Kind, place: sema.Place) -> Error {
-    Error { kind: kind.clone(), place: .Some(place), calls: [], omitted: 0 }
+    Error { place: .Some(place), ..placeless(kind) }
+}
+
+priv fn placeless(kind: Error.Kind) -> Error {
+    Error { kind: kind.clone(), place: .None, calls: [], omitted: 0, wrapped: false }
 }

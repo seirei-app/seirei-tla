@@ -6,10 +6,10 @@ namespace eval
 /// `evaluate` works without it, and gives the same values and the same kinds of errors. But TLC also makes the
 /// message of each failure here and forgets it, and printing a function in a message builds that function.
 /// A later message can show this, so TLC's exact texts need `prepare`.
-pub fn prepare(program: Program, mut a: value.Arena, strings: value.Strings) {
+pub fn prepare(program: Program, mut a: value.Arena, strings: value.Strings) needs { World } {
     for entry in program.startup {
         if entry.memo is .Some(env) && !(a.binding(env) is .Delayed { .. }) { continue }
-        let result = provide { Log.Live } { try run_root(program, mut a, entry.body, .None) }
+        let result = provide { Log.Live } { try run_root(program, mut a, entry.body, entry.env, .None) }
         let sorted: Option<value.Value> = .None
         match result {
             .Ok(found) => {
@@ -45,17 +45,19 @@ pub fn evaluate(
     mut a: value.Arena
     root: Root
     state: Option<value.Value>
-) -> value.Value fails { Error } {
+) -> value.Value needs { World } fails { Error } {
+    let env = value.Env.empty()
     let code: Option<CodeId> = match root {
         .Assumption(id) => .Some(program.assumptions[id.index.to_u64()])
         .Definition(id) => {
             let operator = program.operators[id.index.to_u64()]
+            env = global_scope(program, id.index, env)
             if operator.parameters == 0 && operator.kind is .Body(body) { .Some(body) } else { .None }
         }
     }
-    let .Some(start) = code else { fail Error { kind: .NotAnExpression, place: .None, calls: [], omitted: 0 } }
+    let .Some(start) = code else { fail placeless(.NotAnExpression) }
     provide { Log.Live } {
-        run_root(program, mut a, start, state)?
+        run_root(program, mut a, start, env, state)?
     }
 }
 
@@ -63,10 +65,11 @@ priv fn run_root(
     program: Program
     mut a: value.Arena
     start: CodeId
+    env: value.Env
     state: Option<value.Value>
-) -> value.Value needs { Log } fails { Error } {
+) -> value.Value needs { Log, World } fails { Error } {
     let m = new_machine(state, 0, place_at(program, start))
-    run(program, mut a, mut m, Task { code: start, env: value.Env.empty(), lazy: false })?
+    run(program, mut a, mut m, Task { code: start, env, lazy: false })?
 }
 
 /// `v` as TLA+ text on one line, see `value.print`.
@@ -75,14 +78,14 @@ pub fn print(
     mut a: value.Arena
     v: value.Value
     strings: value.Strings
-) -> str fails { Error } {
+) -> str needs { World } fails { Error } {
     provide { Log.Live, Live(program, 0) } {
         value.print_open(mut a, v, strings) catch { e => fail error_of(e) }
     }
 }
 
 /// The normal form of `v`, see `value.normalize`.
-pub fn normalize(program: Program, mut a: value.Arena, v: value.Value) -> value.Value fails { Error } {
+pub fn normalize(program: Program, mut a: value.Arena, v: value.Value) -> value.Value needs { World } fails { Error } {
     provide { Log.Live, Live(program, 0) } { value.normalize_open(mut a, v) catch { e => fail error_of(e) } }
 }
 
@@ -92,7 +95,7 @@ pub fn equal(
     mut a: value.Arena
     l: value.Value
     r: value.Value
-) -> bool fails { Error } {
+) -> bool needs { World } fails { Error } {
     provide { Log.Live, Live(program, 0) } { value.equal_open(mut a, l, r) catch { e => fail error_of(e) } }
 }
 
@@ -100,7 +103,7 @@ pub fn equal(
 priv fn error_of(e: value.Error) -> Error needs { Log } {
     match e {
         .Evaluator { number, .. } => Log.recall(number)
-        .TooDeep => Error { kind: .TooDeep, place: .None, calls: [], omitted: 0 }
-        _ => Error { kind: .Value(e), place: .None, calls: [], omitted: 0 }
+        .TooDeep => placeless(.TooDeep)
+        _ => placeless(.Value(e))
     }
 }

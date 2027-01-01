@@ -20,11 +20,11 @@ priv fn compile_apply(
 ) -> Code fails { Error } {
     match operator {
         .Builtin(builtin) => {
-            let operands = compile_operands(spec, mut c, mut a, strings, arguments)?
+            let operands = compile_operands(spec, mut c, mut a, strings, .None, arguments)?
             builtin_code(mut c, mut a, builtin, operands)
         }
         .Constant(id) => {
-            let _ = compile_list(spec, mut c, mut a, strings, arguments)?
+            let _ = compile_list(spec, mut c, mut a, strings, .None, arguments)?
             if c.constants.lookup(id.index) is .Some(given) && arguments.count == 0 { return .Literal(given) }
             .Refused(.Undefined(spec.constants[id.index.to_u64()].name))
         }
@@ -50,31 +50,71 @@ priv fn compile_call(
     id: sema.Definition.Id
     arguments: syntax.List<sema.Argument>
 ) -> Code fails { Error } {
+    if spec.levels_of(id).level != .Constant { c.is_above_constant = true }
     if hops_to(c, .Definition(id)) is .Some(hops) { return .Bound { hops } }
     use_global(mut c, id)
-    match native_of(spec, spec.definitions[id.index.to_u64()], c.has_integers) {
-        .Some(.Naturals) => return .Literal(a.naturals())
-        .Some(.Integers) => return .Literal(a.integers())
-        .Some(.Primitive(_)) => {
-            let operands = compile_operands(spec, mut c, mut a, strings, arguments)?
-            let operator = c.program.operators[id.index.to_u64()]
-            return match operator.kind {
-                .Primitive(primitive) => .Primitive { operator: primitive, operands }
-                .Refused(refusal) => .Refused(refusal)
-                .Body(_) => .Refused(.NotAnExpression)
-            }
+    if native_of(spec, spec.definitions[id.index.to_u64()], c.has_integers) is .Some(native) {
+        let kind = c.program.operators[id.index.to_u64()].kind
+        if native is .Repeated(operator) && kind is .Refused(.NotAnExpression) {
+            return compile_repeated(spec, mut c, mut a, strings, operator, arguments)?
         }
-        _ => {}
+        if kind is .Primitive(.Standard(.TlcEval)) { return compile_evaluated(spec, mut c, mut a, strings, arguments)? }
+        let operands = compile_operands(spec, mut c, mut a, strings, .Some(id), arguments)?
+        return match kind {
+            .Primitive(primitive) => .Primitive { operator: primitive, operands }
+            .Refused(refusal) => .Refused(refusal)
+            .Body(body) => code_at(c.program, body)
+        }
     }
-    let list = compile_list(spec, mut c, mut a, strings, arguments)?
+    let list = compile_list(spec, mut c, mut a, strings, .Some(id), arguments)?
     let callee = callee_of(c, id)
     if arguments.count == 0 && callee.hops.is_none() { return .Definition { operator: id.index, memo: .None } }
     .Call { callee, arguments: list }
 }
 
+priv fn compile_repeated(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    operator: Repeated
+    arguments: syntax.List<sema.Argument>
+) -> Code fails { Error } {
+    let (operand, applied): (u32, u32) = if operator == .BagOfAll { (1, 0) } else { (0, 1) }
+    let given = spec.arguments[(arguments.start + operand).to_u64()]
+    let .Expr(id) = given else { return .Refused(.NotAnExpression) }
+    let code = compile_expr(spec, mut c, mut a, strings, id)?
+    let argument = compile_argument(spec, mut c, mut a, strings, spec.arguments[(arguments.start + applied).to_u64()])?
+    .Repeated { operator, operand: code, argument }
+}
+
+priv fn compile_evaluated(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    arguments: syntax.List<sema.Argument>
+) -> Code fails { Error } {
+    let was_above = std.mem.replace(mut c.is_above_constant, false)
+    let operands = compile_operands(spec, mut c, mut a, strings, .None, arguments)?
+    let is_constant = !c.is_above_constant
+    c.is_above_constant = was_above || !is_constant
+    if !is_constant { return .Primitive { operator: .Standard(.TlcEval), operands } }
+    let code = c.program.code_lists[operands.start.to_u64()].index
+    let empty = value.Env.empty()
+    .EvaluatedOnce { operands, memo: a.bind(empty, .Delayed { code, env: empty }) }
+}
+
 priv fn callee_of(c: Compiler, id: sema.Definition.Id) -> Callee {
     let .Some(depth) = c.let_depths.lookup(id.index) else { return Callee { operator: id.index, hops: .None } }
     Callee { operator: id.index, hops: .Some((c.scope.len() - depth).to_u32()) }
+}
+
+/// Whether the level of an argument counts for the level of a call of `callee`. It does not if the definition never
+/// uses that parameter, which SANY finds out.
+priv fn counts(spec: sema.Spec, callee: Option<sema.Definition.Id>, index: u32) -> bool {
+    let .Some(id) = callee else { return true }
+    spec.parameter_levels.items(spec.levels_of(id).parameters)[index.to_u64()].counts
 }
 
 /// The operands of an operator that takes values only.
@@ -83,11 +123,14 @@ priv fn compile_operands(
     mut c: Compiler
     mut a: value.Arena
     strings: value.Strings
+    callee: Option<sema.Definition.Id>
     arguments: syntax.List<sema.Argument>
 ) -> syntax.List<CodeId> fails { Error } {
     let codes: Vec<CodeId> = []
     for i in arguments.start..arguments.start + arguments.count {
+        let was_above = c.is_above_constant
         if spec.arguments[i.to_u64()] is .Expr(id) { codes.push(compile_expr(spec, mut c, mut a, strings, id)?) }
+        if !counts(spec, callee, i - arguments.start) { c.is_above_constant = was_above }
     }
     add_all(mut c.program.code_lists, codes)
 }
@@ -97,11 +140,14 @@ priv fn compile_list(
     mut c: Compiler
     mut a: value.Arena
     strings: value.Strings
+    callee: Option<sema.Definition.Id>
     arguments: syntax.List<sema.Argument>
 ) -> syntax.List<Argument> fails { Error } {
     let list: Vec<Argument> = []
     for i in arguments.start..arguments.start + arguments.count {
+        let was_above = c.is_above_constant
         list.push(compile_argument(spec, mut c, mut a, strings, spec.arguments[i.to_u64()])?)
+        if !counts(spec, callee, i - arguments.start) { c.is_above_constant = was_above }
     }
     add_all(mut c.program.arguments, list)
 }
@@ -157,7 +203,7 @@ priv fn compile_argument(
             let code = compile_expr(spec, mut c, mut a, strings, body)?
             c.in_operator_argument = is_nested
             c.scope.truncate(depth)
-            let operator = add_operator(mut c, parameters.count, .Body(code))
+            let operator = add_operator(mut c, add_text(mut c.program, "LAMBDA"), parameters.count, .Body(code))
             .Operator(Callee { operator, hops: .Some(0) })
         }
         .Operator(.Local(id)) => match hops_to(c, .Local(id)) {
@@ -168,6 +214,7 @@ priv fn compile_argument(
             let is_nested = c.in_operator_argument
             c.in_operator_argument = true
             use_global(mut c, id)
+            if spec.levels_of(id).level != .Constant { c.is_above_constant = true }
             c.in_operator_argument = is_nested
             .Operator(callee_of(c, id))
         }
@@ -180,17 +227,17 @@ priv fn compile_argument(
                 .Refused(refusal) => Implementation.Refused(refusal)
                 _ => .Refused(.NotAnExpression)
             }
-            .Operator(Callee { operator: add_operator(mut c, builtin.arity(), kind), hops: .None })
+            .Operator(Callee { operator: add_operator(mut c, add_text(mut c.program, builtin.name()), builtin.arity(), kind), hops: .None })
         }
     }
 }
 
 priv fn missing_operator(mut c: Compiler, name: sema.Text) -> Argument {
-    .Operator(Callee { operator: add_operator(mut c, 0, .Refused(.Undefined(name))), hops: .None })
+    .Operator(Callee { operator: add_operator(mut c, name, 0, .Refused(.Undefined(name))), hops: .None })
 }
 
-priv fn add_operator(mut c: Compiler, parameters: u32, kind: Implementation) -> u32 {
-    c.program.operators.push(Operator { parameters, kind })
+priv fn add_operator(mut c: Compiler, name: sema.Text, parameters: u32, kind: Implementation) -> u32 {
+    c.program.operators.push(Operator { name, parameters, is_substituted: false, kind })
     (c.program.operators.len() - 1).to_u32()
 }
 
