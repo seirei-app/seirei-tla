@@ -27,7 +27,7 @@ priv fn expand(
             if constant_formula(p, mut a, operator, memo, s.frames()) is .Some(found) {
                 return settle(p, a, s, goal, found)?
             }
-            expand_call(p, mut a, mut s, goal, operator, global_scope(p, operator, goal.env), syntax.List<Argument> { start: 0, count: 0 })?
+            expand_call(p, mut a, mut s, goal, operator, global_scope(p, a, operator, goal.env), syntax.List<Argument> { start: 0, count: 0 })?
         }
         .Call { callee, arguments } => {
             expand_call(p, mut a, mut s, goal, callee.operator, callee_scope(p, a, goal.env, callee), arguments)?
@@ -85,12 +85,13 @@ priv fn expand_bound(
 ) -> Step needs { value.Predicates } fails { Error } {
     match a.binding(env) {
         .Value { value: found } => settle(p, a, s, goal, found)?
-        .Delayed { code, env: scope, shared } => {
+        .Delayed { code, shared, .. } => {
             s.look_at_goal(goal)
             if s.phase != .Enabled && shared && a.recall(env, false) is .Some(memory) && suits(p, mut a, s.machine, memory) {
                 return settle(p, a, s, goal, memory.value)?
             }
             let entry = s.enter(goal, .None)?
+            let scope = local_scope(p, mut a, env, goal.env)
             .Expand(Goal { code: CodeId { index: code }, env: scope, entry, ..goal })
         }
         .Operator { .. } => fail refuse(.NotAnExpression, place_at(p, goal.code))

@@ -69,7 +69,7 @@ pub fn actions(
         }
         s.scopes.push(Scope { operator: id.index, parameters: [] })
     }
-    let result = provide { Log.Live, World.Startup } { try split(program, mut a, mut s, code, env) }
+    let result = provide { Log.Live, World.Startup(false) } { try split(program, mut a, mut s, code, env) }
     if result is .Err(why) {
         if why is .NotAFormula(place) {
             fail Error { phase: .Some(.Next), ..refuse(.NoFormula { phase: .Next, mistake: .NotAFormula }, place) }
@@ -184,8 +184,10 @@ priv fn split(
         }
         .Bound { hops } => {
             // An argument has a value here, so an expression can only be a definition of a `LET`.
-            let .Delayed { code: body, env: inner, .. } = a.binding(a.outer(env, hops)) else { fail .Failed }
+            let bound = a.outer(env, hops)
+            let .Delayed { code: body, .. } = a.binding(bound) else { fail .Failed }
             let .Some(operator) = p.owners.lookup(body) else { fail .Failed }
+            let inner = local_scope(p, mut a, bound, env)
             split_body(p, mut a, mut s, code, env, operator, CodeId { index: body }, inner, [])
         }
         .Given(_) => {
@@ -216,7 +218,7 @@ priv fn split_definition(
         s.add_call(p, code, env, operator)
         return
     }
-    split_call(p, mut a, mut s, code, env, operator, global_scope(p, operator, env), syntax.List<Argument> { start: 0, count: 0 })
+    split_call(p, mut a, mut s, code, env, operator, global_scope(p, a, operator, env), syntax.List<Argument> { start: 0, count: 0 })
 }
 
 priv fn split_call(

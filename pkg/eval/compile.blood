@@ -95,6 +95,7 @@ priv fn new_compiler(
         operators: [new_operator(spec, definition) for definition in spec.definitions]
         definition_count: count.to_u32()
         natives: Map.new()
+        has_effects: false
         selected: Map.new()
         owners: Map.new()
         seeming: Map.new()
@@ -281,7 +282,7 @@ priv fn remember_constants(spec: sema.Spec, mut c: Compiler, mut a: value.Arena)
         let seems_constant = !c.seen_uses.varying[id.to_u64()]
         if !seems_constant || definition.kind != .Operator || definition.parameters.count > 0 { continue }
         if native_of(spec, definition, c.has_integers).is_some() || is_in_open_module(spec, definition) { continue }
-        let env = global_scope(c.program, id, value.Env.empty())
+        let env = global_scope(c.program, a, id, value.Env.empty())
         let memo = a.bind(value.Env.empty(), .Delayed { code: body.index, env, shared: true })
         let only_seems = c.uses.varying[id.to_u64()]
         if only_seems { c.program.seeming.insert(id, memo) } else { memos.insert(id, memo) }
@@ -335,6 +336,9 @@ priv fn need_global(mut c: Compiler, id: sema.Definition.Id) {
 
 priv fn use_global(mut c: Compiler, id: sema.Definition.Id) {
     need_global(mut c, id)
+    if c.program.operators[id.index.to_u64()].kind is .Primitive(.Standard(operator)) && operator.has_effect() {
+        c.program.has_effects = true
+    }
     if c.owner == NO_OWNER { return }
     c.uses.users[id.index.to_u64()].push(c.owner)
     if !c.in_operator_argument { c.seen_uses.users[id.index.to_u64()].push(c.owner) }

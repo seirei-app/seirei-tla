@@ -68,6 +68,8 @@ pub enum Mode {
     Enabled,
     /// Inside `'`, where TLC remembers nothing.
     Primed,
+    /// In the next state for an `UNCHANGED` inside `ENABLED`, where it does.
+    EnabledNext,
 }
 
 /// What a binding was: the last time inside `'`, and the last time elsewhere.
@@ -123,6 +125,48 @@ pub fn Arena.binding(a: Arena, env: Env) -> Binding
 requires env != Env.empty()
 {
     a.bound[place(owner(a, env))].binding
+}
+
+/// Whether `env` has a binding that is there for TLC too. Where it evaluates an expression again at each use, it binds
+/// no name.
+pub fn Arena.has_names(a: Arena, env: Env) -> bool {
+    let at = env
+    while at != Env.empty() {
+        if !(a.binding(at) is .Delayed { shared: false, .. }) {
+            return true
+        }
+        at = a.outer(at, 1)
+    }
+    false
+}
+
+/// The scope of the last binding of `env`, a definition of a `LET`, without that `LET`, but with the definitions
+/// before it. `.None` if the binding is no such definition.
+pub fn Arena.scope_before(a: Arena, env: Env) -> Option<Env>
+requires env != Env.empty()
+{
+    let source = owner(a, env)
+    // An argument refers to a scope that was there before. A definition refers to all of its `LET`.
+    let .Delayed { env: all, .. } = a.binding(source) else { return .None }
+    if all.last < source.last { .None } else { .Some(a.outer(source, 1)) }
+}
+
+/// The bindings of `env`, which are definitions of `LET`s, on top of `base`. They become expressions that are not
+/// `shared`.
+pub fn Arena.rebind(mut a: Arena, env: Env, base: Env) -> Env {
+    if env == Env.empty() {
+        return base
+    }
+    let codes: Vec<u32> = []
+    let rest = env
+    // Those of one `LET` all see each other.
+    while rest != Env.empty() && a.binding(rest) is .Delayed { code, env: all, .. } && all == env {
+        codes.push(code)
+        rest = a.outer(rest, 1)
+    }
+    codes.reverse()
+    let under = a.rebind(rest, base)
+    a.bind_together(under, codes, false)
 }
 
 /// Replaces an expression, the last binding of `env`, by its value.

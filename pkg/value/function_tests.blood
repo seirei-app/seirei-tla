@@ -237,6 +237,24 @@ test "bindings are found by distance, shared, and released unless a scope keeps 
     }
 }
 
+test "a definition of a LET knows the names before it, and can move to another scope" {
+    let a = Arena.new()
+    let named = a.bind(Env.empty(), .Value { value: a.int(1) })
+    let outer = a.bind_together(Env.empty(), [7], false)
+    let inner = a.bind_together(outer, [8, 9], true)
+    assert a.has_names(named) && a.has_names(inner) && !a.has_names(outer) && !a.has_names(Env.empty())
+    let first = a.outer(inner, 1)
+    assert a.scope_before(first) == .Some(outer)
+    assert a.scope_before(inner) == .Some(first)
+    assert a.scope_before(a.bind(inner, .Delayed { code: 5, env: inner, shared: true })) == .None
+    let moved = a.rebind(inner, named)
+    assert a.binding(moved) == .Delayed { code: 9, env: moved, shared: false }
+    assert a.binding(a.outer(moved, 1)) == .Delayed { code: 8, env: moved, shared: false }
+    let last = a.outer(moved, 2)
+    assert a.binding(last) == .Delayed { code: 7, env: last, shared: false }
+    assert a.outer(moved, 3) == named
+}
+
 test "a note belongs to one binding and goes with it" {
     let a = Arena.new()
     let delayed = Binding.Delayed { code: 5, env: Env.empty(), shared: true }

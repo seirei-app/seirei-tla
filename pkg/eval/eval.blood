@@ -7,7 +7,13 @@ namespace eval
 /// what runs first. `TLCSet`, `PrintT` and `RandomElement` in a constant definition act here. And TLC makes the
 /// message of each failure and forgets it, and printing a function in a message builds that function.
 pub fn prepare(program: Program, mut a: value.Arena, strings: value.Strings) needs { World } {
-    provide { World.Startup } { run_startup(program, mut a, strings) }
+    provide { World.Startup(true) } { run_startup(program, mut a, strings) }
+}
+
+/// `prepare` for a search for states. There TLC has no registers before its workers start. So a constant definition
+/// with a `TLCSet` fails now, and runs each time that something uses it.
+pub fn prepare_search(program: Program, mut a: value.Arena, strings: value.Strings) needs { World } {
+    provide { World.Startup(false) } { run_startup(program, mut a, strings) }
 }
 
 priv fn run_startup(program: Program, mut a: value.Arena, strings: value.Strings) needs { World } {
@@ -54,7 +60,7 @@ pub fn refuse_constant(
     let (code, _) = start_of(program, a, root)?
     for entry in program.startup {
         if entry.body != code || entry.only_seems { continue }
-        let found = provide { Log.Live, World.Startup } { constant_value(program, mut a, entry.memo, 0) }
+        let found = provide { Log.Live, World.Startup(false) } { constant_value(program, mut a, entry.memo, 0) }
         if found is .Some(_) {
             fail refuse(.ConstantRelation { phase, name: operator_name(program, id.index) }, place_at(program, code))
         }
@@ -111,7 +117,7 @@ priv fn start_of(program: Program, a: value.Arena, root: Root) -> (CodeId, value
         .Assumption(id) => return (program.assumptions[id.index.to_u64()], empty)
         .Definition(id) | .Use(id) => {
             let operator = program.operators[id.index.to_u64()]
-            if operator.parameters == 0 && operator.kind is .Body(body) { return (body, global_scope(program, id.index, empty)) }
+            if operator.parameters == 0 && operator.kind is .Body(body) { return (body, global_scope(program, a, id.index, empty)) }
         }
     }
     fail placeless(.NotAnExpression)

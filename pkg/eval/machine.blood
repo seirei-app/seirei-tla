@@ -84,7 +84,7 @@ priv enum Frame {
     /// The body of a function, which reads the states in which the function was made.
     Body { function: u32, place: CodeId, bindings: u32, rest: value.Rest }
     /// An argument or a definition of a `LET`, whose value is remembered.
-    Delayed { env: value.Env }
+    Delayed { env: value.Env, shared: bool }
     /// A definition that `task` uses for the first time. It is evaluated without a state, so that a function in
     /// its value does not depend on who was first.
     Constant { task: Task, operator: u32, memo: value.Env }
@@ -426,10 +426,11 @@ priv fn evaluate_bound(
     let env = a.outer(task.env, hops)
     match a.binding(env) {
         .Value { value: result } => .Return(result)
-        .Delayed { code, env: scope, shared } => {
+        .Delayed { code, shared, .. } => {
             if known_value(p, mut a, mut m, env, shared) is .Some(result) { return .Return(result) }
-            m.push(.Delayed { env })?
+            m.push(.Delayed { env, shared })?
             m.look_here(true)
+            let scope = local_scope(p, mut a, env, task.env)
             .Evaluate(Task { code: CodeId { index: code }, env: scope, lazy: task.lazy })
         }
         .Operator { .. } => fail m.refuse(.NotAnExpression)
@@ -463,19 +464,31 @@ priv fn evaluate_definition(
             .Operator { .. } => {}
         }
     }
-    call(p, mut a, mut m, task, operator, global_scope(p, operator, task.env), syntax.List<Argument> { start: 0, count: 0 })?
+    call(p, mut a, mut m, task, operator, global_scope(p, a, operator, task.env), syntax.List<Argument> { start: 0, count: 0 })?
 }
 
 priv fn callee_scope(p: Program, a: value.Arena, env: value.Env, callee: Callee) -> value.Env {
-    if callee.hops is .Some(hops) { a.outer(env, hops) } else { global_scope(p, callee.operator, env) }
+    if callee.hops is .Some(hops) { a.outer(env, hops) } else { global_scope(p, a, callee.operator, env) }
 }
 
 /// The scope in which a definition that is in no `LET` starts. It refers to no name outside of it. But TLC keeps
 /// the names of `around`, where the definition is used, and those that an `INSTANCE` replaces. `TLCEval` shows that,
 /// because it remembers a value only where there are no names.
-priv fn global_scope(p: Program, operator: u32, around: value.Env) -> value.Env {
+priv fn global_scope(p: Program, a: value.Arena, operator: u32, around: value.Env) -> value.Env {
     let is_substituted = p.operators[operator.to_u64()].instance.is_some()
-    if is_substituted || around != value.Env.empty() { p.occupied } else { value.Env.empty() }
+    if is_substituted || a.has_names(around) { p.occupied } else { value.Env.empty() }
+}
+
+/// The scope in which the expression in the last binding of `env` starts when it is used in `around`, for the same
+/// reason. For a definition of a `LET`, TLC has the names before it. If it evaluates the definition again at each use,
+/// it has those of `around`.
+priv fn local_scope(p: Program, mut a: value.Arena, env: value.Env, around: value.Env) -> value.Env {
+    let .Delayed { env: made, shared, .. } = a.binding(env) else { return env }
+    if !p.has_effects { return made }
+    let .Some(before) = a.scope_before(env) else { return made }
+    let has_names = a.has_names(if shared { before } else { around })
+    if has_names == a.has_names(made) { return made }
+    a.rebind(made, if has_names { p.occupied } else { value.Env.empty() })
 }
 
 /// Evaluates the operand of a `TLCEval` of the constant level.
@@ -487,7 +500,7 @@ priv fn evaluate_once(
     items: syntax.List<CodeId>
     memo: value.Env
 ) -> Focus needs { value.Predicates, World } fails { value.Error } {
-    if task.env != value.Env.empty() { return operands(p, mut a, mut m, task, .Some(.Standard(.TlcEval)), items, 0)? }
+    if a.has_names(task.env) { return operands(p, mut a, mut m, task, .Some(.Standard(.TlcEval)), items, 0)? }
     if a.binding(memo) is .Value { value: result } { return .Return(result) }
     m.push(.Once { task, memo })?
     m.look_at(.Nowhere, .Nowhere, .Plain)
@@ -599,9 +612,9 @@ priv fn resume(
             m.place = place_at(p, place)
             .Return(value.finish(mut a, rest, result)?)
         }
-        .Delayed { env } => {
+        .Delayed { env, shared } => {
             let reads = m.look_back()
-            remember_value(p, mut a, mut m, env, result, reads)
+            remember_value(p, mut a, mut m, env, shared, result, reads)
             m.read(reads)
             .Return(result)
         }

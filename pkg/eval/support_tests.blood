@@ -24,6 +24,7 @@ layer World.Still: World {
     }
     fn stop() { assert false }
     fn is_stopped() -> bool { false }
+    fn has_registers() -> bool { true }
     fn fact(mut a: value.Arena, name: str) -> Option<value.Value> { .None }
 }
 

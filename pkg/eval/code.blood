@@ -13,6 +13,9 @@ pub struct Program {
     priv definition_count: u32
     /// The definition behind each use of an operator that TLC has in Java, by its code.
     priv natives: Map<u32, u32>
+    /// Something prints, or reads or changes what is not part of a state, such as a register. Then it shows how often
+    /// an expression is evaluated, see `known_value`.
+    priv has_effects: bool
     /// The place of the path that selected the expression with this code. See `sema.Spec.selected_parts`.
     priv selected: Map<u32, sema.Place>
     /// The definitions that only seem to be constant, because what varies is in an operator argument. An action
@@ -168,7 +171,7 @@ priv enum Argument {
     Value { value: value.Value, code: CodeId }
     /// It gets its value when something needs it.
     Delayed(CodeId)
-    /// It is a bound name itself, so it passes on what that stands for.
+    /// It is a parameter or a bound variable itself, so it passes on what that stands for.
     Same { hops: u32 }
     Operator(Callee)
 }

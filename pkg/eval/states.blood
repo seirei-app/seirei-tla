@@ -185,7 +185,8 @@ priv fn is_at(m: Machine, moment: value.Moment, state: State, or_later: bool) ->
     }
 }
 
-/// The value that the expression in the last binding of `env` is known to have in the current states.
+/// The value that the expression in the last binding of `env` is known to have in the current states. If it shows how
+/// often something is evaluated, that is the value that TLC uses again, and otherwise every right one.
 priv fn known_value(
     p: Program
     mut a: value.Arena
@@ -193,6 +194,12 @@ priv fn known_value(
     env: value.Env
     shared: bool
 ) -> Option<value.Value> needs { value.Predicates } {
+    if p.has_effects {
+        let .Some(memory) = a.recall(env, false) else { return .None }
+        if !shared || !suits(p, mut a, m, memory) { return .None }
+        m.read(memory.reads)
+        return .Some(memory.value)
+    }
     let in_prime = m.look.mode == .Primed
     for primed in [in_prime, !in_prime] {
         let .Some(memory) = a.recall(env, primed) else { continue }
@@ -214,10 +221,13 @@ priv fn remember_value(
     mut a: value.Arena
     mut m: Machine
     env: value.Env
+    shared: bool
     result: value.Value
     reads: value.Reads
 ) needs { value.Predicates } {
-    if reads == NOTHING_READ && !(a.view(result) is .Bool { .. }) {
+    // TLC would not use these again.
+    if p.has_effects && (!shared || m.look.mode == .Primed) { return }
+    if !p.has_effects && reads == NOTHING_READ && !(a.view(result) is .Bool { .. }) {
         a.remember(env, result)
         return
     }
@@ -234,8 +244,8 @@ priv fn note_value(
 ) needs { value.Predicates } {
     let mode = m.look.mode
     let is_formula = mode != .Primed && a.view(result) is .Bool { .. }
-    let now = moment_of(p, mut a, mut m, m.look.now, is_formula)
-    let next = moment_of(p, mut a, mut m, m.look.next, is_formula)
+    let now = moment_of(p, mut a, mut m, m.look.now, is_formula || p.has_effects)
+    let next = moment_of(p, mut a, mut m, m.look.next, is_formula || p.has_effects)
     if is_formula && a.recall(env, false) is .Some(old) && suits(p, mut a, m, old) {
         // TLC would use the old value here and keep its states.
         now = with_old_copy(now, old.now)

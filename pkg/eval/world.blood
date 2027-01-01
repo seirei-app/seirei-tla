@@ -12,6 +12,8 @@ pub shareable service World {
     /// `TLCSet("exit", TRUE)`. Evaluations go on, and whoever starts them asks `is_stopped`.
     fn stop();
     fn is_stopped() -> bool;
+    /// Whether `TLCSet` has registers to store in. `prepare_search` and `actions` see none, whatever this says.
+    fn has_registers() -> bool;
     /// The value of `TLCGet(name)` for a name that TLC itself knows, such as `"level"` or `"distinct"`. `.None`
     /// makes the evaluation fail with `Error.Kind.Unsupported`.
     fn fact(mut a: value.Arena, name: str) -> Option<value.Value>;
@@ -26,16 +28,19 @@ pub layer World.Live: World needs { std.sys.Clock, std.sys.Stdio } {
     fn number(text: str) -> u32 { numbers.with { mut texts => texts.ensure_str(text, ()).to_u32() } }
     fn stop() { stopped.with { mut flag => flag = true } }
     fn is_stopped() -> bool { stopped.with { mut flag => flag } }
+    fn has_registers() -> bool { true }
     fn fact(mut a: value.Arena, name: str) -> Option<value.Value> { .None }
 }
 
 /// The world while `prepare` runs. TLC has nothing to stop then, so `TLCSet("exit", TRUE)` only has its value.
-layer World.Startup: World needs { World } {
+/// `with_registers` is false for a search, where TLC has no registers before its workers start.
+layer World.Startup(with_registers: bool): World needs { World } {
     fn print(text: str) fails { std.sys.IoError } { World.print(text)? }
     fn seconds() -> i64 { World.seconds() }
     fn number(text: str) -> u32 { World.number(text) }
     fn stop() {}
     fn is_stopped() -> bool { World.is_stopped() }
+    fn has_registers() -> bool { with_registers && World.has_registers() }
     fn fact(mut a: value.Arena, name: str) -> Option<value.Value> { World.fact(mut a, name) }
 }
 

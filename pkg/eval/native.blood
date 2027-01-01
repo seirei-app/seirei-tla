@@ -112,6 +112,11 @@ priv fn number_operator(name: str, has_integers: bool) -> Option<Native> {
     .Some(.Primitive(primitive))
 }
 
+/// Whether evaluating it a second time shows, or gives something else.
+fn Standard.has_effect(standard: Standard) -> bool {
+    standard is .Print | .PrintT | .JavaTime | .RandomElement | .TlcGet | .TlcSet
+}
+
 /// The name of the operator in TLA+.
 fn Standard.symbol(standard: Standard) -> str {
     for (_, name, operator) in STANDARD {
