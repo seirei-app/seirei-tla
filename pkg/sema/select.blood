@@ -215,6 +215,8 @@ priv struct Walk {
     priv inside: Option<Expr.Id>
     priv at: u64
     priv purpose: Purpose
+    /// What made the text that the last level goes into. See `Outline.parts`.
+    priv steps: Vec<PartStep>
     /// Whether the last part was the 1 in `<1>2!1!2`, where step `<1>2` is a `SUFFICES ASSUME`.
     priv in_suffices: bool
 }
@@ -239,7 +241,7 @@ priv fn follow_path(
     whole: syntax.Location,
     purpose: Purpose,
 ) -> Found fails { Error } {
-    let w = Walk { levels: [], values: [], inside: .None, at: 0, purpose, in_suffices: false }
+    let w = Walk { levels: [], values: [], inside: .None, at: 0, purpose, steps: [], in_suffices: false }
     loop {
         let .Some(symbol) = find_name(ast, mut r, mut w, parts, arity, whole)? else { return .Nothing }
         if w.at == parts.len() {
@@ -248,7 +250,9 @@ priv fn follow_path(
             return .Argument(finish_at_name(mut r, w, symbol, arity, whole)?)
         }
         let .Definition(id) = symbol else { fail refuse(r, .BadSelection(.NotADefinition), whole) }
-        w.levels.push(open_level(r, id, whole)?)
+        let level = open_level(r, id)
+        w.steps = if r.b.outline.moved.contains(level.original) { [.Owner(level.original)] } else { [] }
+        w.levels.push(level)
         let target = follow(ast, mut r, mut w, parts, arity, whole)?
         if target is .Some(found) { return finish(mut r, w, found, arity, whole)? }
     }
@@ -477,17 +481,11 @@ priv fn name_alone(mut r: Resolver, w: Walk, symbol: Symbol, arity: u32, whole: 
     .Expr(add_call(mut r.b, symbol, w.values, place_at(r, whole))?)
 }
 
-priv fn open_level(r: Resolver, id: Definition.Id, whole: syntax.Location) -> Entered fails { Error } {
+priv fn open_level(r: Resolver, id: Definition.Id) -> Entered {
     let original = id
     let instances: Vec<Instance.Id> = []
     while definition_of(r.b.spec, original).origin is .Some(origin) {
-        if r.b.detached.contains(original) {
-            if !r.in_proof && r.b.copiers[origin.instance.index.to_u64()].shadows.len() > 0 {
-                let construct = "a path into an operator of an `INSTANCE` in a `LET` that a path selected"
-                fail refuse(r, .Unsupported { construct }, whole)
-            }
-            break
-        }
+        if r.b.detached.contains(original) { break }
         instances.push(origin.instance)
         original = origin.source
     }
@@ -561,6 +559,7 @@ priv fn layers_of(b: Builder, id: Expr.Id) -> u64 {
 }
 
 priv fn without_label(b: Builder, target: Target) -> Target {
+    if target is .Expr { id, .. } && b.substituted.contains(id.index) { return target }
     if target is .Expr { id, layers } && layers >= layers_of(b, id)
         && expr_of(b.spec, id) is .Label { body, .. }
     {
@@ -635,7 +634,7 @@ priv fn find_label(b: Builder, root: Expr.Id, label: Text) -> Option<LabelHit> {
     let pending: Vec<(Expr.Id, Vec<Expr.Id>, Vec<Expr.Id>)> = []
     pending.push((root, [], []))
     while (try pending.pop()).ok() is .Some((id, lets, functions)) {
-        if layers_of(b, id) > 0 { continue }
+        if layers_of(b, id) > 0 || b.substituted.contains(id.index) { continue }
         let expr = expr_of(b.spec, id)
         if expr is .Label { name, parameters, .. } {
             if name == label {
@@ -699,6 +698,7 @@ priv fn select(
 ) -> Target fails { Error } {
     let part = parts[w.at]
     let no_operand = refuse(r, .BadSelection(.NoSuchOperand), part.location)
+    if from is .Expr { id, .. } { w.steps = steps_to(r.b, w, id) }
     match without_labels(r.b, from) {
         // SANY blames the part that selected the `NEW`.
         .New { .. } => fail refuse(r, .BadSelection(.NotAnExpression), parts[w.at - 1].location)
@@ -728,6 +728,7 @@ priv fn select(
                     .Applied => return operand_of_call(r.b, values_of(r.b, id), part.kind) ?? fail no_operand
                 }
             }
+            if r.b.substituted.contains(id.index) { fail no_operand }
             select_in_expr(ast, mut r, mut w, id, parts)?
         }
     }
@@ -747,6 +748,23 @@ priv fn operand_of_call(b: Builder, arguments: Vec<Argument>, kind: Part.Kind) -
         .Expr(id) => .Some(.Expr { id, layers: 0 })
         argument => .Some(.Operator(argument))
     }
+}
+
+/// What made the text of an expression on the path.
+priv fn steps_to(b: Builder, w: Walk, id: Expr.Id) -> Vec<PartStep> {
+    let steps = b.outline.parts.lookup(id.index) ?? []
+    for step in w.steps { steps.push(step.clone()) }
+    steps
+}
+
+/// A node of its own for the end of a path, which remembers what made its text.
+priv fn owned_part(mut b: Builder, w: Walk, id: Expr.Id) -> Expr.Id fails { Error } {
+    let steps = steps_to(b, w, id)
+    if steps.is_empty() { return id }
+    let copy = add_expr(mut b, expr_of(b.spec, id), place_of(b.spec, id))?
+    copy_notes(mut b, id, copy)
+    b.outline.parts.insert(copy.index, steps)
+    copy
 }
 
 priv fn select_in_sequent(r: Resolver, id: Sequent.Id, part: Part) -> Target
@@ -842,6 +860,7 @@ priv fn select_in_expr(
             if operand_index(part.kind, updates.count.to_u64() + 1).is_some() { [function] } else { [] }
         }
         .Fairness { subscript, action, .. } => [subscript, action]
+        .Binds { body, .. } => return select_in_expr(ast, mut r, mut w, body, parts)?
         .Case { arms, other } => {
             w.at += 1
             if w.at == parts.len() { fail refuse(r, .BadSelection(.CaseNeedsTwo), part.location) }
@@ -972,7 +991,7 @@ priv fn place_of_target(b: Builder, target: Target, place: Place) -> Place {
     {
         return path
     }
-    place_of(b.spec, id)
+    if b.substituted.lookup(id.index) is .Some(name) { name.place } else { place_of(b.spec, id) }
 }
 
 priv fn finish(mut r: Resolver, w: Walk, target: Target, arity: u32, whole: syntax.Location) -> Found
@@ -995,7 +1014,8 @@ priv fn finish(mut r: Resolver, w: Walk, target: Target, arity: u32, whole: synt
         }
         .Expr { id, layers } => {
             record(mut r, w, place, place_of_target(r.b, without_labels(r.b, target), place))
-            .Argument(build(mut r, w, without_layers(mut r.b, id, layers)?, [], arity, whole)?)
+            let part = owned_part(mut r.b, w, without_layers(mut r.b, id, layers)?)?
+            .Argument(build(mut r, w, part, [], arity, whole)?)
         }
         .Operator(argument) => {
             if arity == 0 { fail refuse(r, .BadSelection(.NotAnOperator), whole) }
@@ -1003,7 +1023,7 @@ priv fn finish(mut r: Resolver, w: Walk, target: Target, arity: u32, whole: synt
             let names: Vec<Local.Id> = []
             let (selected, body) = if argument is .Lambda { parameters, body } {
                 names = r.b.spec.local_lists.items(parameters).to_vec()
-                (place_of(r.b.spec, body), body)
+                (place_of(r.b.spec, body), owned_part(mut r.b, w, body)?)
             } else {
                 let text = intern(mut r.b, "a")
                 for _ in 0..count {
@@ -1111,10 +1131,12 @@ priv fn name_selection(
 ) -> Definition.Id {
     let definition = definition_of(b.spec, owner)
     let parameters = store(mut b.spec.local_lists, names)
-    add_definition(mut b, Definition {
+    let id = add_definition(mut b, Definition {
         kind: .Operator, parameters, body: .Expr(body), local: true, recursive: false, place, origin: .None
         ..definition
     })
+    b.spec.selected_operators.insert(id)
+    id
 }
 
 /// What an instance makes of a selected part.
@@ -1139,17 +1161,12 @@ priv fn select_in_instance(
     let copies = r.b.copiers[index].copies.clone()
     let operators = r.b.copiers[index].operators.clone()
     let shadows = r.b.copiers[index].shadows.clone()
-    let usages = r.b.copiers[index].usages.clone()
-    if r.in_proof {
-        r.b.copiers[index].shadows = Map.new()
-        r.b.copiers[index].usages = Map.new()
-    }
+    if r.in_proof { r.b.copiers[index].shadows = Map.new() }
     let made = run_instance(mut r, instance, [original])?
     // Nothing else may find the new definitions, because they live in this `LET` only.
     r.b.copiers[index].copies = copies
     r.b.copiers[index].operators = operators
     r.b.copiers[index].shadows = shadows
-    r.b.copiers[index].usages = usages
     let operator = made.copies[0]
     let definitions = made.created.clone()
     if !definitions.contains(operator) { definitions.push(operator) }

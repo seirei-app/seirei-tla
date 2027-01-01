@@ -44,6 +44,11 @@ pub struct Spec {
     /// What every name in the sources refers to, in the order that SANY resolves them. It includes the names
     /// in proofs.
     pub references: Vec<Reference>
+    /// What a path such as `Op!1` selected, by the index of the expression, with the place of the path. SANY has
+    /// an operator of its own around such a part, so TLC takes it for one action.
+    pub selected_parts: Map<u32, Place>
+    /// The operators that a path such as `Op!(0)` made and applied. SANY calls each of them `LAMBDA`.
+    pub selected_operators: Set<Definition.Id>
 }
 
 pub struct File {
@@ -181,9 +186,8 @@ pub struct Variable {
 @derive(Copy, Eq, Show)
 pub enum Variable.Owner {
     Module(Module.Id)
-    /// It stands for a variable of the instantiated module where `ENABLED` or `\cdot` binds that
-    /// variable and the value that replaces it cannot be bound. Its name holds a `$`, so no module
-    /// can contain it. It occurs only where such an operator binds it.
+    /// It is a variable of the instantiated module in the states that an `Expr.Binds` of this instance
+    /// binds. Its name holds a `$`, so no module can contain it. It occurs only in an `Expr.Replaced`.
     Shadow(Instance.Id)
 }
 
@@ -341,9 +345,9 @@ pub enum Expr {
     BoxAction { action: Expr.Id, subscript: Expr.Id }
     /// `<<action>>_subscript`
     AngleAction { action: Expr.Id, subscript: Expr.Id }
-    /// `WF_subscript(action)` or `SF_subscript(action)`. `enabled` is the `ENABLED <<action>>_subscript`
-    /// in its meaning, and it is there only when a shadow makes that differ from the other parts.
-    Fairness { strength: syntax.Fairness, subscript: Expr.Id, action: Expr.Id, enabled: Option<Expr.Id> }
+    /// `WF_subscript(action)` or `SF_subscript(action)`. In a `Binds`, only the states of the `ENABLED` in
+    /// its meaning have the shadows.
+    Fairness { strength: syntax.Fairness, subscript: Expr.Id, action: Expr.Id }
     If { condition: Expr.Id, yes: Expr.Id, no: Expr.Id }
     Case { arms: syntax.List<Arm>, other: Option<Expr.Id> }
     /// The definitions can refer to each other in any order, and to the locals around the `LET`.
@@ -355,6 +359,13 @@ pub enum Expr {
     Choose { binder: Binder, domain: Option<Expr.Id>, body: Expr.Id }
     /// `name(x, y) :: body`. The parameters are the bound variables around it.
     Label { name: Text, parameters: syntax.List<Local.Id>, body: Expr.Id }
+    /// A use of a variable of an instantiated module. It reads `shadow` in a state that has that shadow,
+    /// because a `Binds` of the same instance bound the state. In every other state it is `value`.
+    Replaced { shadow: Variable.Id, value: Expr.Id }
+    /// An `ENABLED`, a `\cdot` or a fairness condition from the text of the module that `instance`
+    /// instantiates. The states that it binds also have the shadows of `instance`. `body` is another `Binds`
+    /// when that module came through several instances.
+    Binds { instance: Instance.Id, body: Expr.Id }
 }
 
 @derive(Copy, Eq, Show)

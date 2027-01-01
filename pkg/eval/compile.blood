@@ -386,6 +386,10 @@ priv fn compile_node(
             let code = compile_expr(spec, mut c, mut a, strings, body)?
             code_at(c.program, code)
         }
+        .Replaced { value: part, .. } | .Binds { body: part, .. } => {
+            check_numbers(spec, mut c, mut a, strings, [part])?
+            refuse_action(mut c, "an ENABLED in an INSTANCE")
+        }
     }
 }
 

@@ -295,17 +295,8 @@ priv fn print_expr(spec: Spec, mut p: Printer, id: Expr.Id) {
         .Except { function, updates } => print_except(spec, mut p, function, updates)
         .BoxAction { action, subscript } => print_pair(spec, mut p, "[", action, "]_(", subscript, ")")
         .AngleAction { action, subscript } => print_pair(spec, mut p, "<<", action, ">>_(", subscript, ")")
-        .Fairness { strength, subscript, action, enabled } => {
-            write(mut p, if strength == .Weak { "WF_(" } else { "SF_(" })
-            print_expr(spec, mut p, subscript)
-            write(mut p, ")(")
-            print_expr(spec, mut p, action)
-            write(mut p, ")")
-            if enabled is .Some(condition) {
-                write(mut p, "{")
-                print_expr(spec, mut p, condition)
-                write(mut p, "}")
-            }
+        .Fairness { strength, subscript, action } => {
+            print_pair(spec, mut p, if strength == .Weak { "WF_(" } else { "SF_(" }, subscript, ")(", action, ")")
         }
         .If { condition, yes, no } => {
             write(mut p, "(IF ")
@@ -342,6 +333,16 @@ priv fn print_expr(spec: Spec, mut p: Printer, id: Expr.Id) {
                 write(mut p, ")")
             }
             write(mut p, " :: ")
+            print_expr(spec, mut p, body)
+            write(mut p, ")")
+        }
+        .Replaced { shadow, value } => {
+            write(mut p, "(${shown_name(spec, p, .Variable(shadow))} | ")
+            print_expr(spec, mut p, value)
+            write(mut p, ")")
+        }
+        .Binds { instance, body } => {
+            write(mut p, "(binds $$${instance.index} : ")
             print_expr(spec, mut p, body)
             write(mut p, ")")
         }

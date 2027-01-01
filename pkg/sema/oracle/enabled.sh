@@ -30,6 +30,9 @@ wait
 evaluate RootReach &
 evaluate RootReachExpanded &
 wait
+evaluate RootMoved &
+evaluate RootMovedExpanded &
+wait
 
 compare() {
   for name in "$1" "$2"; do
@@ -50,6 +53,16 @@ expect RootComposed '"<<\"Composed\", 0, FALSE>>"
 expect RootComposedExpanded '"<<\"Composed\", 0, TRUE>>"
 "<<\"Composed\", 1, TRUE>>"
 "<<\"Composed\", 2, TRUE>>"'
+recursive='<<TRUE, FALSE, TRUE, FALSE>>'
+outside='<<TRUE, FALSE, TRUE, FALSE, TRUE, FALSE, TRUE>>'
+path='<<TRUE, FALSE, TRUE, FALSE, FALSE>>'
+expect RootMovedExpanded "$(for x in 0 1 2; do
+  echo "\"<<\\\"Moved\\\", $x, $recursive, $outside, $path>>\""; done)"
+recursive='<<TRUE, TRUE, FALSE, FALSE>>'
+outside='<<TRUE, FALSE, FALSE, FALSE, FALSE, FALSE, TRUE>>'
+path='<<TRUE, FALSE, FALSE, FALSE, FALSE>>'
+expect RootMoved "$(for x in 0 1 2; do
+  echo "\"<<\\\"Same\\\", $x, $recursive, $outside, $path>>\""; done)"
 [ -e "$out/RootArgument/failed" ] && grep -q "the identifier x is either undefined" "$out/RootArgument/output" || {
   echo "RootArgument no longer fails" >&2; exit 1; }
-echo "As on record, the checker answers FALSE for RootComposed and cannot evaluate RootArgument."
+echo "As on record, the checker has other values for RootComposed and RootMoved, and cannot evaluate RootArgument."

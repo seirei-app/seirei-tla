@@ -1,8 +1,8 @@
 namespace sema
 
 /// The most nodes from the root of an expression to a leaf, also through the definitions of a `LET`.
-/// Code that walks an expression can recurse. At the limits `load` uses up to 5 MiB of stack in a dev
-/// build and up to 3 MiB in a release build.
+/// Code that walks an expression can recurse. At the limits `load` uses up to 6 MiB of stack in a dev
+/// build and up to 4 MiB in a release build.
 pub const MAX_HEIGHT: u32 = 1000
 
 /// The most expression nodes of a `Spec`. An `INSTANCE` copies definitions, so a short text can ask
@@ -36,13 +36,23 @@ priv struct Builder {
     /// What stands for the body of a `RECURSIVE` function while that body is read. `F!1` can already
     /// select a domain of `F` there.
     priv holes: Set<u32>
-    /// The operator parameters whose argument must not prime its own parameter.
-    priv bound_operators: Set<Local.Id>
+    /// The copies that can bind the shadows of an instance. See `refuse_reentry`.
+    priv binders: Set<Definition.Id>
+    /// The values that an `INSTANCE` put in the place of a name. A path can end at such a value, but not go
+    /// into it.
+    priv substituted: Map<u32, Substituted>
     /// See `MAX_EXPORTS`.
     priv exports: u64
     /// An error for the end, when nothing else is wrong.
     priv postponed: Option<Error>
     priv outline: Outline
+}
+
+/// A name in the text of an instantiated module.
+@derive(Copy)
+priv struct Substituted {
+    priv target: Symbol
+    priv place: Place
 }
 
 @derive(Copy, Eq)
@@ -61,6 +71,7 @@ priv fn new_builder(files: Vec<File>) -> Builder {
             exprs: [], places: [], texts: []
             expr_lists: [], arguments: [], local_lists: [], definition_lists: [], bounds: [], updates: []
             update_steps: [], arms: [], fields: [], premises: [], substitutions: [], references: []
+            selected_parts: Map.new(), selected_operators: Set.new()
         }
         paths: [file.path.clone() for file in files]
         text_indexes: Map.new()
@@ -72,7 +83,8 @@ priv fn new_builder(files: Vec<File>) -> Builder {
         detached: Set.new()
         hidden: Set.new()
         holes: Set.new()
-        bound_operators: Set.new()
+        binders: Set.new()
+        substituted: Map.new()
         exports: 0
         postponed: .None
         outline: new_outline()
@@ -127,6 +139,13 @@ priv fn add_definition(mut b: Builder, definition: Definition) -> Definition.Id 
     Definition.Id { index: (b.spec.definitions.len() - 1).to_u32() }
 }
 
+/// `definition`, which is a copy of `original`.
+priv fn add_definition_copy(mut b: Builder, definition: Definition, original: Definition.Id) -> Definition.Id {
+    let copy = add_definition(mut b, definition)
+    if b.spec.selected_operators.contains(original) { b.spec.selected_operators.insert(copy) }
+    copy
+}
+
 priv fn add_sequent(mut b: Builder, sequent: Sequent) -> Sequent.Id {
     b.spec.sequents.push(sequent)
     Sequent.Id { index: (b.spec.sequents.len() - 1).to_u32() }
@@ -137,6 +156,17 @@ priv fn local_of(b: Builder, id: Local.Id) -> Local { b.spec.locals[id.index.to_
 priv fn module_of(b: Builder, id: Module.Id) -> view Module { b.spec.modules[id.index.to_u64()] }
 
 priv fn instance_of(b: Builder, id: Instance.Id) -> Instance { b.spec.instances[id.index.to_u64()] }
+
+/// The instances that made the definition, the outermost first.
+priv fn instances_of(b: Builder, id: Definition.Id) -> Vec<Instance.Id> {
+    let found: Vec<Instance.Id> = []
+    let at = id
+    while definition_of(b.spec, at).origin is .Some(origin) {
+        found.push(origin.instance)
+        at = origin.source
+    }
+    found
+}
 
 /// A use of a parameter, as an argument.
 priv fn pass(mut b: Builder, id: Local.Id, place: Place) -> Argument fails { Error } {
@@ -151,11 +181,7 @@ priv fn pass_all(mut b: Builder, ids: Vec<Local.Id>, place: Place) -> syntax.Lis
     store(mut b.spec.arguments, arguments)
 }
 
-priv fn fresh_local(mut b: Builder, id: Local.Id) -> Local.Id {
-    let fresh = add_local(mut b, local_of(b, id))
-    if b.bound_operators.contains(id) { b.bound_operators.insert(fresh) }
-    fresh
-}
+priv fn fresh_local(mut b: Builder, id: Local.Id) -> Local.Id { add_local(mut b, local_of(b, id)) }
 
 priv fn fresh_locals(mut b: Builder, ids: Vec<Local.Id>) -> Vec<Local.Id> {
     let fresh: Vec<Local.Id> = []
@@ -212,10 +238,9 @@ priv fn visit_children(spec: Spec, expr: Expr, visit: Expr.Id -> ()) {
                 visit(update.value)
             }
         }
-        .Fairness { subscript, action, enabled, .. } => {
+        .Fairness { subscript, action, .. } => {
             visit(subscript)
             visit(action)
-            if enabled is .Some(id) { visit(id) }
         }
         .If { condition, yes, no } => {
             visit(condition)
@@ -229,7 +254,8 @@ priv fn visit_children(spec: Spec, expr: Expr, visit: Expr.Id -> ()) {
             }
             if other is .Some(id) { visit(id) }
         }
-        .Let { body, .. } | .Unbounded { body, .. } | .Temporal { body, .. } | .Label { body, .. } => visit(body)
+        .Let { body, .. } | .Unbounded { body, .. } | .Temporal { body, .. } | .Label { body, .. }
+            | .Replaced { value: body, .. } | .Binds { body, .. } => visit(body)
         .Choose { domain, body, .. } => {
             if domain is .Some(id) { visit(id) }
             visit(body)

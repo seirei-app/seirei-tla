@@ -57,7 +57,7 @@ A proof changes nothing that an evaluator can reach. Its definitions and instanc
 
 Operators have the name that SANY uses for all their spellings. So `<=`, `=<` and `\leq` are all `\leq`.
 
-A path such as `Op(a)!(b)!label` becomes the selected expression. When it gives values to bound variables, it becomes `LET Op(x, y) == ... IN Op(a, b)`.
+A path such as `Op(a)!(b)!label` becomes the selected expression. When it gives values to bound variables, it becomes `LET Op(x, y) == ... IN Op(a, b)`. SANY puts an operator of its own around the first and calls the second one `LAMBDA`, which shows in the names of actions. `spec.selected_parts` and `spec.selected_operators` say where that is.
 
 `spec.references` lists what every name in the sources refers to, with both places.
 
@@ -67,19 +67,26 @@ Every definition that an `INSTANCE` makes has a body of its own, in which the su
 
 A copied binder gets a new id, so a bound variable cannot capture a substituted value.
 
-`ENABLED A` binds the primed variables of `A`, and `A \cdot B` binds the state between `A` and `B`. A value from the `WITH` clause must not get into such a place. With `u <- x` and `v <- x`, `ENABLED (u' # v')` is true, and `ENABLED (x' # x')` is not. There the copy has a *shadow* instead: a variable of its own, with a name such as `u$0` that no module can contain. A variable has a shadow when its value is not a variable. It also has one when the instantiated module can reach that value in another way:
+`ENABLED A` binds the primed variables of `A`, and `A \cdot B` binds the state between `A` and `B`. A value from the `WITH` clause must not get into such a state. With `u <- x` and `v <- x`, `ENABLED (u' # v')` is true, and `ENABLED (x' # x')` is not. So the state that they bind also has a *shadow* for `u` and one for `v`: variables of their own, with names such as `u$0` that no module can contain. The state in which an expression is evaluated decides what it reads, so an evaluator needs two nodes:
+
+| `Expr` | Meaning |
+|---|---|
+| `Binds { instance, body }` | `body` is an `ENABLED`, a `\cdot` or a fairness condition from the text of the instantiated module. The states that it binds also have the shadows of `instance`. For an instance in an instance, `body` is another `Binds`, and the states have the shadows of both. |
+| `Replaced { shadow, value }` | A use of a variable of that module. It is `shadow` in a state that has the shadow, and `value` in every other state. |
+
+An ordinary state has no shadows, and neither has a state that another `ENABLED` binds, such as one in the root module. `'` makes the next state the current one. So in the `ENABLED` of `P(u)` with `P(p) == ENABLED (p' = 1)`, the parameter `p` is the value of `u`, and `p'` is its shadow.
+
+`WF_v(A)` and `SF_v(A)` have an `ENABLED <<A>>_v` in their meaning. Only the states of that `ENABLED` have the shadows.
+
+A variable has a shadow when its value is not a variable. It also has one when the instantiated module can reach that value in another way:
 
 - Another variable has the same value.
 - The module can name the variable itself, because it extends the module that declares it or is an inner module.
-- An operator has a parameter under `ENABLED` or next to `\cdot`, so an argument can bring the variable in, as in `I!Op(x' = 2)`.
+- An operator that binds a state has a parameter, so an argument can bring the variable in, as in `I!Op(x' = 2)`.
 
-In the copy:
+An instance has no shadows when nothing that its module exports can bind a state. A definition that binds no state has no `Replaced` when it is used from outside the module, because its variables are then those of the instantiating module.
 
-- Where the current and the next state need different variables, `UNCHANGED v`, `[A]_v` and `<<A>>_v` are written out with `=` and `'`.
-- `WF_v(A)` and `SF_v(A)` keep their parts. When a shadow is involved, `Expr.Fairness.enabled` holds the `ENABLED <<A>>_v` of their meaning.
-- `P(u)` with `P(p) == p' = 1` is written out under `ENABLED`, because `u'` is bound there and `u` is not.
-
-`spec.print` shows the extra part of a fairness condition in braces, and a recursive function as `[f @ x \in S |-> ...]`. That text is for people and tests, not for a parser.
+`spec.print` shows `Replaced` as `(u$0 | x)`, `Binds` as `(binds $0 : ENABLED ...)`, and a recursive function as `[f @ x \in S |-> ...]`. That text is for people and tests, not for a parser.
 
 ## Differences from SANY
 
@@ -94,16 +101,18 @@ In the copy:
 | `A(u(_)) == LET I == INSTANCE M IN ...` where `M` declares a variable `u` | Accepted, with `u` left without its argument | `ImplicitOperator` |
 | `F!:` inside the definition of a `RECURSIVE` function `F` | A tree that contains itself | `BadSelection` |
 | `INSTANCE Outer WITH x <- e`, where `Outer` has an `INSTANCE Inner` of its inner module, and only `Inner` mentions `x` | `x` stays | `x` becomes `e` |
-| A recursive operator whose argument `ENABLED` or `\cdot` binds only in its body, in an instance that needs shadows | Accepted | `Unsupported` for the whole specification, also when only another part of it is checked |
-| `I!Op(LAMBDA a : a' = 1)`, where `Op(F(_))` uses `F` under `ENABLED` or next to `\cdot` and `I` needs shadows | Accepted | `Unsupported`. An operator that does not prime its parameter is accepted. |
-| A path into an operator of an `INSTANCE` in a `LET` that another path selected, when that instance needs shadows | Accepted | `Unsupported` |
+| `I!Op(I!Can)`, where `Op` reads its argument in a state that it binds, and `Can` also has an `ENABLED`, a `\cdot` or a fairness condition, and `I` needs shadows | Accepted | `Unsupported` for the whole specification. The variables of `Can` are not those that `Op` binds, and the state cannot tell them apart. `I!Op(I!Next)` is accepted when `Next` binds no state. An `Op` that gives its argument to an operator parameter counts as one that reads it there. |
+| `INSTANCE M WITH u <- ENABLED x` in a `LET` that a path selected, and a second path that selects a whole `LET` in an operator of `M` | It knows that equal values of `x` can give different results, because of the `ENABLED` | It forgets that, so it can accept an operator there as the value of a constant that SANY refuses |
 | Something above the [limits](#limits) | Accepted up to the memory of the JVM | `TooDeep` or `TooLarge` |
 
 The differences of the [parser](../syntax/README.md) apply too.
 
 Nothing evaluates a proof. So `ImplicitOperator` and `Unsupported` in the table never refuse something that only a proof, a `USE` or a `HIDE` contains.
 
-TLC 1.8.0 evaluates one kind of expression differently from the semantics of TLA+. With `u <- x` and `v <- x`, it keeps one `x` for both variables between the two actions of `ENABLED (A \cdot B)`, so it can answer `FALSE` where the answer is `TRUE`. We follow the semantics. `oracle/enabled.sh` shows both answers.
+TLC 1.8.0 evaluates some expressions differently from the semantics of TLA+. We follow the semantics, and `oracle/enabled.sh` shows both answers:
+
+- With `u <- x` and `v <- x`, it keeps one `x` for both variables between the two actions of `ENABLED (A \cdot B)`, so it can answer `FALSE` where the answer is `TRUE`.
+- It does not connect an argument with the variables that the body binds. With `Go(p) == ENABLED (p /\ v' = 2)`, it can answer `TRUE` for `Go(v' = 1)`.
 
 ### Limits
 
@@ -114,7 +123,7 @@ TLC 1.8.0 evaluates one kind of expression differently from the semantics of TLA
 | `MAX_EXPRS` | 1,000,000 | Expression nodes of the whole `Spec`. An `INSTANCE` copies definitions, so a short text can ask for many. The largest specification in `tlaplus/Examples` has 8224. |
 | `MAX_EXPORTS` | 100,000 | Names that an `INSTANCE` brings in, counted again for every `INSTANCE` |
 
-Code that walks an expression can recurse. At the limits, `load` uses up to 5 MiB of stack in a dev build and up to 3 MiB in a release build. The default stack of 8 MiB is enough.
+Code that walks an expression can recurse. At the limits, `load` uses up to 6 MiB of stack in a dev build and up to 4 MiB in a release build. The default stack of 8 MiB is enough.
 
 ## Checks
 

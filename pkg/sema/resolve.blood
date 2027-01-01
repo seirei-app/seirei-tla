@@ -43,10 +43,20 @@ priv fn load_and_check(root: str, library: [str]) -> (Builder, Checker) needs { 
     }
     let postponed = std.mem.replace(mut b.postponed, .None)
     if postponed is .Some(error) { fail error }
-    refuse_moved_operators(mut b)?
+    refuse_reentry(b)?
     publish_levels(mut b, mut c)?
+    publish_selections(mut b)
     b.spec.files = loaded.files
     (b, c)
+}
+
+/// The selections for `Spec.selected_parts`. The last path counts if one selects what another selected.
+priv fn publish_selections(mut b: Builder) {
+    let parts: Map<u32, Place> = Map.new()
+    b.selections.for_each { id, layers =>
+        if layers.len() > 0 && layers[layers.len() - 1] is .Whole(path) { parts.insert(id, path) }
+    }
+    b.spec.selected_parts = parts
 }
 
 /// The body of a definition whose text has not been read yet.
@@ -148,23 +158,12 @@ priv fn resolve_unit(ast: syntax.Ast, mut r: Resolver, unit: syntax.Unit, locati
             r.scopes[last].modules.insert(name, id)
         }
         .Use(facts) | .Hide(facts) => {
-            let first = enter_proof(mut r)
+            r.in_proof = true
             let list = resolve_facts(ast, mut r, facts, unit is .Hide(_), location.span.start)?
-            leave_proof(mut r, first)
+            r.in_proof = false
             add_unit(mut r, .Facts(list))
         }
     }
-}
-
-/// Nothing evaluates a proof, so what this package cannot evaluate is no reason to refuse one.
-priv fn enter_proof(mut r: Resolver) -> u64 {
-    r.in_proof = true
-    r.b.spec.exprs.len()
-}
-
-priv fn leave_proof(mut r: Resolver, first: u64) {
-    r.in_proof = false
-    r.b.outline.proof_exprs.push((first, r.b.spec.exprs.len()))
 }
 
 priv fn add_unit(mut r: Resolver, unit: OutlineUnit) {
@@ -510,9 +509,9 @@ priv fn resolve_theorem(
     r.b.spec.modules[r.module.index.to_u64()].theorems.push(id)
     let checked: Option<u32> = .None
     if proof is .Some(found) {
-        let first = enter_proof(mut r)
+        r.in_proof = true
         checked = .Some(resolve_proof_of(ast, mut r, found, end_of_assertion(ast, r, assertion), move goal)?)
-        leave_proof(mut r, first)
+        r.in_proof = false
     }
     add_unit(mut r, .Theorem(add_claim(mut r.b, Claim { definition, body, proof: checked })))
 }
@@ -607,6 +606,7 @@ priv fn resolve_open_instance(
                 Definition { module: r.module, origin: .Some(Origin { instance: id, source: original }), ..definition }
             }
             copy = add_definition(mut r.b, again)
+            if r.b.binders.contains(original) { r.b.binders.insert(copy) }
             made.created.push(copy)
             let replacing: Option<Instance.Id> = if is_shared { .None } else { .Some(id) }
             r.b.outline.remade.insert(copy, Remade { original, instance: replacing, extra: syntax.List { start: 0, count: 0 } })
@@ -745,22 +745,28 @@ priv fn is_itself(spec: Spec, substitution: Substitution) -> bool {
 }
 
 /// A variable needs a shadow when its value is not a variable, or is a variable that the module can also
-/// reach in another way: as the value of another variable, by its own name, or through an argument. See
-/// `Mode`.
+/// reach in another way: as the value of another variable, by its own name, or through an argument. Where
+/// the module binds no state, no variable needs one. See `Expr.Replaced`.
 priv fn make_shadows(mut b: Builder, instance: Instance.Id, substitutions: Vec<Substitution>)
     -> Map<Variable.Id, Variable.Id>
 {
+    let shadows: Map<Variable.Id, Variable.Id> = Map.new()
+    let module = instance_of(b, instance).module
+    let exports = exported_definitions(b.spec, module)
+    let binding = binding_definitions(b.spec, exports)
+    if binding.is_empty() { return shadows }
     let uses: Map<Variable.Id, u64> = Map.new()
     for substitution in substitutions {
         if value_variable(b.spec, substitution) is .Some(id) { uses.insert(id, (uses.lookup(id) ?? 0) + 1) }
     }
-    let module = instance_of(b, instance).module
     for id in outer_variables(b.spec, module) {
         let is_replaced = std.slice.any(substitutions, { substitution => substitution.target == .Variable(id) })
         if !is_replaced { uses.insert(id, (uses.lookup(id) ?? 0) + 1) }
     }
-    let takes_actions = uses.len() > 0 && binds_a_parameter(b.spec, module)
-    let shadows: Map<Variable.Id, Variable.Id> = Map.new()
+    // With `Op(p) == ENABLED (p /\ u' = 1)` and `u <- x`, the two primed variables in `I!Op(x' = 2)` differ.
+    let takes_actions = std.slice.any(exports, { id =>
+        binding.contains(id) && definition_of(b.spec, id).parameters.count > 0
+    })
     for substitution in substitutions {
         let .Variable(id) = substitution.target else { continue }
         if value_variable(b.spec, substitution) is .Some(value) && (uses.lookup(value) ?? 0) == 1 {
@@ -789,55 +795,13 @@ priv fn outer_variables(spec: Spec, module: Module.Id) -> Vec<Variable.Id> {
     found
 }
 
-/// Whether the module exports an operator with a parameter under `ENABLED` or next to `\cdot`. With
-/// `Op(p) == ENABLED (p /\ u' = 1)` and `u <- x`, the two primed variables in `I!Op(x' = 2)` differ.
-priv fn binds_a_parameter(spec: Spec, module: Module.Id) -> bool {
+/// The definitions that an `INSTANCE` of the module brings in.
+priv fn exported_definitions(spec: Spec, module: Module.Id) -> Vec<Definition.Id> {
     let exports: Vec<Definition.Id> = []
     for entry in spec.modules[module.index.to_u64()].scope.names.values() {
         if !entry.local && entry.named is .Symbol(.Definition(id)) { exports.push(id) }
     }
-    let usages = measure_definitions(spec, find_needs(spec, exports, { _ => false }).definitions, Map.new())
-    std.slice.any(exports, { id =>
-        std.slice.any(locals_in(spec, definition_of(spec, id).parameters), { parameter =>
-            let .Some(usage) = usages.get_view(id) else { return false }
-            reads_bound_state(usage.locals.lookup(parameter) ?? NO_SHIFTS)
-        })
-    })
-}
-
-/// Refuses `I!Op(LAMBDA a : a' = 1)` for `Op(F(_)) == ENABLED F(u)`. The copy of `Op` has the value of
-/// `u` where it gives `u` to `F`, so an `F` that primes its parameter would prime the wrong variable.
-/// An operator parameter that is passed on gets the same restriction.
-priv fn refuse_moved_operators(mut b: Builder) fails { Error } {
-    if b.bound_operators.is_empty() { return }
-    let all = [Definition.Id { index: i.to_u32() } for i in 0..b.spec.definitions.len()]
-    let usages = measure_definitions(b.spec, all, Map.new())
-    loop {
-        let before = b.bound_operators.len()
-        let next_proof: u64 = 0
-        for i in 0..b.spec.exprs.len() {
-            let proofs = b.outline.proof_exprs.len()
-            while next_proof < proofs && b.outline.proof_exprs[next_proof].1 <= i { next_proof += 1 }
-            if next_proof < proofs && b.outline.proof_exprs[next_proof].0 <= i { continue }
-            let .Apply { operator: .Definition(id), arguments } = b.spec.exprs[i] else { continue }
-            let parameters = locals_in(b.spec, definition_of(b.spec, id).parameters)
-            for at in 0..parameters.len() {
-                if !b.bound_operators.contains(parameters[at]) { continue }
-                let argument = b.spec.arguments.items(arguments)[at]
-                if moves_own_parameter(b.spec, usages, argument) {
-                    let name = b.spec.text(definition_of(b.spec, id).name)
-                    let construct = "an operator that primes its parameter, as an argument of `$name`"
-                    fail error_at(b, .Unsupported { construct }, b.spec.places[i])
-                }
-                let usage = no_usage()
-                measure_argument(b.spec, usages, Map.new(), argument, HERE, mut usage)
-                for local in usage.locals.keys() {
-                    if local_of(b, local).arity > 0 { b.bound_operators.insert(local) }
-                }
-            }
-        }
-        if b.bound_operators.len() == before { return }
-    }
+    exports
 }
 
 /// The variable that is the whole value of a variable.

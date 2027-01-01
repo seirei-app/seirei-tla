@@ -1,289 +1,5 @@
 namespace sema
 
-/// Where a part of an expression reads the state, relative to the whole. `'` reads the next state,
-/// and `ENABLED` and `\cdot` bind a state of their own.
-@derive(Copy, Eq)
-priv enum Slot { Now, Next, Bound }
-
-/// The states that a part reads for its unprimed and for its primed variables. `SAME` is the part that
-/// reads what the whole reads.
-@derive(Copy, Eq)
-priv struct Shift {
-    priv now: Slot
-    priv next: Slot
-}
-
-const SAME: Shift = Shift { now: .Now, next: .Next }
-
-priv fn Shift.primed(shift: Shift) -> Shift { Shift { now: shift.next, next: shift.next } }
-
-priv fn Shift.enabled(shift: Shift) -> Shift { Shift { now: shift.now, next: .Bound } }
-
-priv fn Shift.after_cdot(shift: Shift) -> Shift { Shift { now: .Bound, next: shift.next } }
-
-priv fn Shift.pick(shift: Shift, slot: Slot) -> Slot {
-    match slot {
-        .Now => shift.now
-        .Next => shift.next
-        .Bound => .Bound
-    }
-}
-
-priv fn Shift.then(outer: Shift, inner: Shift) -> Shift {
-    Shift { now: outer.pick(inner.now), next: outer.pick(inner.next) }
-}
-
-/// A set of `Shift`s.
-@derive(Copy, Eq)
-priv struct Shifts { priv bits: u32 }
-
-priv fn slot_index(slot: Slot) -> u32 {
-    match slot {
-        .Now => 0
-        .Next => 1
-        .Bound => 2
-    }
-}
-
-priv fn slot_at(index: u32) -> Slot {
-    match index {
-        0 => .Now
-        1 => .Next
-        _ => .Bound
-    }
-}
-
-priv fn Shifts.with(shifts: Shifts, shift: Shift) -> Shifts {
-    let bit: u32 = 1
-    Shifts { bits: shifts.bits | bit << (slot_index(shift.now) * 3 + slot_index(shift.next)) }
-}
-
-priv fn shifts_in(shifts: Shifts) -> Vec<Shift> {
-    let found: Vec<Shift> = []
-    for index in 0u32..9 {
-        if shifts.bits >> index & 1 == 1 {
-            found.push(Shift { now: slot_at(index / 3), next: slot_at(index % 3) })
-        }
-    }
-    found
-}
-
-priv const NO_SHIFTS: Shifts = Shifts { bits: 0 }
-
-/// Only `SAME`.
-priv const HERE: Shifts = Shifts { bits: 2 }
-
-priv fn Shifts.map(shifts: Shifts, change: Shift -> Shift) -> Shifts {
-    let changed = NO_SHIFTS
-    for shift in shifts_in(shifts) { changed = changed.with(change(shift)) }
-    changed
-}
-
-priv fn Shifts.then(outer: Shifts, inner: Shifts) -> Shifts {
-    let both = NO_SHIFTS
-    for first in shifts_in(outer) {
-        for second in shifts_in(inner) { both = both.with(first.then(second)) }
-    }
-    both
-}
-
-/// Whether a part reads a state that `ENABLED` or `\cdot` binds.
-priv fn reads_bound_state(shifts: Shifts) -> bool {
-    std.slice.any(shifts_in(shifts), { shift => shift.now == .Bound || shift.next == .Bound })
-}
-
-priv fn Shifts.or(a: Shifts, b: Shifts) -> Shifts { Shifts { bits: a.bits | b.bits } }
-
-/// How an expression or a definition depends on what its surroundings give it.
-priv struct Usage {
-    /// The states in which it reads a variable that has a shadow. The bound state is not one of them,
-    /// because the surroundings cannot change it.
-    priv reads_now: bool
-    priv reads_next: bool
-    /// Where the locals occur that it does not bind itself. For a definition these include its
-    /// parameters.
-    priv locals: Map<Local.Id, Shifts>
-}
-
-priv fn no_usage() -> Usage { Usage { reads_now: false, reads_next: false, locals: Map.new() } }
-
-priv fn Usage.read(mut usage: Usage, slot: Slot) {
-    match slot {
-        .Now => usage.reads_now = true
-        .Next => usage.reads_next = true
-        .Bound => {}
-    }
-}
-
-priv fn Usage.occur(mut usage: Usage, id: Local.Id, shifts: Shifts) {
-    usage.locals.insert(id, (usage.locals.lookup(id) ?? NO_SHIFTS).or(shifts))
-}
-
-/// Adds what an expression depends on when it stands at `shifts`. `known` holds the definitions.
-priv fn measure(
-    spec: Spec,
-    known: Map<Definition.Id, Usage>,
-    shadowed: Map<Variable.Id, Variable.Id>,
-    id: Expr.Id,
-    shifts: Shifts,
-    mut usage: Usage,
-) {
-    let expr = expr_of(spec, id)
-    match expr {
-        .Apply { operator, arguments } => {
-            measure_call(spec, known, shadowed, operator, spec.arguments.items(arguments), shifts, mut usage)
-        }
-        .BoxAction { action, subscript } | .AngleAction { action, subscript } => {
-            measure(spec, known, shadowed, action, shifts, mut usage)
-            measure(spec, known, shadowed, subscript, with_primes(shifts), mut usage)
-        }
-        .Fairness { action, subscript, enabled, .. } => {
-            let all = shifts.or(shifts.map { shift => shift.enabled() })
-            measure(spec, known, shadowed, action, all, mut usage)
-            measure(spec, known, shadowed, subscript, with_primes(all), mut usage)
-            if enabled is .Some(part) { measure(spec, known, shadowed, part, shifts, mut usage) }
-        }
-        _ => {
-            for child in children(spec, expr) { measure(spec, known, shadowed, child, shifts, mut usage) }
-        }
-    }
-}
-
-priv fn with_primes(shifts: Shifts) -> Shifts { shifts.or(shifts.map { shift => shift.primed() }) }
-
-priv fn measure_call(
-    spec: Spec,
-    known: Map<Definition.Id, Usage>,
-    shadowed: Map<Variable.Id, Variable.Id>,
-    operator: Symbol,
-    arguments: [Argument],
-    shifts: Shifts,
-    mut usage: Usage,
-) {
-    measure_symbol(spec, known, shadowed, operator, shifts, mut usage)
-    for i in 0..arguments.len() {
-        let inner = shifts.or(shifts.then(parameter_shifts(spec, known, operator, i)))
-        if operator is .Builtin(builtin) { inner = shifts.then(builtin_shifts(builtin, i)) }
-        measure_argument(spec, known, shadowed, arguments[i], inner, mut usage)
-    }
-}
-
-priv fn measure_argument(
-    spec: Spec,
-    known: Map<Definition.Id, Usage>,
-    shadowed: Map<Variable.Id, Variable.Id>,
-    argument: Argument,
-    shifts: Shifts,
-    mut usage: Usage,
-) {
-    match argument {
-        .Expr(id) | .Lambda { body: id, .. } => measure(spec, known, shadowed, id, shifts, mut usage)
-        .Operator(symbol) => measure_symbol(spec, known, shadowed, symbol, shifts, mut usage)
-    }
-}
-
-priv fn measure_symbol(
-    spec: Spec,
-    known: Map<Definition.Id, Usage>,
-    shadowed: Map<Variable.Id, Variable.Id>,
-    symbol: Symbol,
-    shifts: Shifts,
-    mut usage: Usage,
-) {
-    match symbol {
-        .Variable(id) => {
-            if shadowed.contains(id) {
-                for shift in shifts_in(shifts) { usage.read(shift.now) }
-            }
-        }
-        .Local(id) => usage.occur(id, shifts)
-        .Definition(id) => {
-            let .Some(inner) = known.get_view(id) else { return }
-            for shift in shifts_in(shifts) {
-                if inner.reads_now { usage.read(shift.now) }
-                if inner.reads_next { usage.read(shift.next) }
-            }
-            let parameters = spec.local_lists.items(definition_of(spec, id).parameters)
-            inner.locals.for_each { local, places =>
-                if !std.slice.any(parameters, { id => id == local }) { usage.occur(local, shifts.then(places)) }
-            }
-        }
-        .Constant(_) | .Builtin(_) => {}
-    }
-}
-
-priv fn parameter_shifts(spec: Spec, known: Map<Definition.Id, Usage>, operator: Symbol, at: u64) -> Shifts {
-    let .Definition(id) = operator else { return NO_SHIFTS }
-    let .Some(usage) = known.get_view(id) else { return NO_SHIFTS }
-    usage.locals.lookup(spec.local_lists.items(definition_of(spec, id).parameters)[at]) ?? NO_SHIFTS
-}
-
-priv fn builtin_shifts(builtin: Builtin, argument: u64) -> Shifts {
-    match builtin {
-        .Prime => NO_SHIFTS.with(SAME.primed())
-        .Unchanged => with_primes(HERE)
-        .Enabled => NO_SHIFTS.with(SAME.enabled())
-        .Cdot => NO_SHIFTS.with(if argument == 0 { SAME.enabled() } else { SAME.after_cdot() })
-        _ => HERE
-    }
-}
-
-/// Whether the text of an operator uses one of its parameters in another state than that of the call.
-priv fn moves_own_parameter(spec: Spec, known: Map<Definition.Id, Usage>, operator: Argument) -> bool {
-    match operator {
-        .Operator(.Builtin(builtin)) => builtin is .Prime | .Unchanged | .Enabled | .Cdot
-        .Operator(.Definition(id)) => {
-            let .Some(usage) = known.get_view(id) else { return false }
-            moves_any(usage, locals_in(spec, definition_of(spec, id).parameters))
-        }
-        .Lambda { parameters, body } => {
-            let usage = no_usage()
-            measure(spec, known, Map.new(), body, HERE, mut usage)
-            moves_any(usage, locals_in(spec, parameters))
-        }
-        .Expr(_) | .Operator(_) => false
-    }
-}
-
-priv fn moves_any(usage: Usage, parameters: Vec<Local.Id>) -> bool {
-    std.slice.any(parameters, { id => (usage.locals.lookup(id) ?? HERE) != HERE })
-}
-
-/// Measures every definition of `ids`. Definitions can refer to each other, so it repeats until
-/// nothing changes. That takes two rounds unless there is recursion.
-priv fn measure_definitions(
-    spec: Spec,
-    ids: Vec<Definition.Id>,
-    shadowed: Map<Variable.Id, Variable.Id>,
-) -> Map<Definition.Id, Usage> {
-    let known: Map<Definition.Id, Usage> = Map.new()
-    loop {
-        let changed = false
-        for id in ids {
-            let usage = no_usage()
-            for part in body_parts(spec, definition_of(spec, id).body) {
-                measure(spec, known, shadowed, part, HERE, mut usage)
-            }
-            if !(known.get_view(id) is .Some(before) && is_same(before, usage)) {
-                changed = true
-                known.insert(id, usage)
-            }
-        }
-        if !changed { return known }
-    }
-}
-
-/// Usages only grow, so equal sizes mean equal contents.
-priv fn is_same(a: Usage, b: Usage) -> bool { weight(a) == weight(b) }
-
-priv fn weight(usage: Usage) -> u64 {
-    let total: u64 = 0
-    if usage.reads_now { total += 1 }
-    if usage.reads_next { total += 1 }
-    usage.locals.for_each { _, shifts => total += 1 + shifts_in(shifts).len() }
-    total
-}
-
 /// The expressions of a body: one, or those of a sequent and the sequents inside it.
 priv fn body_parts(spec: Spec, body: Body) -> Vec<Expr.Id> {
     let parts: Vec<Expr.Id> = []
@@ -308,42 +24,43 @@ priv fn sequent_parts(spec: Spec, id: Sequent.Id, mut parts: Vec<Expr.Id>) {
     parts.push(sequent.goal)
 }
 
-/// The definitions that `roots` need, and which of them need one of `replaced`.
-priv struct Needs {
-    priv definitions: Vec<Definition.Id>
-    priv affected: Set<Definition.Id>
+/// Whether the operator binds a state: the next one, or the one between two actions.
+priv fn binds_state(symbol: Symbol) -> bool { symbol is .Builtin(.Enabled) | .Builtin(.Cdot) }
+
+/// The definitions below `roots` that can bind a state.
+priv fn binding_definitions(spec: Spec, roots: Vec<Definition.Id>) -> Set<Definition.Id> {
+    users_of(spec, roots, { symbol => binds_state(symbol) })
 }
 
-priv fn find_needs(spec: Spec, roots: Vec<Definition.Id>, is_replaced: Symbol -> bool) -> Needs {
-    let definitions: Vec<Definition.Id> = []
+/// The definitions that `roots` need, themselves included, and that mention a wanted symbol.
+/// They can also do so through another definition.
+priv fn users_of(spec: Spec, roots: Vec<Definition.Id>, is_wanted: Symbol -> bool) -> Set<Definition.Id> {
     let seen: Set<Definition.Id> = Set.new()
     let users: Map<Definition.Id, Vec<Definition.Id>> = Map.new()
-    let affected: Set<Definition.Id> = Set.new()
+    let found: Set<Definition.Id> = Set.new()
     let pending = roots.clone()
     while (try pending.pop()).ok() is .Some(id) {
         if !seen.insert(id) { continue }
-        definitions.push(id)
         for symbol in symbols_of(spec, id) {
             if symbol is .Definition(used) {
                 users.push_entry(used, id)
                 pending.push(used)
-            } else if is_replaced(symbol) {
-                affected.insert(id)
+            } else if is_wanted(symbol) {
+                found.insert(id)
             }
         }
     }
-    let spreading = affected.items()
+    let spreading = found.items()
     while (try spreading.pop()).ok() is .Some(id) {
         for user in users.lookup(id) ?? [] {
-            if affected.insert(user) { spreading.push(user) }
+            if found.insert(user) { spreading.push(user) }
         }
     }
-    definitions.sort_by { a, b => a.index.cmp(b.index) }
-    Needs { definitions, affected }
+    found
 }
 
 /// The symbols that the body of a definition mentions. It counts as mentioning the definitions of its
-/// `LET`s.
+/// `LET`s. A fairness condition mentions `ENABLED`, because its meaning does.
 priv fn symbols_of(spec: Spec, id: Definition.Id) -> Vec<Symbol> {
     let found: Vec<Symbol> = []
     let pending = body_parts(spec, definition_of(spec, id).body)
@@ -359,6 +76,8 @@ priv fn symbols_of(spec: Spec, id: Definition.Id) -> Vec<Symbol> {
             .Let { definitions, .. } => {
                 for definition in spec.definition_lists.items(definitions) { found.push(.Definition(definition)) }
             }
+            .Fairness { .. } => found.push(.Builtin(.Enabled))
+            .Replaced { shadow, .. } => found.push(.Variable(shadow))
             _ => {}
         }
         visit_children(spec, expr, { child => pending.push(child) })

@@ -1534,63 +1534,31 @@ level	RootOperatorParameterForVariable	A	0	3,1,1,0,	-
 level	RootOperatorParameterForVariable	J!Op	1	3,1,1,,	-
 module	Inner	other
 module	RootOperatorParameterForVariable	other
-differences/RootOutsideOperatorUnderEnabled.tla	ok	oracle/quirks/differences/RootOutsideOperatorUnderEnabled.tla	oracle/quirks/differences	1426
-RootOutsideOperatorUnderEnabled:5:13	builtin	ENABLED
-RootOutsideOperatorUnderEnabled:5:22	local	F	RootOutsideOperatorUnderEnabled:5:4
-RootOutsideOperatorUnderEnabled:5:24	variable	u	RootOutsideOperatorUnderEnabled:4:11
-RootOutsideOperatorUnderEnabled:5:27	builtin	\land
-RootOutsideOperatorUnderEnabled:5:30	variable	v	RootOutsideOperatorUnderEnabled:4:14
-RootOutsideOperatorUnderEnabled:5:31	builtin	'
-RootOutsideOperatorUnderEnabled:5:33	builtin	=
-RootOutsideOperatorUnderEnabled:7:31	variable	x	RootOutsideOperatorUnderEnabled:2:10
-RootOutsideOperatorUnderEnabled:7:39	variable	x	RootOutsideOperatorUnderEnabled:2:10
-RootOutsideOperatorUnderEnabled:8:13	definition	I!Op	RootOutsideOperatorUnderEnabled:5:1
-RootOutsideOperatorUnderEnabled:8:29	local	a	RootOutsideOperatorUnderEnabled:8:25
-RootOutsideOperatorUnderEnabled:8:31	builtin	=
-RootOutsideOperatorUnderEnabled:9:11	definition	I!Op	RootOutsideOperatorUnderEnabled:5:1
-RootOutsideOperatorUnderEnabled:9:27	local	a	RootOutsideOperatorUnderEnabled:9:23
-RootOutsideOperatorUnderEnabled:9:28	builtin	'
-RootOutsideOperatorUnderEnabled:9:30	builtin	=
-level	Inner	Op	1	2,0,0,1,	;u=2,v=1;;F/0/u;u,v;u,v
-level	RootOutsideOperatorUnderEnabled	Harmless	1	-	;u=2,x=1;F/0=0;;x;x
-level	RootOutsideOperatorUnderEnabled	I!Op	1	2,0,0,1,	;x=1;;F/0/u;x;x
-level	RootOutsideOperatorUnderEnabled	Primes	1	-	;u=1,x=1;F/0=2;;x;x
-module	Inner	other
-module	RootOutsideOperatorUnderEnabled	other
-differences/RootPathIntoSelectedLet.tla	ok	oracle/quirks/differences/RootPathIntoSelectedLet.tla	oracle/quirks/differences	824
-RootPathIntoSelectedLet:10:6	definition	B	RootPathIntoSelectedLet:9:1
-RootPathIntoSelectedLet:10:6	selection	B	RootPathIntoSelectedLet:5:9
-RootPathIntoSelectedLet:5:9	variable	u	RootPathIntoSelectedLet:4:10
-RootPathIntoSelectedLet:7:27	variable	x	RootPathIntoSelectedLet:2:10
-RootPathIntoSelectedLet:8:37	variable	x	RootPathIntoSelectedLet:2:10
-RootPathIntoSelectedLet:8:43	definition	J!Op	RootPathIntoSelectedLet:5:1
-RootPathIntoSelectedLet:9:6	definition	A	RootPathIntoSelectedLet:8:1
-RootPathIntoSelectedLet:9:6	selection	A	RootPathIntoSelectedLet:8:6
-level	M	Op	1	-	u;u=2;;;u;
-level	RootPathIntoSelectedLet	A	1	-	x;x=1;;;x;
-level	RootPathIntoSelectedLet	B	1	-	x;x=1;;;x;
-level	RootPathIntoSelectedLet	C	1	-	x;x=3;;;x;
-level	RootPathIntoSelectedLet	K!Op	1	-	x;x=1;;;x;
-module	M	other
-module	RootPathIntoSelectedLet	other
-differences/RootRecursive.tla	ok	oracle/quirks/differences/RootRecursive.tla	oracle/quirks/differences	634
-RootRecursive:6:10	builtin	ENABLED
-RootRecursive:6:18	local	p	RootRecursive:6:4
-RootRecursive:6:20	builtin	\land
-RootRecursive:6:23	definition	Go	RootRecursive:6:1
-RootRecursive:6:26	local	p	RootRecursive:6:4
-RootRecursive:7:11	variable	u	RootRecursive:4:11
-RootRecursive:7:12	builtin	'
-RootRecursive:7:14	builtin	=
-RootRecursive:7:8	definition	Go	RootRecursive:6:1
-RootRecursive:9:27	variable	x	RootRecursive:2:10
-RootRecursive:9:35	variable	x	RootRecursive:2:10
+differences/RootReentry.tla	ok	oracle/quirks/differences/RootReentry.tla	oracle/quirks/differences	840
+RootReentry:5:11	builtin	=
+RootReentry:5:15	builtin	\land
+RootReentry:5:18	builtin	ENABLED
+RootReentry:5:27	variable	u	RootReentry:4:10
+RootReentry:5:28	builtin	'
+RootReentry:5:30	builtin	=
+RootReentry:5:8	variable	u	RootReentry:4:10
+RootReentry:5:9	builtin	'
+RootReentry:6:13	builtin	ENABLED
+RootReentry:6:22	local	p	RootReentry:6:7
+RootReentry:6:24	builtin	\land
+RootReentry:6:27	variable	u	RootReentry:4:10
+RootReentry:6:28	builtin	'
+RootReentry:6:30	builtin	=
+RootReentry:8:27	variable	x	RootReentry:2:10
+RootReentry:9:12	definition	I!Given	RootReentry:6:1
+RootReentry:9:20	definition	I!Can	RootReentry:5:1
 level	M	Can	2	-	;u=1;;;u;u
-level	M	Go	1	2,1,0,,	-
-level	RootRecursive	I!Can	2	-	;x=1;;;x;x
-level	RootRecursive	I!Go	1	2,1,0,,	-
+level	M	Given	1	2,0,0,,	;u=1;;;u;u
+level	RootReentry	Entered	1	-	;x=1;;;x;x
+level	RootReentry	I!Can	2	-	;x=1;;;x;x
+level	RootReentry	I!Given	1	2,0,0,,	;x=1;;;x;x
 module	M	other
-module	RootRecursive	other
+module	RootReentry	other
 differences/RootSelectorOfAnUnfinishedFunction.tla	ok	oracle/quirks/differences/RootSelectorOfAnUnfinishedFunction.tla	oracle/quirks/differences	377
 RootSelectorOfAnUnfinishedFunction:3:17	definition	F	RootSelectorOfAnUnfinishedFunction:3:1
 RootSelectorOfAnUnfinishedFunction:3:17	selection	F	RootSelectorOfAnUnfinishedFunction:3:1
@@ -2761,6 +2729,853 @@ level	RootInstance	Same!E9	1	-	;x=1;;;x;x
 level	RootInstance	Same!Set	2	1,0,0,,;2,1,1,,	-
 module	Inner	other
 module	RootInstance	other
+enabled/RootMoved.tla	ok	oracle/quirks/enabled/RootMoved.tla	oracle/quirks/enabled	11250
+Moved:10:16	builtin	ENABLED
+Moved:10:25	local	F	Moved:10:7
+Moved:10:27	variable	u	Moved:4:11
+Moved:10:30	builtin	\land
+Moved:10:33	variable	u	Moved:4:11
+Moved:10:34	builtin	'
+Moved:10:36	builtin	=
+Moved:11:17	builtin	ENABLED
+Moved:11:27	local	F	Moved:11:8
+Moved:11:29	variable	u	Moved:4:11
+Moved:11:32	builtin	\land
+Moved:11:35	variable	v	Moved:4:14
+Moved:11:36	builtin	'
+Moved:11:38	builtin	=
+Moved:11:43	builtin	\cdot
+Moved:11:50	variable	u	Moved:4:11
+Moved:11:52	builtin	=
+Moved:11:56	builtin	\land
+Moved:11:59	variable	v	Moved:4:14
+Moved:11:61	builtin	=
+Moved:11:65	builtin	\land
+Moved:11:68	variable	u	Moved:4:11
+Moved:11:69	builtin	'
+Moved:11:71	builtin	=
+Moved:11:73	variable	v	Moved:4:14
+Moved:11:75	builtin	\land
+Moved:11:78	variable	v	Moved:4:14
+Moved:11:79	builtin	'
+Moved:11:81	builtin	=
+Moved:11:83	variable	v	Moved:4:14
+Moved:12:16	builtin	ENABLED
+Moved:12:26	variable	u	Moved:4:11
+Moved:12:27	builtin	'
+Moved:12:29	builtin	=
+Moved:12:33	builtin	\land
+Moved:12:36	variable	v	Moved:4:14
+Moved:12:37	builtin	'
+Moved:12:39	builtin	=
+Moved:12:44	builtin	\cdot
+Moved:12:51	local	F	Moved:12:7
+Moved:12:53	variable	u	Moved:4:11
+Moved:12:56	builtin	\land
+Moved:12:59	variable	u	Moved:4:11
+Moved:12:60	builtin	'
+Moved:12:62	builtin	=
+Moved:12:64	variable	v	Moved:4:14
+Moved:12:66	builtin	\land
+Moved:12:69	variable	v	Moved:4:14
+Moved:12:70	builtin	'
+Moved:12:72	builtin	=
+Moved:12:74	variable	v	Moved:4:14
+Moved:13:15	definition	Given	Moved:9:1
+Moved:13:21	local	G	Moved:13:6
+Moved:14:16	definition	Go	Moved:6:1
+Moved:14:19	variable	u	Moved:4:11
+Moved:14:20	builtin	'
+Moved:14:22	builtin	=
+Moved:14:31	definition	Go	Moved:6:1
+Moved:14:34	variable	u	Moved:4:11
+Moved:14:35	builtin	'
+Moved:14:37	builtin	=
+Moved:14:41	builtin	\land
+Moved:14:44	variable	v	Moved:4:14
+Moved:14:45	builtin	'
+Moved:14:47	builtin	=
+Moved:14:56	definition	Mid	Moved:8:1
+Moved:14:60	variable	u	Moved:4:11
+Moved:14:62	builtin	=
+Moved:14:66	builtin	\land
+Moved:14:69	variable	v	Moved:4:14
+Moved:14:71	builtin	=
+Moved:14:80	definition	Mid	Moved:8:1
+Moved:14:84	variable	u	Moved:4:11
+Moved:14:86	builtin	=
+Moved:14:88	variable	v	Moved:4:14
+Moved:15:12	builtin	ENABLED
+Moved:15:21	variable	u	Moved:4:11
+Moved:15:22	builtin	'
+Moved:15:24	builtin	=
+Moved:15:28	builtin	\land
+Moved:15:31	variable	v	Moved:4:14
+Moved:15:32	builtin	'
+Moved:15:34	builtin	=
+Moved:15:40	builtin	ENABLED
+Moved:15:49	variable	u	Moved:4:11
+Moved:15:50	builtin	'
+Moved:15:52	builtin	=
+Moved:15:56	builtin	\land
+Moved:15:59	variable	u	Moved:4:11
+Moved:15:60	builtin	'
+Moved:15:62	builtin	=
+Moved:17:13	variable	u	Moved:4:11
+Moved:17:14	builtin	'
+Moved:17:16	builtin	=
+Moved:17:20	builtin	\land
+Moved:17:23	variable	v	Moved:4:14
+Moved:17:24	builtin	'
+Moved:17:26	builtin	=
+Moved:17:3	builtin	ENABLED
+Moved:17:31	builtin	\cdot
+Moved:17:38	variable	u	Moved:4:11
+Moved:17:40	builtin	/=
+Moved:17:42	variable	v	Moved:4:14
+Moved:17:44	builtin	\land
+Moved:17:47	variable	u	Moved:4:11
+Moved:17:48	builtin	'
+Moved:17:50	builtin	=
+Moved:17:52	variable	v	Moved:4:14
+Moved:17:54	builtin	\land
+Moved:17:57	variable	v	Moved:4:14
+Moved:17:58	builtin	'
+Moved:17:60	builtin	=
+Moved:17:62	variable	v	Moved:4:14
+Moved:18:13	variable	u	Moved:4:11
+Moved:18:14	builtin	'
+Moved:18:16	builtin	=
+Moved:18:20	builtin	\land
+Moved:18:23	variable	v	Moved:4:14
+Moved:18:24	builtin	'
+Moved:18:26	builtin	=
+Moved:18:3	builtin	ENABLED
+Moved:18:31	builtin	\cdot
+Moved:18:38	variable	u	Moved:4:11
+Moved:18:40	builtin	=
+Moved:18:42	variable	v	Moved:4:14
+Moved:18:44	builtin	\land
+Moved:18:47	variable	u	Moved:4:11
+Moved:18:48	builtin	'
+Moved:18:50	builtin	=
+Moved:18:52	variable	v	Moved:4:14
+Moved:18:54	builtin	\land
+Moved:18:57	variable	v	Moved:4:14
+Moved:18:58	builtin	'
+Moved:18:60	builtin	=
+Moved:18:62	variable	v	Moved:4:14
+Moved:6:16	local	n	Moved:6:7
+Moved:6:18	builtin	=
+Moved:6:27	builtin	ENABLED
+Moved:6:36	local	p	Moved:6:4
+Moved:6:38	builtin	\land
+Moved:6:41	variable	v	Moved:4:14
+Moved:6:42	builtin	'
+Moved:6:44	builtin	=
+Moved:6:54	definition	Go	Moved:6:1
+Moved:6:57	local	p	Moved:6:4
+Moved:6:60	local	n	Moved:6:7
+Moved:6:62	definition	-	Naturals:17:2
+Moved:8:101	definition	-	Naturals:17:2
+Moved:8:17	local	n	Moved:8:8
+Moved:8:19	builtin	=
+Moved:8:28	builtin	ENABLED
+Moved:8:38	variable	u	Moved:4:11
+Moved:8:39	builtin	'
+Moved:8:41	builtin	=
+Moved:8:45	builtin	\land
+Moved:8:48	variable	v	Moved:4:14
+Moved:8:49	builtin	'
+Moved:8:51	builtin	=
+Moved:8:56	builtin	\cdot
+Moved:8:63	local	p	Moved:8:5
+Moved:8:65	builtin	\land
+Moved:8:68	variable	u	Moved:4:11
+Moved:8:69	builtin	'
+Moved:8:71	builtin	=
+Moved:8:73	variable	v	Moved:4:14
+Moved:8:75	builtin	\land
+Moved:8:78	variable	v	Moved:4:14
+Moved:8:79	builtin	'
+Moved:8:81	builtin	=
+Moved:8:83	variable	v	Moved:4:14
+Moved:8:92	definition	Mid	Moved:8:1
+Moved:8:96	local	p	Moved:8:5
+Moved:8:99	local	n	Moved:8:8
+Moved:9:16	builtin	ENABLED
+Moved:9:25	local	F	Moved:9:7
+Moved:9:27	variable	u	Moved:4:11
+Moved:9:30	builtin	\land
+Moved:9:33	variable	v	Moved:4:14
+Moved:9:34	builtin	'
+Moved:9:36	builtin	=
+RootMoved:10:105	definition	Prime	RootMoved:8:1
+RootMoved:10:26	local	a	RootMoved:10:22
+RootMoved:10:27	builtin	'
+RootMoved:10:29	builtin	=
+RootMoved:10:3	definition	Same!Before	Moved:11:1
+RootMoved:10:35	definition	Same!After	Moved:12:1
+RootMoved:10:57	local	a	RootMoved:10:53
+RootMoved:10:59	builtin	=
+RootMoved:10:65	definition	Same!After	Moved:12:1
+RootMoved:10:87	local	a	RootMoved:10:83
+RootMoved:10:89	builtin	=
+RootMoved:10:95	definition	Same!Pass	Moved:13:1
+RootMoved:11:107	local	a	RootMoved:11:103
+RootMoved:11:108	builtin	'
+RootMoved:11:110	builtin	=
+RootMoved:11:19	definition	Next1!Given	Moved:9:1
+RootMoved:11:42	local	a	RootMoved:11:38
+RootMoved:11:43	builtin	'
+RootMoved:11:45	builtin	=
+RootMoved:11:51	definition	Next1!Twice	Moved:10:1
+RootMoved:11:74	local	a	RootMoved:11:70
+RootMoved:11:75	builtin	'
+RootMoved:11:77	builtin	=
+RootMoved:11:83	definition	Next1!Before	Moved:11:1
+RootMoved:12:109	definition	Prime	RootMoved:8:1
+RootMoved:12:27	local	a	RootMoved:12:23
+RootMoved:12:28	builtin	'
+RootMoved:12:3	definition	Next1!Before	Moved:11:1
+RootMoved:12:30	builtin	=
+RootMoved:12:36	definition	Next1!After	Moved:12:1
+RootMoved:12:59	local	a	RootMoved:12:55
+RootMoved:12:61	builtin	=
+RootMoved:12:67	definition	Next1!After	Moved:12:1
+RootMoved:12:90	local	a	RootMoved:12:86
+RootMoved:12:92	builtin	=
+RootMoved:12:98	definition	Next1!Pass	Moved:13:1
+RootMoved:13:48	variable	x	RootMoved:5:10
+RootMoved:13:56	variable	x	RootMoved:5:10
+RootMoved:13:61	definition	J!Plain	Moved:15:1
+RootMoved:14:13	definition	SameLet	RootMoved:13:1
+RootMoved:14:13	selection	SameLet	RootMoved:13:14
+RootMoved:15:15	definition	SamePart	RootMoved:14:1
+RootMoved:15:15	selection	SamePart	Moved:15:12
+RootMoved:15:37	definition	SamePart	RootMoved:14:1
+RootMoved:15:37	selection	SamePart	Moved:15:40
+RootMoved:15:59	definition	SamePart	RootMoved:14:1
+RootMoved:15:59	selection	SamePart	Moved:17:3
+RootMoved:15:84	definition	SamePart	RootMoved:14:1
+RootMoved:15:84	selection	SamePart	Moved:18:3
+RootMoved:16:11	definition	SamePart	RootMoved:14:1
+RootMoved:16:11	selection	SamePart	Moved:15:21
+RootMoved:16:3	builtin	ENABLED
+RootMoved:17:49	variable	x	RootMoved:5:10
+RootMoved:17:51	definition	+	Naturals:15:2
+RootMoved:17:61	variable	x	RootMoved:5:10
+RootMoved:17:66	definition	J!Plain	Moved:15:1
+RootMoved:18:14	definition	Next1Let	RootMoved:17:1
+RootMoved:18:14	selection	Next1Let	RootMoved:17:15
+RootMoved:19:16	definition	Next1Part	RootMoved:18:1
+RootMoved:19:16	selection	Next1Part	Moved:15:12
+RootMoved:19:39	definition	Next1Part	RootMoved:18:1
+RootMoved:19:39	selection	Next1Part	Moved:15:40
+RootMoved:19:62	definition	Next1Part	RootMoved:18:1
+RootMoved:19:62	selection	Next1Part	Moved:17:3
+RootMoved:19:88	definition	Next1Part	RootMoved:18:1
+RootMoved:19:88	selection	Next1Part	Moved:18:3
+RootMoved:20:11	definition	Next1Part	RootMoved:18:1
+RootMoved:20:11	selection	Next1Part	Moved:15:21
+RootMoved:20:3	builtin	ENABLED
+RootMoved:21:11	builtin	\in
+RootMoved:21:16	definition	..	Naturals:35:3
+RootMoved:21:9	variable	x	RootMoved:5:10
+RootMoved:22:19	variable	x	RootMoved:5:10
+RootMoved:22:9	builtin	UNCHANGED
+RootMoved:23:11	definition	PrintT	TLC:18:1
+RootMoved:23:18	definition	ToString	TLC:126:1
+RootMoved:23:37	variable	x	RootMoved:5:10
+RootMoved:23:40	definition	Same!Recursive	Moved:14:1
+RootMoved:23:56	definition	SameOutside	RootMoved:9:1
+RootMoved:23:69	definition	SamePath	RootMoved:15:1
+RootMoved:6:34	variable	x	RootMoved:5:10
+RootMoved:6:42	variable	x	RootMoved:5:10
+RootMoved:7:35	variable	x	RootMoved:5:10
+RootMoved:7:37	definition	+	Naturals:15:2
+RootMoved:7:47	variable	x	RootMoved:5:10
+RootMoved:8:13	local	a	RootMoved:8:7
+RootMoved:8:14	builtin	'
+RootMoved:8:16	builtin	=
+RootMoved:9:103	local	a	RootMoved:9:99
+RootMoved:9:104	builtin	'
+RootMoved:9:106	builtin	=
+RootMoved:9:18	definition	Same!Given	Moved:9:1
+RootMoved:9:40	local	a	RootMoved:9:36
+RootMoved:9:41	builtin	'
+RootMoved:9:43	builtin	=
+RootMoved:9:49	definition	Same!Twice	Moved:10:1
+RootMoved:9:71	local	a	RootMoved:9:67
+RootMoved:9:72	builtin	'
+RootMoved:9:74	builtin	=
+RootMoved:9:80	definition	Same!Before	Moved:11:1
+level	Moved	After	1	2,0,0,1,	;u=1,v=1;;F/0/u;u,v;u,v
+level	Moved	Before	1	2,0,0,1,	;u=1,v=1;;F/0/u;u,v;u,v
+level	Moved	Composed	1	-	;u=1,v=1;;;u,v;u,v
+level	Moved	Given	1	2,0,0,1,	;u=2,v=1;;F/0/u;u,v;u,v
+level	Moved	Go	1	2,1,0,,;2,1,1,,	;n=2,v=1;;;v;v
+level	Moved	Mid	1	2,1,0,,;2,1,1,,	;n=2,u=1,v=1;;;u,v;u,v
+level	Moved	Pass	1	2,0,0,1,	;u=2,v=1;F/0=0;G/0/u;u,v;u,v
+level	Moved	Plain	1	-	;u=1,v=1;;;u,v;u,v
+level	Moved	Recursive	2	-	u,v;n=2,u=1,v=1;;;u,v;u,v
+level	Moved	Twice	1	2,0,0,1,	;u=1;;F/0/u;u;u
+level	RootMoved	Init	1	-	x;x=2;;;x;
+level	RootMoved	Inv	0	-	;n=2,u=1,x=1;F/0=0,F/0=2,G/0=2;;x;x
+level	RootMoved	Next	2	-	;x=1;;;x;x
+level	RootMoved	Next1!After	1	2,0,0,1,	;x=1;;F/0/u;x;x
+level	RootMoved	Next1!Before	1	2,0,0,1,	;x=1;;F/0/u;x;x
+level	RootMoved	Next1!Composed	1	-	;x=1;;;x;x
+level	RootMoved	Next1!Given	1	2,0,0,1,	;x=1;;F/0/u;x;x
+level	RootMoved	Next1!Go	1	2,1,0,,;2,1,1,,	;n=2,x=1;;;x;x
+level	RootMoved	Next1!Mid	1	2,1,0,,;2,1,1,,	;n=2,x=1;;;x;x
+level	RootMoved	Next1!Pass	1	2,0,0,1,	;x=1;F/0=0;G/0/u;x;x
+level	RootMoved	Next1!Plain	1	-	;x=1;;;x;x
+level	RootMoved	Next1!Recursive	2	-	x;n=2,x=1;;;x;x
+level	RootMoved	Next1!Twice	1	2,0,0,1,	;x=1;;F/0/u;x;x
+level	RootMoved	Next1Let	1	-	;n=2,x=1;F/0=0;;x;
+level	RootMoved	Next1Outside	1	-	;u=1,x=1;F/0=0,F/0=2,G/0=2;;x;x
+level	RootMoved	Next1Part	1	-	;n=2,x=1;F/0=0;;x;
+level	RootMoved	Next1Path	1	-	;x=1;;;x;x
+level	RootMoved	Prime	2	1,0,0,,	-
+level	RootMoved	Same!After	1	2,0,0,1,	;x=1;;F/0/u;x;x
+level	RootMoved	Same!Before	1	2,0,0,1,	;x=1;;F/0/u;x;x
+level	RootMoved	Same!Composed	1	-	;x=1;;;x;x
+level	RootMoved	Same!Given	1	2,0,0,1,	;x=1;;F/0/u;x;x
+level	RootMoved	Same!Go	1	2,1,0,,;2,1,1,,	;n=2,x=1;;;x;x
+level	RootMoved	Same!Mid	1	2,1,0,,;2,1,1,,	;n=2,x=1;;;x;x
+level	RootMoved	Same!Pass	1	2,0,0,1,	;x=1;F/0=0;G/0/u;x;x
+level	RootMoved	Same!Plain	1	-	;x=1;;;x;x
+level	RootMoved	Same!Recursive	2	-	x;n=2,x=1;;;x;x
+level	RootMoved	Same!Twice	1	2,0,0,1,	;x=1;;F/0/u;x;x
+level	RootMoved	SameLet	1	-	;n=2,x=1;F/0=0;;x;
+level	RootMoved	SameOutside	1	-	;u=1,x=1;F/0=0,F/0=2,G/0=2;;x;x
+level	RootMoved	SamePart	1	-	;n=2,x=1;F/0=0;;x;
+level	RootMoved	SamePath	1	-	;x=1;;;x;x
+module	Moved	other
+module	RootMoved	other
+enabled/RootMovedExpanded.tla	ok	oracle/quirks/enabled/RootMovedExpanded.tla	oracle/quirks/enabled	15544
+RootMovedExpanded:11:12	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:11:14	builtin	'
+RootMovedExpanded:11:16	builtin	=
+RootMovedExpanded:11:20	builtin	\land
+RootMovedExpanded:11:23	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:11:25	builtin	'
+RootMovedExpanded:11:27	builtin	=
+RootMovedExpanded:11:3	builtin	ENABLED
+RootMovedExpanded:12:12	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:12:14	builtin	'
+RootMovedExpanded:12:16	builtin	=
+RootMovedExpanded:12:20	builtin	\land
+RootMovedExpanded:12:23	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:12:25	builtin	'
+RootMovedExpanded:12:27	builtin	=
+RootMovedExpanded:12:3	builtin	ENABLED
+RootMovedExpanded:13:13	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:13:15	builtin	'
+RootMovedExpanded:13:17	builtin	=
+RootMovedExpanded:13:21	builtin	\land
+RootMovedExpanded:13:24	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:13:26	builtin	'
+RootMovedExpanded:13:28	builtin	=
+RootMovedExpanded:13:3	builtin	ENABLED
+RootMovedExpanded:13:32	builtin	\land
+RootMovedExpanded:13:35	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:13:36	builtin	'
+RootMovedExpanded:13:38	builtin	=
+RootMovedExpanded:13:40	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:13:43	builtin	\cdot
+RootMovedExpanded:13:50	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:13:53	builtin	=
+RootMovedExpanded:13:57	builtin	\land
+RootMovedExpanded:13:60	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:13:63	builtin	=
+RootMovedExpanded:13:67	builtin	\land
+RootMovedExpanded:13:70	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:13:72	builtin	'
+RootMovedExpanded:13:74	builtin	=
+RootMovedExpanded:13:76	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:13:79	builtin	\land
+RootMovedExpanded:13:82	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:13:84	builtin	'
+RootMovedExpanded:13:86	builtin	=
+RootMovedExpanded:13:88	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:13:91	builtin	\land
+RootMovedExpanded:13:94	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:13:95	builtin	'
+RootMovedExpanded:13:97	builtin	=
+RootMovedExpanded:13:99	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:14:13	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:14:15	builtin	'
+RootMovedExpanded:14:17	builtin	=
+RootMovedExpanded:14:21	builtin	\land
+RootMovedExpanded:14:24	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:14:26	builtin	'
+RootMovedExpanded:14:28	builtin	=
+RootMovedExpanded:14:3	builtin	ENABLED
+RootMovedExpanded:14:32	builtin	\land
+RootMovedExpanded:14:35	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:14:36	builtin	'
+RootMovedExpanded:14:38	builtin	=
+RootMovedExpanded:14:40	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:14:43	builtin	\cdot
+RootMovedExpanded:14:50	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:14:53	builtin	=
+RootMovedExpanded:14:57	builtin	\land
+RootMovedExpanded:14:60	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:14:63	builtin	=
+RootMovedExpanded:14:67	builtin	\land
+RootMovedExpanded:14:70	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:14:72	builtin	'
+RootMovedExpanded:14:74	builtin	=
+RootMovedExpanded:14:76	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:14:79	builtin	\land
+RootMovedExpanded:14:82	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:14:84	builtin	'
+RootMovedExpanded:14:86	builtin	=
+RootMovedExpanded:14:88	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:14:91	builtin	\land
+RootMovedExpanded:14:94	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:14:95	builtin	'
+RootMovedExpanded:14:97	builtin	=
+RootMovedExpanded:14:99	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:15:13	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:15:15	builtin	'
+RootMovedExpanded:15:17	builtin	=
+RootMovedExpanded:15:21	builtin	\land
+RootMovedExpanded:15:24	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:15:26	builtin	'
+RootMovedExpanded:15:28	builtin	=
+RootMovedExpanded:15:3	builtin	ENABLED
+RootMovedExpanded:15:32	builtin	\land
+RootMovedExpanded:15:35	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:15:36	builtin	'
+RootMovedExpanded:15:38	builtin	=
+RootMovedExpanded:15:40	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:15:43	builtin	\cdot
+RootMovedExpanded:15:50	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:15:53	builtin	=
+RootMovedExpanded:15:57	builtin	\land
+RootMovedExpanded:15:60	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:15:62	builtin	'
+RootMovedExpanded:15:64	builtin	=
+RootMovedExpanded:15:66	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:15:69	builtin	\land
+RootMovedExpanded:15:72	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:15:74	builtin	'
+RootMovedExpanded:15:76	builtin	=
+RootMovedExpanded:15:78	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:15:81	builtin	\land
+RootMovedExpanded:15:84	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:15:85	builtin	'
+RootMovedExpanded:15:87	builtin	=
+RootMovedExpanded:15:89	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:16:13	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:16:15	builtin	'
+RootMovedExpanded:16:17	builtin	=
+RootMovedExpanded:16:21	builtin	\land
+RootMovedExpanded:16:24	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:16:26	builtin	'
+RootMovedExpanded:16:28	builtin	=
+RootMovedExpanded:16:3	builtin	ENABLED
+RootMovedExpanded:16:32	builtin	\land
+RootMovedExpanded:16:35	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:16:36	builtin	'
+RootMovedExpanded:16:38	builtin	=
+RootMovedExpanded:16:40	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:16:43	builtin	\cdot
+RootMovedExpanded:16:50	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:16:53	builtin	=
+RootMovedExpanded:16:57	builtin	\land
+RootMovedExpanded:16:60	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:16:62	builtin	'
+RootMovedExpanded:16:64	builtin	=
+RootMovedExpanded:16:66	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:16:69	builtin	\land
+RootMovedExpanded:16:72	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:16:74	builtin	'
+RootMovedExpanded:16:76	builtin	=
+RootMovedExpanded:16:78	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:16:81	builtin	\land
+RootMovedExpanded:16:84	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:16:85	builtin	'
+RootMovedExpanded:16:87	builtin	=
+RootMovedExpanded:16:89	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:17:12	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:17:14	builtin	'
+RootMovedExpanded:17:16	builtin	=
+RootMovedExpanded:17:20	builtin	\land
+RootMovedExpanded:17:23	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:17:25	builtin	'
+RootMovedExpanded:17:27	builtin	=
+RootMovedExpanded:17:3	builtin	ENABLED
+RootMovedExpanded:19:12	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:19:14	builtin	'
+RootMovedExpanded:19:16	builtin	=
+RootMovedExpanded:19:20	builtin	\land
+RootMovedExpanded:19:23	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:19:25	builtin	'
+RootMovedExpanded:19:27	builtin	=
+RootMovedExpanded:19:3	builtin	ENABLED
+RootMovedExpanded:20:12	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:20:14	builtin	'
+RootMovedExpanded:20:16	builtin	=
+RootMovedExpanded:20:20	builtin	\land
+RootMovedExpanded:20:23	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:20:25	builtin	'
+RootMovedExpanded:20:27	builtin	=
+RootMovedExpanded:20:3	builtin	ENABLED
+RootMovedExpanded:21:13	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:21:15	builtin	'
+RootMovedExpanded:21:17	builtin	=
+RootMovedExpanded:21:21	builtin	\land
+RootMovedExpanded:21:24	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:21:26	builtin	'
+RootMovedExpanded:21:28	builtin	=
+RootMovedExpanded:21:3	builtin	ENABLED
+RootMovedExpanded:21:32	builtin	\land
+RootMovedExpanded:21:35	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:21:36	builtin	'
+RootMovedExpanded:21:38	builtin	=
+RootMovedExpanded:21:40	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:21:43	builtin	\cdot
+RootMovedExpanded:21:50	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:21:53	builtin	/=
+RootMovedExpanded:21:55	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:21:58	builtin	\land
+RootMovedExpanded:21:61	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:21:63	builtin	'
+RootMovedExpanded:21:65	builtin	=
+RootMovedExpanded:21:67	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:21:70	builtin	\land
+RootMovedExpanded:21:73	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:21:75	builtin	'
+RootMovedExpanded:21:77	builtin	=
+RootMovedExpanded:21:79	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:21:82	builtin	\land
+RootMovedExpanded:21:85	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:21:86	builtin	'
+RootMovedExpanded:21:88	builtin	=
+RootMovedExpanded:21:90	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:22:13	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:22:15	builtin	'
+RootMovedExpanded:22:17	builtin	=
+RootMovedExpanded:22:21	builtin	\land
+RootMovedExpanded:22:24	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:22:26	builtin	'
+RootMovedExpanded:22:28	builtin	=
+RootMovedExpanded:22:3	builtin	ENABLED
+RootMovedExpanded:22:32	builtin	\land
+RootMovedExpanded:22:35	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:22:36	builtin	'
+RootMovedExpanded:22:38	builtin	=
+RootMovedExpanded:22:40	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:22:43	builtin	\cdot
+RootMovedExpanded:22:50	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:22:53	builtin	=
+RootMovedExpanded:22:55	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:22:58	builtin	\land
+RootMovedExpanded:22:61	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:22:63	builtin	'
+RootMovedExpanded:22:65	builtin	=
+RootMovedExpanded:22:67	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:22:70	builtin	\land
+RootMovedExpanded:22:73	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:22:75	builtin	'
+RootMovedExpanded:22:77	builtin	=
+RootMovedExpanded:22:79	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:22:82	builtin	\land
+RootMovedExpanded:22:85	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:22:86	builtin	'
+RootMovedExpanded:22:88	builtin	=
+RootMovedExpanded:22:90	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:24:12	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:24:13	builtin	'
+RootMovedExpanded:24:15	builtin	=
+RootMovedExpanded:24:19	builtin	\land
+RootMovedExpanded:24:22	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:24:23	builtin	'
+RootMovedExpanded:24:25	builtin	=
+RootMovedExpanded:24:3	builtin	ENABLED
+RootMovedExpanded:25:11	builtin	\in
+RootMovedExpanded:25:16	definition	..	Naturals:35:3
+RootMovedExpanded:25:20	builtin	\land
+RootMovedExpanded:25:23	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:25:26	builtin	=
+RootMovedExpanded:25:30	builtin	\land
+RootMovedExpanded:25:33	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:25:36	builtin	=
+RootMovedExpanded:25:9	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:26:21	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:26:24	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:26:28	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:26:9	builtin	UNCHANGED
+RootMovedExpanded:27:15	definition	ToString	TLC:126:1
+RootMovedExpanded:27:35	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:27:38	definition	Recursive	RootMovedExpanded:5:1
+RootMovedExpanded:27:49	definition	Outside	RootMovedExpanded:10:1
+RootMovedExpanded:27:58	definition	Path	RootMovedExpanded:18:1
+RootMovedExpanded:27:8	definition	PrintT	TLC:18:1
+RootMovedExpanded:6:12	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:6:14	builtin	'
+RootMovedExpanded:6:16	builtin	=
+RootMovedExpanded:6:20	builtin	\land
+RootMovedExpanded:6:23	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:6:25	builtin	'
+RootMovedExpanded:6:27	builtin	=
+RootMovedExpanded:6:3	builtin	ENABLED
+RootMovedExpanded:7:12	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:7:14	builtin	'
+RootMovedExpanded:7:16	builtin	=
+RootMovedExpanded:7:20	builtin	\land
+RootMovedExpanded:7:23	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:7:25	builtin	'
+RootMovedExpanded:7:27	builtin	=
+RootMovedExpanded:7:3	builtin	ENABLED
+RootMovedExpanded:7:31	builtin	\land
+RootMovedExpanded:7:34	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:7:36	builtin	'
+RootMovedExpanded:7:38	builtin	=
+RootMovedExpanded:8:13	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:8:15	builtin	'
+RootMovedExpanded:8:17	builtin	=
+RootMovedExpanded:8:21	builtin	\land
+RootMovedExpanded:8:24	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:8:26	builtin	'
+RootMovedExpanded:8:28	builtin	=
+RootMovedExpanded:8:3	builtin	ENABLED
+RootMovedExpanded:8:32	builtin	\land
+RootMovedExpanded:8:35	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:8:36	builtin	'
+RootMovedExpanded:8:38	builtin	=
+RootMovedExpanded:8:40	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:8:43	builtin	\cdot
+RootMovedExpanded:8:50	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:8:53	builtin	=
+RootMovedExpanded:8:57	builtin	\land
+RootMovedExpanded:8:60	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:8:63	builtin	=
+RootMovedExpanded:8:67	builtin	\land
+RootMovedExpanded:8:70	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:8:72	builtin	'
+RootMovedExpanded:8:74	builtin	=
+RootMovedExpanded:8:76	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:8:79	builtin	\land
+RootMovedExpanded:8:82	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:8:84	builtin	'
+RootMovedExpanded:8:86	builtin	=
+RootMovedExpanded:8:88	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:8:91	builtin	\land
+RootMovedExpanded:8:94	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:8:95	builtin	'
+RootMovedExpanded:8:97	builtin	=
+RootMovedExpanded:8:99	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:9:13	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:9:15	builtin	'
+RootMovedExpanded:9:17	builtin	=
+RootMovedExpanded:9:21	builtin	\land
+RootMovedExpanded:9:24	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:9:26	builtin	'
+RootMovedExpanded:9:28	builtin	=
+RootMovedExpanded:9:3	builtin	ENABLED
+RootMovedExpanded:9:32	builtin	\land
+RootMovedExpanded:9:35	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:9:36	builtin	'
+RootMovedExpanded:9:38	builtin	=
+RootMovedExpanded:9:40	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:9:43	builtin	\cdot
+RootMovedExpanded:9:50	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:9:53	builtin	=
+RootMovedExpanded:9:55	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:9:58	builtin	\land
+RootMovedExpanded:9:61	variable	su	RootMovedExpanded:4:14
+RootMovedExpanded:9:63	builtin	'
+RootMovedExpanded:9:65	builtin	=
+RootMovedExpanded:9:67	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:9:70	builtin	\land
+RootMovedExpanded:9:73	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:9:75	builtin	'
+RootMovedExpanded:9:77	builtin	=
+RootMovedExpanded:9:79	variable	sv	RootMovedExpanded:4:18
+RootMovedExpanded:9:82	builtin	\land
+RootMovedExpanded:9:85	variable	x	RootMovedExpanded:4:11
+RootMovedExpanded:9:86	builtin	'
+RootMovedExpanded:9:88	builtin	=
+RootMovedExpanded:9:90	variable	x	RootMovedExpanded:4:11
+level	RootMovedExpanded	Init	1	-	su,sv,x;su=2,sv=2,x=2;;;su,sv,x;
+level	RootMovedExpanded	Inv	0	-	;su=1,sv=1,x=1;;;su,sv,x;su,sv,x
+level	RootMovedExpanded	Next	2	-	;su=1,sv=1,x=1;;;su,sv,x;su,sv,x
+level	RootMovedExpanded	Outside	1	-	;su=1,sv=1,x=1;;;su,sv,x;su,sv,x
+level	RootMovedExpanded	Path	1	-	;su=1,sv=1,x=1;;;su,sv,x;su,sv,x
+level	RootMovedExpanded	Recursive	1	-	;su=1,sv=1,x=1;;;su,sv,x;su,sv,x
+module	RootMovedExpanded	other
+enabled/RootOutsideOperatorUnderEnabled.tla	ok	oracle/quirks/enabled/RootOutsideOperatorUnderEnabled.tla	oracle/quirks/enabled	1426
+RootOutsideOperatorUnderEnabled:5:13	builtin	ENABLED
+RootOutsideOperatorUnderEnabled:5:22	local	F	RootOutsideOperatorUnderEnabled:5:4
+RootOutsideOperatorUnderEnabled:5:24	variable	u	RootOutsideOperatorUnderEnabled:4:11
+RootOutsideOperatorUnderEnabled:5:27	builtin	\land
+RootOutsideOperatorUnderEnabled:5:30	variable	v	RootOutsideOperatorUnderEnabled:4:14
+RootOutsideOperatorUnderEnabled:5:31	builtin	'
+RootOutsideOperatorUnderEnabled:5:33	builtin	=
+RootOutsideOperatorUnderEnabled:7:31	variable	x	RootOutsideOperatorUnderEnabled:2:10
+RootOutsideOperatorUnderEnabled:7:39	variable	x	RootOutsideOperatorUnderEnabled:2:10
+RootOutsideOperatorUnderEnabled:8:13	definition	I!Op	RootOutsideOperatorUnderEnabled:5:1
+RootOutsideOperatorUnderEnabled:8:29	local	a	RootOutsideOperatorUnderEnabled:8:25
+RootOutsideOperatorUnderEnabled:8:31	builtin	=
+RootOutsideOperatorUnderEnabled:9:11	definition	I!Op	RootOutsideOperatorUnderEnabled:5:1
+RootOutsideOperatorUnderEnabled:9:27	local	a	RootOutsideOperatorUnderEnabled:9:23
+RootOutsideOperatorUnderEnabled:9:28	builtin	'
+RootOutsideOperatorUnderEnabled:9:30	builtin	=
+level	Inner	Op	1	2,0,0,1,	;u=2,v=1;;F/0/u;u,v;u,v
+level	RootOutsideOperatorUnderEnabled	Harmless	1	-	;u=2,x=1;F/0=0;;x;x
+level	RootOutsideOperatorUnderEnabled	I!Op	1	2,0,0,1,	;x=1;;F/0/u;x;x
+level	RootOutsideOperatorUnderEnabled	Primes	1	-	;u=1,x=1;F/0=2;;x;x
+module	Inner	other
+module	RootOutsideOperatorUnderEnabled	other
+enabled/RootPathIntoSelectedLet.tla	ok	oracle/quirks/enabled/RootPathIntoSelectedLet.tla	oracle/quirks/enabled	824
+RootPathIntoSelectedLet:10:6	definition	B	RootPathIntoSelectedLet:9:1
+RootPathIntoSelectedLet:10:6	selection	B	RootPathIntoSelectedLet:5:9
+RootPathIntoSelectedLet:5:9	variable	u	RootPathIntoSelectedLet:4:10
+RootPathIntoSelectedLet:7:27	variable	x	RootPathIntoSelectedLet:2:10
+RootPathIntoSelectedLet:8:37	variable	x	RootPathIntoSelectedLet:2:10
+RootPathIntoSelectedLet:8:43	definition	J!Op	RootPathIntoSelectedLet:5:1
+RootPathIntoSelectedLet:9:6	definition	A	RootPathIntoSelectedLet:8:1
+RootPathIntoSelectedLet:9:6	selection	A	RootPathIntoSelectedLet:8:6
+level	M	Op	1	-	u;u=2;;;u;
+level	RootPathIntoSelectedLet	A	1	-	x;x=1;;;x;
+level	RootPathIntoSelectedLet	B	1	-	x;x=1;;;x;
+level	RootPathIntoSelectedLet	C	1	-	x;x=3;;;x;
+level	RootPathIntoSelectedLet	K!Op	1	-	x;x=1;;;x;
+module	M	other
+module	RootPathIntoSelectedLet	other
+enabled/RootPathsIntoCopies.tla	ok	oracle/quirks/enabled/RootPathsIntoCopies.tla	oracle/quirks/enabled	7693
+RootPathsIntoCopies:10:12	variable	w	RootPathsIntoCopies:9:10
+RootPathsIntoCopies:10:15	constant	c	RootPathsIntoCopies:8:10
+RootPathsIntoCopies:10:19	local	a	RootPathsIntoCopies:10:4
+RootPathsIntoCopies:10:22	variable	w	RootPathsIntoCopies:9:10
+RootPathsIntoCopies:10:24	definition	+	Naturals:15:2
+RootPathsIntoCopies:10:26	constant	c	RootPathsIntoCopies:8:10
+RootPathsIntoCopies:10:30	builtin	ENABLED
+RootPathsIntoCopies:10:39	variable	w	RootPathsIntoCopies:9:10
+RootPathsIntoCopies:10:40	builtin	'
+RootPathsIntoCopies:10:42	builtin	=
+RootPathsIntoCopies:10:44	local	a	RootPathsIntoCopies:10:4
+RootPathsIntoCopies:10:57	variable	w	RootPathsIntoCopies:9:10
+RootPathsIntoCopies:10:60	local	a	RootPathsIntoCopies:10:4
+RootPathsIntoCopies:10:79	local	z	RootPathsIntoCopies:10:71
+RootPathsIntoCopies:10:82	variable	w	RootPathsIntoCopies:9:10
+RootPathsIntoCopies:10:85	constant	c	RootPathsIntoCopies:8:10
+RootPathsIntoCopies:10:92	definition	D	RootPathsIntoCopies:10:69
+RootPathsIntoCopies:10:94	local	a	RootPathsIntoCopies:10:4
+RootPathsIntoCopies:16:34	variable	u	RootPathsIntoCopies:15:11
+RootPathsIntoCopies:16:36	definition	+	Naturals:15:2
+RootPathsIntoCopies:16:38	local	n	RootPathsIntoCopies:16:3
+RootPathsIntoCopies:16:46	constant	d	RootPathsIntoCopies:14:10
+RootPathsIntoCopies:17:45	variable	u	RootPathsIntoCopies:15:11
+RootPathsIntoCopies:17:48	variable	v	RootPathsIntoCopies:15:14
+RootPathsIntoCopies:17:58	constant	d	RootPathsIntoCopies:14:10
+RootPathsIntoCopies:17:66	definition	K!Op	RootPathsIntoCopies:10:1
+RootPathsIntoCopies:17:71	variable	u	RootPathsIntoCopies:15:11
+RootPathsIntoCopies:17:75	definition	K!Op	RootPathsIntoCopies:10:1
+RootPathsIntoCopies:17:80	constant	d	RootPathsIntoCopies:14:10
+RootPathsIntoCopies:17:86	definition	J!Op	RootPathsIntoCopies:10:1
+RootPathsIntoCopies:17:88	constant	d	RootPathsIntoCopies:14:10
+RootPathsIntoCopies:17:94	variable	v	RootPathsIntoCopies:15:14
+RootPathsIntoCopies:18:9	definition	Own	RootPathsIntoCopies:17:1
+RootPathsIntoCopies:18:9	selection	Own	RootPathsIntoCopies:17:10
+RootPathsIntoCopies:20:50	variable	x	RootPathsIntoCopies:5:11
+RootPathsIntoCopies:20:52	definition	+	Naturals:15:2
+RootPathsIntoCopies:20:54	local	m	RootPathsIntoCopies:20:18
+RootPathsIntoCopies:20:62	variable	x	RootPathsIntoCopies:5:11
+RootPathsIntoCopies:20:70	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:21:48	variable	x	RootPathsIntoCopies:5:11
+RootPathsIntoCopies:21:57	variable	x	RootPathsIntoCopies:5:11
+RootPathsIntoCopies:21:65	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:22:17	definition	I!J!Op	RootPathsIntoCopies:10:1
+RootPathsIntoCopies:22:19	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:22:24	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:22:30	variable	y	RootPathsIntoCopies:5:14
+RootPathsIntoCopies:22:34	definition	L!Own	RootPathsIntoCopies:17:1
+RootPathsIntoCopies:23:6	definition	Outer	RootPathsIntoCopies:20:1
+RootPathsIntoCopies:23:6	selection	Outer	RootPathsIntoCopies:20:12
+RootPathsIntoCopies:24:10	definition	P	RootPathsIntoCopies:23:1
+RootPathsIntoCopies:24:10	selection	P	RootPathsIntoCopies:10:12
+RootPathsIntoCopies:24:16	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:24:21	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:24:27	variable	y	RootPathsIntoCopies:5:14
+RootPathsIntoCopies:25:13	definition	P	RootPathsIntoCopies:23:1
+RootPathsIntoCopies:25:13	selection	P	RootPathsIntoCopies:10:15
+RootPathsIntoCopies:25:19	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:25:24	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:25:30	variable	y	RootPathsIntoCopies:5:14
+RootPathsIntoCopies:26:14	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:26:19	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:26:25	variable	y	RootPathsIntoCopies:5:14
+RootPathsIntoCopies:26:8	definition	P	RootPathsIntoCopies:23:1
+RootPathsIntoCopies:26:8	selection	P	RootPathsIntoCopies:10:18
+RootPathsIntoCopies:27:12	definition	P	RootPathsIntoCopies:23:1
+RootPathsIntoCopies:27:12	selection	P	RootPathsIntoCopies:10:22
+RootPathsIntoCopies:27:18	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:27:23	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:27:29	variable	y	RootPathsIntoCopies:5:14
+RootPathsIntoCopies:28:11	definition	P	RootPathsIntoCopies:23:1
+RootPathsIntoCopies:28:11	selection	P	RootPathsIntoCopies:10:39
+RootPathsIntoCopies:28:17	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:28:22	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:28:28	variable	y	RootPathsIntoCopies:5:14
+RootPathsIntoCopies:29:10	definition	P	RootPathsIntoCopies:23:1
+RootPathsIntoCopies:29:10	selection	P	RootPathsIntoCopies:10:55
+RootPathsIntoCopies:29:16	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:29:21	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:29:27	variable	y	RootPathsIntoCopies:5:14
+RootPathsIntoCopies:30:14	definition	P	RootPathsIntoCopies:23:1
+RootPathsIntoCopies:30:14	selection	P	RootPathsIntoCopies:10:57
+RootPathsIntoCopies:30:20	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:30:25	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:30:31	variable	y	RootPathsIntoCopies:5:14
+RootPathsIntoCopies:31:12	definition	P	RootPathsIntoCopies:23:1
+RootPathsIntoCopies:31:12	selection	P	RootPathsIntoCopies:10:82
+RootPathsIntoCopies:31:18	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:31:23	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:31:29	variable	y	RootPathsIntoCopies:5:14
+RootPathsIntoCopies:31:36	variable	x	RootPathsIntoCopies:5:11
+RootPathsIntoCopies:32:9	definition	P	RootPathsIntoCopies:23:1
+RootPathsIntoCopies:32:9	selection	P	RootPathsIntoCopies:17:10
+RootPathsIntoCopies:33:10	definition	Sum	RootPathsIntoCopies:26:1
+RootPathsIntoCopies:33:10	selection	Sum	RootPathsIntoCopies:26:14
+RootPathsIntoCopies:34:32	variable	x	RootPathsIntoCopies:5:11
+RootPathsIntoCopies:34:40	variable	x	RootPathsIntoCopies:5:11
+RootPathsIntoCopies:34:48	constant	k	RootPathsIntoCopies:4:10
+RootPathsIntoCopies:35:23	variable	x	RootPathsIntoCopies:5:11
+RootPathsIntoCopies:35:9	definition	M!Part	RootPathsIntoCopies:18:1
+RootPathsIntoCopies:35:9	selection	M!Part	RootPathsIntoCopies:10:22
+RootPathsIntoCopies:36:14	definition	M!Part	RootPathsIntoCopies:18:1
+RootPathsIntoCopies:36:14	selection	M!Part	RootPathsIntoCopies:10:12
+RootPathsIntoCopies:36:28	variable	x	RootPathsIntoCopies:5:11
+level	Inner	Op	1	2,1,0,,	c,w;c=2,w=1;;;c,w;w
+level	Middle	J!Op	1	1,1,0,,;2,1,0,,	d,u;d=0,u=1;;;d,u;u
+level	Middle	Own	1	-	d,u,v;d=0,n=2,u=1,v=1;;;d,u,v;d,u,v
+level	Middle	Part	1	-	d,u,v;d=0,n=2,u=1,v=1;;;d,u,v;
+level	RootPathsIntoCopies	Action	2	-	y;k=1,x=1,y=2;;;k,x,y;k,x
+level	RootPathsIntoCopies	Again	0	-	k;k=3;;;k;
+level	RootPathsIntoCopies	Constant	0	-	k;k=3,y=3;;;k,y;
+level	RootPathsIntoCopies	Deep	1	-	k,x;k=0,n=2,x=1;;;k,x;
+level	RootPathsIntoCopies	Label	1	-	k,x,y;k=1,x=1,y=2;;;k,x,y;
+level	RootPathsIntoCopies	LabelPart	1	-	k,x;k=3,y=3;;;k,x,y;
+level	RootPathsIntoCopies	LetPart	1	-	k,x;k=3,x=3,y=3;;;k,x,y;
+level	RootPathsIntoCopies	M!J!Op	1	1,1,0,,;2,1,0,,	k,x;k=0,x=1;;;k,x;x
+level	RootPathsIntoCopies	M!Own	1	-	k,x;k=0,n=2,x=1;;;k,x;k,x
+level	RootPathsIntoCopies	M!Part	1	-	k,x;k=0,n=2,x=1;;;k,x;
+level	RootPathsIntoCopies	Made	1	-	k,x;k=0,x=1;;;k,x;
+level	RootPathsIntoCopies	MadeValue	1	-	x;x=3;;;x;
+level	RootPathsIntoCopies	Outer	1	-	k,x,y;k=0,n=2,x=1,y=2;;;k,x,y;
+level	RootPathsIntoCopies	P	1	-	k,x,y;k=0,n=2,x=1,y=2;;;k,x,y;
+level	RootPathsIntoCopies	Sum	1	-	k,x,y;k=0,x=1,y=2;;;k,x,y;
+level	RootPathsIntoCopies	SumPart	1	-	k,x;k=0,x=1,y=3;;;k,x,y;
+level	RootPathsIntoCopies	Value	1	-	k,x;k=3,y=3;;;k,x,y;
+module	Inner	other
+module	Middle	other
+module	RootPathsIntoCopies	other
 enabled/RootReach.tla	ok	oracle/quirks/enabled/RootReach.tla	oracle/quirks/enabled	5729
 Reached:10:12	definition	SetShared	Shared:3:1
 Reached:10:22	builtin	\land
@@ -3060,6 +3875,24 @@ level	RootReachExpanded	Inv	0	-	;su=1,x=1;;;su,x;su,x
 level	RootReachExpanded	Next	2	-	;su=1,x=1;;;su,x;su,x
 level	RootReachExpanded	Reach	1	-	;su=1,x=1;;;su,x;su,x
 module	RootReachExpanded	other
+enabled/RootRecursive.tla	ok	oracle/quirks/enabled/RootRecursive.tla	oracle/quirks/enabled	634
+RootRecursive:6:10	builtin	ENABLED
+RootRecursive:6:18	local	p	RootRecursive:6:4
+RootRecursive:6:20	builtin	\land
+RootRecursive:6:23	definition	Go	RootRecursive:6:1
+RootRecursive:6:26	local	p	RootRecursive:6:4
+RootRecursive:7:11	variable	u	RootRecursive:4:11
+RootRecursive:7:12	builtin	'
+RootRecursive:7:14	builtin	=
+RootRecursive:7:8	definition	Go	RootRecursive:6:1
+RootRecursive:9:27	variable	x	RootRecursive:2:10
+RootRecursive:9:35	variable	x	RootRecursive:2:10
+level	M	Can	2	-	;u=1;;;u;u
+level	M	Go	1	2,1,0,,	-
+level	RootRecursive	I!Can	2	-	;x=1;;;x;x
+level	RootRecursive	I!Go	1	2,1,0,,	-
+module	M	other
+module	RootRecursive	other
 inner/Root.tla	ok	oracle/quirks/inner/Root.tla	oracle/quirks/inner	654
 Root:10:6	definition	In	Root:6:1
 Root:11:31	definition	Before	Root:3:1
