@@ -1,0 +1,89 @@
+# store
+
+What a model checking run keeps outside of the values: a codec that turns a state into bytes, and a
+`Store` with the queue of states to explore and the trace of the states found. The queue spills to disk,
+and both survive a crash.
+
+- `encode` gives equal states the same bytes and different states different ones, whatever the arena and
+  the order in which names were interned. Fingerprint these bytes.
+- `decode` gives the values back in normal form, for any arena and any `value.Strings`.
+- `Store.record` adds a state to the trace: its fingerprint and the state it was found from.
+- `Store.push` and `Store.pop` are the queue, first in first out. Each entry has the bytes of a state and
+  its `Position` in the trace.
+- `Store.path` gives the fingerprints from an initial state to a position.
+- `Store.commit` makes everything so far durable. `Store.open` goes back to the last commit.
+
+```blood
+let s = Store.open(dir, memory)?
+let root = s.record(.None, fingerprint)?
+s.push(root, bytes)?
+s.commit()?
+```
+
+## What the codec loses
+
+`encode` normalizes, so a state loses how it was written. A record comes back as a function, `{1, 2}` as
+`1..2`, and a lazy set as the set of its elements. A set without end, such as `Nat`, has no bytes.
+
+To show a trace as the model wrote it, run the model again: start from the initial states and follow
+the successors whose fingerprints `Store.path` lists.
+
+Whether a set has a normal form can depend on the order in which names were interned. Of the records
+`[type |-> "a", val |-> 1]` and `[type |-> "b", val |-> "c"]`, one is smaller if `type` came first, but
+`1` and `"c"` do not compare if `val` did. `decode` takes the set either way: it orders what does not
+compare by kind, and model values of different types by name.
+
+`decode` fails with `std.Malformed` on bytes that stand for no state, and on values nested more than 1000
+deep. It expects what `encode` wrote and does not notice every other spelling of a state.
+
+## Bytes of a state
+
+The values of the variables follow each other in declaration order, without a count. Every value
+begins with a tag. Numbers are big-endian, and an integer has its sign bit flipped.
+
+| Tag | Value | Then |
+|---|---|---|
+| 1 | Boolean | One byte, 0 or 1 |
+| 2 | Integer | 4 bytes |
+| 3 | String | Length in 4 bytes, UTF-8 text |
+| 4 | Model value | Length in 4 bytes, UTF-8 name |
+| 5 | Interval of two or more integers | First and last, 4 bytes each |
+| 6 | Any other set | Count in 4 bytes, the elements |
+| 7 | Tuple, or the empty function | Count in 4 bytes, the items |
+| 8 | Function on consecutive integers that do not start at 1 | First key in 4 bytes, count in 4 bytes, the items |
+| 9 | Any other function | Count in 4 bytes, a key and a value for each |
+
+Elements and pairs ascend by their bytes.
+
+## Crashes
+
+A commit writes the waiting states to page files, then the rest of the trace, and last the manifest,
+which replaces the old one in one step. So a crash at any moment leaves the last commit or the one in
+progress. `Store.open` removes what came later. `Store.close` does not commit.
+
+A page that was read stays on disk until the next commit, because the last one still needs it. Commit
+now and then, also to free disk space.
+
+After an `IoError` the store goes on as if the call had not been made, and the call can be tried again.
+A commit that failed may still be what `Store.open` finds after a crash.
+
+`Damaged` names a file whose content is not what a commit left. A missing page or trace is an `IoError`,
+and without a manifest the store starts empty. The checksums cover the pages and the manifest. The trace
+has none: `Store.open` checks its length and `Store.path` its links, and a changed fingerprint shows when
+the model is run again.
+
+A directory belongs to one store at a time. Nothing checks that.
+
+## Files
+
+The integers in these files are little-endian and take 8 bytes. Checksums are XXH64.
+
+| File | Content |
+|---|---|
+| `manifest` | Format version 1, first page, offset of the first waiting entry in it, page after the last one, number of waiting states, number of trace records, checksum |
+| `N.page` | Entries: length of the state, position in the trace, the bytes. Then a checksum with the seed `N` |
+| `trace` | Records: position of the parent plus 1, or 0 for an initial state, then the fingerprint |
+
+The queue holds two pages in memory, one to pop from and one to push to. Each takes up to half of the
+memory limit, or a single state that is larger. A queue that fits in memory writes pages only when it
+commits. The trace keeps up to 256 KiB in memory on top of the limit.

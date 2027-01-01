@@ -165,6 +165,14 @@ pub fn Arena.set(mut a: Arena, items: [Value]) -> Value {
     add_node(mut a, .Set { items: span, sorted: false })
 }
 
+/// A set of `items` that ascend already, without duplicates. Nothing checks
+/// that, and nothing compares them to sort the set later. So this also takes
+/// typed model values that only `compare` with their neighbours.
+pub fn Arena.sorted_set(mut a: Arena, items: [Value]) -> Value {
+    let span = add_items(mut a, items)
+    add_node(mut a, .Set { items: span, sorted: true })
+}
+
 pub fn Arena.tuple(mut a: Arena, items: [Value]) -> Value {
     let span = add_items(mut a, items)
     add_node(mut a, .Tuple { items: span })
@@ -181,12 +189,15 @@ pub fn Arena.record(mut a: Arena, fields: [(Name, Value)]) -> Value {
 
 /// A function that maps the first of each pair to the second.
 pub fn Arena.function(mut a: Arena, pairs: [(Value, Value)]) -> Value {
-    let start = narrow(a.pool.len())
-    for pair in pairs {
-        a.pool.push(pair.0.id)
-        a.pool.push(pair.1.id)
-    }
-    add_node(mut a, .Function { pairs: span_from(a, start), sorted: false })
+    let span = add_pairs(mut a, pairs)
+    add_node(mut a, .Function { pairs: span, sorted: false })
+}
+
+/// The same for pairs whose keys ascend already, without duplicates. What
+/// `Arena.sorted_set` says about its items holds for the keys.
+pub fn Arena.sorted_function(mut a: Arena, pairs: [(Value, Value)]) -> Value {
+    let span = add_pairs(mut a, pairs)
+    add_node(mut a, .Function { pairs: span, sorted: true })
 }
 
 /// A function that maps `low`, `low + 1` and so on to `items`. The last key
@@ -254,6 +265,15 @@ priv fn add_items(mut a: Arena, items: [Value]) -> Span {
     let start = narrow(a.pool.len())
     for item in items {
         a.pool.push(item.id)
+    }
+    span_from(a, start)
+}
+
+priv fn add_pairs(mut a: Arena, pairs: [(Value, Value)]) -> Span {
+    let start = narrow(a.pool.len())
+    for pair in pairs {
+        a.pool.push(pair.0.id)
+        a.pool.push(pair.1.id)
     }
     span_from(a, start)
 }

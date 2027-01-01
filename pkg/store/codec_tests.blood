@@ -1,0 +1,679 @@
+// The codec on random values and on the cases that random values rarely hit. A random value is drawn
+// as a `Tree`, which knows nothing about arenas, and then written in one of the ways that TLA+ takes for
+// equal.
+namespace store
+
+priv const TRIALS: u64 = 100
+
+priv const TEXTS: [str; 6] = ["zq", "", "b", "\u{E9}t\u{E9}", "\u{65E5}\u{672C} \u{1D4B3}", "a"]
+/// Two model values of one type, and untyped ones.
+priv const MODELS: [str; 5] = ["m", "x_1", "k", "x_2", "\u{65E5}"]
+priv const INTS: [i32; 9] = [std.i32.MIN, std.i32.MIN + 1, -1, 0, 1, 2, 3, std.i32.MAX - 1, std.i32.MAX]
+
+priv enum Tree {
+    Bool { value: bool }
+    Int { value: i32 }
+    Str { index: u64 }
+    Model { index: u64 }
+    Set { items: Vec<Tree> }
+    /// A function on distinct keys of one kind.
+    Map { keys: Vec<Tree>, items: Vec<Tree> }
+}
+
+/// What the values of a set or function have in common, so that they compare.
+priv enum Shape {
+    Bool
+    Int
+    Str
+    Model
+    SetOf { item: Shape }
+    /// A function on consecutive integers.
+    RowOf { item: Shape }
+    MapOf { key: Shape, item: Shape }
+}
+
+priv struct World {
+    priv arena: value.Arena
+    priv strings: value.Strings
+}
+
+/// A world that interned the texts above starting with number `first`.
+priv fn new_world(first: u64) -> World {
+    let strings = value.Strings.new()
+    let all = [text.clone() for text in TEXTS]
+    for text in MODELS { all.push(text.clone()) }
+    for i in 0..all.len() { let _ = strings.intern(all[(first + i) % all.len()]) }
+    World { arena: value.Arena.new(), strings }
+}
+
+priv fn World.string(mut w: World, text: str) -> value.Value { w.arena.string(w.strings.intern(text)) }
+
+priv fn World.model(mut w: World, text: str) -> value.Value {
+    let name = w.strings.intern(text)
+    w.arena.model(name, w.strings)
+}
+
+priv fn draw_scalar_shape(mut t: std.Tape) -> Shape {
+    match t.pick(4) {
+        0 => .Bool,
+        1 => .Int,
+        2 => .Str,
+        _ => .Model,
+    }
+}
+
+priv fn draw_shape(mut t: std.Tape, depth: u64) -> Shape {
+    if depth == 0 { return draw_scalar_shape(mut t) }
+    match t.pick(7) {
+        0 => draw_scalar_shape(mut t),
+        1 | 2 => .SetOf { item: draw_shape(mut t, depth - 1) },
+        3 | 4 => .RowOf { item: draw_shape(mut t, depth - 1) },
+        5 => .MapOf { key: draw_scalar_shape(mut t), item: draw_shape(mut t, depth - 1) },
+        _ => .MapOf { key: draw_shape(mut t, depth - 1), item: draw_shape(mut t, depth - 1) },
+    }
+}
+
+priv fn draw_tree(mut t: std.Tape, shape: Shape) -> Tree {
+    match shape {
+        .Bool => .Bool { value: t.bool() },
+        .Int => .Int { value: INTS[t.pick(INTS.len())] },
+        .Str => .Str { index: t.pick(TEXTS.len()) },
+        .Model => .Model { index: t.pick(MODELS.len()) },
+        .SetOf { item } => .Set { items: draw_distinct(mut t, item) },
+        .RowOf { item } => {
+            let low = [-1i32, 0, 1, 1, 1, std.i32.MAX - 3][t.pick(6)]
+            let count = t.pick(4)
+            .Map {
+                keys: [Tree.Int { value: low + i.to_i32() } for i in 0..count],
+                items: [draw_tree(mut t, item) for _ in 0..count],
+            }
+        }
+        .MapOf { key, item } => {
+            let keys = draw_distinct(mut t, key)
+            let count = keys.len()
+            .Map { keys, items: [draw_tree(mut t, item) for _ in 0..count] }
+        }
+    }
+}
+
+priv fn draw_distinct(mut t: std.Tape, shape: Shape) -> Vec<Tree> {
+    let kept: Vec<Tree> = []
+    let seen: Vec<str> = []
+    for _ in 0..t.pick(5) {
+        let tree = draw_tree(mut t, shape)
+        if !seen.contains(tree.key()) {
+            seen.push(tree.key())
+            kept.push(tree)
+        }
+    }
+    kept
+}
+
+/// The same text for equal trees only.
+priv fn Tree.key(tree: Tree) -> str {
+    match tree {
+        .Bool { value } => if value { "T" } else { "F" },
+        .Int { value } => "$value",
+        .Str { index } => "s$index",
+        .Model { index } => "m$index",
+        .Set { items } => {
+            let keys = [item.key() for item in items]
+            keys.sort()
+            "{${std.text.join(keys, ",")}}"
+        }
+        .Map { keys, items } => {
+            let pairs = ["${keys[i].key()}:${items[i].key()}" for i in 0..keys.len()]
+            pairs.sort()
+            "(${std.text.join(pairs, ",")})"
+        }
+    }
+}
+
+/// The numbers below `count` in any order.
+priv fn draw_order(mut t: std.Tape, count: u64) -> Vec<u64> {
+    let order = [i for i in 0..count]
+    for i in 1..count { order.swap(i, t.pick(i + 1)) }
+    order
+}
+
+/// The first of some integers that follow each other in any order.
+priv fn run_low(trees: [Tree]) -> Option<i32> {
+    let found: Vec<i32> = []
+    for tree in trees {
+        let .Int { value } = tree else { return .None }
+        found.push(value)
+    }
+    if found.is_empty() { return .None }
+    found.sort()
+    for i in 1..found.len() { if found[i].to_i64() != found[0].to_i64() + i.to_i64() { return .None } }
+    .Some(found[0])
+}
+
+/// One of the ways to write `tree`.
+priv fn World.write(mut w: World, mut t: std.Tape, tree: Tree) -> value.Value {
+    match tree {
+        .Bool { value } => w.arena.bool(value),
+        .Int { value } => w.arena.int(value),
+        .Str { index } => w.string(TEXTS[index]),
+        .Model { index } => w.model(MODELS[index]),
+        .Set { items } => {
+            if run_low(items) is .Some(low) && t.bool() {
+                return w.arena.interval(low, low + (items.len().to_i32() - 1))
+            }
+            let written = [w.write(mut t, items[i]) for i in draw_order(mut t, items.len())]
+            if items.len() > 0 && t.bool() { written.push(w.write(mut t, items[0])) }
+            w.arena.set(written)
+        }
+        .Map { keys, items } => {
+            if keys.is_empty() && t.bool() { return w.arena.tuple([]) }
+            if run_low(keys) is .Some(low) && is_counted(keys, low) && t.pick(3) > 0 {
+                let written = [w.write(mut t, item) for item in items]
+                return if low == 1 && t.bool() { w.arena.tuple(written) } else { w.arena.function_from(low, written) }
+            }
+            let order = draw_order(mut t, keys.len())
+            if order.len() > 0 && keys[0] is .Str { .. } && t.bool() {
+                let fields: Vec<(value.Name, value.Value)> = []
+                for i in order {
+                    let .Str { index } = keys[i] else { continue }
+                    fields.push((w.strings.intern(TEXTS[index]), w.write(mut t, items[i])))
+                }
+                return w.arena.record(fields)
+            }
+            let pairs: Vec<(value.Value, value.Value)> = []
+            for i in order {
+                let key = w.write(mut t, keys[i])
+                pairs.push((key, w.write(mut t, items[i])))
+            }
+            w.arena.function(pairs)
+        }
+    }
+}
+
+/// One spelling of a random value.
+priv fn World.draw(mut w: World, mut t: std.Tape, depth: u64) -> value.Value {
+    let shape = draw_shape(mut t, depth)
+    let tree = draw_tree(mut t, shape)
+    w.write(mut t, tree)
+}
+
+/// Whether the keys are `low`, `low + 1` and so on in this order.
+priv fn is_counted(keys: [Tree], low: i32) -> bool {
+    for i in 0..keys.len() { if !(keys[i] is .Int { value } && value == low + i.to_i32()) { return false } }
+    true
+}
+
+/// Holds for every element but the scope.
+priv layer NotScope: value.Predicates {
+    fn holds(mut a: value.Arena, predicate: u32, scope: value.Value, element: value.Value) -> bool fails { value.Error } {
+        provide { NotScope } { !value.equal_open(mut a, element, scope)? }
+    }
+    fn text(predicate: u32) -> value.PredicateText fails { value.Error } {
+        value.PredicateText { names: "x", body: "P" }
+    }
+}
+
+priv const LAZY_FORMS: u64 = 9
+
+/// A lazy set of this form with parts that hold a few elements each.
+priv fn World.draw_lazy(
+    mut w: World,
+    mut t: std.Tape,
+    form: u64,
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let shape = draw_scalar_shape(mut t)
+    let parts: Vec<value.Value> = []
+    for _ in 0..2 {
+        let items = draw_distinct(mut t, shape)
+        items.truncate(3)
+        parts.push(w.write(mut t, .Set { items }))
+    }
+    let l = w.arena.subset(parts[0])
+    let r = w.arena.subset(parts[1])
+    match form {
+        0 => l,
+        1 => w.arena.functions(parts[0], parts[1]),
+        2 => w.arena.records([(w.strings.intern(TEXTS[t.pick(3)]), parts[0]), (w.strings.intern(TEXTS[3]), r)])?,
+        3 => w.arena.product([parts[0], r, parts[1]]),
+        4 => value.union(mut w.arena, l)?,
+        5 => value.cup(mut w.arena, l, r)?,
+        6 => value.cap(mut w.arena, l, r)?,
+        7 => value.diff(mut w.arena, l, r)?,
+        _ => value.filter(mut w.arena, l, 0, parts[1])?,
+    }
+}
+
+/// Notes the kind of `v` and of everything in it.
+priv fn note_kinds(a: value.Arena, v: value.Value, mut seen: Set<str>) {
+    let (kind, children): (str, u32) = match a.view(v) {
+        .Bool { .. } => ("bool", 0),
+        .Int { value } => (if value == std.i32.MIN { "least int" } else if value == std.i32.MAX { "greatest int" } else { "int" }, 0),
+        .Str { .. } => ("string", 0),
+        .Model { .. } => ("model", 0),
+        .Interval { .. } => ("interval", 0),
+        .Set { len } => (if len == 0 { "empty set" } else { "set" }, len),
+        .Tuple { len } => (if len == 0 { "empty tuple" } else { "tuple" }, len),
+        .Record { len } => ("record", len),
+        .Function { len } => {
+            for i in 0..len { note_kinds(a, a.key(v, i), mut seen) }
+            ("function", len)
+        }
+        .Range { len, .. } => ("range", len),
+        .Lazy { form, len } => (match form {
+            .Subset => "subset",
+            .Functions => "functions",
+            .Records => "records",
+            .Product => "product",
+            .Union => "union",
+            .Cup => "cup",
+            .Cap => "cap",
+            .Diff => "diff",
+            .Filter { .. } => "filter",
+        }, len),
+        .Endless { .. } => ("endless", 0),
+    }
+    let _ = seen.insert(kind)
+    for i in 0..children { note_kinds(a, a.item(v, i), mut seen) }
+}
+
+priv fn World.encode(mut w: World, state: [value.Value]) -> std.bytes.Bytes needs { value.Predicates } fails { value.Error } {
+    let out = std.bytes.Bytes.new()
+    encode(mut w.arena, state, w.strings, mut out)?
+    out
+}
+
+/// Whether decoding gives equal values, in this world and in one that interned its names in another order.
+priv fn World.round_trips(
+    mut w: World,
+    state: [value.Value],
+    first: u64,
+) -> bool needs { value.Predicates } fails { value.Error, std.Malformed } {
+    let normal = [value.normalize_open(mut w.arena, v)? for v in state]
+    let bytes = w.encode(state)?
+    if decode(mut w.arena, mut w.strings, bytes)? != normal { return false }
+    let other = new_world(first)
+    let there = decode(mut other.arena, mut other.strings, bytes)?
+    for v in there { if value.normalize_open(mut other.arena, v)? != v { return false } }
+    std.bytes.eq(other.encode(there)?, bytes)
+}
+
+test "every kind of value comes back equal and in normal form" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let written: Set<str> = Set.new()
+    let normal: Set<str> = Set.new()
+    provide { NotScope } {
+        for trial in 0..TRIALS {
+            let w = new_world(t.pick(11))
+            let state = [w.draw(mut t, 3) for _ in 0..3]
+            let lazy = w.draw_lazy(mut t, trial % LAZY_FORMS)?
+            state.push(lazy)
+            state.push(w.arena.set([lazy, w.arena.set([])]))
+            state.push(w.arena.record([(w.strings.intern("b"), w.arena.tuple([lazy]))]))
+            for v in state { note_kinds(w.arena, v, mut written) }
+            assert w.round_trips(state, t.pick(11))?
+            for v in state { note_kinds(w.arena, value.normalize_open(mut w.arena, v)?, mut normal) }
+        }
+    }
+    for kind in [
+        "bool", "int", "least int", "greatest int", "string", "model", "interval", "empty set", "set",
+        "empty tuple", "tuple", "range", "function",
+    ] {
+        assert written.contains(kind) && normal.contains(kind)
+    }
+    for kind in [
+        "record", "subset", "functions", "records", "product", "union", "cup", "cap", "diff", "filter",
+    ] {
+        assert written.contains(kind)
+    }
+}
+
+/// An explicit set with the elements that a lazy one lists.
+priv fn World.listed(mut w: World, set: value.Value) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let items: Vec<value.Value> = []
+    let all = value.elements(mut w.arena, set, .Written)?
+    while all.next(mut w.arena)? is .Some(element) { items.push(element) }
+    w.arena.set(items)
+}
+
+test "a lazy set has the bytes of the set that lists its elements" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    provide { NotScope } {
+        for trial in 0..TRIALS {
+            let w = new_world(t.pick(11))
+            let lazy = w.draw_lazy(mut t, trial % LAZY_FORMS)?
+            let explicit = w.listed(lazy)?
+            assert std.bytes.eq(w.encode([explicit])?, w.encode([lazy])?)
+        }
+    }
+}
+
+test "bytes and fingerprints are the same exactly for equal states" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let fp = fpset.Fp64.new(0)?
+    let equals: u64 = 0
+    let differs: u64 = 0
+    provide { value.Predicates.None } {
+        for _ in 0..5 * TRIALS {
+            let shape = draw_shape(mut t, 2)
+            let l = draw_tree(mut t, shape)
+            let r = if t.bool() { l.clone() } else { draw_tree(mut t, shape) }
+            let here = new_world(t.pick(11))
+            let there = new_world(t.pick(11))
+            let x = here.write(mut t, l)
+            let y = there.write(mut t, r)
+            let left = here.encode([x])?
+            let right = there.encode([y])?
+            let same = l.key() == r.key()
+            assert std.bytes.eq(left, right) == same
+            assert (fp.of(left) == fp.of(right)) == same
+            if same { equals += 1 } else { differs += 1 }
+        }
+    }
+    assert equals > 0 && differs > 0
+}
+
+test "the names of another intern order change no byte" {
+    provide { value.Predicates.None } {
+        let encoded: Vec<std.bytes.Bytes> = []
+        for order in [["a", "b", "m", "x_1"], ["x_1", "m", "b", "a"]] {
+            let w = World { arena: value.Arena.new(), strings: value.Strings.new() }
+            for text in order { let _ = w.strings.intern(text) }
+            let a = w.string("a")
+            let b = w.string("b")
+            let m = w.model("m")
+            let x = w.model("x_1")
+            let one = w.arena.int(1)
+            let two = w.arena.int(2)
+            let three = w.arena.int(3)
+            let flipped = encoded.len() > 0
+            let state = if flipped {
+                [
+                    w.arena.function([(b, two), (a, one)])
+                    w.arena.interval(1, 3)
+                    w.arena.tuple([b, a])
+                    w.arena.set([x, m, x])
+                    w.arena.function([(m, a), (x, b)])
+                ]
+            } else {
+                [
+                    w.arena.record([(w.strings.intern("a"), one), (w.strings.intern("b"), two)])
+                    w.arena.set([three, one, two, one])
+                    w.arena.function([(two, a), (one, b)])
+                    w.arena.set([m, x])
+                    w.arena.function([(x, b), (m, a)])
+                ]
+            }
+            encoded.push(w.encode(state)?)
+        }
+        assert std.bytes.eq(encoded[0], encoded[1])
+    }
+}
+
+/// A set, or a function on that set, of values that differ in one place only. There they hold
+/// typed model values, untyped ones and integers, and many of these do not compare.
+priv fn World.draw_mixed(mut w: World, mut t: std.Tape) -> value.Value {
+    let zero = w.arena.int(0)
+    let one = w.arena.int(1)
+    let pool = [w.model("x_1"), w.model("k"), w.model("y_1"), w.model("m"), one, w.arena.int(2)]
+    let order = draw_order(mut t, pool.len())
+    order.truncate(2 + t.pick(3))
+    let items = [pool[i] for i in order]
+    for _ in 0..t.pick(4) {
+        let wrapper = t.pick(5)
+        for i in 0..items.len() {
+            let v = items[i]
+            items[i] = match wrapper {
+                0 => w.arena.set([v]),
+                1 => w.arena.set([one, v]),
+                2 => w.arena.tuple([zero, v]),
+                3 => w.arena.function([(v, zero)]),
+                _ => w.arena.function([(zero, v)]),
+            }
+        }
+    }
+    if t.bool() { w.arena.set(items) } else { w.arena.function([(v, zero) for v in items]) }
+}
+
+/// Whether the set `v` normalizes only from some orders of its elements.
+priv fn World.is_order_bound(mut w: World, v: value.Value) -> bool {
+    let .Set { len } = w.arena.view(v) else { return false }
+    for shift in 0..len {
+        let turned = w.arena.set([w.arena.item(v, (i + shift) % len) for i in 0..len])
+        let reversed = w.arena.set([w.arena.item(v, (len + shift - 1 - i) % len) for i in 0..len])
+        if (try value.normalize(mut w.arena, turned)).is_err() { return true }
+        if (try value.normalize(mut w.arena, reversed)).is_err() { return true }
+    }
+    false
+}
+
+test "whatever has a normal form comes back, even if its parts do not all compare" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let refused: u64 = 0
+    let order_bound: u64 = 0
+    provide { value.Predicates.None } {
+        for _ in 0..10 * TRIALS {
+            let w = new_world(t.pick(11))
+            let v = w.draw_mixed(mut t)
+            let .Ok(normal) = (try value.normalize(mut w.arena, v)) else {
+                refused += 1
+                continue
+            }
+            if w.is_order_bound(normal) { order_bound += 1 }
+            assert w.round_trips([v], t.pick(11))?
+        }
+    }
+    assert refused > 0 && order_bound > 0
+}
+
+test "a set of typed model values comes back though they do not all compare" {
+    provide { value.Predicates.None } {
+        let w = World { arena: value.Arena.new(), strings: value.Strings.new() }
+        let x = w.model("x_1")
+        let m = w.model("m")
+        let y = w.model("y_1")
+        let zero = w.arena.int(0)
+        let one = w.arena.int(1)
+        let set = w.arena.set([x, m, y])
+        let alone = [w.arena.set([v]) for v in [x, m, y]]
+        let rows = [w.arena.tuple([zero, v]) for v in [x, m, y]]
+        let on_model = w.arena.function([(m, zero)])
+        let on_one = w.arena.function([(one, zero)])
+        let state = [
+            set
+            w.arena.tuple([zero, set])
+            w.arena.set(alone)
+            w.arena.set(rows)
+            w.arena.function([(y, zero), (m, zero), (x, zero)])
+            w.arena.set([x, m, one])
+            // As normal forms these are a function and a tuple, which do not compare.
+            w.arena.set([on_model, on_one])
+        ]
+        for first in 0u64..11 { assert w.round_trips(state, first)? }
+        let unsorted = w.arena.set([x, y, m])
+        assert (try value.normalize(mut w.arena, unsorted)).is_err()
+        let normal = [value.normalize(mut w.arena, v)? for v in [on_model, on_one]]
+        let mixed = w.arena.set(normal)
+        assert (try value.normalize(mut w.arena, mixed)).is_err()
+    }
+}
+
+test "messages come back into strings that never saw their names" {
+    provide { value.Predicates.None } {
+        let w = World { arena: value.Arena.new(), strings: value.Strings.new() }
+        let kind = w.strings.intern("type")
+        let payload = w.strings.intern("val")
+        let one = w.arena.int(1)
+        let request = w.arena.record([(kind, w.string("req")), (payload, one)])
+        let answer = w.arena.record([(kind, w.string("ack")), (payload, w.string("none"))])
+        let bytes = w.encode([w.arena.set([request, answer])])?
+        let other = World { arena: value.Arena.new(), strings: value.Strings.new() }
+        let there = decode(mut other.arena, mut other.strings, bytes)?
+        assert std.bytes.eq(other.encode(there)?, bytes)
+    }
+}
+
+/// A set of pairs or of records with a tag, and with a payload of any kind.
+priv fn World.draw_messages(mut w: World, mut t: std.Tape) -> value.Value {
+    let zero = w.arena.int(0)
+    let one = w.arena.int(1)
+    let b = w.string("b")
+    let payloads = [
+        w.arena.bool(true)
+        one
+        b
+        w.model("m")
+        w.model("x_1")
+        w.arena.set([one])
+        w.arena.interval(1, 2)
+        w.arena.tuple([zero])
+        w.arena.function([(b, zero)])
+        w.arena.function([(w.arena.bool(true), zero)])
+        w.arena.function([(w.arena.set([]), zero)])
+    ]
+    let as_records = t.bool()
+    let fields = [w.strings.intern(text) for text in ["zq", "a"]]
+    let first = t.pick(2)
+    let wrapped = t.bool()
+    let items: Vec<value.Value> = []
+    for _ in 0..2 + t.pick(3) {
+        let tag = w.string(TEXTS[t.pick(TEXTS.len())])
+        let payload = payloads[t.pick(payloads.len())]
+        let item = if as_records {
+            w.arena.record([(fields[first], tag), (fields[1 - first], payload)])
+        } else {
+            w.arena.tuple([tag, payload])
+        }
+        items.push(if wrapped { w.arena.set([item, w.arena.tuple([tag, zero])]) } else { item })
+    }
+    w.arena.set(items)
+}
+
+test "messages with payloads of any kind come back under any intern order" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let kept: u64 = 0
+    provide { value.Predicates.None } {
+        for _ in 0..10 * TRIALS {
+            let w = new_world(t.pick(11))
+            let v = w.draw_messages(mut t)
+            if (try value.normalize(mut w.arena, v)).is_err() { continue }
+            kept += 1
+            assert w.round_trips([v], t.pick(11))?
+        }
+    }
+    assert kept > TRIALS
+}
+
+/// A state with every kind of normal form.
+priv fn World.sample(mut w: World) -> Vec<value.Value> {
+    let yes = w.arena.bool(true)
+    let one = w.arena.int(1)
+    let least = w.arena.int(std.i32.MIN)
+    let b = w.string("b")
+    let m = w.model("m")
+    [
+        yes
+        least
+        w.string("\u{E9}")
+        w.model("x_1")
+        w.arena.interval(-1, 2)
+        w.arena.set([one, least])
+        w.arena.tuple([yes, w.arena.tuple([])])
+        w.arena.function_from(2, [one])
+        w.arena.function([(b, one), (m, yes)])
+    ]
+}
+
+test "the bytes of a state never change" {
+    let w = new_world(0)
+    let bytes = provide { value.Predicates.None } {
+        let state = w.sample()
+        w.encode(state)?
+    }
+    assert std.enc.hex_str(bytes) == std.text.join([
+        "0101"
+        "0200000000"
+        "0300000002c3a9"
+        "0400000003785f31"
+        "057fffffff80000002"
+        "060000000202000000000280000001"
+        "070000000201010700000000"
+        "0880000002000000010280000001"
+        "0900000002030000000162028000000104000000016d0101"
+    ], "")
+}
+
+test "damaged bytes decode to something or fail, and never trap" {
+    let w = new_world(0)
+    let bytes = provide { value.Predicates.None } {
+        let state = w.sample()
+        let nested = w.arena.tuple(state)
+        w.encode([nested])?
+    }
+    for end in 1..bytes.len() {
+        assert (try decode(mut w.arena, mut w.strings, bytes.view_range(0, end))) is .Err(_)
+    }
+    let refused: u64 = 0
+    for at in 0..bytes.len() {
+        let old = bytes.byte(at)
+        for change in 1u32..256 {
+            bytes.set(at, old ^ change.to_u8())
+            let x = new_world(0)
+            if (try decode(mut x.arena, mut x.strings, bytes)).is_err() { refused += 1 }
+        }
+        bytes.set(at, old)
+    }
+    assert refused > 0
+    bytes.push_byte(0)
+    assert (try decode(mut w.arena, mut w.strings, bytes)) is .Err(_)
+}
+
+test "bytes that no state has are malformed" {
+    for hex in [
+        "00", "0a", "0102",
+        // The text is no UTF-8, or longer than the rest.
+        "0300000001ff", "030000000261", "04ffffffff",
+        // An interval of no element, of one, and of too many.
+        "058000000280000001", "058000000180000001", "0500000000ffffffff",
+        // More elements than there is room for, and one twice.
+        "06ffffffff", "07ffffffff", "09ffffffff", "060000000201010101",
+        "09000000020101010001010100",
+        // A key beyond the integers.
+        "08ffffffff0000000201010101",
+    ] {
+        let w = new_world(0)
+        let bytes = std.enc.hex_decode_vec(hex)?
+        assert (try decode(mut w.arena, mut w.strings, bytes)) is .Err(_)
+    }
+}
+
+/// `{{..{{}}..}}` with `depth` sets around the empty one.
+priv fn nested_sets(depth: u64) -> std.bytes.Bytes {
+    let bytes = std.bytes.Bytes.new()
+    for i in 0..depth + 1 {
+        bytes.push_byte(6)
+        bytes.push_u32_be(if i < depth { 1 } else { 0 })
+    }
+    bytes
+}
+
+test "nesting is followed up to a limit" {
+    let w = new_world(0)
+    let deep = nested_sets(1000)
+    let state = decode(mut w.arena, mut w.strings, deep)?
+    provide { value.Predicates.None } { assert std.bytes.eq(w.encode(state)?, deep) }
+    assert (try decode(mut w.arena, mut w.strings, nested_sets(1001))) is .Err(_)
+    assert (try decode(mut w.arena, mut w.strings, nested_sets(1_000_000))) is .Err(_)
+}
+
+test "a state that has no bytes leaves the buffer alone" {
+    provide { value.Predicates.None } {
+        let w = new_world(0)
+        let one = w.arena.int(1)
+        let endless = w.arena.naturals()
+        let out = std.bytes.Bytes.new()
+        out.push_str("kept")
+        for bad in [endless, w.arena.tuple([one, endless]), w.arena.set([one, w.string("a")])] {
+            assert (try encode(mut w.arena, [one, bad], w.strings, mut out)) is .Err(_)
+            assert std.bytes.eq(out, b"kept")
+        }
+    }
+}

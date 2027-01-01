@@ -1,0 +1,297 @@
+namespace store
+
+priv const BOOL: u8 = 1
+priv const INT: u8 = 2
+priv const STRING: u8 = 3
+priv const MODEL: u8 = 4
+priv const INTERVAL: u8 = 5
+priv const SET: u8 = 6
+priv const TUPLE: u8 = 7
+priv const RANGE: u8 = 8
+priv const FUNCTION: u8 = 9
+
+priv const SIGN: u32 = 1 << 31
+
+/// The size of the smallest value, a boolean.
+priv const LEAST_BYTES: u64 = 2
+
+/// How deep `decode` follows values inside values, which keeps damaged bytes from exhausting the stack.
+priv const MAX_DEPTH: u64 = 1000
+
+/// Appends the bytes of `state` to `out`. A state is the values of its variables in declaration order.
+///
+/// Equal states give the same bytes, and different states different ones, whatever the arena and
+/// whatever the order in which `strings` got its texts. So the bytes can be fingerprinted.
+///
+/// This normalizes the values, which builds lazy sets and fails like `value.normalize_open` does. A
+/// failure leaves `out` as it was.
+pub fn encode(
+    mut a: value.Arena,
+    state: [value.Value],
+    strings: value.Strings,
+    mut out: std.bytes.Bytes,
+) needs { value.Predicates } fails { value.Error } {
+    let start = out.len()
+    errdefer out.truncate(start)
+    for v in state {
+        let normal = value.normalize_open(mut a, v)?
+        push_value(a, normal, strings, mut out)
+    }
+}
+
+/// The state that `encode` gave `bytes` for, in normal form. The arena and `strings` need not be those
+/// that `encode` had. Texts that are new to `strings` get interned, even if this fails later.
+///
+/// Fails on bytes that stand for no state. It is meant for what `encode` wrote and does not notice
+/// every other spelling of a state, such as a set whose elements are out of order or do not mix.
+pub fn decode(mut a: value.Arena, mut strings: value.Strings, bytes: [u8]) -> Vec<value.Value> fails { std.Malformed } {
+    let from = std.bytes.Reader.new(bytes)
+    let state: Vec<value.Value> = []
+    while !from.is_empty() { state.push(read_value(mut a, mut strings, mut from, 0)?) }
+    state
+}
+
+/// Appends a value in normal form.
+priv fn push_value(a: value.Arena, v: value.Value, strings: value.Strings, mut out: std.bytes.Bytes) {
+    match a.view(v) {
+        .Bool { value } => {
+            out.push_byte(BOOL)
+            out.push_byte(if value { 1 } else { 0 })
+        }
+        .Int { value } => {
+            out.push_byte(INT)
+            push_int(value, mut out)
+        }
+        .Str { name } => push_text(STRING, strings.text(name), mut out),
+        .Model { name } => push_text(MODEL, strings.text(name), mut out),
+        .Interval { low, high } => {
+            out.push_byte(INTERVAL)
+            push_int(low, mut out)
+            push_int(high, mut out)
+        }
+        .Set { len } => {
+            out.push_byte(SET)
+            out.push_u32_be(len)
+            let starts: Vec<u64> = []
+            for i in 0..len {
+                starts.push(out.len())
+                push_value(a, a.item(v, i), strings, mut out)
+            }
+            sort_pieces(starts, mut out)
+        }
+        .Tuple { len } => {
+            out.push_byte(TUPLE)
+            out.push_u32_be(len)
+            for i in 0..len { push_value(a, a.item(v, i), strings, mut out) }
+        }
+        .Range { low, len } => {
+            out.push_byte(RANGE)
+            push_int(low, mut out)
+            out.push_u32_be(len)
+            for i in 0..len { push_value(a, a.item(v, i), strings, mut out) }
+        }
+        .Function { len } => {
+            out.push_byte(FUNCTION)
+            out.push_u32_be(len)
+            let starts: Vec<u64> = []
+            for i in 0..len {
+                starts.push(out.len())
+                push_value(a, a.key(v, i), strings, mut out)
+                push_value(a, a.item(v, i), strings, mut out)
+            }
+            sort_pieces(starts, mut out)
+        }
+        .Record { .. } | .Lazy { .. } | .Endless { .. } => assert false,
+    }
+}
+
+/// Flips the sign bit, so that integers keep their order as bytes.
+priv fn push_int(value: i32, mut out: std.bytes.Bytes) { out.push_u32_be(value.to_u32() ^ SIGN) }
+
+priv fn push_text(tag: u8, text: view str, mut out: std.bytes.Bytes) {
+    out.push_byte(tag)
+    out.push_u32_be(text.len().to_u32())
+    out.push_str(text)
+}
+
+/// Puts the pieces that begin at `starts` and reach to the end of `out` in the order of their bytes.
+/// The order of the values will not do, since that of names depends on when they were interned.
+priv fn sort_pieces(starts: Vec<u64>, mut out: std.bytes.Bytes) {
+    if starts.is_empty() { return }
+    let pieces = [
+        (starts[i], if i + 1 < starts.len() { starts[i + 1] } else { out.len() }) for i in 0..starts.len()
+    ]
+    let all = out.view_of()
+    let ascending = true
+    for i in 1..pieces.len() {
+        if piece_order(all, pieces[i - 1], pieces[i]) == .Greater { ascending = false }
+    }
+    if ascending { return }
+    pieces.sort_by { x, y => piece_order(all, x, y) }
+    let sorted = std.bytes.Bytes.with_capacity(out.len() - starts[0])
+    for piece in pieces { sorted.push_bytes(out.view_range(piece.0, piece.1)) }
+    out.truncate(starts[0])
+    out.push_bytes(sorted.view_of())
+}
+
+priv fn piece_order(all: [u8], x: (u64, u64), y: (u64, u64)) -> Ordering {
+    std.slice.cmp(all[x.0..x.1], all[y.0..y.1])
+}
+
+/// The next value, in normal form.
+priv fn read_value(
+    mut a: value.Arena,
+    mut strings: value.Strings,
+    mut from: std.bytes.Reader,
+    depth: u64,
+) -> value.Value fails { std.Malformed } {
+    let start = from.pos()
+    if depth > MAX_DEPTH { fail std.Malformed { at: start } }
+    let v = match needed(from.u8(), start)? {
+        BOOL => match needed(from.u8(), start)? {
+            0 => a.bool(false),
+            1 => a.bool(true),
+            _ => fail std.Malformed { at: start },
+        },
+        INT => a.int(read_int(mut from)?),
+        STRING => a.string(strings.intern(read_text(mut from)?)),
+        MODEL => {
+            let name = strings.intern(read_text(mut from)?)
+            a.model(name, strings)
+        }
+        INTERVAL => {
+            let low = read_int(mut from)?
+            let high = read_int(mut from)?
+            let size = high.to_i64() - low.to_i64() + 1
+            if size < 2 || size > std.i32.MAX.to_i64() { fail std.Malformed { at: start } }
+            a.interval(low, high)
+        }
+        SET => {
+            let items: Vec<(value.Value, value.Value)> = []
+            for _ in 0..read_count(mut from, LEAST_BYTES)? {
+                let item = read_value(mut a, mut strings, mut from, depth + 1)?
+                items.push((item, item))
+            }
+            sort_by_first(mut a, mut items, start)?
+            a.sorted_set([item.0 for item in items])
+        }
+        TUPLE => a.tuple(read_values(mut a, mut strings, mut from, depth)?),
+        RANGE => {
+            let low = read_int(mut from)?
+            let items = read_values(mut a, mut strings, mut from, depth)?
+            if low.to_i64() + items.len().to_i64() - 1 > std.i32.MAX.to_i64() { fail std.Malformed { at: start } }
+            a.function_from(low, items)
+        }
+        FUNCTION => {
+            let pairs: Vec<(value.Value, value.Value)> = []
+            for _ in 0..read_count(mut from, 2 * LEAST_BYTES)? {
+                let key = read_value(mut a, mut strings, mut from, depth + 1)?
+                pairs.push((key, read_value(mut a, mut strings, mut from, depth + 1)?))
+            }
+            sort_by_first(mut a, mut pairs, start)?
+            a.sorted_function(pairs)
+        }
+        _ => fail std.Malformed { at: start },
+    }
+    value.normalize(mut a, v) catch { _ => fail std.Malformed { at: start } }
+}
+
+priv fn read_values(
+    mut a: value.Arena,
+    mut strings: value.Strings,
+    mut from: std.bytes.Reader,
+    depth: u64,
+) -> Vec<value.Value> fails { std.Malformed } {
+    let count = read_count(mut from, LEAST_BYTES)?
+    [read_value(mut a, mut strings, mut from, depth + 1)? for _ in 0..count]
+}
+
+priv fn needed<T>(move got: Option<T>, at: u64) -> T fails { std.Malformed } {
+    match move got {
+        .Some(x) => x,
+        .None => fail std.Malformed { at },
+    }
+}
+
+priv fn read_int(mut from: std.bytes.Reader) -> i32 fails { std.Malformed } {
+    let at = from.pos()
+    (needed(from.u32_be(), at)? ^ SIGN).to_i32()
+}
+
+/// A number of things that take `least` bytes each, if there is room for them.
+priv fn read_count(mut from: std.bytes.Reader, least: u64) -> u64 fails { std.Malformed } {
+    let at = from.pos()
+    let count = needed(from.u32_be(), at)?.to_u64()
+    if count * least > from.remaining() { fail std.Malformed { at } }
+    count
+}
+
+priv fn read_text(mut from: std.bytes.Reader) -> str fails { std.Malformed } {
+    let count = read_count(mut from, 1)?
+    let at = from.pos()
+    std.text.from_utf8_slice(needed(from.take(count), at)?) catch { e => fail std.Malformed { at: at + e.at } }
+}
+
+/// Puts pairs in the value order of their first parts, which have to differ.
+priv fn sort_by_first(
+    mut a: value.Arena,
+    mut pairs: Vec<(value.Value, value.Value)>,
+    at: u64,
+) fails { std.Malformed } {
+    if is_ascending(mut a, pairs, at)? { return }
+    pairs.sort_by { x, y => value_order(mut a, x.0, y.0, at)? }?
+    // This finds equal parts.
+    if !is_ascending(mut a, pairs, at)? { fail std.Malformed { at } }
+}
+
+priv fn is_ascending(
+    mut a: value.Arena,
+    pairs: [(value.Value, value.Value)],
+    at: u64,
+) -> bool fails { std.Malformed } {
+    for i in 1..pairs.len() {
+        if value_order(mut a, pairs[i - 1].0, pairs[i].0, at)? != .Less { return false }
+    }
+    true
+}
+
+/// `value.compare`, and an answer for the pairs that it refuses.
+///
+/// Sorting a set compares only some of its elements, so `{x_1, m, y_1}` can have a normal form though
+/// `x_1` and `y_1` do not compare. And records compare field by field in the order in which the names
+/// were interned, so `{[type |-> "a", val |-> 1], [type |-> "b", val |-> "c"]}` has a normal form where
+/// `type` came first, but `1` meets `"c"` where `val` did.
+///
+/// An error names the first parts that differ. Here model values order by name whatever their types,
+/// and parts of different kinds by `rank`, which goes on with the order that `compare` has.
+priv fn value_order(mut a: value.Arena, l: value.Value, r: value.Value, at: u64) -> Ordering fails { std.Malformed } {
+    value.compare(mut a, l, r) catch {
+        value.Error.ModelTypeMismatch { left, right, .. } => match (a.view(left), a.view(right)) {
+            (.Model { name: x }, .Model { name: y }) => x.cmp(y),
+            _ => fail std.Malformed { at },
+        },
+        value.Error.TypedModelLeft { .. } => .Less,
+        value.Error.TypedModelRight { .. } => .Greater,
+        value.Error.KindMismatch { left, right, .. } => rank(a.view(left)).cmp(rank(a.view(right))),
+        // The key of a function met an integer, the key of a tuple.
+        value.Error.KeyNotInteger { key, side, .. } => {
+            let order = rank(a.view(key)).cmp(INT_RANK)
+            if side == .Left { order } else { order.reverse() }
+        }
+        _ => fail std.Malformed { at },
+    }
+}
+
+priv const INT_RANK: u64 = 2
+
+/// The place of a kind among the kinds. Model values come first, as in `value.compare`.
+priv fn rank(view: value.View) -> u64 {
+    match view {
+        .Model { .. } => 0,
+        .Bool { .. } => 1,
+        .Int { .. } => INT_RANK,
+        .Str { .. } => 3,
+        .Interval { .. } | .Set { .. } | .Lazy { .. } | .Endless { .. } => 4,
+        .Tuple { .. } | .Range { .. } | .Record { .. } | .Function { .. } => 5,
+    }
+}

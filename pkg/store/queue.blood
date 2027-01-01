@@ -1,0 +1,155 @@
+namespace store
+
+/// The states that wait, first in first out. Entries leave from `front` and join `back`. Every page
+/// between the two is a file, so their ids tell which files there are.
+priv struct Queue {
+    /// How many bytes each of the two pages in memory may take.
+    page_bytes: u64
+    front: Page
+    /// Where the next entry begins in `front`.
+    at: u64
+    back: Page
+    len: u64
+    /// No page file has a lower id.
+    oldest: u64
+}
+
+/// Entries one after the other: the length of the state, its position, and its bytes. A page file ends
+/// with a checksum that covers the id too.
+priv struct Page {
+    id: u64
+    entries: std.bytes.Bytes
+    /// Whether the id is taken, by a file with these entries or by a commit that passed it.
+    sealed: bool
+}
+
+priv const ENTRY_HEAD: u64 = 16
+priv const CHECKSUM_BYTES: u64 = 8
+
+priv fn page_path(dir: str, id: u64) -> str { std.path.join(dir, "$id.page") }
+
+/// The queue of a commit. Reads the first page.
+priv fn open_queue(dir: str, memory: u64, from: Manifest) -> Queue needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    let front = Page { id: from.head - 1, entries: std.bytes.Bytes.new(), sealed: true }
+    if from.head < from.tail { front = read_page(dir, from.head, from.offset, from.records)? }
+    Queue {
+        page_bytes: memory / 2
+        front
+        at: from.offset
+        back: Page { id: from.tail, entries: std.bytes.Bytes.new(), sealed: false }
+        len: from.queued
+        oldest: from.head
+    }
+}
+
+/// A failure adds nothing.
+priv fn push_entry(mut q: Queue, dir: str, at: Position, state: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let size = q.back.entries.len() + ENTRY_HEAD + state.len() + CHECKSUM_BYTES
+    if size > q.page_bytes && !q.back.entries.is_empty() { seal_back(mut q, dir)? }
+    q.back.entries.push_u64_le(state.len())
+    q.back.entries.push_u64_le(at.index)
+    q.back.entries.push_bytes(state)
+    q.len += 1
+}
+
+/// Replaces `state` with the first one. A failure takes nothing.
+priv fn pop_entry(
+    mut q: Queue,
+    dir: str,
+    records: u64,
+    mut state: std.bytes.Bytes,
+) -> Option<Position> needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    if is_front_used(q) && !turn_page(mut q, dir, records)? { return .None }
+    let len = std.bytes.load_u64_le(q.front.entries, q.at)
+    let index = std.bytes.load_u64_le(q.front.entries, q.at + 8)
+    let from = q.at + ENTRY_HEAD
+    state.clear()
+    state.push_bytes(q.front.entries.view_range(from, from + len))
+    q.at = from + len
+    q.len -= 1
+    .Some(Position { index })
+}
+
+priv fn is_front_used(q: Queue) -> bool { q.at == q.front.entries.len() }
+
+/// Puts the next page in front, and says whether there is one.
+priv fn turn_page(mut q: Queue, dir: str, records: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    if q.front.id + 1 < q.back.id {
+        q.front = read_page(dir, q.front.id + 1, 0, records)?
+        q.at = 0
+        return true
+    }
+    if q.back.entries.is_empty() { return false }
+    if q.front.sealed {
+        q.front.id = q.back.id
+        q.front.sealed = false
+        q.back.id += 1
+    }
+    std.mem.swap(mut q.front.entries, mut q.back.entries)
+    q.back.entries.clear()
+    q.at = 0
+    true
+}
+
+priv fn seal_back(mut q: Queue, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_page(dir, mut q.back)?
+    q.back.entries.clear()
+    q.back.id += 1
+}
+
+/// Puts everything that waits in page files.
+priv fn seal_queue(mut q: Queue, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !is_front_used(q) && !q.front.sealed { write_page(dir, mut q.front)? }
+    q.front.sealed = true
+    if !q.back.entries.is_empty() { seal_back(mut q, dir)? }
+}
+
+/// Removes the pages that a commit with this head has no use for. A file that will not go is tried again
+/// after the next commit, since this one is done.
+priv fn drop_pages(mut q: Queue, dir: str, head: u64) needs { std.sys.Fs } {
+    while q.oldest < head {
+        if (try std.sys.Fs.remove(page_path(dir, q.oldest))) is .Err(e) && !(e.kind is .NotFound) { return }
+        q.oldest += 1
+    }
+}
+
+priv fn write_page(dir: str, mut page: Page) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let len = page.entries.len()
+    page.entries.push_u64_le(std.hash.xxh64(page.entries.view_of(), page.id))
+    let written = try std.sys.Fs.write_durable(page_path(dir, page.id), page.entries.view_of(), .Stable)
+    page.entries.truncate(len)
+    written?
+}
+
+/// Page `id`, if it is whole, has an entry at `at`, and points at none but the first `records` of the trace.
+priv fn read_page(dir: str, id: u64, at: u64, records: u64) -> Page needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    let path = page_path(dir, id)
+    let entries = std.bytes.Bytes.new()
+    std.sys.Fs.read_into(path, mut entries)?
+    if !cut_checksum(mut entries, id) || !has_entry_at(entries, at, records) { fail Damaged { path } }
+    Page { id, entries, sealed: true }
+}
+
+/// Takes the checksum off the end and says whether it is right.
+priv fn cut_checksum(mut bytes: std.bytes.Bytes, seed: u64) -> bool {
+    if bytes.len() < CHECKSUM_BYTES { return false }
+    let end = bytes.len() - CHECKSUM_BYTES
+    let sum = std.bytes.load_u64_le(bytes, end)
+    bytes.truncate(end)
+    sum == std.hash.xxh64(bytes.view_of(), seed)
+}
+
+/// Whether `entries` consists of entries, with one at `at`.
+priv fn has_entry_at(entries: [u8], at: u64, records: u64) -> bool {
+    let found = false
+    let next: u64 = 0
+    while next < entries.len() {
+        if next == at { found = true }
+        if entries.len() - next < ENTRY_HEAD { return false }
+        let len = std.bytes.load_u64_le(entries, next)
+        next += ENTRY_HEAD
+        if std.bytes.load_u64_le(entries, next - 8) >= records || len > entries.len() - next { return false }
+        next += len
+    }
+    found
+}

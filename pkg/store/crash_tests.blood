@@ -1,0 +1,327 @@
+// Power losses and failing writes. A workload makes several commits. Its contents after each are known
+// from a `Model`, so a store that goes back to any other moment is caught.
+namespace store
+
+priv const DIR: str = "/s/store"
+priv const MEMORY: u64 = 200
+priv const COMMITS: u64 = 3
+
+/// The work before commit `round`, or after the last commit for `COMMITS`.
+priv fn work(round: u64) -> Vec<Op> {
+    let t = std.tape.fresh(round)
+    let (adds, takes) = [(14u64, 2u64), (6, 9), (9, 6), (9, 4)][round]
+    let ops = [draw_op(mut t, 1, 0, 30) for _ in 0..adds]
+    for _ in 0..takes { ops.push(.Take) }
+    ops
+}
+
+priv fn model_after(commits: u64) -> Model {
+    let m = empty_model()
+    for round in 0..commits { for op in work(round) { imagine(mut m, op) } }
+    m
+}
+
+/// How far the current run is, and what the recovered stores held so far.
+priv service Progress {
+    fn start(commits: u64);
+    fn finish(commits: u64);
+    /// The commits that were done, and with the one in progress.
+    fn commits() -> (u64, u64);
+    fn note(before: bool);
+    /// How many stores held the last commit that was done, and how many the one in progress.
+    fn notes() -> (u64, u64);
+}
+
+priv layer Progress.Counted(): Progress {
+    let started: Atomic<u64> = Atomic.new(0)
+    let finished: Atomic<u64> = Atomic.new(0)
+    let old: Atomic<u64> = Atomic.new(0)
+    let new: Atomic<u64> = Atomic.new(0)
+    fn start(commits: u64) { started.store(commits, .Release) }
+    fn finish(commits: u64) { finished.store(commits, .Release) }
+    fn commits() -> (u64, u64) { (finished.load(.Acquire), started.load(.Acquire)) }
+    fn note(before: bool) { let _ = if before { old.fetch_add(1, .AcqRel) } else { new.fetch_add(1, .AcqRel) } }
+    fn notes() -> (u64, u64) { (old.load(.Acquire), new.load(.Acquire)) }
+}
+
+/// `Damaged` as an `IoError`, which is all that the steps of a sweep may fail with.
+priv fn broken(path: str) -> std.sys.IoError { std.sys.IoError { kind: .Invalid, path: path.clone() } }
+
+/// Opens the store and does all the work, with a commit after every round but the last.
+priv fn work_through() needs { std.sys.Fs, Progress } fails { std.sys.IoError, Damaged } {
+    let s = Store.open(DIR, MEMORY)?
+    defer discard(move s)
+    let m = empty_model()
+    for round in 0..COMMITS + 1 {
+        for op in work(round) {
+            let _ = perform(mut s, m, op)?
+            imagine(mut m, op)
+        }
+        if round < COMMITS {
+            Progress.start(round + 1)
+            s.commit()?
+            Progress.finish(round + 1)
+        }
+    }
+}
+
+/// Whether the store holds what `m` says, and goes on from there.
+priv fn goes_on_from(m: Model) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    let after = m.clone()
+    if !opens_to(DIR, MEMORY, m)? { return false }
+    if true {
+        let s = Store.open(DIR, MEMORY)?
+        defer discard(move s)
+        for op in work(1) {
+            if !perform(mut s, after, op)? { return false }
+            imagine(mut after, op)
+        }
+        s.commit()?
+    }
+    opens_to(DIR, MEMORY, after)?
+}
+
+/// A crash at any moment of the work leads to the last commit that was done or the one in progress.
+priv layer CrashAtWork: std.sim.CutSweepTarget needs { std.sys.Fs, Progress } {
+    fn setup() fails { std.sys.IoError } {
+        Progress.start(0)
+        Progress.finish(0)
+        std.sys.Fs.make_dir_all("/s")?
+    }
+    fn run() fails { std.sys.IoError } {
+        try { work_through()? } catch {
+            Damaged { path } => fail broken(path),
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+        }
+    }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let (done, started) = Progress.commits()
+        try {
+            let old = model_after(done)
+            let is_old = opens_to(DIR, MEMORY, old)?
+            Progress.note(is_old)
+            if is_old { goes_on_from(old)? } else { started > done && goes_on_from(model_after(started))? }
+        } catch {
+            Damaged { .. } => false,
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+        }
+    }
+}
+
+/// A crash at any moment of opening after a crash changes nothing.
+priv layer CrashAtOpen: std.sim.CutSweepTarget needs { std.sys.Fs, Progress } {
+    fn setup() fails { std.sys.IoError } {
+        std.sys.Fs.make_dir_all("/s")?
+        try { work_through()? } catch {
+            Damaged { path } => fail broken(path),
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+        }
+        for name in [".9.page.blood-tmp-0-0", ".manifest.blood-tmp-0-0"] { std.sys.Fs.write("$DIR/$name", [1, 2, 3])? }
+    }
+    fn run() fails { std.sys.IoError } {
+        try { Store.open(DIR, MEMORY)?.close()? } catch {
+            Damaged { path } => fail broken(path),
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+        }
+    }
+    fn verify() -> bool fails { std.sys.IoError } {
+        try { goes_on_from(model_after(COMMITS))? } catch {
+            Damaged { .. } => false,
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+        }
+    }
+}
+
+test "the work of the crash tests spills, reads pages back and removes them" {
+    provide { std.sys.MemFs, Progress.Counted() } {
+        std.sys.Fs.make_dir_all("/s")?
+        work_through()?
+        let names = pages(DIR)?
+        assert names.len() > 3
+        assert !names.contains("1.page") && !names.contains("2.page")
+        assert goes_on_from(model_after(COMMITS))?
+        for commits in 0..COMMITS { assert !opens_to(DIR, MEMORY, model_after(commits))? }
+    }
+}
+
+test "a power loss at any write leads back to a commit" {
+    provide { std.sim.SimDisk, std.sys.SimFs, Progress.Counted(), CrashAtWork } {
+        let sweep = std.sim.sim_fs_cut_sweep()?
+        assert sweep.baseline() && sweep.edges() > 50
+        assert sweep.first_bad() == (0, false)
+        assert sweep.passed()
+        let (old, new) = Progress.notes()
+        assert old > 0 && new > 0
+    }
+}
+
+test "a power loss while a store recovers changes nothing" {
+    provide { std.sim.SimDisk, std.sys.SimFs, Progress.Counted(), CrashAtOpen } {
+        let sweep = std.sim.sim_fs_cut_sweep()?
+        assert sweep.baseline() && sweep.edges() > 3
+        assert sweep.first_bad() == (0, false)
+        assert sweep.passed()
+    }
+}
+
+/// Fails change number `at` of the file system with `code`, and none after it.
+priv layer FailOnce(move left: Atomic<u64>, code: i32): std.sys.Fs needs { std.sys.Fs } {
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        if how is .CreateNew && left.fetch_sub(1, .AcqRel) == 1 { fail std.sys.io_of(code, "") }
+        std.sys.Fs.open_mode_os(path, how, mode)?
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        if left.fetch_sub(1, .AcqRel) == 1 { fail std.sys.io_of(code, "") }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        if left.fetch_sub(1, .AcqRel) == 1 {
+            // Half of it lands.
+            let _ = std.sys.Fs.write_at(fd, at, bytes[0..bytes.len() / 2])?
+            fail std.sys.io_of(code, "")
+        }
+        std.sys.Fs.write_at(fd, at, bytes)?
+    }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        if left.fetch_sub(1, .AcqRel) == 1 { fail std.sys.io_of(code, "") }
+        std.sys.Fs.sync(fd, how)?
+    }
+    fn rename_os(r#from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        if left.fetch_sub(1, .AcqRel) == 1 { fail std.sys.io_of(code, "") }
+        std.sys.Fs.rename_os(r#from, to)?
+    }
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        if left.fetch_sub(1, .AcqRel) == 1 { fail std.sys.io_of(code, "") }
+        std.sys.Fs.sync_dir_os(dir)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        if left.fetch_sub(1, .AcqRel) == 1 { fail std.sys.io_of(code, "") }
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+/// The same as `perform`, but tries again whatever fails.
+priv fn insist(mut s: Store, m: Model, op: Op, mut failures: u64) needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    match op {
+        .Add { parent, fingerprint, state } => {
+            let from: Option<Position> = match parent_of(parent, m.paths.len()) {
+                .Some(index) => .Some(Position { index }),
+                .None => .None,
+            }
+            let at = s.record(from, fingerprint) catch {
+                _ => {
+                    failures += 1
+                    s.record(from, fingerprint)?
+                }
+            }
+            s.push(at, state) catch {
+                _ => {
+                    failures += 1
+                    s.push(at, state)?
+                }
+            }
+        }
+        .Take => assert perform(mut s, m, op)?,
+    }
+}
+
+/// Whether a copy of the files, as a crash now would leave them, opens to one of the two.
+priv fn copy_opens_to(old: Model, new: Model) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    for round in 0u64..2 {
+        let copy = "/copy$round"
+        std.sys.Fs.remove_tree(copy)?
+        std.sys.Fs.make_dir_all(copy)?
+        for entry in std.sys.Fs.list(DIR)? {
+            std.sys.Fs.write("$copy/${entry.name}", std.sys.Fs.read("$DIR/${entry.name}")?)?
+        }
+        if opens_to(copy, MEMORY, if round == 0 { old } else { new })? { return true }
+    }
+    false
+}
+
+/// Does all the work, tries again what fails, and says how many calls did.
+priv fn insist_through() -> u64 needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    let failures: u64 = 0
+    let m = empty_model()
+    let committed = empty_model()
+    let s = Store.open(DIR, MEMORY) catch {
+        _ => {
+            failures += 1
+            Store.open(DIR, MEMORY)?
+        }
+    }
+    defer discard(move s)
+    for round in 0..COMMITS + 1 {
+        for op in work(round) {
+            insist(mut s, m, op, mut failures)?
+            imagine(mut m, op)
+        }
+        if round == COMMITS { break }
+        if (try s.commit()).is_err() {
+            failures += 1
+            assert copy_opens_to(committed, m)?
+            s.commit()?
+        }
+        committed = m.clone()
+    }
+    assert drains_to(mut s, m)?
+    failures
+}
+
+test "a write that fails loses nothing and works when tried again" {
+    for code in [std.os.ENOSPC, std.os.EIO] {
+        let failures: u64 = 0
+        for at in 1u64..100 {
+            provide { std.sys.MemFs } {
+                std.sys.Fs.make_dir_all("/s")?
+                let failed = provide { FailOnce(Atomic.new(at), code) } { insist_through()? }
+                assert failed <= 1
+                failures += failed
+                assert goes_on_from(model_after(COMMITS))?
+            }
+        }
+        assert failures > 30
+    }
+}
+
+test "a page that would not go goes with the next commit" {
+    let kept: u64 = 0
+    for at in 1u64..30 {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/s")?
+            let s = Store.open(DIR, MEMORY)?
+            defer discard(move s)
+            provide { FailOnce(Atomic.new(at), std.os.EIO) } {
+                let first = s.record(.None, 1)?
+                s.push(first, b"state")?
+                s.commit() catch { _ => s.commit()? }
+                let state = std.bytes.Bytes.new()
+                assert s.pop(mut state)?.is_some()
+                s.commit() catch { _ => s.commit()? }
+                if !pages(DIR)?.is_empty() { kept += 1 }
+                s.commit() catch { _ => s.commit()? }
+                assert pages(DIR)?.is_empty()
+            }
+        }
+    }
+    assert kept > 0
+}
+
+test "a commit tried again after a failed sync survives a power loss" {
+    let failures: u64 = 0
+    for at in 1u64..60 {
+        for seed in 0u64..4 {
+            provide { std.sim.SimDisk, std.sys.SimFs } {
+                std.sys.Fs.make_dir_all("/s")?
+                // A failed sync loses what was to be written, and the next one succeeds, as on Linux.
+                std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: at, space: 0, drop_dirty_on_sync_eio: true })
+                let failed = insist_through()?
+                failures += failed
+                std.sim.Disk.crash(seed)
+                assert opens_to(DIR, MEMORY, model_after(COMMITS))?
+            }
+        }
+    }
+    assert failures > 60
+}
