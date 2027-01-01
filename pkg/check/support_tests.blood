@@ -1,0 +1,103 @@
+namespace check
+
+/// Keeps what a run reports and prints, in one list.
+shareable service Notes {
+    fn add(line: str);
+    fn all() -> str;
+}
+
+layer Notes.Live: Notes {
+    let lines: std.sync.Mutex<str> = std.sync.Mutex.new("")
+    fn add(line: str) { lines.with { mut text => text.push("$line\n") } }
+    fn all() -> str { lines.with { mut text => text.clone() } }
+}
+
+layer Noted: Listener needs { Notes } {
+    fn report(event: Event) fails { std.sys.IoError } {
+        match event {
+            .ComputingInitial | .BehaviorStarts | .Progress(_) => {}
+            .InitialProgress { count } => Notes.add("initial $count")
+            .InitialDone { generated, distinct } => Notes.add("initial $generated $distinct")
+            .Problem { code, text } => Notes.add("$code ${one_line(text)}")
+            .BehaviorState { number, action, state } => Notes.add("$number $action | ${one_line(state)}")
+            .Success(_) => Notes.add("success")
+            .Finished(counts) => Notes.add("${counts.generated} ${counts.distinct} ${counts.queued} ${counts.depth}")
+        }
+    }
+}
+
+fn one_line(text: str) -> str { text.trim().replace("\n", " | ") }
+
+layer Quiet: eval.World needs { Notes } {
+    let numbers: std.sync.Mutex<Map<str, ()>> = std.sync.Mutex.new(no_texts())
+    let stopped: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
+    fn print(text: str) fails { std.sys.IoError } { Notes.add(text) }
+    fn seconds() -> i64 { 1800000000 }
+    fn number(text: str) -> u32 { numbers.with { mut texts => texts.ensure_str(text, ()).to_u32() } }
+    fn stop() { stopped.with { mut flag => flag = true } }
+    fn is_stopped() -> bool { stopped.with { mut flag => flag } }
+    fn has_registers() -> bool { true }
+    fn fact(mut a: value.Arena, name: str, at: eval.Viewpoint) -> eval.Fact { .Unsupported }
+}
+
+fn no_texts() -> Map<str, ()> { Map.new() }
+
+struct Ran {
+    summary: Summary
+    notes: str
+}
+
+struct Broken { reason: str }
+
+const DEFAULT: Options = Options { folder: "/run/states", seed: 1 }
+
+/// Checks a module `M` with this body, which extends the usual modules. `settings` is the configuration without `INIT`
+/// and `NEXT`, which it gets if the body defines `Init`.
+fn run_model(body: str, settings: str, options: Options) -> Ran fails { Broken } {
+    let text = if body.contains("Init ==") && !settings.contains("INIT") && !settings.contains("SPECIFICATION") { "INIT Init\nNEXT Next\n$settings" } else { settings.clone() }
+    provide { std.sys.MemFs, Notes.Live, Noted, Quiet } {
+        let summary = try {
+            std.sys.Fs.make_dir_all("/spec")?
+            std.sys.write_text("/spec/M.tla", "---- MODULE M ----\nEXTENDS Integers, Sequences, TLC\n$body\n====\n")?
+            let spec = sema.load("/spec/M.tla", []) catch { e => fail Broken { reason: "sema: $e" } }
+            let parsed = config.parse(std.bytes.of_str(text)) catch { e => fail Broken { reason: "config: $e" } }
+            let bound = model.bind(move spec, parsed) catch { e => fail Broken { reason: "model: $e" } }
+            let result = run(mut bound, options)?
+            if std.sys.Fs.exists(options.folder)? { fail Broken { reason: "the folder is still there" } }
+            result
+        } catch {
+            Broken { reason } => fail Broken { reason }
+            std.sys.IoError { path, .. } => fail Broken { reason: "file system: $path" }
+        }
+        Ran { summary, notes: Notes.all() }
+    }
+}
+
+/// The exit status, and then what was reported and printed.
+fn answer(body: str, settings: str, options: Options) -> str fails { Broken } {
+    let ran = run_model(body, settings, options)?
+    "${ran.summary.status}\n${ran.notes}"
+}
+
+/// `answer` with the usual options.
+fn plain(body: str, settings: str) -> str fails { Broken } { answer(body, settings, DEFAULT)? }
+
+/// `text` with only the code of those messages that have a text of their own here. The lines of a state are sorted,
+/// because TLC has the variables in the order of a Java hash table.
+fn brief(text: str) -> str fails { NotFound } {
+    let lines: Vec<str> = []
+    for line in text.trim().split("\n") {
+        let own = line.starts_with("2103 ") || line.starts_with("2147 ") || line.starts_with("2104 ")
+        if line.starts_with("1000 A state of the behavior did not") {
+            lines.push("1000 lost")
+        } else if line.contains(" | /\\ ") {
+            let parts = line.split(" | /\\ ")
+            let first = parts.remove(0)?
+            parts.sort()
+            lines.push("$first | /\\ ${std.text.join(parts, " | /\\ ")}")
+        } else {
+            lines.push(if own { line[0..4].clone() } else { line.clone() })
+        }
+    }
+    std.text.join(lines, "\n")
+}

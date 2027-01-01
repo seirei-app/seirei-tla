@@ -74,8 +74,7 @@ priv fn print_steps(
         print_step(mut run, mut bound, i + 1, before[i], shown, previous)?
         previous = .Some(shown)
     }
-    let print = fingerprint(mut run, mut bound, from.state)?
-    let last = step_by_fingerprint(mut run, mut bound, print, before[before.len() - 1].found)?
+    let last = step_by_fingerprint(mut run, mut bound, from.print, before[before.len() - 1].found)?
     last.found.at = from.at
     let shown = alias(mut run, mut bound, last.found, next ?? last.found)?
     print_step(mut run, mut bound, before.len() + 1, last, shown, if next.is_some() { previous } else { .None })?
@@ -122,17 +121,12 @@ priv fn trace_to(
         store.Damaged { path } => fail std.sys.io(.Invalid, path)
         std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
     }
-    restart_random(run, mut bound)
     let steps = [initial_by_fingerprint(mut run, mut bound, path[0])?]
     for i in 1..path.len() - 1 {
         steps.push(step_by_fingerprint(mut run, mut bound, path[i], steps[i - 1].found)?)
     }
     steps
 }
-
-/// The random numbers were those after the seed when the states first came up. TLC goes back to the later ones
-/// afterwards, for which `value.Arena` has no way yet.
-priv fn restart_random(run: Run, mut bound: model.Model) { bound.arena.seed_random(run.options.seed) }
 
 priv fn lost() -> Failure { plain_failure("A state of the behavior did not come up when the states were generated again.") }
 
@@ -143,13 +137,14 @@ priv fn initial_by_fingerprint(
 ) -> Step needs { Board, eval.World } fails { Failure } {
     let roots = [eval.Root.Definition(part.formula) for part in bound.init]
     let result: Option<Found> = .None
+    bound.arena.seed_random(run.options.seed)
     let search = eval.initial_states(bound.program, mut bound.arena, roots) catch { error => fail failure_of(mut bound, error) }
     while true {
         run.look(0, 0)
         let next = search.next(bound.program, mut bound.arena) catch { error => fail failure_of(mut bound, error) }
         let .Some(state) = next else { break }
         if result.is_none() && fingerprint(mut run, mut bound, state)? == print {
-            result = .Some(Found { state, level: 1, at: .None, complete: true })
+            result = .Some(Found { state, level: 1, print, at: .None, complete: true })
         }
     }
     Step { found: result ?? fail lost(), action: .None }
@@ -161,10 +156,11 @@ priv fn step_by_fingerprint(
     print: u64
     from: Found
 ) -> Step needs { Board, eval.World } fails { Failure } {
+    restart_random(run, mut bound, from)
     for i in 0..run.actions.len() {
         for found in states_of(mut run, mut bound, run.actions[i], from)? {
             if found.complete && fingerprint(mut run, mut bound, found.state)? == print {
-                return Step { found, action: .Some(i) }
+                return Step { found: Found { print, ..found }, action: .Some(i) }
             }
         }
     }
@@ -178,6 +174,7 @@ priv fn step_to(
     target: Found
     from: Found
 ) -> Step needs { Board, eval.World } fails { Failure } {
+    restart_random(run, mut bound, from)
     for i in 0..run.actions.len() {
         let result: Option<Found> = .None
         let search = eval.next_states(bound.program, mut bound.arena, run.actions[i], from.state)
@@ -198,7 +195,7 @@ priv fn step_to(
             if result.is_some() || complete != target.complete { continue }
             // States that do not compare differ.
             let same = eval.equal(bound.program, mut bound.arena, target.state, state) catch { _ => false }
-            if same { result = .Some(Found { state, level: from.level + 1, at: target.at, complete }) }
+            if same { result = .Some(Found { state, level: from.level + 1, print: target.print, at: target.at, complete }) }
         }
         if result is .Some(found) { return Step { found, action: .Some(i) } }
     }
@@ -239,8 +236,7 @@ priv fn behavior_to(
     }
     let steps: Vec<Step> = []
     if from.level == 1 {
-        let print = fingerprint(mut run, mut bound, from.state)?
-        steps.push(initial_by_fingerprint(mut run, mut bound, print)?)
+        steps.push(initial_by_fingerprint(mut run, mut bound, from.print)?)
     } else {
         steps = trace_to(mut run, mut bound, from)?
         steps.push(step_to(mut run, mut bound, from, steps[steps.len() - 1].found)?)

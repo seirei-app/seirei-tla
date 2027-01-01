@@ -390,7 +390,7 @@ fn Search.look_at_goal(mut s: Search, goal: Goal) {
 }
 
 fn Search.look(mut s: Search, now: State, next: State, mode: value.Mode) {
-    s.machine.look = Look { now, next, mode, reads: NOTHING_READ }
+    s.machine.look = new_look(now, next, mode)
     s.machine.frames_below = s.frames()
 }
 

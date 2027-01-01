@@ -1,0 +1,30 @@
+namespace check
+
+test "every recorded model ends as in TLC, with the same counts, behaviors and output" {
+    let mistakes: Vec<str> = []
+    for one in RECORDED {
+        let found = answer(one.body, one.settings, Options { goes_on: one.goes_on, ..DEFAULT })?
+        let difference = first_difference(brief(one.answer)?, brief(found)?)
+        if difference != "" { mistakes.push("${one.name}, goes on: ${one.goes_on}, $difference") }
+    }
+    if !mistakes.is_empty() { dbg(std.text.join(mistakes, "\n")) }
+    assert mistakes.is_empty()
+}
+
+test "the specification allows every recorded behavior" {
+    for one in RECORDED {
+        let ran = run_model(one.body, one.settings, Options { goes_on: one.goes_on, verify_traces: true, ..DEFAULT })?
+        assert "${ran.summary.status}" == one.answer.split("\n")[0]
+    }
+}
+
+fn first_difference(wanted: str, found: str) -> str {
+    let left = wanted.split("\n")
+    let right = found.split("\n")
+    for i in 0..std.num.max(left.len(), right.len()) {
+        let a = if i < left.len() { left[i].clone() } else { "nothing" }
+        let b = if i < right.len() { right[i].clone() } else { "nothing" }
+        if a != b { return "line ${i + 1}\n  TLC:  $a\n  here: $b" }
+    }
+    ""
+}

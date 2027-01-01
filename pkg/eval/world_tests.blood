@@ -172,7 +172,7 @@ layer World.Asking: World {
 }
 
 test "a fact depends on the state that the expression looks at" {
-    let lab = lab([("M", "EXTENDS Integers\n$STANDARD_MODULES\nVARIABLE x\nL == TLCGet(\"level\")\nInit == x = L\nNext == x' = 10 * L + L'\nBoth == <<L, L', ENABLED (x' = 1 /\\ L = 1)>>")])?
+    let lab = lab([("M", "EXTENDS Integers\n$STANDARD_MODULES\nVARIABLE x\nL == TLCGet(\"level\")\nInit == x = L\nNext == x' = 10 * L + L'\nBoth == <<L, L', ENABLED (x' = 1 /\\ L = 1)>>\nOnce == <<TLCEval(L), TLCEval(L')>>")])?
     provide { World.Asking } {
         let level = root_named(lab, "L")?
         let nowhere = evaluate(lab.program, mut lab.arena, level, .None)?
@@ -186,6 +186,8 @@ test "a fact depends on the state that the expression looks at" {
         assert print(lab.program, mut lab.arena, next, lab.strings)? == "<<12>>"
         let both = evaluate_step(lab.program, mut lab.arena, root_named(lab, "Both")?, state, next)?
         assert print(lab.program, mut lab.arena, both, lab.strings)? == "<<1, 2, TRUE>>"
+        let once = evaluate_step(lab.program, mut lab.arena, root_named(lab, "Once")?, state, next)?
+        assert print(lab.program, mut lab.arena, once, lab.strings)? == "<<1, 2>>"
     }
 }
 

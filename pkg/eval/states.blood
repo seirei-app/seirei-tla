@@ -23,6 +23,8 @@ priv struct Look {
     priv now: State
     priv next: State
     priv mode: value.Mode
+    /// What `TLCGet` tells the level of.
+    priv viewpoint: Viewpoint
     /// What the evaluation has read since this look began.
     priv reads: value.Reads
 }
@@ -148,7 +150,17 @@ priv fn state_of(state: Option<value.Value>) -> State { if state is .Some(known)
 /// Goes on in other states until `look_back`.
 fn Machine.look_at(mut m: Machine, now: State, next: State, mode: value.Mode) {
     m.looks.push(m.look)
-    m.look = Look { now, next, mode, reads: NOTHING_READ }
+    m.look = new_look(now, next, mode)
+}
+
+priv fn new_look(now: State, next: State, mode: value.Mode) -> Look {
+    let viewpoint = if mode == .Primed || mode == .EnabledNext {
+        Viewpoint.Next
+    } else {
+        // Only an initial predicate has a state to assign as its current one.
+        if now is .Fixed(_) { Viewpoint.Current } else { Viewpoint.Nowhere }
+    }
+    Look { now, next, mode, viewpoint, reads: NOTHING_READ }
 }
 
 /// Goes on in the same states until `look_back`, or only in the current one.

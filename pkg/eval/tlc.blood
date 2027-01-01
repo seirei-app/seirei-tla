@@ -202,7 +202,7 @@ priv fn read_register(
     }
     let text = a.text(name, p.strings).to_owned()
     if std.slice.any(FACTS, { fact => fact == text }) {
-        match World.fact(mut a, text, m.viewpoint()) {
+        match World.fact(mut a, text, m.look.viewpoint) {
             .Known(answer) => return answer
             .Undefined => fail m.refuse(.EmptyRegister { register: text })
             .Unsupported => fail m.refuse(.Unsupported { construct: "TLCGet(\"$text\")" })
@@ -214,12 +214,6 @@ priv fn read_register(
     }
     if text.starts_with(JAVA_PROPERTY) { fail m.refuse(.Unsupported { construct: "TLCGet(\"$text\")" }) }
     stored(a, .Named { name }) ?? fail m.refuse(.EmptyRegister { register: text })
-}
-
-fn Machine.viewpoint(m: Machine) -> Viewpoint {
-    if m.look.mode == .Primed || m.look.mode == .EnabledNext { return .Next }
-    // Only an initial predicate has a state to assign as its current one.
-    if m.look.now is .Fixed(_) { .Current } else { .Nowhere }
 }
 
 /// A function from the registers that `list` names to a tuple with the value of each worker. There is one worker.

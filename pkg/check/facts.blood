@@ -225,7 +225,7 @@ priv fn described(bound: model.Model, name: str, place: sema.Place) -> Described
 }
 
 priv fn described_properties(bound: model.Model, properties: [model.Property]) -> Vec<Described> {
-    [described(bound, one.name, one.part.place) for one in properties]
+    [described(bound, one.listed_as, one.part.place) for one in properties]
 }
 
 /// The place of a constraint is its whole definition.

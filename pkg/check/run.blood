@@ -72,6 +72,8 @@ priv struct Stop {
 priv struct Found {
     priv state: value.Value
     priv level: u64
+    /// Its fingerprint, or 0 before anything needed it. Every state that others come from has one.
+    priv print: u64
     /// Where the trace has it. A state outside of a constraint is not there, and neither is one that came before.
     priv at: Option<store.Position>
     /// Every variable has a value.
@@ -140,6 +142,12 @@ fn Run.look(mut run: Run, level: u64, next_level: u64) needs { Board } {
     Board.post(run.tally)
 }
 
+/// Starts the random numbers over for the next states of `from`, as TLC does. So the same states come up when they are
+/// generated again for a behavior.
+priv fn restart_random(run: Run, mut bound: model.Model, from: Found) {
+    bound.arena.seed_random(from.print.to_i64() ^ run.options.seed)
+}
+
 /// Whether a formula holds in a state, or in the step to `next`.
 priv fn holds(
     mut run: Run
@@ -193,6 +201,7 @@ fn Run.enqueue(mut run: Run, mut bound: model.Model, found: Found) needs { eval.
     let .Some(at) = found.at else { return }
     run.bytes.clear()
     run.bytes.push_u64_le(found.level)
+    run.bytes.push_u64_le(found.print)
     write_state(mut bound, found.state, mut run.bytes)?
     run.states.push(at, run.bytes.view_of())?
     run.tally.queued += 1
@@ -207,8 +216,9 @@ fn Run.dequeue(mut run: Run, mut bound: model.Model) -> Option<Found> needs { ev
     let .Some(at) = taken else { return .None }
     run.tally.queued -= 1
     let level = std.bytes.load_u64_le(run.bytes.view_of(), 0)
-    let state = read_state(mut bound, run.bytes.view_of()[8..]) catch { _ => fail std.sys.io(.Invalid, run.options.folder) }
-    .Some(Found { state, level, at: .Some(at), complete: true })
+    let print = std.bytes.load_u64_le(run.bytes.view_of(), 8)
+    let state = read_state(mut bound, run.bytes.view_of()[16..]) catch { _ => fail std.sys.io(.Invalid, run.options.folder) }
+    .Some(Found { state, level, print, at: .Some(at), complete: true })
 }
 
 /// The bytes of a state in the queue and in `Trace`.

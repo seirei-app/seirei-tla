@@ -22,6 +22,8 @@ pub struct Options {
     pub queue_memory: u64 = 67108864
     /// Leaves out the variables that did not change in each state of a behavior but the first and the last.
     pub only_changes: bool = false
+    /// Evaluates the specification on each behavior that was reported, and fails if it does not allow one.
+    pub verify_traces: bool = false
 }
 
 pub struct Summary {
@@ -116,7 +118,7 @@ priv fn run_in(
         seen: fpset.Set.new(options.folder, options.fingerprint_memory, 1), states, tally: EMPTY_TALLY
         stop: .None, passed: .None, finished: false, replaying: false, traces: [], bytes: std.bytes.Bytes.new()
     }
-    let result = try search(mut run, mut bound)
+    let result = try search_and_verify(mut run, mut bound)
     let counts = run.counts()
     let traces = std.mem.take(mut run.traces)
     let closed = try close(move run)
@@ -147,6 +149,15 @@ fn Run.counts(run: Run) -> Counts {
         generated, distinct: run.tally.distinct, queued: run.tally.queued
         depth: if generated == 0 { 0 } else { run.tally.depth }
     }
+}
+
+priv fn search_and_verify(
+    mut run: Run
+    mut bound: model.Model
+) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    let code = search(mut run, mut bound)?
+    let mistake = if run.options.verify_traces { verify_traces(mut run, mut bound)? } else { NO_ERROR }
+    if mistake == NO_ERROR { code } else { mistake }
 }
 
 /// Runs everything and gives the code that decides the exit status.

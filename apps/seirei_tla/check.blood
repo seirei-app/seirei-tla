@@ -33,6 +33,9 @@ pub struct CheckOptions {
     /// Show only the variables that changed in the states of a behavior.
     @cli.Command(long: "difftrace")
     difftrace: bool,
+    /// Evaluate the specification on every behavior that was found, and fail with 255 if it does not allow one.
+    @cli.Command(long: "verify-trace")
+    verify_trace: bool,
     /// The file of the root module.
     @cli.Command(positional: true)
     file: str,
@@ -63,7 +66,13 @@ priv fn check_model(
     provide { eval.World.Live } {
         if options.tool {
             write_message(2185, 0, "Starting... (${now()})")?
-            let status = provide { Messages(started) } { run_check(options)? }
+            let status = try { provide { Messages(started) } { run_check(options)? } } catch {
+                sema.Error { kind, path, location } => {
+                    write_message(3002, 1, "Parsing or semantic analysis failed.")?
+                    fail sema.Error { kind, path, location }
+                }
+                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+            }
             write_message(2186, 0, "Finished in ${elapsed_ms(started)}ms at (${now()})")?
             status
         } else {
@@ -87,11 +96,18 @@ priv fn run_check(
         }
         sema.Error { kind, path, location } => fail sema.Error { kind, path, location }
     }
-    for warning in bound.warnings { std.sys.Stdio.eprintln("$path: warning: $warning") }
+    for warning in bound.warnings {
+        if options.tool && warning.tlc_code() is .Some(code) {
+            write_message(code, 3, "$warning")?
+        } else {
+            std.sys.Stdio.eprintln("$path: warning: $warning")
+        }
+    }
     let parent = if options.metadir is .Some(given) { given.clone() } else { std.sys.temp_dir() }
     let summary = check.run(mut bound, check.Options {
         check_deadlock: !options.deadlock, goes_on: options.goes_on, seed: options.seed, polynomial: options.fp
         folder: std.path.join(parent, "seirei-tla-${std.time.wall_ns()}"), only_changes: options.difftrace
+        verify_traces: options.verify_trace
     })?
     summary.status
 }

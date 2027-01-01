@@ -31,7 +31,7 @@ priv fn compute_initial(
         run.look(0, 0)
         let found = match try search.next(bound.program, mut bound.arena) {
             .Ok(.None) => break
-            .Ok(.Some(state)) => Found { state, level: 1, at: .None, complete: true }
+            .Ok(.Some(state)) => Found { state, level: 1, print: 0, at: .None, complete: true }
             .Err(error) => {
                 let eval.Error.Kind.Incomplete { state, .. } = error.kind else {
                     return .Failed { failure: failure_of(mut bound, error), at: .None }
@@ -41,7 +41,7 @@ priv fn compute_initial(
                     run.tally.initial += 1
                     return .Violated(INITIAL_STATE)
                 }
-                Found { state, level: 1, at: .None, complete: false }
+                Found { state, level: 1, print: 0, at: .None, complete: false }
             }
         }
         let count = run.tally.initial
@@ -78,7 +78,7 @@ priv fn admit_initial(
         if is_new {
             run.tally.distinct += 1
             let at = run.states.record(.None, print)?
-            run.enqueue(mut bound, Found { at: .Some(at), ..found })?
+            run.enqueue(mut bound, Found { at: .Some(at), print, ..found })?
         }
     }
     if !is_new && !run.replaying { return .None }
