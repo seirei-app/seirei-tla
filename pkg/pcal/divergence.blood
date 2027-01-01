@@ -20,8 +20,11 @@ pub enum Divergence {
 
 /// Compares the algorithm and its translation with the checksums that the translator left.
 ///
-/// Only the options in the file count here. So an algorithm that needs `-label` on the command line
-/// counts as changed.
+/// Only the options in the file count here. So an algorithm counts as changed when its translation
+/// used an option of the command line that changes the tree, such as `-label`, `-wf` or `-version`.
+///
+/// The translator gives every `--fair algorithm` the same checksum, so nothing here tells whether such
+/// an algorithm has changed.
 ///
 /// Unlike the translator, this also compares an algorithm that is outside the module, and one whose
 /// comment ends behind a `\*`.
@@ -54,7 +57,12 @@ priv fn is_algorithm_changed(source: [u8], checksum: str) -> bool {
 }
 
 priv fn checksum_now(source: [u8]) -> str fails { Error } {
-    let .Some(algorithm) = parse_document(read_document(source, Settings {})?)? else { return "" }
+    let document = read_document(source, Settings {})?
+    if document.start is .Some(start) && start.fair {
+        let _ = uncomment(document, start)?
+        return checksum("fair")
+    }
+    let .Some(algorithm) = parse_document(document)? else { return "" }
     generate(algorithm)?.algorithm_checksum.clone()
 }
 

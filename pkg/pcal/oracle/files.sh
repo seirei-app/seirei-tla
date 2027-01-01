@@ -196,11 +196,52 @@ new no-such-file N.tla
 new upper-case-extension M.TLA
 new upper-case-file N.TLA; mv "$dir/M.tla" "$dir/N.TLA"
 
+new fair-with-a-missing-label '-label M.tla' '-label M.tla'; edit 's/--algorithm/--fair algorithm/; s/b: x/x/'
+cases_with() { cat > "$dir/M.tla"; }
+new rows-left-of-a-process-set M.tla; cases_with <<'EOF'
+---- MODULE M ----
+(* --algorithm A
+process P \in {1,
+  2}
+variables a = 1, b \in {a, 2};
+begin l: b := a; end process;
+end algorithm *)
+====
+EOF
+new renamed-before-a-long-argument M.tla; cases_with <<'EOF'
+---- MODULE M ----
+(* --algorithm A
+variable x = 0;
+macro check(p) begin await count = p; end macro;
+process P = 1 variable count = 0; begin
+  a: check(x
+          + 1
+ + 2);
+end process;
+process Q = 2 variable count = 0; begin b: check(1); end process;
+end algorithm *)
+====
+EOF
+new empty-macro-beside-a-goto M.tla; cases_with <<'EOF'
+---- MODULE M ----
+(* --algorithm A
+variables x = 0;
+macro m() begin end macro;
+begin
+a: either goto c; or m(); end either;
+b: x := 1;
+c: x := 2;
+end algorithm *)
+====
+EOF
+
 # We refuse these before the first write. The translator writes some files, and then it fails or the
 # module is not TLA+.
 new refused-config-not-utf8 M.tla; config 'A \377\n'
 new refused-empty-body M.tla; edit '/a: x := 1/d; s/b: x := 2; }/{ }/'
 new refused-empty-then M.tla; edit 's/a: x := 1;/a: if (x = 1) { } else { skip };/'
+new refused-empty-clause M.tla; edit 's/(\* --algorithm A {/(* --algorithm A/; s/variables x = 0, y;/variable x = 0; macro m() begin end macro;/
+s/{ a: x := 1;/begin a: either x := 1; or m(); end either;/; s/b: x := 2; }/b: x := 2;/; s/^} \*)$/end algorithm *)/'
 new refused-algorithm-after-its-comment M.tla; edit 's/x := 1;/x := 1 + \\* *)\n  2;/'
 
 number=0
@@ -224,10 +265,11 @@ cp -r "$out/cases" "$out/ours"
 "${JAVA:-java}" -Xmx1g -XX:+UseSerialGC "$package/oracle/PcalFiles.java" "$jar" "$out/theirs" &
 translator=$!
 
-# `pcal` needs `syntax` beside it, so the copy is a workspace of the two packages.
-mkdir -p "$out/workspace/pkg/pcal" "$out/workspace/pkg/syntax"
+# `pcal` needs `syntax` beside it, and the tests of `syntax` need `checkout`.
+mkdir -p "$out/workspace/pkg/pcal" "$out/workspace/pkg/syntax" "$out/workspace/pkg/checkout"
 cp "$workspace/workspace.blood" "$out/workspace"
 cp "$workspace"/pkg/syntax/*.blood "$out/workspace/pkg/syntax"
+cp "$workspace"/pkg/checkout/*.blood "$out/workspace/pkg/checkout"
 cp "$package"/*.blood "$out/workspace/pkg/pcal"
 cp "$package/oracle/package.blood" "$package/oracle/file_runs_tests.blood" "$out/workspace/pkg/pcal"
 (

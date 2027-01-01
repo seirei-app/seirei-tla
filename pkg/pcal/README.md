@@ -11,7 +11,7 @@ for warning in report.warnings { dbg(warning.text) }
 
 - `translate_source` does the same for text and writes nothing.
 - `update_config` gives the text of the `.cfg` file. It keeps every line from `\* Add statements after this line.` on, and it adds no `SPECIFICATION Spec` when you have your own.
-- `divergence` tells whether the algorithm or its translation has changed since the last translation, and `Divergence.warning` has the text for it. To turn off a check, write `\in STRING` in place of `= "..."` in the `BEGIN TRANSLATION` line. An algorithm that needs `-label` on the command line always counts as changed, as it does for TLC.
+- `divergence` tells whether the algorithm or its translation has changed since the last translation, and `Divergence.warning` has the text for it. To turn off a check, write `\in STRING` in place of `= "..."` in the `BEGIN TRANSLATION` line. It follows the check that TLC makes, with two limits. An algorithm counts as changed when its translation used an option of the command line that changes the tree, such as `-label`, `-wf` or `-version`. And a changed `--fair algorithm` gives no warning, because the translator gives all of them the same checksum.
 
 A translation that you changed by hand is replaced, with a warning. A second translation changes nothing.
 
@@ -84,10 +84,10 @@ A wrong option in a file gives a warning. Like the translator, `parse` keeps the
 
 | Source | Reason |
 |---|---|
-| A number, an operator or a reserved word of TLA+ as the name of a variable, a label, a procedure or a process | The translation is not TLA+ |
+| A number, an operator or a reserved word of TLA+ as the name of a variable, a label, a procedure or a process | The translation is not TLA+, except where it leaves out the label |
 | `x y := 2`, or a macro that assigns to a parameter whose argument is `x + 1` | The translation is not TLA+ |
 | Text that TLA+ does not take for one token, such as `\b12`, `1_`, `\mod` or `x ? y` | The translation is not TLA+ |
-| Calls of empty macros that are all of a `with`, of a branch of an `either`, or of every branch of an `if` | The translation is not TLA+ |
+| Calls of empty macros that are all of a `with` or of every branch of an `if` | The translation is not TLA+ |
 | The same mistakes in a macro that nothing calls | They are mistakes, although the translation does not have the macro |
 | `a: m()`, where the macro `m` is empty | The translator drops the label, and the next statement joins the step before it |
 | Two parameters of a macro with the same name | The translator crashes as soon as the macro uses the name in an expression |
@@ -102,12 +102,15 @@ A translation refuses what the whole translator refuses, such as two assignments
 | Source | What the translator writes |
 |---|---|
 | An algorithm, a process or a procedure without statements, or a `while TRUE` around nothing but calls of empty macros | A definition without a formula, or a process that starts at the label `null` |
+| `either x := 1; or m(); end either`, where the macro `m` is empty and no clause jumps | Nothing for the second clause, so the first one always runs |
 | `if x then else skip; end if`, with an empty `then` and an `else` that changes nothing | An `IF` without a `THEN` |
 | `call p(); return` in the procedure `p`, when `p` has no parameters | An empty item in a conjunction |
 | An algorithm that goes on after the `*)` that ends its comment, on its first translation | A translation in the middle of the algorithm |
 | A `.cfg` file that is not UTF-8 | The new module, and then it fails |
 
-Two kinds of algorithms work here and crash the translator. One has a process with `=` that assigns to two parts of a procedure variable in one statement. The other has statements nested more than about 30 deep.
+Two kinds of algorithms work here and crash the translator. One has a process with `=` that assigns to two parts of a procedure variable in one statement. The other has deeply nested statements, from about 20 levels on.
+
+A form feed in an algorithm is a space here. The translator gives the word after it the place of the form feed, which shows in the message of an `assert`, and it does not see a `:` or `(` after one.
 
 The files differ from those of the translator in their order and their permissions, and not in their text. We write the module last, keep its mode, and follow a symbolic link.
 

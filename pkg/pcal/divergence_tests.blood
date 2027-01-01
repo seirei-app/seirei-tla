@@ -52,6 +52,14 @@ test "the checksums count when a line comment ends the comment of the algorithm"
     expect_divergence(stale_module(CURRENT).replace("} *)", "}\n\\****)").replace("x := 2", "x := 3"), .AlgorithmChanged)
 }
 
+/// A `--fair algorithm` always has the same checksum, also when it needs `-label`.
+test "a fair algorithm with a missing label fits its checksum" {
+    let fair = "---- MODULE M ----\n(* --fair algorithm A { variable x = 0; { a: x := 1; x := 2 } } *)\n===="
+    let translated = translate_source(fair, parse_flags(["-label"])?)?.module_text
+    expect_divergence(translated, .UpToDate)
+    expect_divergence(translated.replace("--fair ", "--"), .AlgorithmChanged)
+}
+
 test "nothing to compare" {
     let source = stale_module(CURRENT)
     expect_divergence("", .NoAlgorithm)

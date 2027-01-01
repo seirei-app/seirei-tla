@@ -1546,7 +1546,7 @@ procedure p(x) { p1: return }
 test "refuses a return from a procedure with a new name" {
     expect_untranslated(r#"--algorithm A { variable p;
 procedure p() { p1: return }
-{ a: call p() } }"#, "4:21: this needs the procedure `p`, and a global variable has the same name, so rename one of them")
+{ a: call p() } }"#, "4:21: this needs the procedure `p`, and something else in the algorithm has the same name, so rename one of them")
 }
 
 test "refuses a call before a return in a macro" {
@@ -1705,4 +1705,158 @@ test "refuses two assignments to a whole variable in one statement" {
 test "refuses a second assignment in a with" {
     expect_untranslated(r#"--algorithm A { variable x = 0;
 { a: x := 1; with (v = 1) { with (w = 2) { x := 2 } } } }"#, "4:44: this step assigns to `x` twice")
+}
+
+test "translates a process set whose second row starts left of the first" {
+    expect_translation(module_with(r#"--algorithm A
+variables x = 0;
+process P \in {1,
+  2}
+variables a = 1, b \in {a, 2};
+begin l: x := b;
+end process
+end algorithm"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "96b8cd3" /\ chksum(tla) = "69ef9f54")
+VARIABLES pc, x, a, b
+
+vars == << pc, x, a, b >>
+
+ProcSet == (            {1,
+            2})
+
+Init == (* Global variables *)
+        /\ x = 0
+        (* Process P *)
+        /\ a = [self \in             {1,
+                         2} |-> 1]
+        /\ b \in [            {1,
+                  2} -> {a[CHOOSE self \in              {1,
+                          2} : TRUE], 2}]
+        /\ pc = [self \in ProcSet |-> "l"]
+
+l(self) == /\ pc[self] = "l"
+           /\ x' = b[self]
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+           /\ UNCHANGED << a, b >>
+
+P(self) == l(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == (\E self \in             {1,
+                     2}: P(self))
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates a renamed variable before a macro argument in several rows" {
+    expect_translation(module_with(r#"--algorithm A
+variables x = 0;
+macro check(p) begin await count = p; end macro;
+process P = 1 variables count = 1; begin
+  a: check(x
+          + 1
+ + 2);
+end process;
+process Q = 2 variables count = 1; begin
+  b: count := 2;
+end process;
+end algorithm"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "e234a2fe" /\ chksum(tla) = "27adb050")
+\* Process variable count of process P at line 6 col 25 changed to count_
+VARIABLES pc, x, count_, count
+
+vars == << pc, x, count_, count >>
+
+ProcSet == {1} \cup {2}
+
+Init == (* Global variables *)
+        /\ x = 0
+        (* Process P *)
+        /\ count_ = 1
+        (* Process Q *)
+        /\ count = 1
+        /\ pc = [self \in ProcSet |-> CASE self = 1 -> "a"
+                                        [] self = 2 -> "b"]
+
+a == /\ pc[1] = "a"
+     /\ count_ = (          x
+                 + 1
+        + 2)
+     /\ pc' = [pc EXCEPT ![1] = "Done"]
+     /\ UNCHANGED << x, count_, count >>
+
+P == a
+
+b == /\ pc[2] = "b"
+     /\ count' = 2
+     /\ pc' = [pc EXCEPT ![2] = "Done"]
+     /\ UNCHANGED << x, count_ >>
+
+Q == b
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == P \/ Q
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates an empty macro beside a clause that jumps" {
+    expect_translation(module_with(r#"--algorithm A
+variables x = 0, y = 1;
+macro m() begin end macro;
+begin
+a: either goto c; or m(); end either;
+b: x := 1;
+c: x := 2;
+end algorithm"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "e1639540" /\ chksum(tla) = "809031a7")
+VARIABLES pc, x, y
+
+vars == << pc, x, y >>
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ y = 1
+        /\ pc = "a"
+
+a == /\ pc = "a"
+     /\ \/ /\ pc' = "c"
+        \/ /\ pc' = "b"
+     /\ UNCHANGED << x, y >>
+
+b == /\ pc = "b"
+     /\ x' = 1
+     /\ pc' = "c"
+     /\ y' = y
+
+c == /\ pc = "c"
+     /\ x' = 2
+     /\ pc' = "Done"
+     /\ y' = y
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == a \/ b \/ c
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#)
+}
+
+test "refuses an empty macro beside a clause that does not jump" {
+    expect_untranslated("--algorithm A\nvariable x = 0;\nmacro m() begin end macro;\nbegin a: either x := 1; or m(); end either;\nend algorithm", "6:10: this `either` has a body without a statement")
 }

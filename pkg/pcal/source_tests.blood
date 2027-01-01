@@ -164,3 +164,10 @@ test "a document keeps what a file needs" {
     assert document.prepared == ["a       b ", "\\* BEGIN TRANSLATION ", "\\* END TRANSLATION ", "        --fair $BODY "]
     assert document.start == .Some(AlgorithmStart { line: 3, offset: 14, fair: true })
 }
+
+/// The translator gives the word the place of the form feed.
+test "a form feed is a space, and the word after it keeps its own place" {
+    let .Some(algorithm) = parse("--algorithm A { {\n\x0c\n  skip } }")? else { return std.test.fail_msg("no algorithm") }
+    let position = algorithm.added_labels[0].place.position
+    std.test.assert_eq_str("place", "${position.line}:${position.column}", "3:3")
+}

@@ -114,9 +114,10 @@ while IFS=' ' read -r algorithm _; do
   echo '-label -nocfg -noold Model.tla' > "$out/cases/$number/runs"
 done < "$out/models"
 
-mkdir -p "$out/workspace/pkg/pcal" "$out/workspace/pkg/syntax"
+mkdir -p "$out/workspace/pkg/pcal" "$out/workspace/pkg/syntax" "$out/workspace/pkg/checkout"
 cp "$workspace/workspace.blood" "$out/workspace"
 cp "$workspace"/pkg/syntax/*.blood "$out/workspace/pkg/syntax"
+cp "$workspace"/pkg/checkout/*.blood "$out/workspace/pkg/checkout"
 cp "$package"/*.blood "$out/workspace/pkg/pcal"
 cp "$package/oracle/package.blood" "$package/oracle/file_runs_tests.blood" "$out/workspace/pkg/pcal"
 (

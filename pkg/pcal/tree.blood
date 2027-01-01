@@ -188,6 +188,10 @@ pub struct Assignment {
 @derive(Eq, Show)
 pub struct Expression {
     pub tokens: Vec<Token>
+    /// For each token, the one that its row moves with when a name before it changes its length. Empty
+    /// when the columns decide. After a macro expansion they do not, because an argument can move a row
+    /// past its anchor.
+    pub anchors: Vec<Option<u64>> = []
 }
 
 /// `row` and `column` say where to print the token. They start at 0, and they keep the items of a

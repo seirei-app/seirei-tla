@@ -60,7 +60,6 @@ test "the call of an empty macro is nothing" {
     expect_tree("$start begin a: if x then skip; else m(); end if; end algorithm", "${tree}if x\n    skip\n  else")
     expect_tree("$start begin a: while x do m(); end while; end algorithm", "${tree}while x")
     expect_refused("$start\nbegin a: m(); skip; end algorithm", "2:7: the label `a` has no statement, because this macro is empty")
-    expect_refused("$start\nbegin a: either m(); or skip; end either; end algorithm", "2:10: this `either` has a body without a statement")
     expect_refused("$start\nbegin a: with v = 1 do m(); end with; end algorithm", "2:10: this `with` has a body without a statement")
 }
 

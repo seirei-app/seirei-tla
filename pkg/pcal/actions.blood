@@ -11,6 +11,8 @@ priv struct Scope {
     priv indexed: Set<str>
     /// The process that runs, or `.None` in an algorithm without processes.
     priv process: Option<Expression>
+    /// What goes after an indexed variable to get the value of that process, such as `[self]`.
+    priv subscript: Option<Expression>
     /// Where the earlier translation is.
     priv markers: Option<Markers>
 }
@@ -26,12 +28,12 @@ priv fn in_scope(expression: Expression, scope: Scope, changed: Set<str>) -> Exp
         if !(token.kind is .Identifier) { continue }
         let is_added = is_added_variable(token)
         let has_prime = changed.contains(token.text) && !is_added
-        let has_subscript = scope.process.is_some() && (is_added || scope.indexed.contains(token.text))
+        let has_subscript = scope.subscript.is_some() && (is_added || scope.indexed.contains(token.text))
         if !has_prime && !has_subscript { continue }
         if replacements.find_index({ other => other.name == token.text }).is_some() { continue }
         let tokens: Vec<Token> = [Token { row: 0, column: 0, ..token.clone() }]
         if has_prime { tokens.push(added(.Operator(.Prime), "'", end_column(token) - token.column)) }
-        if has_subscript && scope.process is .Some(process) { tokens = prepend(move tokens, subscript_of(process)).tokens }
+        if has_subscript && scope.subscript is .Some(subscript) { tokens = prepend(move tokens, subscript).tokens }
         replacements.push(Replacement { name: token.text.clone(), tokens })
     }
     replace(expression, replacements)
@@ -109,6 +111,9 @@ priv fn write_command(
             let by_any = changed.clone()
             let margin = spaces(prefix.len())
             for index in 0..clauses.len() {
+                // The translator writes no line for this clause, and so it puts the `UNCHANGED` of this
+                // clause into the one above.
+                if clauses[index].is_empty() { fail error_at(NOWHERE, .EmptyBody("either")) }
                 let title = if index == 0 { "$prefix\\/ " } else { "$margin\\/ " }
                 let by_clause = changed.clone()
                 write_list(mut lines, clauses[index], scope, mut by_clause, title)?

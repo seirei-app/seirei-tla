@@ -61,9 +61,9 @@ priv struct Replacement {
 }
 
 /// Puts `replacements` in the place of their names, without parentheses. The rows below move with
-/// their anchors.
+/// their anchors. Afterwards the columns decide the anchors again.
 priv fn replace(expression: Expression, replacements: Vec<Replacement>) -> Expression {
-    if replacements.is_empty() { return expression.clone() }
+    if replacements.is_empty() { return Expression { tokens: expression.tokens.clone() } }
     let source = expression.tokens
     let uses = parameter_uses(source, [replacement.name.clone() for replacement in replacements])
     let placed: Vec<Token> = []
@@ -72,12 +72,11 @@ priv fn replace(expression: Expression, replacements: Vec<Replacement>) -> Expre
     let added_rows: u64 = 0
     for index in 0..source.len() {
         let token = source[index]
-        if starts_row(source, index) { shift = shift_of_row(source, columns, index) }
-        // The tokens of an added expression can all be at column 0, so the sum comes first.
-        let column = shift.to + token.column - shift.from
+        if starts_row(source, index) { shift = shift_to(source, columns, anchor_in(expression, index)) }
+        let column = moved_by(shift, token.column)
         columns.push(column)
         if uses[index] is .Some(used) {
-            placed.append_move(moved_right(replacements[used].tokens, token.row + added_rows, column))
+            placed.append_move(moved_right(Expression { tokens: replacements[used].tokens.clone() }, token.row + added_rows, column))
         } else {
             placed.push(Token { row: token.row + added_rows, column, ..token.clone() })
         }

@@ -220,3 +220,24 @@ test "a symbolic link stays, and the file behind it changes" {
         assert std.sys.Fs.list(dir.join("real")?)?.len() == 2
     }
 }
+
+/// The translator leaves such a link when the module is one.
+test "a symbolic link at the place of the old module goes away, and the file behind it stays" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("pcal")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let old = dir.join("M.old")?
+        std.sys.write_text(dir.join("M.tla")?, SOURCE)?
+        std.sys.write_text(dir.join("kept")?, "older\n")?
+        for target in ["kept", "missing"] {
+            if std.sys.Fs.exists(old)? { std.sys.Fs.remove(old)? }
+            std.sys.Fs.symlink(target, old)?
+            let before = std.sys.Fs.read_text(dir.join("M.tla")?)?
+            let _ = translate_file(dir.join("M.tla")?, Settings {})?
+            assert !(std.sys.Fs.lstat(old)?.kind is .Symlink)
+            std.test.assert_eq_str(target, std.sys.Fs.read_text(old)?, before)
+        }
+        std.test.assert_eq_str("kept", std.sys.Fs.read_text(dir.join("kept")?)?, "older\n")
+        assert !std.sys.Fs.exists(dir.join("missing")?)?
+    }
+}

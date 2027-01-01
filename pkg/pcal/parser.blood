@@ -567,6 +567,14 @@ priv fn Parser.required_branch(mut parser: Parser, construct: str, position: syn
     statements
 }
 
+/// Calls of empty macros are enough for this branch. Only the p-syntax has empty macros.
+priv fn Parser.written_branch(mut parser: Parser, construct: str, position: syntax.Position) -> Vec<Statement> fails { Error } {
+    let start = parser.next
+    let statements = parser.branch()?
+    if parser.next == start || (parser.c_syntax && statements.is_empty()) { fail error_at(position, .EmptyBody(construct.clone())) }
+    statements
+}
+
 priv fn Parser.end_statement(mut parser: Parser, construct: str) fails { Error } {
     if parser.c_syntax { return }
     parser.close(construct)?
@@ -615,10 +623,10 @@ priv fn Parser.elsif(mut parser: Parser) -> Statement fails { Error } {
 }
 
 priv fn Parser.either_statement(mut parser: Parser, position: syntax.Position) -> Statement.Kind fails { Error } {
-    let clauses: Vec<Vec<Statement>> = [parser.required_branch("either", position)?]
+    let clauses: Vec<Vec<Statement>> = [parser.written_branch("either", position)?]
     while parser.at("or") {
         parser.advance()
-        clauses.push(parser.required_branch("either", position)?)
+        clauses.push(parser.written_branch("either", position)?)
     }
     parser.end_statement("either")?
     if clauses.len() == 1 { fail error_at(position, .EitherWithoutOr) }
@@ -627,10 +635,7 @@ priv fn Parser.either_statement(mut parser: Parser, position: syntax.Position) -
 
 priv fn Parser.while_statement(mut parser: Parser, position: syntax.Position) -> Statement.Kind fails { Error } {
     let condition = parser.condition("do")?
-    let start = parser.next
-    let body = parser.branch()?
-    // Calls of empty macros are enough for a body. Only the p-syntax has empty macros.
-    if parser.next == start || (parser.c_syntax && body.is_empty()) { fail error_at(position, .EmptyBody("while")) }
+    let body = parser.written_branch("while", position)?
     parser.end_statement("while")?
     .While { condition, body }
 }

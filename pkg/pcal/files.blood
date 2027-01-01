@@ -61,7 +61,7 @@ pub fn translate_file(path: str, settings: Settings) -> Report
 
     let config = if writes_config { write_config("$stem.cfg", translation)? } else { Report.Config.Off }
     let old_path: Option<str> = if keeps_old { .Some("$stem.old") } else { .None }
-    if old_path is .Some(old) { let _ = std.sys.Fs.copy_file(target, old)? }
+    if old_path is .Some(old) { replace_by_copy(old, target)? }
     std.sys.Fs.write(target, std.bytes.of_str(translation.module_text))?
     Report {
         module_path
@@ -71,6 +71,13 @@ pub fn translate_file(path: str, settings: Settings) -> Report
         added_labels: if reports_labels { translation.added_labels.clone() } else { [] }
         renamed: translation.renamed
     }
+}
+
+/// Like the translator, this replaces a symbolic link and leaves the file behind it alone.
+priv fn replace_by_copy(path: str, source: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found = try std.sys.Fs.lstat(path)
+    if found is .Ok(stat) && stat.kind is .Symlink { std.sys.Fs.remove(path)? }
+    let _ = std.sys.Fs.copy_file(source, path)?
 }
 
 /// The path without `.tla`. Like the translator, this takes `M.TLA` for `M.tla`.

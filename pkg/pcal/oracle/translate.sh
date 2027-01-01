@@ -33,10 +33,11 @@ echo "$jar_sha256  $jar" | sha256sum -c --quiet - || {
 
 out=$(mktemp -d "${TMPDIR:-/tmp}/pcal-translations.XXXXXX")
 trap 'rm -rf "$out"' EXIT
-# `pcal` needs `syntax` beside it, so the copy is a workspace of the two packages.
-mkdir -p "$out/workspace/pkg/pcal" "$out/workspace/pkg/syntax" "$out/run"
+# `pcal` needs `syntax` beside it, and the tests of `syntax` need `checkout`.
+mkdir -p "$out/workspace/pkg/pcal" "$out/workspace/pkg/syntax" "$out/workspace/pkg/checkout" "$out/run"
 cp "$workspace/workspace.blood" "$out/workspace"
 cp "$workspace"/pkg/syntax/*.blood "$out/workspace/pkg/syntax"
+cp "$workspace"/pkg/checkout/*.blood "$out/workspace/pkg/checkout"
 cp "$package"/*.blood "$out/workspace/pkg/pcal"
 cp "$package/oracle/package.blood" "$package/oracle/translation_tests.blood" "$out/workspace/pkg/pcal"
 

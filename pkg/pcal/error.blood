@@ -73,8 +73,8 @@ pub enum Error.Kind {
     UnknownLabel(str)
     UnknownProcedure(str)
     WrongCallArguments { procedure: str, expected: u64, found: u64 }
-    /// A `call` or `return` that the translator cannot connect with a procedure, because the procedure
-    /// has the name of a global variable and gets another one.
+    /// A `call` or `return` that the translator cannot connect with a procedure, because something else
+    /// has the name of the procedure, and the procedure gets another one.
     RenamedProcedure(str)
     /// `call p(); return` in a macro.
     CallReturnInMacro
@@ -185,7 +185,7 @@ priv fn push_kind(mut s: str, kind: Error.Kind) {
             s.push("wrong number of arguments for the procedure `$procedure`, expected $expected, found $found")
         },
         .RenamedProcedure(name) => {
-            s.push("this needs the procedure `$name`, and a global variable has the same name, so rename one of them")
+            s.push("this needs the procedure `$name`, and something else in the algorithm has the same name, so rename one of them")
         },
         .CallReturnInMacro => s.push("a `return` cannot follow a `call` inside a macro"),
         .EmptyThen => s.push("this step has an `if` whose `then` is empty and whose `else` changes nothing, so add a `skip` to the `then`"),

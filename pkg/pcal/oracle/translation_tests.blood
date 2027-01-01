@@ -65,6 +65,8 @@ priv fn is_strict(kind: Error.Kind) -> bool {
 priv fn is_broken(kind: Error.Kind, translation: str) -> bool {
     let lines = [line.trim() for line in translation.split("\n")]
     match kind {
+        // This one looks like TLA+, but the clause is gone. `files.sh` has a case for it.
+        .EmptyBody("either") => true,
         .EmptyBody(_) => translation.contains(" == \n") || translation.contains("\"null\"") || !translation.contains("/\\ pc = "),
         .EmptySelfCall => lines.contains("/\\") || translation.contains("/\\ \n"),
         .EmptyThen => {

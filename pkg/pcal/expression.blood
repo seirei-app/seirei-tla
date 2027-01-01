@@ -35,9 +35,13 @@ priv fn substitute(expression: Expression, parameters: [str], arguments: [Expres
     let source = expression.tokens
     let uses = parameter_uses(source, parameters)
     if source.len() == 1 {
-        return if uses[0] is .Some(parameter) { arguments[parameter].clone() } else { expression.clone() }
+        let whole = if uses[0] is .Some(parameter) { arguments[parameter].tokens } else { source }
+        return Expression { tokens: whole.clone() }
     }
     let placed: Vec<Token> = []
+    let anchors: Vec<Option<u64>> = []
+    // Where each token of `expression` is in `placed`.
+    let starts: Vec<u64> = []
     let columns: Vec<u64> = []
     let shift = Shift { from: 0, to: 0 }
     let added_rows: u64 = 0
@@ -49,15 +53,17 @@ priv fn substitute(expression: Expression, parameters: [str], arguments: [Expres
         let token = source[index]
         if starts_row(source, index) {
             if index > 0 && anchor_of_row(source, index) is .Some(anchor) && is_left[anchor] { fail MovedLeft {} }
-            shift = shift_of_row(source, columns, index)
+            shift = shift_to(source, columns, anchor_of_row(source, index))
             went_left = false
         }
+        starts.push(placed.len())
+        anchors.push(if anchor_of_row(source, index) is .Some(anchor) { .Some(starts[anchor]) } else { .None })
         is_left.push(went_left)
         let row = token.row + added_rows
-        let column = shift.of(token.column)
+        let column = moved_by(shift, token.column)
         columns.push(column)
         if uses[index] is .Some(parameter) {
-            place_argument(arguments[parameter], row, column, mut placed)
+            place_argument(arguments[parameter], row, column, mut placed, mut anchors)
         } else {
             placed.push(Token { row, column, ..token.clone() })
         }
@@ -66,16 +72,25 @@ priv fn substitute(expression: Expression, parameters: [str], arguments: [Expres
         shift = Shift { from: end_column(token), to: end_column(last) }
         added_rows = last.row - token.row
     }
-    Expression { tokens: placed }
+    Expression { tokens: placed, anchors }
 }
 
 /// Puts `expression` right after `prefix`, which starts at the origin.
 priv fn prepend(move prefix: Vec<Token>, expression: Expression) -> Expression {
-    let last = prefix[prefix.len() - 1]
+    let count = prefix.len()
+    let last = prefix[count - 1]
     let row = last.row
     let column = end_column(last)
-    prefix.append_move(moved_right(expression.tokens, row, column))
-    Expression { tokens: prefix }
+    let anchors = [anchor_of_row(prefix, index) for index in 0..count]
+    for index in 0..expression.tokens.len() {
+        anchors.push(if anchor_in(expression, index) is .Some(anchor) { .Some(anchor + count) } else { .None })
+    }
+    prefix.append_move(moved_right(expression, row, column))
+    Expression { tokens: prefix, anchors }
+}
+
+priv fn anchor_in(expression: Expression, index: u64) -> Option<u64> {
+    if expression.anchors.is_empty() { anchor_of_row(expression.tokens, index) } else { expression.anchors[index] }
 }
 
 /// For each token, the parameter it stands for. A record field is not a parameter, even with the same
@@ -104,15 +119,27 @@ priv fn is_field_end(tokens: [Token], index: u64) -> bool {
     index < tokens.len() && (tokens[index].text == ":" || tokens[index].kind is .Punctuation(.MapsTo))
 }
 
-priv fn place_argument(argument: Expression, row: u64, column: u64, mut placed: Vec<Token>) {
+/// `anchors` already has the one for the first token.
+priv fn place_argument(
+    argument: Expression,
+    row: u64,
+    column: u64,
+    mut placed: Vec<Token>,
+    mut anchors: Vec<Option<u64>>,
+) {
     if argument.tokens.len() == 1 {
         placed.push(Token { row, column, ..argument.tokens[0].clone() })
         return
     }
     placed.push(parenthesis("(", .LeftParen, row, column))
-    placed.append_move(moved_right(argument.tokens, row, column + 1))
+    let first = placed.len()
+    for index in 0..argument.tokens.len() {
+        anchors.push(if anchor_of_row(argument.tokens, index) is .Some(anchor) { .Some(first + anchor) } else { .None })
+    }
+    placed.append_move(moved_right(Expression { tokens: argument.tokens.clone() }, row, column + 1))
     let last = placed[placed.len() - 1]
     placed.push(parenthesis(")", .RightParen, last.row, end_column(last)))
+    anchors.push(.None)
 }
 
 priv fn parenthesis(text: str, punctuation: syntax.Punctuation, row: u64, column: u64) -> Token {
@@ -120,15 +147,16 @@ priv fn parenthesis(text: str, punctuation: syntax.Punctuation, row: u64, column
 }
 
 /// Moves the first row to `row` and `column`. Every other row follows its anchor.
-priv fn moved_right(tokens: [Token], row: u64, column: u64) -> Vec<Token> {
+priv fn moved_right(expression: Expression, row: u64, column: u64) -> Vec<Token> {
+    let tokens = expression.tokens
     let moved: Vec<Token> = []
     let columns: Vec<u64> = []
     let shift = Shift { from: 0, to: column }
     for index in 0..tokens.len() {
         let token = tokens[index]
-        if index > 0 && starts_row(tokens, index) { shift = shift_of_row(tokens, columns, index) }
-        columns.push(shift.of(token.column))
-        moved.push(Token { row: token.row + row, column: shift.of(token.column), ..token.clone() })
+        if index > 0 && starts_row(tokens, index) { shift = shift_to(tokens, columns, anchor_in(expression, index)) }
+        columns.push(moved_by(shift, token.column))
+        moved.push(Token { row: token.row + row, column: moved_by(shift, token.column), ..token.clone() })
     }
     moved
 }
@@ -140,7 +168,8 @@ priv struct Shift {
     priv to: u64
 }
 
-priv fn Shift.of(shift: Shift, column: u64) -> u64 { shift.to + (column - shift.from) }
+/// The sum comes first, because an anchor can be to the right of its row.
+priv fn moved_by(shift: Shift, column: u64) -> u64 { shift.to + column - shift.from }
 
 priv fn starts_row(tokens: [Token], index: u64) -> bool {
     index == 0 || tokens[index - 1].row != tokens[index].row
@@ -158,12 +187,8 @@ priv fn anchor_of_row(tokens: [Token], start: u64) -> Option<u64> {
 }
 
 /// A row without an anchor does not move. `columns` has the new column of every token above the row.
-priv fn shift_of_row(tokens: [Token], columns: [u64], start: u64) -> Shift {
-    if anchor_of_row(tokens, start) is .Some(anchor) {
-        Shift { from: tokens[anchor].column, to: columns[anchor] }
-    } else {
-        Shift { from: 0, to: 0 }
-    }
+priv fn shift_to(tokens: [Token], columns: [u64], anchor: Option<u64>) -> Shift {
+    if anchor is .Some(index) { Shift { from: tokens[index].column, to: columns[index] } } else { Shift { from: 0, to: 0 } }
 }
 
 priv fn end_column(token: Token) -> u64 { token.column + utf16_width(token.text) }

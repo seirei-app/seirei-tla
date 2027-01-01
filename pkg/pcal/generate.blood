@@ -45,7 +45,8 @@ priv fn generate(algorithm: Algorithm) -> Generated fails { Error } {
         },
         .Multiprocess(processes) => for process in processes {
             let is_set = process.identifier.kind is .In
-            let own = Scope { process: .Some(if is_set { self_expression() } else { process.identifier.expression.clone() }), ..scope.clone() }
+            let who = if is_set { self_expression() } else { process.identifier.expression.clone() }
+            let own = Scope { subscript: .Some(subscript_of(who)), process: .Some(who), ..scope.clone() }
             let actions = actions_of(program, process.steps, "Done")?
             if program.omits_pc {
                 for action in actions { write_action(mut lines, title_of(process.name, is_set), action, own)? }
@@ -117,7 +118,8 @@ priv fn scope_of(program: Program) -> Scope {
             for variable in process.variables { let _ = indexed.insert(variable.name.text.clone()) }
         }
     }
-    Scope { variables, indexed, process, markers: program.markers }
+    let subscript: Option<Expression> = if process is .Some(who) { .Some(subscript_of(who)) } else { .None }
+    Scope { variables, indexed, process, subscript, markers: program.markers }
 }
 
 priv fn global_variables(program: Program) -> Vec<str> {
@@ -270,21 +272,23 @@ priv fn write_process_initial(mut lines: Lines, variable: Variable, identifier: 
         add_expression(mut lines, identifier.expression)
         add_text(mut lines, " -> ")
         // Here no process is at hand, so the set of values belongs to one that `CHOOSE` picks.
-        let any = Scope { process: .Some(any_process(identifier.expression)), ..scope.clone() }
+        let any = Scope { subscript: .Some(any_process(identifier.expression)), ..scope.clone() }
         add_expression(mut lines, in_scope(value, any, Set.new()))
         add_text(mut lines, "]")
     }
     end_line(mut lines)
 }
 
-/// `CHOOSE self \in S : TRUE`. The gaps are the ones of the translator.
+/// `[CHOOSE self \in S : TRUE]`. The gaps are the ones of the translator, and a row of `S` that starts
+/// to the left of the first one does not move.
 priv fn any_process(identifier: Expression) -> Expression {
-    let tokens: Vec<Token> = [added(.Keyword(.Choose), "CHOOSE", 0), added(.Identifier, "self", 7), added(.Operator(.In), "\\in ", 12)]
-    tokens.append_move(moved_right(identifier.tokens, 0, 17))
+    let tokens: Vec<Token> = [added(.Punctuation(.LeftBracket), "[", 0), added(.Keyword(.Choose), "CHOOSE", 1), added(.Identifier, "self", 8), added(.Operator(.In), "\\in ", 13)]
+    tokens.append_move(moved_right(identifier, 0, 18))
     let row = tokens[tokens.len() - 1].row
     let end = end_column(tokens[tokens.len() - 1]) + 1
     tokens.push(Token { row, ..added(.Punctuation(.Colon), ":", end) })
     tokens.push(Token { row, ..added(.Identifier, "TRUE", end + 2) })
+    tokens.push(Token { row, ..added(.Punctuation(.RightBracket), "]", end + 6) })
     Expression { tokens }
 }
 
