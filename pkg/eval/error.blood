@@ -82,6 +82,16 @@ pub enum Wording {
     Applying
 }
 
+/// How an operator that TLC has in Java stops where it does not check an operand. TLC turns only a null pointer into an
+/// `EvalException`, and the exit status depends on that.
+@derive(Copy, Eq, Show)
+pub enum Crash {
+    Null
+    Cast
+    /// A bad index or a division by zero.
+    Other
+}
+
 pub enum Error.Kind {
     /// A question about values that has no answer.
     Value(value.Error)
@@ -115,15 +125,20 @@ pub enum Error.Kind {
     NotABag { operator: str, operand: u32, found: value.Value }
     /// `Head` or `Tail` of an empty sequence or string.
     EmptySequence { operator: str }
-    /// `SubSeq(s, m, n)` where `m` or `n`, by `operand`, is no index of `s`.
-    NotAnIndex { operand: u32, sequence: value.Value, index: value.Value }
+    /// `SubSeq(s, m, n)` or `SelectInSubSeq(s, m, n, P)` where `m` or `n`, by `operand`, is no index of `s`.
+    NotAnIndex { operator: str, operand: u32, sequence: value.Value, index: value.Value }
     /// An element of the operand of `BagUnion` is no bag.
     UnionOfOthers { set: value.Value }
     NoCardinality { found: value.Value }
     /// `RandomElement({})`, where an index out of bounds stops TLC.
     NothingToPick { set: value.Value }
-    /// The operator that `SelectSeq` applies, by its name, gave something else than a boolean.
-    NotAPredicate { operator: str, used: str }
+    /// The operator `used` that one such as `SelectSeq` applies gave something else than a boolean. `wanted` is
+    /// `operator` or `function`, as TLC calls it, and `operand` can be wrong as in TLC.
+    NotAPredicate { operator: str, operand: u32, wanted: str, used: str }
+    /// An operator of a library got something else than it takes, where the Java code does not check that.
+    Unchecked { operator: str, operand: u32, wanted: str, found: value.Value, crash: Crash }
+    /// `FoldBag` came to an `element` whose count is no positive number.
+    NotACount { element: value.Value, count: value.Value }
     /// `Assert(FALSE, out)`
     AssertionFailed { out: value.Value }
     /// `TLCGet(register)` before any `TLCSet`, or for a name that TLC does not know.
@@ -140,8 +155,8 @@ pub enum Error.Kind {
     OperatorFailed { operator: str, text: str }
     /// The same for a text that TLC throws as an `EvalException`.
     OperandRefused { operator: str, text: str }
-    /// The same where TLC stops with a class cast, or else with a null pointer, a bad index or a division by zero.
-    Broken { operator: str, is_cast: bool, text: str }
+    /// The same where the Java code crashes.
+    Broken { operator: str, crash: Crash, text: str }
     SubsetOfNotEnumerable { set: value.Value }
     UnboundedChoose
     UnboundedQuantifier(syntax.Quantifier)
@@ -213,7 +228,7 @@ pub fn Error.undecided(e: Error, a: value.Arena) -> bool {
     match e.kind {
         .Arithmetic(_) | .NotComparable { .. } | .WrongOperand { .. } | .EmptySequence { .. } | .NotAnIndex { .. } => true
         .UnionOfOthers { .. } | .NoCardinality { .. } | .NotAPredicate { .. } | .AssertionFailed { .. } => true
-        .CountTooBig { .. } | .OperandRefused { .. } => true
+        .CountTooBig { .. } | .OperandRefused { .. } | .NotACount { .. } | .Unchecked { crash: .Null, .. } | .Broken { crash: .Null, .. } => true
         .Value(inner) => value.is_undecided(a, inner)
         _ => false
     }

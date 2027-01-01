@@ -1,0 +1,97 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/SequencesExt.java
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/FiniteSetsExt.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13, the operators that take a predicate only.
+// Copyright (c) 2019, 2020 Microsoft Research. All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// Starts an operator that asks a predicate about the items of a sequence or the elements of a set. `results` holds
+/// the index of each item, and for `Quantify` the elements that the predicate took.
+priv fn start_selection(
+    mut a: value.Arena
+    mut m: Machine
+    operator: Applying
+    mut course: Course
+) -> Turn needs { value.Predicates } fails { value.Error } {
+    let given = course.operands[0]
+    if operator == .Quantify {
+        if !a.is_enumerable(given) { fail wrong_operand(mut m, "Quantify", 1, "a set", given, .Argument) }
+        course.items = value.sorted_elements(mut a, given)? ?? []
+        return ask_next(mut a, operator, mut course)
+    }
+    let items = value.tuple_items(mut a, given)?
+        ?? fail wrong_operand(mut m, operator.name(), 1, "a sequence", given, .Argument)
+    let first: i32 = 1
+    let last = items.len().to_i32()
+    if operator == .SelectInSubSeq || operator == .SelectLastInSubSeq {
+        let bounds: Vec<i32> = []
+        for i in 1..3 {
+            bounds.push(integer(a, course.operands[i])
+                ?? fail wrong_operand(mut m, operator.name(), i.to_u32() + 1, "a natural", course.operands[i], .Argument))
+        }
+        first = bounds[0]
+        if first > bounds[1] { return .Done(a.int(0)) }
+        for i in 0..2 {
+            if bounds[i] < 1 || bounds[i] > last {
+                let index = course.operands[i + 1]
+                fail m.refuse(.NotAnIndex { operator: operator.name(), operand: i.to_u32() + 2, sequence: given, index })
+            }
+        }
+        last = bounds[1]
+    }
+    for i in first..last + 1 {
+        course.items.push(items[(i - 1).to_u64()])
+        course.results.push(a.int(i))
+    }
+    if operator == .SelectLastInSeq || operator == .SelectLastInSubSeq {
+        course.items.reverse()
+        course.results.reverse()
+    }
+    ask_next(mut a, operator, mut course)
+}
+
+/// Asks the predicate about the next item, or gives the value if there is none left.
+priv fn ask_next(mut a: value.Arena, operator: Applying, mut course: Course) -> Turn {
+    if course.at < course.items.len() {
+        course.at += 1
+        return .Apply { which: 0, values: [course.items[course.at - 1]] }
+    }
+    .Done(match operator {
+        .Quantify => a.int(course.results.len().to_i32())
+        .RemoveFirstMatch => a.tuple(course.items)
+        _ => a.int(0)
+    })
+}
+
+/// Uses the answer about the last item.
+priv fn resume_selection(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: Applying
+    mut course: Course
+    answer: value.Value
+) -> Turn fails { value.Error } {
+    let .Bool { value: is_match } = a.view(answer) else {
+        let (operand, wanted): (u32, str) = match operator {
+            .SelectInSeq => (3, "operator")
+            .SelectInSubSeq => (4, "operator")
+            .SelectLastInSeq => (3, "function")
+            .SelectLastInSubSeq => (4, "function")
+            .RemoveFirstMatch => (2, "function")
+            _ => (2, "operator")
+        }
+        let used = operator_name(p, course.applied[0].0)
+        fail m.refuse(.NotAPredicate { operator: operator.name(), operand, wanted, used })
+    }
+    if is_match {
+        let at = course.at - 1
+        if operator == .RemoveFirstMatch {
+            return .Done(a.tuple([course.items[i] for i in 0..course.items.len() if i != at]))
+        }
+        if operator != .Quantify { return .Done(course.results[at]) }
+        course.results.push(course.items[at])
+    }
+    ask_next(mut a, operator, mut course)
+}

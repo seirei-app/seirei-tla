@@ -37,13 +37,16 @@ and print the original.
 
 ## Lazy sets
 
-`Arena.subset`, `functions`, `records`, `product`, `naturals` and the like store their parts and nothing
+`Arena.subset`, `sized_subset`, `functions`, `records`, `product`, `naturals` and the like store their parts and nothing
 else. The set operators do the same, unless an operand is an explicit set or an interval: then they build
 the result at once. `Arena.view` shows the form of a lazy set, and `Arena.item` its parts.
 
 `member` asks the parts and never lists the set, so `{1} \in SUBSET Nat` has an answer. `size`, `compare`,
 `equal` and `normalize` list it when they have to, and the set remembers the result. Listing fails beyond
 `DEFAULT_MAX_SET_SIZE` elements, or the limit given to `Arena.with_max_set_size`.
+
+`Arena.sized_subset` is `kSubset(k, S)`. It counts its elements without listing them, and two of them compare by
+their parts where that is enough.
 
 `elements` takes an order, because TLC enumerates in three ways that can differ:
 

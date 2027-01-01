@@ -75,11 +75,14 @@ priv fn module_code(error: eval.Error) -> u32 {
         .WrongOperand { wording: .Form, .. } => 2182
         .NotComparable { .. } => 2266
         .NotAPredicate { .. } => 2169
+        .NotACount { .. } => 2176
+        .Unchecked { .. } | .Broken { .. } => 2154
         .UnionOfOthers { .. } => 2177
         .Arithmetic(.DivisionByZero) => 2179
         .Arithmetic(.ZeroToTheZero) => 2180
         .Arithmetic(.NotPositive { .. } | .NegativeExponent { .. }) => 2169
-        .Arithmetic(_) | .CountTooBig { .. } => 2178
+        .Arithmetic(_) | .CountTooBig { .. } | .OperandRefused { operator: "choose", .. } => 2178
+        .OperandRefused { operator: "TransitiveClosure", .. } => 2157
         .NoCardinality { .. } => 2181
         .NotAnIndex { .. } => 2183
         .EmptySequence { .. } => 2184

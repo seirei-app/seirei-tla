@@ -1,23 +1,35 @@
-// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/SequencesExt.java
-// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13, foldLeft only.
-// Copyright (c) 2019 TLA+
-// MIT license, see THIRD-PARTY-NOTICES.md
 namespace eval
 
 /// The operators that apply the operators that they get to values of their own choice, such as a fold.
 @derive(Copy, Eq)
 priv enum Applying {
-    FoldLeft
+    FoldSeq, FoldLeft, FoldRight, FoldLeftDomain, FoldRightDomain
+    SelectInSeq, SelectInSubSeq, SelectLastInSeq, SelectLastInSubSeq, RemoveFirstMatch
+    Quantify, FoldSet
+    FoldFunction, FoldFunctionOnSet
+    FoldBag
     CausalOrder
     DotDiGraph
 }
 
 /// The module and the name of each.
-priv const APPLYING: [(str, str, Applying); 3] = [
-    ("SequencesExt", "FoldLeft", .FoldLeft)
-    ("VectorClocks", "CausalOrder", .CausalOrder)
-    ("GraphViz", "DotDiGraph", .DotDiGraph)
+priv const APPLYING: [(str, str, Applying); 17] = [
+    ("SequencesExt", "FoldSeq", .FoldSeq), ("SequencesExt", "FoldLeft", .FoldLeft)
+    ("SequencesExt", "FoldRight", .FoldRight), ("SequencesExt", "FoldLeftDomain", .FoldLeftDomain)
+    ("SequencesExt", "FoldRightDomain", .FoldRightDomain)
+    ("SequencesExt", "SelectInSeq", .SelectInSeq), ("SequencesExt", "SelectInSubSeq", .SelectInSubSeq)
+    ("SequencesExt", "SelectLastInSeq", .SelectLastInSeq), ("SequencesExt", "SelectLastInSubSeq", .SelectLastInSubSeq)
+    ("SequencesExt", "RemoveFirstMatch", .RemoveFirstMatch)
+    ("FiniteSetsExt", "Quantify", .Quantify), ("FiniteSetsExt", "FoldSet", .FoldSet)
+    ("Functions", "FoldFunction", .FoldFunction), ("Functions", "FoldFunctionOnSet", .FoldFunctionOnSet)
+    ("BagsExt", "FoldBag", .FoldBag)
+    ("VectorClocks", "CausalOrder", .CausalOrder), ("GraphViz", "DotDiGraph", .DotDiGraph)
 ]
+
+fn Applying.name(operator: Applying) -> str {
+    for (_, name, known) in APPLYING { if known == operator { return name.clone() } }
+    ""
+}
 
 /// An `Applying` that is under way.
 priv struct Course {
@@ -33,12 +45,16 @@ priv struct Course {
     priv text: str
     /// The operator that has its turn, if the order is not enough to tell.
     priv which: u64
+    /// A set that it goes through without listing it.
+    priv sources: Vec<value.Elements>
 }
 
 /// What a course does next.
 priv enum Turn {
     /// Applies the operator `which` of `Course.applied` to the values.
     Apply { which: u64, values: Vec<value.Value> }
+    /// Applies a function, which may not be built yet.
+    Select { function: value.Value, argument: value.Value }
     Done(value.Value)
 }
 
@@ -55,7 +71,7 @@ priv fn gather(
     m.place = place_at(p, task.code)
     let applied: Vec<(u32, value.Env)> = []
     for argument in p.arguments.items(arguments) { applied.push(applied_by(p, a, mut m, task, argument)?) }
-    let course = Course { applied, operands: m.take_operands(items.count), items: [], at: 0, results: [], text: "", which: 0 }
+    let course = Course { applied, operands: m.take_operands(items.count), items: [], at: 0, results: [], text: "", which: 0, sources: [] }
     let turn = first_turn(p, mut a, mut m, operator, mut course)?
     m.courses.push(move course)
     take_turn(p, mut a, mut m, task, turn)?
@@ -97,6 +113,10 @@ priv fn take_turn(
             m.push(.Turn { task })?
             apply_to_values(p, mut a, mut m, task, operator, env, values)?
         }
+        .Select { function, argument } => {
+            m.push(.Turn { task })?
+            apply_function(p, mut a, mut m, Task { lazy: false, ..task }, function, argument)?
+        }
     }
 }
 
@@ -124,15 +144,19 @@ priv fn first_turn(
     operator: Applying
     mut course: Course
 ) -> Turn needs { value.Predicates, World } fails { value.Error } {
+    a.enter(STANDARD_COST)?
+    defer a.leave(STANDARD_COST)
     match operator {
-        .FoldLeft => {
-            let given = course.operands[1]
-            course.items = value.tuple_items(mut a, given)?
-                ?? fail wrong_operand(mut m, "FoldLeft", 3, "a sequence", given, .Argument)
-            fold_left(mut course, course.operands[0])
+        .FoldLeft | .FoldRight | .FoldLeftDomain | .FoldRightDomain => {
+            start_sequence_fold(mut a, mut m, operator, mut course)?
+        }
+        .SelectInSeq | .SelectInSubSeq | .SelectLastInSeq | .SelectLastInSubSeq | .RemoveFirstMatch | .Quantify => {
+            start_selection(mut a, mut m, operator, mut course)?
         }
         .CausalOrder => start_causal_order(p, mut a, mut m, mut course)?
         .DotDiGraph => start_dot(p, mut a, mut m, mut course)?
+        .FoldSeq | .FoldSet | .FoldFunction | .FoldFunctionOnSet => start_set_fold(mut a, mut m, operator, mut course)?
+        .FoldBag => start_bag_fold(mut a, mut m, mut course)?
     }
 }
 
@@ -145,15 +169,16 @@ priv fn next_turn(
     mut course: Course
     result: value.Value
 ) -> Turn needs { value.Predicates, World } fails { value.Error } {
+    a.enter(STANDARD_COST)?
+    defer a.leave(STANDARD_COST)
     match operator {
-        .FoldLeft => fold_left(mut course, result)
+        .FoldLeft | .FoldRight | .FoldLeftDomain | .FoldRightDomain => fold_item(operator, mut course, result)
+        .SelectInSeq | .SelectInSubSeq | .SelectLastInSeq | .SelectLastInSubSeq | .RemoveFirstMatch | .Quantify => {
+            resume_selection(p, mut a, mut m, operator, mut course, result)?
+        }
+        .FoldSeq | .FoldSet | .FoldFunction | .FoldFunctionOnSet => resume_set_fold(mut a, operator, mut course, result)?
+        .FoldBag => fold_copy(mut a, mut m, mut course, false, result)?
         .CausalOrder => resume_causal_order(p, mut a, mut m, mut course, result)?
         .DotDiGraph => resume_dot(p, mut a, mut m, mut course, result)?
     }
-}
-
-priv fn fold_left(mut course: Course, so_far: value.Value) -> Turn {
-    if course.at == course.items.len() { return .Done(so_far) }
-    course.at += 1
-    .Apply { which: 0, values: [so_far, course.items[course.at - 1]] }
 }

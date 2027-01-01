@@ -20,8 +20,10 @@ record Failure(String kind, String text) {
     String message = String.valueOf(root.getMessage());
     if (root instanceof StackOverflowError) return new Failure("overflow", "");
     // TLC refuses to build a set of more than 1,000,000 elements. To a caller this is like `Assert.fail`.
+    // So is the refusal to count or list a `kSubset` that is too large.
     boolean isKnown = root instanceof EvalException || root instanceof TLCRuntimeException
-        || root instanceof WrongInvocationException;
+        || root instanceof WrongInvocationException || root instanceof IllegalArgumentException
+            && message.matches("Subset too large\\.|k=-?\\d+ and n=\\d+");
     String method = null;
     while (message.startsWith(WRAPPER)) {
       int end = message.indexOf(WRAPPER_END);

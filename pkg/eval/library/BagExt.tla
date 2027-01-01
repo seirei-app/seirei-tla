@@ -1,0 +1,46 @@
+-------------------------------- MODULE BagExt --------------------------------
+(* The operators of BagsExt. *)
+EXTENDS Integers, Sequences, Bags, BagsExt, FiniteSets, TLC
+
+Pair(x, y) == <<x, y>>
+Shown(x, y) == IF PrintT(<<x, y>>) THEN Append(x, y) ELSE x
+B == ("b" :> 2) @@ ("a" :> 1)
+
+EFoldBag1 == FoldBag(Pair, 0, B)
+EFoldBag2 == FoldBag(Pair, 0, EmptyBag)
+EFoldBag3 == FoldBag(Pair, 0, <<1, 2>>)
+EFoldBag4 == FoldBag(Pair, 0, [b |-> 2, a |-> 1])
+EFoldBag5 == FoldBag(Pair, 0, [x \in SUBSET {1} |-> 1])
+EFoldBag6 == FoldBag(Pair, 0, 5)
+EFoldBag7 == FoldBag(Pair, 0, {1})
+EFoldBag8 == FoldBag(Pair, 0, <<1, 0>>)
+EFoldBag9 == FoldBag(Pair, 0, <<1, -3>>)
+EFoldBag10 == FoldBag(Pair, 0, (3 :> "x") @@ (1 :> 1))
+EFoldBag11 == FoldBag(Shown, <<>>, (3 :> 2) @@ (1 :> 1) @@ (2 :> 0))
+EFoldBag12 == FoldBag(Shown, <<>>, (3 :> 2) @@ (1 :> 1))
+EFoldBag13 == FoldBag(Pair, 0, 1 :> {2, 1})
+EFoldBag14 == FoldBag(Pair, 0, "ab")
+EFoldBag15 == 1 \in {x \in Nat : FoldBag(Pair, 0, <<-1>>) = 0}
+EFoldBag16 == FoldBag(LAMBDA x, y : x + y, 0, 1..3 :> 2)
+EFoldBag17 == FoldBag(Pair, 0, ("a" :> 1) @@ (1 :> 1))
+EFoldBag18 == FoldBag(Pair, 0, [x \in Nat |-> 1])
+EBagAdd1 == BagAdd(B, "a")
+EBagAdd2 == BagAdd(B, "c")
+EBagAdd3 == BagAdd(EmptyBag, 1)
+EBagAdd4 == BagAdd(B, 1)
+EBagRemove1 == BagRemove(B, "b")
+EBagRemove2 == BagRemove(B, "a")
+EBagRemove3 == BagRemove(B, "c")
+EBagRemove4 == BagRemove(EmptyBag, 1)
+EBagRemoveAll1 == BagRemoveAll(B, "b")
+EBagRemoveAll2 == BagRemoveAll(B, "c")
+EMapThenFoldBag1 == MapThenFoldBag(+, 0, LAMBDA x : x * x, LAMBDA S : CHOOSE x \in S : TRUE, (3 :> 1) @@ (2 :> 1))
+EMapThenFoldBag2 == MapThenFoldBag(Pair, 0, LAMBDA x : x, LAMBDA S : CHOOSE x \in S : TRUE, 2 :> 3)
+EMapThenFoldBag3 == MapThenFoldBag(Pair, 0, LAMBDA x : x, LAMBDA S : CHOOSE x \in S : TRUE, EmptyBag)
+EMapThenFoldBag4 == MapThenFoldBag(Pair, 0, LAMBDA x : x, LAMBDA S : CHOOSE x \in S : TRUE, 2 :> 0)
+ESumBag1 == SumBag((3 :> 2) @@ (5 :> 1))
+ESumBag2 == SumBag(EmptyBag)
+ESumBag3 == SumBag(B)
+EProductBag1 == ProductBag((3 :> 2) @@ (5 :> 1))
+EProductBag2 == ProductBag(EmptyBag)
+=============================================================================

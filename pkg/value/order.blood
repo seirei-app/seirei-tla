@@ -188,6 +188,14 @@ priv fn walk_lazy(
             return if same { .Equal } else { .Less }
         }
     }
+    if form is .SizedSubset { .. } && right is .Lazy { form: .Subset | .SizedSubset { .. }, .. } {
+        if compare_subsets(mut a, l, r, check)? is .Some(order) {
+            return order
+        }
+    }
+    if form == .Subset && right is .Lazy { form: .SizedSubset { .. }, .. } {
+        return walk(mut a, r, l, check)?.reverse()
+    }
     let built = build(mut a, l)?
     walk(mut a, built, r, check)?
 }

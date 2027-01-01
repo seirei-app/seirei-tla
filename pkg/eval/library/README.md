@@ -20,3 +20,18 @@ The cases leave these differences out. `graph_differences_tests.blood` checks wh
 TLC replaces `factorial` of `Combinatorics` with Java code, but never uses that, because `factorial` is a function and no operator. So it is evaluated from its text here too.
 
 `TransitiveClosure.tla` is there because TLC replaces `Warshall` in any module with that name. No library has one.
+
+## Sequences, sets and functions
+
+These cases are not recorded, because TLC crashes or has a limit that it does not report. `collections_tests.blood` holds the answers here.
+
+| Case | TLC | Here |
+|---|---|---|
+| `LongestCommonPrefix({"q_long", "q_"})`, where the first string in TLC's order is longer than another one | An index out of bounds | The prefix, as the text of the definition says |
+| `FoldLeft(\cup, {}, s)`, `SelectInSeq(s, ~)`: an operator of the language as the operator to apply | A null pointer | An answer |
+| `Quantify(S, LAMBDA x : "a")`, where the text of the operator is only a number or a string | A message about a Java class cast | The message for an operator that gives no boolean |
+| `SelectInSeq(s, Len)`, where the operator gives no boolean and is one that TLC has in Java | The message shows the Java method | The message shows `<Operator Len>` |
+| `FoldSet(Op, b, 5)`, `IsPrefix(1, <<1>>)`, `SetToSeq(5)` | A message about a Java class cast or a null pointer | `Unchecked`, with the operator, the operand and the place |
+| `ReplaceAllSubSeqs("x", "", "😀")`, `LongestCommonPrefix({"😀", "😁"})`: a result with half of a character beyond `U+FFFF` | A string with that half | `Unsupported`, which names the operator |
+| `SetToSeqs(S)` and `AllSubSeqs(s)` with more than 16,777,216 elements | It runs out of memory, or counts wrong beyond 32 bits | `SetTooLarge` |
+| `IsInjective(f)` for 32 or more values that do not all compare | The message names the first two that the sort of Java meets | The message names two others |

@@ -1,0 +1,94 @@
+EFoldSeq1	value	-8
+EFoldSeq2	value	<<3, <<2, <<1, "base">>>>>>
+EFoldSeq3	value	0
+EFoldSeq4	value	<<"c", <<"b", <<"a", 0>>>>>>
+EFoldSeq5	value	<<2, <<1, 0>>>>
+EFoldSeq6	value	<<9, <<4, <<1, 0>>>>>>
+EFoldSeq7	error	assert	Attempted to check equality of integer 5 with non-integer:%0A{}
+EFoldSeq8	error	eval	The third argument of FoldFunction should be a function, but instead it is:%0A"abc"
+EFoldSeq9	error	eval	The third argument of FoldFunction should be a function, but instead it is:%0A{1}
+EFoldSeq10	cast	+
+EFoldSeq11	value	<<1, 2, 3>>	printed	<<1, <<>>>>%0A<<2, <<1>>>>%0A<<3, <<1, 2>>>>%0A
+EFoldSeq12	error	eval	The fourth argument of FoldFunctionOnSet should be a set, but instead it is:%0ANat
+EFoldSeq13	error	eval	The second argument of \div is 0.
+EFoldLeft1	value	<<<<<<0, "a">>, "b">>, "c">>
+EFoldLeft2	value	<<<<<<0, 1>>, 4>>, 9>>
+EFoldLeft3	value	<<<<0, 1>>, 2>>
+EFoldLeft4	error	eval	The third argument of FoldLeft should be a sequence, but instead it is:%0A[a |-> 1]
+EFoldLeft5	error	eval	The third argument of FoldLeft should be a sequence, but instead it is:%0A"ab"
+EFoldLeft6	error	eval	The third argument of FoldLeft should be a sequence, but instead it is:%0A2..3
+EFoldLeft7	error	eval	Evaluating an expression of the form Append(s, v) when s is not a sequence:%0A1	printed	<<0, 1>>%0A
+EFoldLeft8	value	<<<<7>>>>	printed	<<7, <<>>>>%0A<<<<7>>, <<>>>>%0A
+EFoldRight1	value	-8
+EFoldRight2	value	<<1, <<2, <<3, "base">>>>>>
+EFoldRight3	value	0
+EFoldRight4	value	<<"a", <<"b", <<"c", 0>>>>>>
+EFoldRight5	error	eval	The second argument of FoldRight should be a sequence, but instead it is:%0A5
+EFoldRight6	error	eval	The second argument of FoldRight should be a sequence, but instead it is:%0A"ab"
+EFoldRight7	value	<<3, 2, 1>>	printed	<<3, <<>>>>%0A<<2, <<3>>>>%0A<<1, <<3, 2>>>>%0A
+EFoldRight8	value	-2
+EFoldLeftDomain1	value	<<<<<<0, 1>>, 2>>, 3>>
+EFoldLeftDomain2	value	0
+EFoldLeftDomain3	value	<<<<<<0, 1>>, 2>>, 3>>
+EFoldLeftDomain4	error	eval	The third argument of FoldLeftDomain should be a sequence, but instead it is:%0A{1}
+EFoldLeftDomain5	value	<<1, 2, 3, 4>>
+EFoldRightDomain1	value	<<1, <<2, <<3, 0>>>>>>
+EFoldRightDomain2	value	0
+EFoldRightDomain3	value	<<1, <<2, <<3, 0>>>>>>
+EFoldRightDomain4	error	eval	The second argument of FoldRightDomain should be a sequence, but instead it is:%0A[a |-> 1]
+EFoldRightDomain5	value	<<2, 1>>	printed	<<2, <<>>>>%0A<<1, <<2>>>>%0A
+ESelectInSeq1	value	2
+ESelectInSeq2	value	0
+ESelectInSeq3	value	0
+ESelectInSeq4	error	eval	The first argument of SelectInSeq should be a sequence, but instead it is:%0A5
+ESelectInSeq5	error	eval	The third argument of SelectInSeq should be a boolean-valued operator, but instead it is:%0A<Operator LAMBDA>
+ESelectInSeq6	error	eval	The third argument of SelectInSeq should be a boolean-valued operator, but instead it is:%0A<Operator Id1>
+ESelectInSeq7	value	1
+ESelectInSeq8	cast	%
+ESelectInSeq9	value	3
+ESelectInSeq10	error	eval	The first argument of SelectInSeq should be a sequence, but instead it is:%0A"abc"
+ESelectInSubSeq1	value	4
+ESelectInSubSeq2	value	0
+ESelectInSubSeq3	value	0
+ESelectInSubSeq4	error	eval	The second argument of SelectInSubSeq must be in the domain of its first argument:%0A<<1, 2, 3, 4>>%0A, but instead it is%0A0
+ESelectInSubSeq5	error	eval	The third argument of SelectInSubSeq must be in the domain of its first argument:%0A<<1, 2, 3, 4>>%0A, but instead it is%0A5
+ESelectInSubSeq6	error	eval	The second argument of SelectInSubSeq must be in the domain of its first argument:%0A<<1, 2, 3, 4>>%0A, but instead it is%0A5
+ESelectInSubSeq7	error	eval	The first argument of SelectInSubSeq should be a sequence, but instead it is:%0A5
+ESelectInSubSeq8	error	eval	The second argument of SelectInSubSeq should be a natural, but instead it is:%0A"a"
+ESelectInSubSeq9	error	eval	The third argument of SelectInSubSeq should be a natural, but instead it is:%0A"b"
+ESelectInSubSeq10	error	eval	The fourth argument of SelectInSubSeq should be a boolean-valued operator, but instead it is:%0A<Operator LAMBDA>
+ESelectInSubSeq11	value	0
+ESelectInSubSeq12	value	0
+ESelectInSubSeq13	error	eval	The second argument of SelectInSubSeq must be in the domain of its first argument:%0A<<1, 2, 3, 4>>%0A, but instead it is%0A-5
+ESelectLastInSeq1	value	4
+ESelectLastInSeq2	value	1
+ESelectLastInSeq3	value	0
+ESelectLastInSeq4	value	0
+ESelectLastInSeq5	error	eval	The first argument of SelectLastInSeq should be a sequence, but instead it is:%0A[a |-> 1]
+ESelectLastInSeq6	error	eval	The third argument of SelectLastInSeq should be a boolean-valued function, but instead it is:%0A<Operator LAMBDA>
+ESelectLastInSeq7	value	2
+ESelectLastInSubSeq1	value	2
+ESelectLastInSubSeq2	value	0
+ESelectLastInSubSeq3	value	0
+ESelectLastInSubSeq4	error	eval	The second argument of SelectLastInSubSeq must be in the domain of its first argument:%0A<<1, 2, 3, 4>>%0A, but instead it is%0A0
+ESelectLastInSubSeq5	error	eval	The third argument of SelectLastInSubSeq must be in the domain of its first argument:%0A<<1, 2, 3, 4>>%0A, but instead it is%0A5
+ESelectLastInSubSeq6	error	eval	The first argument of SelectLastInSubSeq should be a sequence, but instead it is:%0A{5}
+ESelectLastInSubSeq7	error	eval	The second argument of SelectLastInSubSeq should be a natural, but instead it is:%0A"a"
+ESelectLastInSubSeq8	error	eval	The third argument of SelectLastInSubSeq should be a natural, but instead it is:%0A{}
+ESelectLastInSubSeq9	error	eval	The fourth argument of SelectLastInSubSeq should be a boolean-valued function, but instead it is:%0A<Operator LAMBDA>
+ERemoveFirstMatch1	value	<<1, 3, 4>>
+ERemoveFirstMatch2	value	<<1, 3>>
+ERemoveFirstMatch3	value	<<>>
+ERemoveFirstMatch4	value	<<"a">>
+ERemoveFirstMatch5	error	eval	The second argument of RemoveFirstMatch should be a boolean-valued function, but instead it is:%0A<Operator LAMBDA>
+ERemoveFirstMatch6	error	eval	The first argument of RemoveFirstMatch should be a sequence, but instead it is:%0A3
+ERemoveFirstMatch7	value	<<"a", "c">>
+EError1	error	eval	The third argument of FoldLeft should be a sequence, but instead it is:%0A5
+EError2	error	assert	Cannot decide if element:%0A1%0A is element of:%0ANat%0Aand satisfies the predicate line 112, col 31 to line 112, col 55 of module SequenceFolds
+EError3	error	assert	Cannot decide if element:%0A1%0A is element of:%0ANat%0Aand satisfies the predicate line 113, col 31 to line 113, col 76 of module SequenceFolds
+EError4	error	assert	Attempted to check equality of string "a" with non-string:%0A0
+EError5	error	assert	Attempted to check equality of string "a" with non-string:%0A0
+EError6	error	eval	Attempted to apply Head to the empty sequence.
+EError7	error	assert	Attempted to access index 2 of tuple%0A<<>>%0Awhich is out of bounds.
+EMany1	value	59998
+EMany2	value	59998

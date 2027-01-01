@@ -99,13 +99,13 @@ priv fn reduce(
         let found = value.apply(mut a, fraction, a.string(name))?
         let .Some(number) = integer(a, found) else {
             let text = "A part of a dyadic rational should be an integer, but instead it is:\n${wrapped(mut a, found, p.strings)?}"
-            fail m.refuse(.Broken { operator: "Reduce", is_cast: true, text })
+            fail m.refuse(.Broken { operator: "Reduce", crash: .Cast, text })
         }
         parts.push(number.to_i64())
     }
     let divisor = common_divisor(parts[0], parts[1])
     if divisor == 1 { return fraction }
-    if divisor == 0 { fail m.refuse(.Broken { operator: "Reduce", is_cast: false, text: "0/0 is no dyadic rational." }) }
+    if divisor == 0 { fail m.refuse(.Broken { operator: "Reduce", crash: .Other, text: "0/0 is no dyadic rational." }) }
     if divisor > std.i32.MAX.to_i64() {
         let text = "overflow: gcd(${java_number(parts[1].to_f64())}, ${java_number(parts[0].to_f64())}) is 2^31"
         fail m.refuse(.OperatorFailed { operator: "Reduce", text })
@@ -138,7 +138,7 @@ priv fn chi_square(
             let shown = wrapped(mut a, values[i], p.strings)?
             let which = if i == 0 { "first" } else { "second" }
             let text = "The $which argument of ChiSquare should be a function, but instead it is:\n$shown"
-            fail m.refuse(.Broken { operator: "ChiSquare", is_cast: false, text })
+            fail m.refuse(.Broken { operator: "ChiSquare", crash: .Null, text })
         }
         value.sort(mut a, function)?
         counts.push([pair.1 for pair in value.function_pairs(mut a, function)? ?? []])
@@ -182,7 +182,7 @@ priv fn count_numbers(
     for count in counts {
         let .Some(number) = integer(a, count) else {
             let text = "A count for ChiSquare should be an integer, but instead it is:\n${wrapped(mut a, count, p.strings)?}"
-            fail m.refuse(.Broken { operator: "ChiSquare", is_cast: true, text })
+            fail m.refuse(.Broken { operator: "ChiSquare", crash: .Cast, text })
         }
         numbers.push(number.to_f64())
     }

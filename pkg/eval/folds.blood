@@ -1,0 +1,129 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/SequencesExt.java
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/FiniteSetsExt.java
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/Functions.java
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/BagsExt.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13, the folds only.
+// Copyright (c) 2019, 2020 Microsoft Research. All rights reserved.
+// Copyright (c) 2022 Inria. All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// Starts a fold over the items of a sequence, or over its indexes. `operand` counts from 1, as in TLA+.
+priv fn start_sequence_fold(
+    mut a: value.Arena
+    mut m: Machine
+    operator: Applying
+    mut course: Course
+) -> Turn needs { value.Predicates } fails { value.Error } {
+    let from_right = operator == .FoldRight || operator == .FoldRightDomain
+    let (given, base, operand): (value.Value, value.Value, u32) =
+        if from_right { (course.operands[0], course.operands[1], 2) } else { (course.operands[1], course.operands[0], 3) }
+    course.items = value.tuple_items(mut a, given)?
+        ?? fail wrong_operand(mut m, operator.name(), operand, "a sequence", given, .Argument)
+    if operator == .FoldLeftDomain || operator == .FoldRightDomain {
+        course.items = [a.int(i.to_i32()) for i in 1..course.items.len() + 1]
+    }
+    if from_right { course.items.reverse() }
+    fold_item(operator, mut course, base)
+}
+
+/// Applies the operator to the next item and to what the fold gave so far.
+priv fn fold_item(operator: Applying, mut course: Course, so_far: value.Value) -> Turn {
+    if course.at == course.items.len() { return .Done(so_far) }
+    course.at += 1
+    let item = course.items[course.at - 1]
+    let is_left = operator == .FoldLeft || operator == .FoldLeftDomain
+    .Apply { which: 0, values: if is_left { [so_far, item] } else { [item, so_far] } }
+}
+
+/// Starts a fold over a set or over the values of a function. It takes the elements in the order of the set as it is
+/// written, and each when its turn comes.
+priv fn start_set_fold(
+    mut a: value.Arena
+    mut m: Machine
+    operator: Applying
+    mut course: Course
+) -> Turn needs { value.Predicates } fails { value.Error } {
+    let given = course.operands[1]
+    let set = given
+    match operator {
+        .FoldSet => {
+            if !a.is_enumerable(set) {
+                fail m.refuse(.Unchecked { operator: "FoldSet", operand: 3, wanted: "a set", found: set, crash: .Cast })
+            }
+        }
+        .FoldFunctionOnSet => {
+            set = course.operands[2]
+            if !a.is_applicable(given) { fail wrong_operand(mut m, "FoldFunctionOnSet", 3, "a function", given, .Argument) }
+        }
+        _ => {
+            // `FoldSeq` is the same Java code.
+            if !a.is_applicable(given) { fail wrong_operand(mut m, "FoldFunction", 3, "a function", given, .Argument) }
+            set = value.domain(mut a, given)?
+        }
+    }
+    if !a.is_enumerable(set) { fail wrong_operand(mut m, "FoldFunctionOnSet", 4, "a set", set, .Argument) }
+    course.sources.push(value.elements(mut a, set, .Written)?)
+    fold_element(mut a, operator, mut course, course.operands[0])?
+}
+
+/// Goes on with the next element when the fold gave `so_far`.
+priv fn fold_element(
+    mut a: value.Arena
+    operator: Applying
+    mut course: Course
+    so_far: value.Value
+) -> Turn needs { value.Predicates } fails { value.Error } {
+    let .Some(element) = course.sources[0].next(mut a)? else { return .Done(so_far) }
+    if operator == .FoldSet { return .Apply { which: 0, values: [element, so_far] } }
+    course.results.push(so_far)
+    .Select { function: course.operands[1], argument: element }
+}
+
+/// `result` is the value of the function for the current element, or else what the operator gave for it.
+priv fn resume_set_fold(
+    mut a: value.Arena
+    operator: Applying
+    mut course: Course
+    result: value.Value
+) -> Turn needs { value.Predicates } fails { value.Error } {
+    if course.results.try_pop() is .Some(so_far) { return .Apply { which: 0, values: [result, so_far] } }
+    fold_element(mut a, operator, mut course, result)?
+}
+
+/// Starts a `FoldBag`. The items are the elements, and the results say how many copies of each are left.
+priv fn start_bag_fold(
+    mut a: value.Arena
+    mut m: Machine
+    mut course: Course
+) -> Turn needs { value.Predicates } fails { value.Error } {
+    let given = course.operands[1]
+    let pairs = value.function_pairs(mut a, given)? ?? fail wrong_operand(mut m, "FoldBag", 3, "a bag", given, .Argument)
+    for (element, count) in pairs {
+        course.items.push(element)
+        course.results.push(count)
+    }
+    fold_copy(mut a, mut m, mut course, true, course.operands[0])?
+}
+
+/// Applies the operator to one more copy. `is_new` tells whether the current element has had none yet.
+priv fn fold_copy(
+    mut a: value.Arena
+    mut m: Machine
+    mut course: Course
+    is_new: bool
+    so_far: value.Value
+) -> Turn fails { value.Error } {
+    let has_to_check = is_new
+    if course.at < course.items.len() && !is_new && integer(a, course.results[course.at]) == .Some(0) {
+        course.at += 1
+        has_to_check = true
+    }
+    if course.at == course.items.len() { return .Done(so_far) }
+    let element = course.items[course.at]
+    let count = integer(a, course.results[course.at]) ?? 0
+    if has_to_check && count <= 0 { fail m.refuse(.NotACount { element, count: course.results[course.at] }) }
+    course.results[course.at] = a.int(count - 1)
+    .Apply { which: 0, values: [so_far, element] }
+}

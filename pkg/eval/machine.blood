@@ -109,8 +109,9 @@ priv enum Frame {
     /// An operand of an `Applying` before `next`, and then the value of an operator that it applies.
     Gathered { task: Task, next: u32 }
     Turn { task: Task }
-    /// An operand of an `Attempt` before `next`.
+    /// An operand of an `Attempt` before `next`, and then the value that the text of the definition gives.
     Attempt { task: Task, next: u32 }
+    Fallback
     /// An operand of a `Special`, which `stage` tells apart.
     Special { task: Task, operator: Special, stage: u32 }
     /// The operand of a `TLCEval` whose value `memo` remembers.
@@ -258,7 +259,7 @@ priv fn recover(
             }
             add_use(mut error, Use { used: target(p, operator), place: place_at(p, task.code) })
         }
-        if frame is .Once { .. } | .Operands { primitive: .Some(.Standard(.TlcEval | .TlcGet)), .. } { error.wrapped = true }
+        if frame is .Once { .. } | .Attempt { .. } | .Fallback | .Operands { primitive: .Some(.Standard(.TlcEval | .TlcGet)), .. } { error.wrapped = true }
         if frame is .Call { operator, place, .. } {
             add_use(mut error, Use { used: target(p, operator), place: place_at(p, place) })
         }
@@ -381,6 +382,7 @@ priv fn evaluate_code(
         }
         .CallBound { hops, arguments, .. } => {
             let .Operator { code, env } = a.binding(a.outer(task.env, hops)) else { fail m.refuse(.NotAnExpression) }
+            if p.operators[code.to_u64()].attempt.is_some() { return attempt(p, mut a, mut m, task, 0)? }
             call(p, mut a, mut m, task, code, env, arguments)?
         }
         .Repeated { operand, .. } => m.descend(.Repeated { task }, task, operand)?
@@ -576,7 +578,7 @@ priv fn resume(
     mut m: Machine
     frame: Frame
     result: value.Value
-) -> Focus needs { value.Predicates, World } fails { value.Error } {
+) -> Focus needs { Log, value.Predicates, World } fails { value.Error } {
     match frame {
         .Operands { task, primitive, items, next } => {
             m.operands.push(result)
@@ -678,6 +680,7 @@ priv fn resume(
             m.operands.push(result)
             attempt(p, mut a, mut m, task, next)?
         }
+        .Fallback => .Return(result)
         .Special { task, operator, stage } => resume_special(p, mut a, mut m, task, operator, stage, result)?
         .Once { task, memo } => {
             let _ = m.look_back()

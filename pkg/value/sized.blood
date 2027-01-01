@@ -1,0 +1,168 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/KSubsetValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/util/Combinatorics.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the sizes and the comparisons of a KSubsetValue, and bigChoose.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2020 Microsoft Research. All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace value
+
+/// The most bits of a number of elements, and of one that `elements` can tell.
+priv const SIZE_BITS: u64 = 31
+
+priv const COUNT_BITS: u64 = 63
+
+/// `kSubset(wanted, S)` has no elements. A set S without end has enough of them.
+priv fn has_no_subset(mut a: Arena, v: Value, wanted: i32) -> bool needs { Predicates } fails { Error } {
+    let base = a.item(v, 0)
+    wanted < 0 || (is_finite(mut a, base)? && size(mut a, base)?.to_i64() < wanted.to_i64())
+}
+
+/// The number of elements of `kSubset(wanted, S)`, computed without listing them.
+priv fn count_subsets(mut a: Arena, v: Value, wanted: i32) -> u32 needs { Predicates } fails { Error } {
+    let count = number_of_subsets(mut a, v, wanted, SIZE_BITS)?
+    if count.bits() > SIZE_BITS {
+        fail .SubsetsNotCounted { size: wanted, base: size(mut a, a.item(v, 0))? }
+    }
+    if count.limbs.is_empty() { 0 } else { count.limbs[0] }
+}
+
+/// The same for any size, as `binomial` gives it.
+priv fn number_of_subsets(
+    mut a: Arena,
+    v: Value,
+    wanted: i32,
+    enough: u64,
+) -> Count needs { Predicates } fails { Error } {
+    if wanted < 0 {
+        return Count { limbs: [] }
+    }
+    if wanted == 0 {
+        return Count { limbs: [1] }
+    }
+    let width = size(mut a, a.item(v, 0))?
+    if wanted.to_u32() > width {
+        return Count { limbs: [] }
+    }
+    binomial(width, wanted.to_u32(), enough)
+}
+
+/// Compares `l`, a `kSubset(k, S)`, with another one or with a `SUBSET T`, if that is possible without the elements.
+/// For `.Equality` it only matters whether the answer is `.Equal`.
+priv fn compare_subsets(
+    mut a: Arena,
+    l: Value,
+    r: Value,
+    check: Check,
+) -> Option<Ordering> needs { Predicates } fails { Error } {
+    let .Lazy { form: .SizedSubset { size: wanted }, .. } = node_at(a, l) else { return .None }
+    let base = a.item(l, 0)
+    let other_base = a.item(r, 0)
+    let is_void = has_no_subset(mut a, l, wanted)?
+    if node_at(a, r) is .Lazy { form: .SizedSubset { size: other }, .. } {
+        let is_other_void = has_no_subset(mut a, r, other)?
+        if is_void || is_other_void {
+            return .Some(if is_void && is_other_void { .Equal } else if is_void { .Less } else { .Greater })
+        }
+        if wanted == other {
+            return .Some(if wanted == 0 { .Equal } else { walk(mut a, base, other_base, check)? })
+        }
+        if check == .Equality {
+            return .Some(.Less)
+        }
+        if is_finite(mut a, base)? && is_finite(mut a, other_base)? {
+            let count = number_of_subsets(mut a, l, wanted, std.u64.MAX)?
+            let order = count.compare(number_of_subsets(mut a, r, other, std.u64.MAX)?)
+            if order != .Equal {
+                return .Some(order)
+            }
+        }
+        return if walk(mut a, base, other_base, .Equality)? == .Equal { .Some(wanted.cmp(other)) } else { .None }
+    }
+    if is_void {
+        return .Some(.Less)
+    }
+    if is_finite(mut a, base)? && is_finite(mut a, other_base)? {
+        let width = size(mut a, other_base)?.to_u64()
+        let order = number_of_subsets(mut a, l, wanted, width + 1)?.compare(power_of_two(width))
+        if order != .Equal {
+            return .Some(order)
+        }
+    }
+    if wanted == 0 && is_empty(mut a, other_base)? { .Some(.Equal) } else { .None }
+}
+
+/// A number without a limit, as words of 32 bits. The least one comes first, and the last one is not 0.
+priv struct Count {
+    limbs: Vec<u32>,
+}
+
+fn Count.bits(c: Count) -> u64 {
+    let count = c.limbs.len()
+    if count == 0 {
+        return 0
+    }
+    let top = c.limbs[count - 1]
+    let bits = (count - 1) * 32
+    while top > 0 {
+        bits += 1
+        top = top >> 1
+    }
+    bits
+}
+
+fn Count.compare(c: Count, other: Count) -> Ordering {
+    let count = c.limbs.len()
+    if count != other.limbs.len() {
+        return count.cmp(other.limbs.len())
+    }
+    for back in 1..count + 1 {
+        let order = c.limbs[count - back].cmp(other.limbs[count - back])
+        if order != .Equal {
+            return order
+        }
+    }
+    .Equal
+}
+
+priv fn power_of_two(exponent: u64) -> Count {
+    let limbs: Vec<u32> = Vec.filled(exponent / 32, 0)
+    limbs.push(1 << (exponent % 32).to_u32())
+    Count { limbs }
+}
+
+/// `n` over `k`, where `k` is at most `n`. Once the number has more than `enough` bits, the result can be a smaller one
+/// that also does.
+priv fn binomial(n: u32, k: u32, enough: u64) -> Count {
+    let result = Count { limbs: [1] }
+    for i in 1..std.num.min(k, n - k) + 1 {
+        if result.bits() > enough {
+            return result
+        }
+        result.scale(n - i + 1, i)
+    }
+    result
+}
+
+/// Multiplies by `factor` and divides by `divisor`, which has to leave no rest.
+fn Count.scale(mut c: Count, factor: u32, divisor: u32) {
+    let carry: u64 = 0
+    for i in 0..c.limbs.len() {
+        let product = c.limbs[i].to_u64() * factor.to_u64() + carry
+        c.limbs[i] = (product & 0xFFFFFFFF).to_u32()
+        carry = product >> 32
+    }
+    if carry > 0 {
+        c.limbs.push(carry.to_u32())
+    }
+    let rest: u64 = 0
+    for back in 1..c.limbs.len() + 1 {
+        let i = c.limbs.len() - back
+        let whole = (rest << 32) | c.limbs[i].to_u64()
+        c.limbs[i] = (whole / divisor.to_u64()).to_u32()
+        rest = whole % divisor.to_u64()
+    }
+    while !c.limbs.is_empty() && c.limbs[c.limbs.len() - 1] == 0 {
+        c.limbs.truncate(c.limbs.len() - 1)
+    }
+}

@@ -1,0 +1,93 @@
+EToSet1	value	{1, 3}
+EToSet2	value	{}
+EToSet3	value	{4, 5}
+EToSet4	error	assert	Attempted to apply the operator DOMAIN to a non-function%0A(a string)%0Aline 35, col 18 to line 35, col 25 of module SequencesExt
+EToBag1	value	(1 :> 1 @@ 3 :> 2)
+EToBag2	value	<<>>
+EToBag3	value	[a |-> 1, b |-> 2]
+EToBag4	error	assert	Attempted to apply the operator DOMAIN to a non-function%0A(an integer)%0Aline 70, col 28 to line 70, col 35 of module Functions
+ESetToSortSeq1	value	<<3, 2, 1>>
+ESetToSortSeq2	value	<<>>
+ESetToSortSeq3	value	<<{1, 2}, {1}, {2}, {}>>
+ESetToSortSeq4	error	eval	The second argument of SortSeq should be a boolean function, but instead it is:%0A2
+ESetToAllKPermutations1	value	{<<>>, <<1>>, <<2>>, <<1, 2>>, <<2, 1>>}
+ESetToAllKPermutations2	value	{<<>>}
+ESetToAllKPermutations3	value	16
+ESetToAllKPermutations4	error	assert	Attempted to compute the number of elements in the integer 4.
+ETupleOf1	value	{<<1, 1>>, <<1, 2>>, <<2, 1>>, <<2, 2>>}
+ETupleOf2	value	{<<>>}
+ETupleOf3	value	TRUE
+ETupleOf4	cast	..
+ESeqOf1	value	{<<>>, <<1>>, <<2>>, <<1, 1>>, <<1, 2>>, <<2, 1>>, <<2, 2>>}
+ESeqOf2	value	{<<>>}
+ESeqOf3	error	assert	Attempted to enumerate a set of the form [D -> R],but the range R:%0ANat%0Acannot be enumerated.
+ESeqOf4	error	assert	Attempted to enumerate a set of the form [D -> R],but the range R:%0ANat%0Acannot be enumerated.
+EBoundedSeq1	value	{<<>>, <<5>>, <<5, 5>>, <<5, 5, 5>>}
+EBoundedSeq2	value	40
+EIsSorted1	value	TRUE
+EIsSorted2	value	FALSE
+EIsSorted3	value	TRUE
+EIsSorted4	value	TRUE
+EReverse1	value	<<3, 2, 1>>
+EReverse2	value	<<>>
+EReverse3	value	<<"c", "b", "a">>
+EReverse4	error	assert	A non-function (a string) was applied as a function.%0Aline 139, col 25 to line 139, col 43 of module SequencesExt
+EReverse5	error	eval	The argument of Len should be a sequence, but instead it is:%0A3
+ERemove1	value	<<2>>
+ERemove2	value	<<>>
+ERemove3	error	assert	Attempted to check equality of string "a" with non-string:%0A1
+EReplaceAll1	value	<<5, 2, 5>>
+EReplaceAll2	value	<<>>
+EInsertAt1	value	<<1, 9, 2>>
+EInsertAt2	value	<<1, 2, 9>>
+EInsertAt3	value	<<9, 1, 2>>
+EInsertAt4	error	eval	The third argument of SubSeq must be in the domain of its first argument:%0A<<1, 2>>%0A, but instead it is%0A4
+EInsertAt5	value	<<9>>
+EReplaceAt1	value	<<1, 9>>
+EReplaceAt2	value	<<1, 2>>
+ERemoveAt1	value	<<1, 3>>
+ERemoveAt2	value	<<>>
+ERemoveAt3	error	eval	The third argument of SubSeq must be in the domain of its first argument:%0A<<1>>%0A, but instead it is%0A3
+ECons1	value	<<1, 2>>
+ECons2	value	<<1>>
+ECons3	error	eval	Evaluating an expression of the form t \o s when s is not a sequence:%0A2
+ESnoc1	value	<<2, 1>>
+ESnoc2	error	eval	Evaluating an expression of the form Append(s, v) when s is not a sequence:%0A2
+EFront1	value	<<1>>
+EFront2	value	<<>>
+EFront3	value	"ab"
+ELast1	value	2
+ELast2	error	assert	Attempted to access index 0 of tuple%0A<<>>%0Awhich is out of bounds.
+ELast3	error	assert	A non-function (a string) was applied as a function.%0Aline 264, col 3 to line 264, col 11 of module SequencesExt
+EIsStrictPrefix1	value	TRUE
+EIsStrictPrefix2	value	FALSE
+EIsStrictPrefix3	value	TRUE
+EIsSuffix1	value	TRUE
+EIsSuffix2	value	FALSE
+EIsSuffix3	value	TRUE
+EIsStrictSuffix1	value	TRUE
+EIsStrictSuffix2	value	FALSE
+EPrefixes1	value	{<<>>, <<3>>, <<3, 1>>, <<3, 1, 2>>}
+EPrefixes2	value	{<<>>}
+EPrefixes3	value	{"a", "ab", ""}
+ECommonPrefixes1	value	{<<>>, <<1>>, <<1, 2>>}
+ECommonPrefixes2	value	{<<>>}
+ECommonPrefixes3	value	{}
+ESeqMod1	value	4
+ESeqMod2	value	1
+ESeqMod3	value	3
+ESeqMod4	error	eval	The second argument of %25 should be a positive number, but instead it is:%0A0
+EFlattenSeq1	value	<<1, 2, 3>>
+EFlattenSeq2	value	<<>>
+EFlattenSeq3	value	"abc"
+EFlattenSeq4	error	assert	A non-function (a string) was applied as a function.%0Aline 412, col 23 to line 412, col 29 of module SequencesExt
+EFlattenSeq5	value	""
+EZip1	value	<<<<1, "a">>, <<2, "b">>>>
+EZip2	value	<<<<1, "a">>>>
+EZip3	value	<<>>
+EInterleave1	value	<<<<1>>, <<"a">>, <<2>>, <<"b">>>>
+EInterleave2	value	<<>>
+EInterleave3	error	assert	Attempted to evaluate a CASE with no conditions true.%0Aline 445, col 3 to line 455, col 45 of module SequencesExt
+ESubSeqs1	value	{<<>>, <<1>>, <<2>>, <<3>>, <<1, 2>>, <<3, 1>>, <<3, 1, 2>>}
+ESubSeqs2	value	{<<>>}
+ESubSeqs3	value	{"a", "b", "ab", "", "aba", "ba"}

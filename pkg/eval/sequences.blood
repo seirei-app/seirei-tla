@@ -30,7 +30,7 @@ priv fn sequence_value(
         .Tail => {
             if string_units(p, a, s) is .Some(units) {
                 if units.is_empty() { fail m.refuse(.EmptySequence { operator: "Tail" }) }
-                return string_from(p, mut a, mut m, operator, units[1..])?
+                return string_from(p, mut a, mut m, "Tail", units[1..])?
             }
             let items = items_of(mut a, mut m, operator, s, .OnlyArgument)?
             if items.is_empty() { fail m.refuse(.EmptySequence { operator: "Tail" }) }
@@ -106,12 +106,12 @@ priv fn subsequence(
     if first <= last {
         for i in 0..2 {
             if bounds[i] < 1 || bounds[i].to_u64() > length {
-                fail m.refuse(.NotAnIndex { operand: i.to_u32() + 2, sequence: s, index: values[i + 1] })
+                fail m.refuse(.NotAnIndex { operator: "SubSeq", operand: i.to_u32() + 2, sequence: s, index: values[i + 1] })
             }
         }
     }
     let (start, end): (u64, u64) = if first > last { (0, 0) } else { ((first - 1).to_u64(), last.to_u64()) }
-    if units is .Some(list) { return string_from(p, mut a, mut m, .SubSeq, list[start..end])? }
+    if units is .Some(list) { return string_from(p, mut a, mut m, "SubSeq", list[start..end])? }
     a.tuple(items[start..end])
 }
 
@@ -126,11 +126,11 @@ priv fn string_from(
     p: Program
     mut a: value.Arena
     mut m: Machine
-    operator: Standard
+    operator: str
     units: [u16]
 ) -> value.Value needs { World } fails { value.Error } {
     let text = std.utf16.utf16_to_utf8_strict(units) catch {
-        _ => fail m.refuse(.Unsupported { construct: "${operator.symbol()} of a string where it cuts a character in half" })
+        _ => fail m.refuse(.Unsupported { construct: "$operator of a string where it cuts a character in half" })
     }
     string_value(p, mut a, text)
 }

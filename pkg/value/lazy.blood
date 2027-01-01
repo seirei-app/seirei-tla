@@ -68,6 +68,11 @@ pub fn Arena.subset(mut a: Arena, base: Value) -> Value {
     a.lazy(.Subset, [base])
 }
 
+/// `kSubset(size, base)`: the subsets of `base` with `size` elements, which are none if `size` is negative.
+pub fn Arena.sized_subset(mut a: Arena, size: i32, base: Value) -> Value {
+    a.lazy(.SizedSubset { size }, [base])
+}
+
 /// `[domain -> range]`.
 pub fn Arena.functions(mut a: Arena, domain: Value, range: Value) -> Value {
     a.lazy(.Functions, [domain, range])
@@ -319,15 +324,16 @@ priv fn listed(mut a: Arena, v: Value) -> Option<Value> needs { Predicates } fai
 priv fn list_lazy(mut a: Arena, v: Value, form: LazyForm) -> Value needs { Predicates } fails { Error } {
     a.enter(LIST_COST)?
     defer a.leave(LIST_COST)
-    if form == .Subset {
-        check_room(mut a, v)?
+    let is_subsets = form is .Subset | .SizedSubset { .. }
+    if is_subsets {
+        check_room(mut a, v, form)?
     }
     // Asked before the elements are, since listing them can sort the parts.
-    let sorted = form == .Subset || is_sorted(mut a, v)?
+    let sorted = is_subsets || is_sorted(mut a, v)?
     let list: Vec<u32> = []
     let all = written(mut a, v)?
     while all.next(mut a)? is .Some(element) {
-        if form == .Subset {
+        if is_subsets {
             list.push(element.id)
         } else {
             push_limited(a, mut list, element)?
@@ -336,12 +342,15 @@ priv fn list_lazy(mut a: Arena, v: Value, form: LazyForm) -> Value needs { Predi
     set_of(mut a, list, sorted)
 }
 
-/// Fails if the arena has no ids left for all subsets of a set. TLC has no
+/// Fails if the arena has no ids left for the subsets of a set. TLC has no
 /// limit here and runs out of memory.
-priv fn check_room(mut a: Arena, v: Value) needs { Predicates } fails { Error } {
+priv fn check_room(mut a: Arena, v: Value, form: LazyForm) needs { Predicates } fails { Error } {
     let count = size(mut a, v)?.to_u64()
+    if count <= 1 {
+        return
+    }
     let width = size(mut a, a.item(v, 0))?.to_u64()
-    let words = count + width * (count / 2)
+    let words = count + (if form is .SizedSubset { size: each } { count * each.to_u64() } else { width * (count / 2) })
     let limit = std.u32.MAX.to_u64()
     if a.nodes.len() + count + width >= INT_IDS.to_u64() || a.pool.len() + words >= limit {
         fail .SetTooLarge { limit: (count - 1).to_u32() }
@@ -374,7 +383,7 @@ priv fn is_sorted(mut a: Arena, v: Value) -> bool fails { Error } {
         .Set { sorted, .. } | .Record { sorted, .. } | .Function { sorted, .. } => sorted,
         .Lazy { built, .. } if built != UNKNOWN => true,
         .Lambda { built, .. } => built != UNKNOWN,
-        .Lazy { form: .Subset | .Cup | .Union, .. } => false,
+        .Lazy { form: .Subset | .SizedSubset { .. } | .Cup | .Union, .. } => false,
         .Lazy { form: .Diff | .Filter { .. }, .. } => is_sorted(mut a, a.item(v, 0))?,
         .Lazy { .. } => {
             for i in 0..part_count(a, v) {
@@ -396,6 +405,7 @@ priv fn is_empty(mut a: Arena, v: Value) -> bool needs { Predicates } fails { Er
         .Set { items, .. } => items.words == 0,
         .Interval { low, high } => size_of(low, high)? == 0,
         .Lazy { form: .Subset, .. } => false,
+        .Lazy { form: .SizedSubset { size: wanted }, .. } => has_no_subset(mut a, v, wanted)?,
         .Lazy { form: .Functions, .. } => !is_empty(mut a, a.item(v, 0))? && is_empty(mut a, a.item(v, 1))?,
         .Lazy { form: .Records | .Product, .. } => {
             for i in 0..part_count(a, v) {
@@ -440,6 +450,7 @@ pub fn size(mut a: Arena, v: Value) -> u32 needs { Predicates } fails { Error } 
             }
             1 << width
         }
+        .Lazy { form: .SizedSubset { size: wanted }, .. } => count_subsets(mut a, v, wanted)?,
         .Lazy { form: .Functions, .. } => count_functions(mut a, v)?,
         .Lazy { form: .Records | .Product, .. } => {
             if is_empty(mut a, v)? {

@@ -30,7 +30,7 @@ fn kind_of(definitions: str, expression: str) -> str fails { Refused } {
             .UnionOfOthers { .. } => "UnionOfOthers"
             .NoCardinality { .. } => "NoCardinality"
             .NothingToPick { .. } => "NothingToPick"
-            .NotAPredicate { operator, used } => "NotAPredicate $operator $used"
+            .NotAPredicate { operator, used, .. } => "NotAPredicate $operator $used"
             .AssertionFailed { .. } => "AssertionFailed"
             .EmptyRegister { register } => "EmptyRegister $register"
             .SubsetOfNotEnumerable { .. } => "SubsetOfNotEnumerable"

@@ -196,7 +196,7 @@ pub fn Arena.kind_text(a: Arena, v: Value) -> str {
         .Lambda { .. } => "a function of the form  [x \\in S |-> expr]",
         .Endless { .. } => "a special set constant",
         .Lazy { form, .. } => match form {
-            .Subset => "a set of the form SUBSET S",
+            .Subset | .SizedSubset { .. } => "a set of the form SUBSET S",
             .Functions => "a set of the form [S -> T]",
             .Records => "a set of the form [d1 : S1, ... , dN : SN]",
             .Product => "a cartesian product",

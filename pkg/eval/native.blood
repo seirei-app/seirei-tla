@@ -75,7 +75,7 @@ priv enum Library {
 /// The definitions that TLC replaces with Java code and that are missing here: a module, and names between
 /// spaces. `Sequences` itself does not define the ones listed for it, only a module of the user with that name can.
 /// An operator that is neither here nor in another table is evaluated from its text, so none may be left out.
-priv const MISSING: [(str, str); 17] = [
+priv const MISSING: [(str, str); 11] = [
     ("Sequences", " Cons SelectInSeq Insert ")
     ("TLCExt", " AssertError PickSuccessor ToTrace CounterExample Trace TLCModelValue TLCCache TLCFP TLCEvalDefinition TLCGetOrDefault ")
     ("Json", " ToJson ToJsonArray ToJsonObject ndJsonDeserialize JsonDeserialize ndJsonSerialize JsonSerialize ")
@@ -84,15 +84,9 @@ priv const MISSING: [(str, str); 17] = [
     ("_JsonTrace", " _TLCState ")
     ("_Possible", " _Counts ")
     ("IOUtils", " Serialize Deserialize IODeserialize IOSerialize IOEnv IOEnvExec IOExecTemplate IOEnvExecTemplate ")
-    ("BagsExt", " FoldBag ")
     ("CBOR", " ToCBOR FromCBOR CBORSerialize CBORDeserialize ")
     ("CSV", " CSVWriteRecord CSVWrite CSVRead CSVRecords ")
-    ("FiniteSetsExt", " Quantify kSubset FoldSet ")
-    ("Functions", " IsInjective AntiFunction FoldFunction FoldFunctionOnSet ")
     ("SVG", " NodesOfDirectedMultiGraph ")
-    ("SequencesExt", " SetToSeq SetToSeqs LongestCommonPrefix FoldSeq FoldRight FoldLeftDomain FoldRightDomain ")
-    ("SequencesExt", " ReplaceFirstSubSeq ReplaceAllSubSeqs IsPrefix SelectInSeq SelectInSubSeq SelectLastInSeq SelectLastInSubSeq ")
-    ("SequencesExt", " RemoveFirst RemoveFirstMatch Suffixes AllSubSeqs ")
 ]
 
 /// What TLC has for the definition `name` of `module`. TLC goes by these names, also when the module is a

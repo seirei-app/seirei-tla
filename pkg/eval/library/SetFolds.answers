@@ -1,0 +1,80 @@
+EFoldSet1	value	<<3, <<2, <<1, 0>>>>>>
+EFoldSet2	value	<<3, <<2, <<1, 0>>>>>>
+EFoldSet3	value	0
+EFoldSet4	value	<<{1, 2}, <<{2}, <<{1}, <<{}, 0>>>>>>>>
+EFoldSet5	value	<<<<6, 6>>, <<<<6, 5>>, <<<<5, 6>>, <<<<5, 5>>, 0>>>>>>>>
+EFoldSet6	value	<<{2}, <<{}, <<{<<1>>}, 0>>>>>>
+EFoldSet7	value	<<<<2>>, <<<<1>>, <<<<1>>, 0>>>>>>
+EFoldSet8	value	<<<<1>>, <<<<3>>, <<<<2>>, 0>>>>>>
+EFoldSet9	value	<<<<2>>, <<<<1>>, <<<<1, 1>>, 0>>>>>>
+EFoldSet10	value	<<<<2, "a">>, <<<<2, "b">>, <<<<1, "a">>, <<<<1, "b">>, 0>>>>>>>>
+EFoldSet11	value	<<[b |-> 2, a |-> 4], <<[b |-> 2, a |-> 3], <<[b |-> 1, a |-> 4], <<[b |-> 1, a |-> 3], 0>>>>>>>>
+EFoldSet12	value	<<{1, 2}, <<{2}, <<{1}, 0>>>>>>
+EFoldSet13	value	<<{1, 2}, <<{2}, <<{}, 0>>>>>>
+EFoldSet14	value	<<{2}, <<{}, 0>>>>
+EFoldSet15	value	<<"a", <<"b", 0>>>>
+EFoldSet16	value	<<4, <<n, <<m, 0>>>>>>
+EFoldSet17	cast	foldSet
+EFoldSet18	cast	foldSet
+EFoldSet19	cast	foldSet
+EFoldSet20	error	assert	Attempted to compare string "a" with non-string:%0A1
+EFoldSet21	error	assert	Attempted to enumerate S \ T when S:%0ANat%0Ais not enumerable.
+EFoldSet22	value	<<1, 2, 3>>	printed	<<1, <<>>>>%0A<<2, <<1>>>>%0A<<3, <<1, 2>>>>%0A
+EFoldSet23	value	-8
+EFoldSet24	cast	foldSet
+EFoldSet25	value	<<<<2>>, <<<<1>>, <<<<2>>, <<<<1>>, 0>>>>>>>>
+EFoldSet26	value	<<2, <<1, <<3, 0>>>>>>
+EFoldSet27	cast	foldSet
+EFoldSet28	value	0
+EFoldSet29	value	<<{2, 3}, <<{1, 3}, <<{1, 2}, 0>>>>>>
+ESumSet1	value	6
+ESumSet2	value	0
+ESumSet3	value	5050
+ESumSet4	cast	+
+ESumSet5	error	eval	Overflow when computing 2147483647+1
+EProductSet1	value	24
+EProductSet2	value	1
+EProductSet3	cast	foldSet
+EReduceSet1	value	<<2, <<1, 0>>>>
+EReduceSet2	value	{1, 2, 3}
+EMapThenSumSet1	value	14
+EMapThenSumSet2	value	0
+EMapThenSumSet3	cast	+
+EMapThenSumSet4	value	3
+EMapThenFoldSet1	value	<<4, <<3, <<2, 0>>>>>>
+EMapThenFoldSet2	value	<<2, <<3, <<4, 0>>>>>>
+EMapThenFoldSet3	value	0
+EMapThenFoldSet4	error	assert	Attempted to check if the non-enumerable value%0A7%0Ais element of%0ASUBSET 7
+EMapThenFoldSet5	overflow
+EFlattenSet1	value	{1, 2, 3}
+EFlattenSet2	value	{}
+EFlattenSet3	error	assert	Attempted to enumerate UNION(s), but some element of s is nonenumerable.
+ESymDiff1	value	{1, 3}
+ESymDiff2	value	{}
+ESymDiff3	error	assert	Attempted to check equality of string "a" with non-string:%0A1
+EQuantify1	value	3
+EQuantify2	value	0
+EQuantify3	value	1
+EQuantify4	value	2
+EQuantify5	error	eval	The first argument of Quantify should be a set, but instead it is:%0A5
+EQuantify6	error	eval	The first argument of Quantify should be a set, but instead it is:%0ANat
+EQuantify7	error	eval	The second argument of Quantify should be a boolean-valued operator, but instead it is:%0A<Operator Minus1>
+EQuantify9	error	eval	The first argument of Quantify should be a set, but instead it is:%0A<<1>>
+EQuantify10	error	assert	Attempted to compare string "a" with non-string:%0A1
+EQuantify11	error	assert	Attempted to enumerate S \cup T when S:%0A{1}%0Aand T:%0ANat%0Aare not both enumerable
+EQuantify12	value	2	printed	1%0A2%0A
+EMax1	value	7
+EMax2	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 121, col 11 to line 121, col 46 of module FiniteSetsExt
+EMax3	error	eval	The first argument of >= should be an integer, but instead it is:%0A"a"
+EMax4	error	assert	Attempted to compare string "a" with non-string:%0A5
+EMin1	value	1
+EMin2	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 122, col 11 to line 122, col 46 of module FiniteSetsExt
+EMin3	error	assert	Attempted to compute the value of an expression of%0Aform CHOOSE x \in S: P, but S was not enumerable.%0Aline 122, col 11 to line 122, col 46 of module FiniteSetsExt
+EMin4	value	4
+EChoices1	value	{{1, 3}, {2, 3}}
+EChoices2	value	{{}}
+EChoices3	value	{}
+EChoices4	value	{{2}, {1, 2}, {1, 3}, {2, 3}}
+EChooseUnique1	value	3
+EChooseUnique2	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 163, col 26 to line 164, col 64 of module FiniteSetsExt
+EChooseUnique3	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 163, col 26 to line 164, col 64 of module FiniteSetsExt

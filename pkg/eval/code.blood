@@ -209,6 +209,8 @@ priv struct Operator {
     priv is_bound: bool
     /// It is one that TLC has in Java, and evaluating it a second time shows, or gives something else.
     priv has_effect: bool
+    /// The Java code that a call tries before `kind`, which is the text of the definition then.
+    priv attempt: Option<Library>
     priv kind: Implementation
 }
 

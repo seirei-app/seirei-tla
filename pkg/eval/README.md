@@ -136,7 +136,7 @@ Nothing is skipped. Each of these fails with `Error.Kind.Unsupported` when somet
 | Operators of other modules that TLC runs in Java, such as `TLCExt`, `Json` and `Randomization`. `MISSING` in `native.blood` lists them. | None yet |
 | `TLCGet("revision")`, which describes a build of TLC, and every other name that `World.fact` does not support | None |
 | `TLCSet("pause", TRUE)`, and `TLCGet` and `TLCSet` of a Java property, such as `"-Dname"` | None |
-| `Tail` or `SubSeq` of a string where it cuts a character beyond `U+FFFF` in half | None |
+| `Tail`, `SubSeq`, `ReplaceAllSubSeqs` or `LongestCommonPrefix` of strings where it cuts a character beyond `U+FFFF` in half | None |
 
 The other operators of those modules are evaluated from their text. Temporal formulas fail with TLC's own message. [`model`](../model/README.md) binds a configuration file. A constant that gets no `Meaning` is `Undefined`.
 
@@ -196,6 +196,7 @@ Beyond the first two an evaluation fails with `TooDeep`, in every build and on e
 | `delay_tests.blood` | What is evaluated, when, and how often |
 | `coverage_tests.blood` | Every operator of the nine standard modules has a value and an error in the corpus, or a reason why TLC has none |
 | `agreement_tests.blood` | The native operators against the text of the standard modules, on generated operands |
+| `collections_tests.blood` | Recursion without end through the operators on sequences, sets and functions, and answers where TLC has none |
 | `world_tests.blood` | Output, strings made by several workers, registers, and operators of the language as arguments |
 | `graph_differences_tests.blood` | Where the operators on graphs, numbers and drawings differ from TLC on purpose |
 | `given_tests.blood` | What a configuration gives the names, and definitions that are added later |

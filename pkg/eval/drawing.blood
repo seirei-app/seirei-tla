@@ -129,7 +129,7 @@ priv fn text_of(
 ) -> str needs { value.Predicates } fails { value.Error } {
     if a.view(v) is .Str { name } { return a.text(name, p.strings).to_owned() }
     let text = "A name, an attribute and a text of an SVG element should be strings, but one of them is:\n${wrapped(mut a, v, p.strings)?}"
-    fail m.refuse(.Broken { operator: "SVGElemToString", is_cast: true, text })
+    fail m.refuse(.Broken { operator: "SVGElemToString", crash: .Cast, text })
 }
 
 /// `NodeOfRingNetwork(cx, cy, r, n, m)`: where the node `n` of `m` nodes on a circle is.
@@ -161,7 +161,7 @@ priv fn point_on_line(
     values: [value.Value]
 ) -> value.Value needs { value.Predicates, World } fails { value.Error } {
     for end in values[0..2] {
-        if !a.is_record(end) { fail no_point(p, mut a, mut m, true, end)? }
+        if !a.is_record(end) { fail no_point(p, mut a, mut m, .Cast, end)? }
     }
     let .Some(segment) = integer(a, values[2]) else {
         fail m.refuse(.NotAnInteger { operator: "PointOnLine", operand: 3, found: values[2] })
@@ -169,8 +169,8 @@ priv fn point_on_line(
     let places: Vec<i32> = []
     for end in values[0..2] {
         for name in ["x", "y"] {
-            let .Some(found) = field_of(p, a, end, name) else { fail no_point(p, mut a, mut m, false, end)? }
-            places.push(integer(a, found) ?? fail no_point(p, mut a, mut m, true, end)?)
+            let .Some(found) = field_of(p, a, end, name) else { fail no_point(p, mut a, mut m, .Null, end)? }
+            places.push(integer(a, found) ?? fail no_point(p, mut a, mut m, .Cast, end)?)
         }
     }
     let ends: Vec<f64> = []
@@ -185,12 +185,12 @@ priv fn no_point(
     p: Program
     mut a: value.Arena
     mut m: Machine
-    is_cast: bool
+    crash: Crash
     found: value.Value
 ) -> value.Error needs { value.Predicates } fails { value.Error } {
     let shown = wrapped(mut a, found, p.strings)?
     let text = "PointOnLine needs records with the integers x and y, but instead one is:\n$shown"
-    m.refuse(.Broken { operator: "PointOnLine", is_cast, text })
+    m.refuse(.Broken { operator: "PointOnLine", crash, text })
 }
 
 /// The class that TLC has for a value, which some messages name.
@@ -207,6 +207,7 @@ priv fn java_class(a: value.Arena, v: value.Value) -> str {
         .Function { .. } | .Range { .. } => if a.open_function(v).is_some() { "FcnLambdaValue" } else { "FcnRcdValue" }
         .Lazy { form, .. } => match form {
             .Subset => "SubsetValue"
+            .SizedSubset { .. } => "KSubsetValue"
             .Functions => "SetOfFcnsValue"
             .Records => "SetOfRcdsValue"
             .Product => "SetOfTuplesValue"
@@ -279,10 +280,12 @@ priv fn next_dot(
         course.text.push("${dot_name(p, mut a, item)?}[label=")
         return .Apply { which: 0, values: [item] }
     }
-    let ends = value.tuple_items(mut a, item)? ?? []
+    let found = value.tuple_items(mut a, item)?
+    let crash: Crash = if found is .None { .Null } else { .Other }
+    let ends = found ?? []
     if ends.len() < 2 {
         let text = "DotDiGraph needs edges that are pairs of nodes, but instead one is:\n${wrapped(mut a, item, p.strings)?}"
-        fail m.refuse(.Broken { operator: "DotDiGraph", is_cast: false, text })
+        fail m.refuse(.Broken { operator: "DotDiGraph", crash, text })
     }
     course.text.push("${dot_name(p, mut a, ends[0])?}->${dot_name(p, mut a, ends[1])?}[label=")
     .Apply { which: 1, values: [a.tuple(ends)] }
@@ -305,5 +308,5 @@ priv fn dot_items(
 ) -> Vec<value.Value> needs { value.Predicates } fails { value.Error } {
     if field_as_set(p, mut a, graph, field)? is .Some(set) { return value.sorted_elements(mut a, set)? ?? [] }
     let text = "DotDiGraph needs a record whose $field field is a set, but instead it is:\n${wrapped(mut a, graph, p.strings)?}"
-    fail m.refuse(.Broken { operator: "DotDiGraph", is_cast: false, text })
+    fail m.refuse(.Broken { operator: "DotDiGraph", crash: .Null, text })
 }

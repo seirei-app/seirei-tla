@@ -101,7 +101,7 @@ priv fn resume_job(
         .SelectSeq => {
             let .Bool { value: selected } = a.view(result) else {
                 let used = operator_name(p, m.jobs[last].applied)
-                fail m.refuse(.NotAPredicate { operator: "SelectSeq", used })
+                fail m.refuse(.NotAPredicate { operator: "SelectSeq", operand: 2, wanted: "operator", used })
             }
             if selected { m.jobs[last].results.push(item) }
             m.jobs[last].at += 1

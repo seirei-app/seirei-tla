@@ -59,9 +59,9 @@ priv enum Walk {
     Integers,
     /// The items of `set`, which is sorted.
     Items,
-    /// The subsets of `set`: by size, then by the places of their elements.
+    /// The subsets of `set`, which has `width` elements: by size, then by the places of their elements.
     /// `at` is the size, and the places are the next ones to give.
-    Subsets,
+    Subsets { width: u32 },
     /// One source after the other.
     Chain,
     /// The elements of the source that are in `other`, or those that are not.
@@ -81,7 +81,7 @@ priv enum Walk {
 /// The elements of `set` in the given order. Fails if `set` is not a set that
 /// can be enumerated, such as `Nat`.
 ///
-/// In `.Normal` and `.Choice` order everything but `SUBSET S` is listed first.
+/// In `.Normal` and `.Choice` order everything but `SUBSET S` and `kSubset(k, S)` is listed first.
 pub fn elements(
     mut a: Arena,
     set: Value,
@@ -93,7 +93,7 @@ pub fn elements(
     if order == .Choice {
         settle(mut a, set)?
     }
-    if order == .Written || node_at(a, set) is .Lazy { form: .Subset, .. } {
+    if order == .Written || node_at(a, set) is .Lazy { form: .Subset | .SizedSubset { .. }, .. } {
         return written(mut a, set)?
     }
     let .Some(list) = listed(mut a, set)? else { fail .NotEnumerable { value: set } }
@@ -123,12 +123,12 @@ pub fn Elements.next(
             e.at += 1
             .Some(a.item(e.set, (e.at - 1).to_u32()))
         }
-        .Subsets => {
+        .Subsets { width } => {
             if e.at >= e.end {
                 return .None
             }
             let words = [element_at(mut a, e.set, place).id for place in e.picks]
-            e.next_places()
+            e.next_places(width)
             .Some(set_of(mut a, words, true))
         }
         .Chain => {
@@ -183,8 +183,7 @@ pub fn Elements.next(
 }
 
 /// Moves on to the next places of the same count, or to the first of the next.
-priv fn Elements.next_places(mut e: Elements) {
-    let size = (e.end - 1).to_u32()
+priv fn Elements.next_places(mut e: Elements, size: u32) {
     let count = e.picks.len().to_u32()
     for back in 1..count + 1 {
         let i = count - back
@@ -287,6 +286,7 @@ priv fn written_lazy(
 ) -> Elements needs { Predicates } fails { Error } {
     match form {
         .Subset => subsets(mut a, v)?,
+        .SizedSubset { size: wanted } => sized_subsets(mut a, v, wanted)?,
         .Functions | .Records | .Product => {
             if is_empty(mut a, v)? {
                 return new_elements(.Items, v)
@@ -355,12 +355,39 @@ priv fn written_part(
 priv fn subsets(mut a: Arena, v: Value) -> Elements needs { Predicates } fails { Error } {
     let base = a.item(v, 0)
     let count = size(mut a, base)?
-    let e = new_elements(.Subsets, base)
+    let e = new_elements(.Subsets { width: count }, base)
     e.end = count.to_i64() + 1
     if count > 0 {
         let .Some(list) = listed(mut a, base)? else { fail .PartNotEnumerable { set: v, part: 0 } }
         settle(mut a, list)?
         e.set = list
+    }
+    e
+}
+
+/// The same for the subsets with `wanted` elements only. Their number is checked beforehand, as in TLC.
+priv fn sized_subsets(mut a: Arena, v: Value, wanted: i32) -> Elements needs { Predicates } fails { Error } {
+    if has_no_subset(mut a, v, wanted)? {
+        return new_elements(.Items, v)
+    }
+    let base = a.item(v, 0)
+    let e = new_elements(.Subsets { width: 0 }, base)
+    e.at = wanted.to_i64()
+    e.end = e.at + 1
+    if wanted > 0 {
+        let count = size(mut a, base)?
+        let number = binomial(count, wanted.to_u32(), COUNT_BITS)
+        if number.bits() > COUNT_BITS {
+            fail .SubsetsNotCounted { size: wanted, base: count }
+        }
+        if number.bits() > SIZE_BITS {
+            fail .TooManySubsets
+        }
+        let .Some(list) = listed(mut a, base)? else { fail .PartNotEnumerable { set: v, part: 0 } }
+        settle(mut a, list)?
+        e.set = list
+        e.walk = .Subsets { width: count }
+        e.picks = [i for i in 0..wanted.to_u32()]
     }
     e
 }

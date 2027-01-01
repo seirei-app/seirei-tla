@@ -40,7 +40,7 @@ priv fn start_causal_order(
     defer a.leave(STANDARD_COST)
     let log = course.operands[0]
     let .Tuple { len } = a.view(log) else {
-        fail out_of_order(mut m, true, "The first argument of CausalOrder should be a tuple, but instead it is:\n${wrapped(mut a, log, p.strings)?}")
+        fail out_of_order(mut m, .Cast, "The first argument of CausalOrder should be a tuple, but instead it is:\n${wrapped(mut a, log, p.strings)?}")
     }
     course.items = [a.item(log, i) for i in 0..len]
     next_part(course)
@@ -75,8 +75,8 @@ priv fn resume_causal_order(
     .Done(causal_order(mut a, mut m, course)?)
 }
 
-priv fn out_of_order(mut m: Machine, is_cast: bool, text: str) -> value.Error {
-    m.refuse(.Broken { operator: CAUSAL_ORDER, is_cast, text: text.clone() })
+priv fn out_of_order(mut m: Machine, crash: Crash, text: str) -> value.Error {
+    m.refuse(.Broken { operator: CAUSAL_ORDER, crash, text: text.clone() })
 }
 
 /// Sorts the events of each node by their time, and then merges the nodes.
@@ -96,7 +96,7 @@ priv fn causal_order(
         let node = course.results[PARTS * i]
         let clock = course.results[PARTS * i + 1]
         let domain = course.results[PARTS * i + 2]
-        if !a.is_explicit_set(domain) { fail out_of_order(mut m, false, "The domain of a clock is no finite set.") }
+        if !a.is_explicit_set(domain) { fail out_of_order(mut m, .Null, "The domain of a clock is no finite set.") }
         let time = value.select(mut a, clock, node)?
         let hosts = value.sorted_elements(mut a, domain)? ?? []
         events.push(Event { entry: course.items[i], clock, time, domain: hosts, later: [], waiting: 0 })
@@ -127,7 +127,7 @@ priv fn place_in_log(
     let middle = if high == 0 { 0 } else { high - 1 }
     while low < high {
         let (.Some(new), .Some(other)) = (time, events[log[middle]].time) else {
-            fail out_of_order(mut m, false, "The clock of an event has no value for the node of the event.")
+            fail out_of_order(mut m, .Null, "The clock of an event has no value for the node of the event.")
         }
         if value.compare_open(mut a, new, other)? == .Less { high = middle } else { low = middle + 1 }
         middle = (low + high) / 2
@@ -151,19 +151,19 @@ priv fn link_events(
         for other in events[event].domain.clone() {
             let time = value.select(mut a, events[event].clock, other)?
             let .Some(from) = nodes.lookup(value.normalize_open(mut a, other)?) else {
-                fail out_of_order(mut m, false, "A clock knows a node that has no event in the log.")
+                fail out_of_order(mut m, .Null, "A clock knows a node that has no event in the log.")
             }
             let (.Some(before), .Some(now)) = (known[from], time) else {
-                fail out_of_order(mut m, false, "A clock has no value for a node of its domain.")
+                fail out_of_order(mut m, .Null, "A clock has no value for a node of its domain.")
             }
             if value.compare_open(mut a, before, now)? != .Less { continue }
             known[from] = .Some(now)
             let .Some(number) = integer(a, now) else {
-                fail out_of_order(mut m, true, "The time in a clock should be an integer.")
+                fail out_of_order(mut m, .Cast, "The time in a clock should be an integer.")
             }
             if number < 1 || number.to_u64() > logs[from].len() {
                 let text = "A clock shows the time $number of a node, but the log has ${logs[from].len()} events of that node."
-                fail out_of_order(mut m, false, text)
+                fail out_of_order(mut m, .Other, text)
             }
             let cause = logs[from][number.to_u64() - 1]
             if !events[cause].later.contains(event) {

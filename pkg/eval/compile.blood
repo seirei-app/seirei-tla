@@ -237,7 +237,7 @@ priv fn new_operator(spec: sema.Spec, definition: sema.Definition) -> Operator {
     }
     let parameters = definition.parameters.count
     Operator {
-        name: definition.name, parameters, instance, definition: .None, is_bound: false, has_effect: false
+        name: definition.name, parameters, instance, definition: .None, is_bound: false, has_effect: false, attempt: .None
         kind: .Refused(.NotAnExpression)
     }
 }
@@ -253,8 +253,11 @@ priv fn set_native(
     let .Some(found) = native_of(spec, definition, has_integers) else { return }
     // Its body stays what it is, and a call tries the Java code first.
     program.operators[index].has_effect = found.has_effect()
-    if found is .Attempt(_) { return }
     let source = original(spec, definition)
+    if found is .Attempt(library) {
+        if definition.parameters.count == source.parameters.count { program.operators[index].attempt = .Some(library) }
+        return
+    }
     let module = spec.modules[source.module.index.to_u64()].name
     let parameters = definition.parameters.count
     let constant: Option<Code> = match found {

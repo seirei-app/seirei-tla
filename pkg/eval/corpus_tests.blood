@@ -243,6 +243,8 @@ fn java_name(operator: str) -> str {
         "PointOnLine" => "pointOnLine"
         "CausalOrder" => "causalOrder"
         "DotDiGraph" => "dotDiGraph"
+        "FoldSet" => "foldSet"
+        "IsPrefix" => "isPrefix"
         _ => operator.clone()
     }
 }
@@ -252,12 +254,13 @@ fn Lab.failure(mut lab: Lab, e: Error) -> (str, str) needs { World } {
     match e.kind {
         .TooDeep => ("overflow", "")
         .NotAnInteger { operator, .. } => ("cast", java_name(operator))
-        .Broken { operator, is_cast, .. } => (if is_cast { "cast" } else { "crash" }, java_name(operator))
+        .Broken { operator, crash, .. } => (if crash == .Cast { "cast" } else { "crash" }, java_name(operator))
         // A null pointer comes up for what is no function at all, and a class cast for a count that is no integer.
         .NotABag { operator, found, .. } => {
             let is_cast = lab.arena.is_applicable(found) || operator == "BagUnion"
             (if is_cast { "cast" } else { "crash" }, operator.clone())
         }
+        .Unchecked { operator, crash, .. } => (if crash == .Cast { "cast" } else { "crash" }, java_name(operator))
         .NothingToPick { set } if !(lab.arena.view(set) is .Interval { .. }) => ("crash", "RandomElement")
         _ => {
             let class = if e.undecided(lab.arena) { "eval" } else { "assert" }

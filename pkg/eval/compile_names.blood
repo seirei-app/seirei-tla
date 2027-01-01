@@ -344,7 +344,7 @@ priv fn missing_operator(mut c: Compiler, name: sema.Text) -> Argument {
 }
 
 priv fn add_operator(mut c: Compiler, name: sema.Text, parameters: u32, kind: Implementation) -> u32 {
-    c.program.operators.push(Operator { name, parameters, instance: .None, definition: .None, is_bound: false, has_effect: false, kind })
+    c.program.operators.push(Operator { name, parameters, instance: .None, definition: .None, is_bound: false, has_effect: false, attempt: .None, kind })
     (c.program.operators.len() - 1).to_u32()
 }
 

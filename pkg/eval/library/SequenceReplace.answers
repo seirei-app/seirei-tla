@@ -1,0 +1,64 @@
+EFirst1	value	"axcb"
+EFirst2	value	"acb"
+EFirst3	value	"xabc"
+EFirst4	value	"ab"
+EFirst5	value	""
+EFirst6	value	""
+EFirst7	value	<<1, 9, 3, 2>>
+EFirst8	value	<<1, 9, 8, 2, 3>>
+EFirst9	value	<<9, 1, 2>>
+EFirst10	value	<<1, 2>>
+EFirst11	value	<<>>
+EFirst12	value	<<>>
+EFirst13	error	assert	Evaluating an expression of the form t \o s when s is not a string:%0A<<"x">>
+EFirst14	error	assert	Attempted to check equality of string "" with non-string:%0A<<"a">>
+EFirst15	error	assert	The argument of Len should be a sequence, but instead it is:%0A3
+EFirst16	error	assert	Attempted to check equality of the function <<>> with the value:%0A2
+EFirst17	error	assert	The second argument of \div is 0.
+EFirst18	value	<<9, 2>>	printed	<<9>>%0A<<1>>%0A<<1, 2>>%0A<<1>>%0A<<1, 2>>%0A<<9>>%0A
+EFirst19	value	"axc"	printed	"x"%0A"b"%0A"abc"%0A
+EFirst20	value	"axb😀"
+EFirst21	value	"a😀c"
+EFirst22	value	"aaa"
+EFirst23	error	assert	Evaluating an expression of the form t \o s when s is not a string:%0A3
+EFirst24	error	assert	The second argument of \div is 0.
+EFirst25	error	assert	Evaluating an expression of the form t \o s when s is not a sequence:%0A1
+EAll1	value	"axcx"
+EAll2	value	"ac"
+EAll3	value	"xaxbxc"
+EAll4	value	"x"
+EAll5	value	"xa"
+EAll6	value	"aaaaaa"
+EAll7	value	"bba"
+EAll8	value	"abc"
+EAll9	value	"abc"
+EAll10	value	"xax"
+EAll11	value	<<9, 9>>
+EAll12	value	<<9, 1>>
+EAll13	value	<<9, 1, 9, 2>>
+EAll14	value	<<9>>
+EAll15	value	<<2>>
+EAll16	value	<<1, 2>>
+EAll17	value	<<1, 2>>
+EAll18	error	assert	The argument of Len should be a sequence, but instead it is:%0A2
+EAll19	error	assert	Attempted to check equality of the function <<1>> with the value:%0A"a"
+EAll20	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+EAll21	value	"ybc"	printed	"y"%0A"a"%0A"abc"%0A
+EAll22	value	<<1>>	printed	<<3>>%0A<<3>>%0A
+EAll23	error	assert	The second argument of \div is 0.
+EBound1	value	"axcb"
+EBound2	value	"axcx"
+EBound3	value	"xaxbxc"
+EBound4	value	<<1, 9>>
+EBound5	value	"xaxbxc"
+EBound6	error	assert	The second argument of \div is 0.
+EBound7	error	assert	Attempted to check equality of the function <<>> with the value:%0A2
+EBound8	value	"xaxbxc"	printed	"x"%0A""%0A"abc"%0A
+EBound9	value	<<3>>	printed	<<3>>%0A<<1>>%0A<<1>>%0A
+ESubSeqAt1	value	<<1, 9, 9, 3>>
+ESubSeqAt2	value	"xc"
+ESubSeqAt3	error	eval	The third argument of SubSeq must be in the domain of its first argument:%0A<<1, 2, 3>>%0A, but instead it is%0A4
+EIndex1	value	2
+EIndex2	value	1
+EIndex3	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 487, col 15 to line 489, col 70 of module SequencesExt
+EIndex4	value	3

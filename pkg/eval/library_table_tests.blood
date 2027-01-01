@@ -3,7 +3,7 @@ namespace eval
 
 /// Where TLC has no value for an operator, or none that can be recorded: a module, an operator and the reason. `*` stands
 /// for every operator of the module. An entry for an operator that has a recorded value fails the test.
-const WITHOUT_VALUE: [(str, str, str); 19] = [
+const WITHOUT_VALUE: [(str, str, str); 27] = [
     ("Reals", "/", "TLC chooses from `Real`, which cannot be enumerated.")
     ("Reals", "Infinity", "TLC refuses an unbounded `CHOOSE`.")
     ("RealTime", "RTBound", "It is a temporal formula.")
@@ -23,6 +23,14 @@ const WITHOUT_VALUE: [(str, str, str); 19] = [
     ("WellFoundedInduction_proofs", "WFInductiveUnique", "TLC refuses an unbounded `\\A`.")
     ("DifferentialEquations", "Integrate", "TLC refuses an unbounded `CHOOSE`.")
     ("SVG", "NodesOfDirectedMultiGraph", "It is refused here. TLC uses the layout algorithms of a Java library.")
+    ("SequencesExtTheorems", "StrictPrefixesDetermineDef", "TLC refuses an unbounded quantifier.")
+    ("SequencesExtTheorems", "StrictSuffixesDetermineDef", "TLC refuses an unbounded quantifier.")
+    ("SequencesExtTheorems", "TailInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("SequencesExtTheorems", "FrontInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("SequencesExtTheorems_proofs", "StrictPrefixesDetermineDef", "TLC refuses an unbounded quantifier.")
+    ("SequencesExtTheorems_proofs", "StrictSuffixesDetermineDef", "TLC refuses an unbounded quantifier.")
+    ("SequencesExtTheorems_proofs", "TailInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("SequencesExtTheorems_proofs", "FrontInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
 ]
 
 /// SANY 1.8.0 refuses these modules too: they define an operator of `Bags` again.

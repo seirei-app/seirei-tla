@@ -1,0 +1,121 @@
+EIsInjective1	value	TRUE
+EIsInjective2	value	FALSE
+EIsInjective3	value	TRUE
+EIsInjective4	value	TRUE
+EIsInjective5	value	FALSE
+EIsInjective6	value	TRUE
+EIsInjective7	value	FALSE
+EIsInjective8	value	TRUE
+EIsInjective9	value	FALSE
+EIsInjective10	value	TRUE
+EIsInjective11	value	TRUE
+EIsInjective12	value	FALSE
+EIsInjective13	error	eval	The argument of IsInjective should be a function, but instead it is:%0A5
+EIsInjective14	error	eval	The argument of IsInjective should be a function, but instead it is:%0A{1}
+EIsInjective15	error	eval	The argument of IsInjective should be a function, but instead it is:%0A"ab"
+EIsInjective16	error	eval	The argument of IsInjective should be a function, but instead it is:%0ANat
+EIsInjective17	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+EIsInjective18	value	FALSE
+EIsInjective19	error	assert	Attempted to compare string "a" with non-string:%0A1
+EIsInjective20	error	assert	Attempted to compare string "a" with non-string:%0A1
+EIsInjective21	error	assert	To convert a function of form [x \in S |-> f(x)] to a tuple, the set S must be enumerable.
+EIsInjective22	value	FALSE
+EIsInjective23	value	FALSE
+EIsInjective24	value	FALSE
+EIsInjective25	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+EIsInjective26	error	assert	Attempted to compare integer 4 with non-integer:%0A{1}
+EIsInjective27	error	assert	Attempted to compare string "a" with non-string:%0A8
+EIsInjective28	error	assert	Attempted to compare string "a" with non-string:%0A7
+EIsInjective29	error	assert	Attempted to compare string "a" with non-string:%0A7
+EIsInjective30	value	TRUE
+EIsInjective31	error	assert	Attempted to compare the set {} with the value:%0A2
+EIsInjective32	value	FALSE
+EAntiFunction1	value	(0 :> "b" @@ 1 :> "a")
+EAntiFunction2	value	<<>>
+EAntiFunction3	value	(4 :> 2 @@ 5 :> 1)
+EAntiFunction4	value	<<2, 1, 3>>
+EAntiFunction5	value	<<FALSE>>
+EAntiFunction6	value	[a |-> 1, b |-> 2, c |-> 3]
+EAntiFunction7	error	eval	The argument of AntiFunction should be a functions, but instead it is:%0A5
+EAntiFunction8	error	eval	The argument of AntiFunction should be a functions, but instead it is:%0A{1}
+EAntiFunction9	error	assert	Attempted to compare string "a" with non-string:%0A1
+EAntiFunction10	value	[a |-> 2, b |-> 1]
+EAntiFunction11	value	(1 :> 0 @@ 2 :> 2 @@ 6 :> 3 @@ 24 :> 4 @@ 120 :> 5)
+EAntiFunction12	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EAntiFunction13	value	(0 :> {} @@ 1 :> {1} @@ 2 :> {1, 2})
+EAntiFunction14	value	<<2>>
+EAntiFunction15	error	assert	Attempted to compare string "a" with non-string:%0A8
+EAntiFunction16	error	eval	The argument of AntiFunction should be a functions, but instead it is:%0A"ab"
+EAntiFunction17	error	eval	The argument of AntiFunction should be a functions, but instead it is:%0ANat
+EAntiFunction18	value	(m :> "a" @@ 3 :> "b")
+EAntiFunction19	value	([a |-> 1, b |-> 1] :> 1 @@ [a |-> 1, b |-> 3] :> 3)
+EFoldFunction1	value	<<3, <<2, <<1, 0>>>>>>
+EFoldFunction2	value	<<1, <<2, 0>>>>
+EFoldFunction3	value	<<"c", <<"b", <<"a", 0>>>>>>
+EFoldFunction4	value	<<120, <<24, <<6, <<2, <<1, <<1, 0>>>>>>>>>>>>
+EFoldFunction5	error	eval	The fourth argument of FoldFunctionOnSet should be a set, but instead it is:%0ANat
+EFoldFunction6	error	eval	The third argument of FoldFunction should be a function, but instead it is:%0A5
+EFoldFunction7	value	0
+EFoldFunction8	value	<<1, 1>>	printed	{}%0A<<1, <<>>>>%0A{1}%0A<<1, <<1>>>>%0A
+EFoldFunction9	value	<<1, <<3, <<2, 0>>>>>>
+EFoldFunction10	value	<<<<2, 2>>, <<<<2, 1>>, <<<<1, 2>>, <<<<1, 1>>, 0>>>>>>>>
+EFoldFunction11	cast	+
+EFoldFunction12	value	<<{1}, <<7, 0>>>>
+EFoldFunctionOnSet1	value	<<6, <<4, 0>>>>
+EFoldFunctionOnSet2	value	<<9, <<4, <<1, 0>>>>>>
+EFoldFunctionOnSet3	value	0
+EFoldFunctionOnSet4	error	assert	Attempted to access index 4 of tuple%0A<<4, 5, 6>>%0Awhich is out of bounds.
+EFoldFunctionOnSet5	error	assert	Attempted to access tuple at a non integral index: "a"
+EFoldFunctionOnSet6	error	assert	In applying the function%0A[x \in Nat |-> <expression line 9, col 22 to line 9, col 26 of module FunctionExt>],%0Athe first argument is:%0A-2%0Awhich is not in its domain.%0A
+EFoldFunctionOnSet7	error	eval	Attempted to check if the value:%0A"a"%0Ais an element of Nat.
+EFoldFunctionOnSet8	error	eval	The third argument of FoldFunctionOnSet should be a function, but instead it is:%0A5
+EFoldFunctionOnSet9	error	eval	The fourth argument of FoldFunctionOnSet should be a set, but instead it is:%0A5
+EFoldFunctionOnSet10	value	<<2, 0>>
+EFoldFunctionOnSet11	error	assert	Attempted to access nonexistent field 'c' of record%0A[a |-> 1, b |-> 2]
+EFoldFunctionOnSet12	error	assert	Attempted to access record by a non-string argument: 3
+EFoldFunctionOnSet13	error	assert	Attempted to apply function:%0A(1 :> 1 @@ 3 :> 3)%0Ato argument 2, which is not in the domain of the function.
+EFoldFunctionOnSet14	error	assert	Attempted to apply function:%0A(2 :> 2 @@ 3 :> 3)%0Ato argument 1, which is not in the domain of the function.
+EFoldFunctionOnSet15	value	<<3, 0>>
+EFoldFunctionOnSet16	value	<<1>>	printed	{1}%0A<<1, <<>>>>%0A
+EFoldFunctionOnSet17	error	eval	The fourth argument of FoldFunctionOnSet should be a set, but instead it is:%0ANat
+EFoldFunctionOnSet18	error	assert	Attempted to apply function:%0A(0 :> 1 @@ 1 :> 1 @@ 2 :> 2 @@ 3 :> 6 @@ 4 :> 24 @@ 5 :> 120)%0Ato argument 9, which is not in the domain of the function.
+EFoldFunctionOnSet19	error	assert	In applying the function%0A[x \in Nat |-> <expression line 9, col 22 to line 9, col 26 of module FunctionExt>],%0Athe first argument is:%0A-1%0Awhich is not in its domain.%0A
+EFoldFunctionOnSet20	value	<<3, <<2, <<1, 0>>>>>>
+ESumFunctionOnSet1	value	10
+ESumFunctionOnSet2	value	0
+ESumFunctionOnSet3	cast	+
+ESumFunction1	value	15
+ESumFunction2	value	42
+ESumFunction3	value	0
+ESumFunction4	error	assert	Attempted to apply the operator DOMAIN to a non-function%0A(an integer)%0Aline 174, col 43 to line 174, col 52 of module Functions
+ERestrict1	value	<<4, 5>>
+ERestrict2	value	(3 :> 6)
+ERestrict3	error	assert	Attempted to access index 2 of tuple%0A<<4>>%0Awhich is out of bounds.
+ERestrictDomain1	value	(2 :> 5 @@ 3 :> 6)
+ERestrictDomain2	value	[b |-> 2]
+ERestrictValues1	value	<<4, 5>>
+ERestrictValues2	error	assert	Attempted to evaluate an expression of form {x \in S : P(x)} when P was an integer.%0Aline 45, col 30 to line 45, col 39 of module Functions
+EIsRestriction1	value	TRUE
+EIsRestriction2	value	FALSE
+EIsRestriction3	value	FALSE
+ERange1	value	{1, 3}
+ERange2	value	{1}
+ERange3	error	assert	Attempted to apply the operator DOMAIN to a non-function%0A(an integer)%0Aline 70, col 28 to line 70, col 35 of module Functions
+EPointwise1	value	<<4, 6>>
+EPointwise2	value	[a |-> <<1, 2>>]
+EPointwise3	error	assert	Attempted to access index 2 of tuple%0A<<3>>%0Awhich is out of bounds.
+EInverse1	value	(4 :> 1 @@ 5 :> 2)
+EInverse2	value	(5 :> 2 @@ 6 :> 1)
+EInverse3	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 94, col 32 to line 94, col 74 of module Functions
+EInjection1	value	{<<3, 4>>, <<4, 3>>}
+EInjection2	value	{}
+ESurjection1	value	{<<3, 4>>, <<4, 3>>}
+ESurjection2	value	{}
+EBijection1	value	{<<3, 4>>, <<4, 3>>}
+EBijection2	value	{}
+EExistsInjection1	value	TRUE
+EExistsInjection2	value	FALSE
+EExistsSurjection1	value	FALSE
+EExistsSurjection2	value	TRUE
+EExistsBijection1	value	TRUE
+EExistsBijection2	value	FALSE
