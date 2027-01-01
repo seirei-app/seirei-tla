@@ -1,0 +1,69 @@
+namespace pcal
+
+priv const CURRENT: str = "\\* BEGIN TRANSLATION (chksum(pcal) = \"2e16f5d7\" /\\ chksum(tla) = \"ce810541\")"
+
+/// The translator gives the algorithm the first checksum above. The second one is the CRC-32 of the
+/// line between the markers.
+priv fn stale_module(begin: str) -> str {
+    "---- MODULE M ----\nEXTENDS Integers\n(* --algorithm A {\n  variables x = 0, y;\n  { a: x := 1;\n    b: x := 2; }\n} *)\n$begin\nVARIABLE old\n\\* END TRANSLATION\n====\n"
+}
+
+priv fn expect_divergence(source: str, want: Divergence) needs { std.test.Asserts } {
+    std.test.assert_eq_str(source, "${divergence(source)}", "$want")
+}
+
+test "the algorithm and the translation fit their checksums" {
+    let source = stale_module(CURRENT)
+    expect_divergence(source, .UpToDate)
+    expect_divergence(source.replace("\n", "\r\n"), .UpToDate)
+    expect_divergence(source.replace("x = 0, y", "x  =  0,  y"), .UpToDate)
+    expect_divergence(translate_source(source, Settings {})?.module_text, .UpToDate)
+}
+
+test "the algorithm has changed" {
+    let source = stale_module(CURRENT)
+    expect_divergence(source.replace("x := 2", "x := 3"), .AlgorithmChanged)
+    expect_divergence(source.replace("x := 2", "x = 2"), .AlgorithmChanged)
+    expect_divergence(source.replace("x := 2", "goto c"), .AlgorithmChanged)
+    expect_divergence(source.replace("b: x", "x"), .AlgorithmChanged)
+}
+
+test "the translation has changed" {
+    let source = stale_module(CURRENT).replace("VARIABLE old", "VARIABLE new")
+    expect_divergence(source, .TranslationChanged)
+    expect_divergence(source.replace("x := 2", "x := 3"), .BothChanged)
+    expect_divergence(source.replace("x := 2", "x = 2"), .BothChanged)
+}
+
+test "a checksum that is turned off fits everything" {
+    let source = stale_module("\\* BEGIN TRANSLATION (chksum(pcal) \\in STRING /\\ chksum(tla) \\in STRING)")
+    for (from, to) in [("x := 2", "x := 3"), ("x := 2", "x = 2"), ("VARIABLE old", "VARIABLE new")] {
+        expect_divergence(source.replace(from, to), .UpToDate)
+    }
+    let only_translation = stale_module("\\* BEGIN TRANSLATION (chksum(pcal) \\in STRING /\\ chksum(tla) = \"1\")")
+    expect_divergence(only_translation, .TranslationChanged)
+    let only_algorithm = stale_module("\\* BEGIN TRANSLATION (chksum(pcal) = \"1\" /\\ chksum(tla) \\in STRING)")
+    expect_divergence(only_algorithm, .AlgorithmChanged)
+}
+
+/// The translator says that this module has no checksums.
+test "the checksums count when a line comment ends the comment of the algorithm" {
+    expect_divergence(stale_module(CURRENT).replace("} *)", "}\n\\****)"), .UpToDate)
+    expect_divergence(stale_module(CURRENT).replace("} *)", "}\n\\****)").replace("x := 2", "x := 3"), .AlgorithmChanged)
+}
+
+test "nothing to compare" {
+    let source = stale_module(CURRENT)
+    expect_divergence("", .NoAlgorithm)
+    expect_divergence(source.replace("--algorithm", "algorithm"), .NoAlgorithm)
+    expect_divergence(source.replace("BEGIN TRANSLATION", ""), .NoTranslation)
+    expect_divergence(source.replace("END TRANSLATION", ""), .NoTranslation)
+    expect_divergence(stale_module("\\* BEGIN TRANSLATION"), .NoChecksums)
+}
+
+test "only a change gives a warning" {
+    for quiet in [Divergence.UpToDate, .NoAlgorithm, .NoTranslation, .NoChecksums] { assert quiet.warning().is_none() }
+    std.test.assert_eq_str("algorithm", Divergence.AlgorithmChanged.warning() ?? "", "the PlusCal algorithm has changed since its last translation")
+    std.test.assert_eq_str("translation", Divergence.TranslationChanged.warning() ?? "", "the TLA+ translation of the PlusCal algorithm was changed by hand")
+    std.test.assert_eq_str("both", Divergence.BothChanged.warning() ?? "", "both the PlusCal algorithm and its TLA+ translation have changed since the last translation")
+}
