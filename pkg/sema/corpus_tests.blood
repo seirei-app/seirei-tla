@@ -28,10 +28,15 @@ test "the recorded quirks have SANY's verdicts and references" {
 test "the bundled modules are the ones in the folder" {
     provide { std.sys.Host } {
         let folder = checkout.file("pkg/sema/modules")?
-        let files = [entry.name.clone() for entry in std.sys.Fs.list(folder)? if entry.name.ends_with(".tla")]
-        assert files.len() == BUNDLED.len()
-        for (name, text) in BUNDLED {
-            assert std.sys.Fs.read_text(std.path.join(folder, "$name.tla"))? == text
+        let count: u64 = 0
+        for inner in ["", "community", "tlaps", "apalache"] {
+            for entry in std.sys.Fs.list(std.path.join(folder, inner))? {
+                if entry.name.ends_with(".tla") { count += 1 }
+            }
+        }
+        assert count == BUNDLED.len()
+        for (path, text) in BUNDLED {
+            assert std.sys.Fs.read_text(std.path.join(folder, path))? == text
         }
     }
 }

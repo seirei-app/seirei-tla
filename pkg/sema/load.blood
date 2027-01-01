@@ -108,9 +108,9 @@ priv fn find_file(mut l: Loader, import: Import, importer: u64) -> u64 needs { s
             return add_file(mut l, import.name, path, read_file(path)?, false)?
         }
     }
-    for (name, text) in BUNDLED {
-        if name == import.name {
-            return add_file(mut l, name, "modules/$name.tla", std.bytes.of_str(text), true)?
+    for (path, text) in BUNDLED {
+        if module_name(path) == import.name {
+            return add_file(mut l, import.name, "modules/$path", std.bytes.of_str(text), true)?
         }
     }
     if extract_module(l.files[0].source, import.name) is .Some(source) {

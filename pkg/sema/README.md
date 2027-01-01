@@ -41,7 +41,7 @@ A proof changes nothing that an evaluator can reach. Its definitions and instanc
 1. An inner module that is in scope.
 2. The folder of the root file.
 3. The folders of `library`, in their order.
-4. The modules that come with SANY. `modules/` holds exact copies, and `bundled.blood` holds their text, because BLOOD cannot embed a file.
+4. The bundled modules. `modules/` holds exact copies, and `bundled.blood` holds their text, because BLOOD cannot embed a file. Those that come with SANY are in `modules/` itself, the community modules in `modules/community`, the library of TLAPS in `modules/tlaps`, and `Apalache` in `modules/apalache`. So a specification that extends `SequencesExt` or `TLAPS` needs no library folder.
 5. The root file itself, which can hold several modules.
 
 `load` reads files through `std.sys.Fs`, so a test can keep its modules in `std.sys.MemFs`. `spec.files` lists the files in the order that SANY reads them. That order is part of the contract, because TLC numbers strings by their first use.
