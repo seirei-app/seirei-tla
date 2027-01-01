@@ -204,6 +204,16 @@ test "evaluate runs the constant definitions first, once and in their order" {
     }
 }
 
+// `pkg/eval/oracle/registers.sh` records what TLC prints when each assumption prints one of the definitions.
+test "evaluate prints what TLC does for registers that constant definitions set" {
+    provide { std.sys.Host } {
+        let folder = checkout.file("apps/seirei_tla/evaluate")?
+        let ran = run_captured(["evaluate", "$folder/Registers.tla", "Used", "Used", "Stored", "Missing"])?
+        assert "${ran.out}${ran.err}" == std.sys.Fs.read_text("$folder/Registers.printed")?
+        assert ran.status == 75
+    }
+}
+
 test "a decimal number is refused with 151 and a big one with 255, before anything is evaluated" {
     provide { std.sys.MemFs } {
         let decimal = evaluate_root("EXTENDS Reals, TLC\nA == PrintT(1)\nUnused == 1.5", ["A"])?
