@@ -1,0 +1,161 @@
+namespace pcal
+
+/// What the translator made of one file. `PcalTranslations.java` writes it.
+priv struct Outcome {
+    priv set: str
+    priv path: str
+    priv arguments: str
+    /// `succeeded`, or the message of a refusal or a crash.
+    priv verdict: str
+    /// What the translator reports about the defaults and the names, the line of the first marker, and
+    /// the lines up to the other marker.
+    priv text: str
+}
+
+priv fn read_outcome(path: str) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, NotFound } {
+    let text = std.sys.Fs.read_text(path)?
+    let parts: Vec<str> = []
+    let start: u64 = 0
+    while parts.len() < 4 {
+        let end = text.find_from("\n", start)?
+        parts.push(text[start..end].clone())
+        start = end + 1
+    }
+    Outcome {
+        set: parts[0].clone()
+        path: parts[1].clone()
+        arguments: parts[2].clone()
+        verdict: parts[3].clone()
+        text: text[start..].clone()
+    }
+}
+
+priv fn options_from(arguments: str) -> Options fails { OptionError } {
+    let words = arguments.split(" ").filter { word => !word.is_empty() }
+    parse_flags(words)?.options
+}
+
+priv fn outcome_text(generated: Generated) -> str {
+    let out = if generated.uses_default { "default" } else { "no default" }
+    out.push(if generated.renamed { ", renamed\n" } else { ", not renamed\n" })
+    out.push("\\* BEGIN TRANSLATION (chksum(pcal) = \"${generated.algorithm_checksum}\" /\\ chksum(tla) = \"${generated.translation_checksum}\")\n")
+    for line in generated.lines { out.push("$line\n") }
+    out
+}
+
+/// Where we accept what the translator refuses.
+priv const LENIENT: [str; 2] = [
+    // A crash in the links that the translator keeps for the Toolbox. It happens when a process with `=`
+    // assigns to two parts of a procedure variable in one statement.
+    "Unmatched Left Paren",
+    // A crash while it prints the tree for the checksum, at about 33 nested statements.
+    "out of bounds for length 107",
+]
+
+/// Where the parser refuses what the translator accepts. The README of the package explains these, and
+/// `compare.sh` checks each of them.
+priv fn is_strict(kind: Error.Kind) -> bool {
+    kind is .UnsupportedOption { .. } | .UnexpectedToken { .. } | .UnknownToken(_) | .RepeatedParameter(_)
+        | .LabelOnEmptyMacro(_) | .EmptyBody(_)
+}
+
+/// The first line of the translation that differs, with its number and both versions. The line with the
+/// checksums counts only when the others are equal.
+priv fn first_difference(theirs: str, ours: str) -> str {
+    let left = theirs.split("\n")
+    let right = ours.split("\n")
+    for next in 2..std.num.max(left.len(), right.len()) + 2 {
+        let index = next % std.num.max(left.len(), right.len())
+        let a = left.get_cloned(index) ?? "(nothing)"
+        let b = right.get_cloned(index) ?? "(nothing)"
+        if a != b { return "line $index\n  theirs: $a\n  ours:   $b" }
+    }
+    "no difference"
+}
+
+priv fn tell(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(text) }
+
+priv fn add_count(mut tally: Map<str, u64>, key: str) { tally.insert(key.clone(), (tally.lookup(key) ?? 0) + 1) }
+
+/// Compares every file whose number leaves `part` when divided by 4.
+priv fn compare_translations(part: u64) -> Map<str, u64> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, NotFound, OptionError } {
+    let folder = std.path.join(std.os.env("SEIREI_PCAL_OUT")?, "translations")
+    let entries = [entry.name.clone() for entry in std.sys.Fs.list(folder)?]
+    entries.sort()
+    let tally: Map<str, u64> = Map.new()
+    for index in 0..entries.len() {
+        if index % 4 != part { continue }
+        let outcome = read_outcome(std.path.join(folder, entries[index]))?
+        let source = std.sys.Fs.read(outcome.path)?
+        let parsed = try parse(source, options_from(outcome.arguments)?)
+        let accepted = outcome.verdict == "succeeded"
+        let problem = ""
+        match parsed {
+            .Ok(.None) => add_count(mut tally, "no algorithm"),
+            .Err(error) => {
+                if accepted {
+                    add_count(mut tally, "${outcome.set}: only the front end refuses")
+                    if !is_strict(error.kind) { problem = "the front end refuses: $error" }
+                } else {
+                    add_count(mut tally, "${outcome.set}: both refuse, in the front end")
+                }
+            },
+            .Ok(.Some(algorithm)) => match try generate(algorithm) {
+                .Ok(generated) => {
+                    let text = outcome_text(generated)
+                    if !accepted {
+                        if outcome.verdict == "not run" || is_lenient(outcome.verdict) {
+                            add_count(mut tally, "${outcome.set}: only we accept")
+                        } else {
+                            problem = "we accept, and upstream says ${outcome.verdict}"
+                        }
+                    } else if text == outcome.text {
+                        add_count(mut tally, "${outcome.set}: same")
+                    } else {
+                        problem = first_difference(outcome.text, text)
+                    }
+                },
+                .Err(error) => {
+                    if accepted {
+                        problem = "the generator refuses: $error"
+                    } else {
+                        add_count(mut tally, "${outcome.set}: both refuse, in the generator")
+                        tell("refusal: $error <-> ${outcome.verdict}")
+                    }
+                },
+            },
+        }
+        if problem != "" {
+            add_count(mut tally, "${outcome.set}: different")
+            tell("DIFFERENCE ${entries[index]} ${outcome.path} (${outcome.arguments}): $problem")
+        }
+    }
+    for (what, count) in tally.entries() { tell("part $part: $what: $count") }
+    tally
+}
+
+priv fn is_lenient(verdict: str) -> bool {
+    for message in LENIENT {
+        if verdict.contains(message) { return true }
+    }
+    false
+}
+
+priv fn expect_same(part: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.test.Asserts } fails { std.sys.IoError, std.Malformed, NotFound, OptionError } {
+    let tally = compare_translations(part)?
+    for (what, count) in tally.entries() {
+        if what.ends_with(": different") { std.test.fail_msg("$count files have another translation") }
+    }
+}
+
+@timeout(ms: 600000)
+test "translations match the PlusCal translator, part 1" { provide { std.sys.Host } { expect_same(0)? } }
+
+@timeout(ms: 600000)
+test "translations match the PlusCal translator, part 2" { provide { std.sys.Host } { expect_same(1)? } }
+
+@timeout(ms: 600000)
+test "translations match the PlusCal translator, part 3" { provide { std.sys.Host } { expect_same(2)? } }
+
+@timeout(ms: 600000)
+test "translations match the PlusCal translator, part 4" { provide { std.sys.Host } { expect_same(3)? } }
