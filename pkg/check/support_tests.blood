@@ -87,7 +87,7 @@ fn plain(body: str, settings: str) -> str fails { Broken } { answer(body, settin
 fn brief(text: str) -> str fails { NotFound } {
     let lines: Vec<str> = []
     for line in text.trim().split("\n") {
-        let own = line.starts_with("2103 ") || line.starts_with("2147 ") || line.starts_with("2104 ")
+        let own = std.slice.any(["2103 ", "2104 ", "2105 ", "2115 ", "2147 "], { code => line.starts_with(code) })
         if line.starts_with("1000 A state of the behavior did not") {
             lines.push("1000 lost")
         } else if line.contains(" | /\\ ") {

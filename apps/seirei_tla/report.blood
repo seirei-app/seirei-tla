@@ -92,7 +92,7 @@ priv fn elapsed_ms(started: i64) -> i64 needs { std.sys.Clock } { (std.time.wall
 /// The local time, such as `2027-01-31 15:04:05`.
 priv fn now() -> str needs { std.sys.Clock } {
     let moment = std.sys.Clock.wall()
-    let here = std.time.local(moment) catch { _ => std.time.utc(moment) }
+    let here = (try std.time.local(moment)).ok() ?? std.time.utc(moment)
     "${std.time.format_date(here.date)} ${std.time.format_time(here.time)[0..8]}"
 }
 

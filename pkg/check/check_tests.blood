@@ -3,9 +3,9 @@ namespace check
 test "every recorded model ends as in TLC, with the same counts, behaviors and output" {
     let mistakes: Vec<str> = []
     for one in RECORDED {
-        let found = answer(one.body, one.settings, Options { goes_on: one.goes_on, ..DEFAULT })?
+        let found = answer(one.body, one.settings, options_of(one.option))?
         let difference = first_difference(brief(one.answer)?, brief(found)?)
-        if difference != "" { mistakes.push("${one.name}, goes on: ${one.goes_on}, $difference") }
+        if difference != "" { mistakes.push("${one.name} ${one.option}, $difference") }
     }
     if !mistakes.is_empty() { dbg(std.text.join(mistakes, "\n")) }
     assert mistakes.is_empty()
@@ -13,8 +13,14 @@ test "every recorded model ends as in TLC, with the same counts, behaviors and o
 
 test "the specification allows every recorded behavior" {
     for one in RECORDED {
-        let ran = run_model(one.body, one.settings, Options { goes_on: one.goes_on, verify_traces: true, ..DEFAULT })?
+        let ran = run_model(one.body, one.settings, Options { verify_traces: true, ..options_of(one.option) })?
         assert "${ran.summary.status}" == one.answer.split("\n")[0]
+    }
+}
+
+fn options_of(option: str) -> Options {
+    Options {
+        check_deadlock: option != "-deadlock", goes_on: option == "-continue", only_changes: option == "-difftrace", ..DEFAULT
     }
 }
 
@@ -27,4 +33,60 @@ fn first_difference(wanted: str, found: str) -> str {
         if a != b { return "line ${i + 1}\n  TLC:  $a\n  here: $b" }
     }
     ""
+}
+
+/// A model that goes from 0 to 3 and back, with more definitions.
+fn counter(definitions: str) -> str { "VARIABLE x\nInit == x = 0\nNext == x' = (x + 1) % 4\n$definitions" }
+
+test "what the search does not check is refused by its name, before anything runs" {
+    for (definitions, settings, name) in [
+        ("P == <>(x = 3)", "PROPERTY P", "the temporal property P"), ("V == x", "VIEW V", "VIEW V")
+        ("CONSTANTS a, b\nS == Permutations({a, b})", "CONSTANTS a = a b = b\nSYMMETRY S", "SYMMETRY S"), ("W == x = 2", "_POSSIBLE W", "_POSSIBLE W")
+    ] {
+        assert plain(counter(definitions), settings)? == "255\n2156 seirei-tla does not check $name yet.\n"
+    }
+}
+
+test "fairness does not matter without a temporal property" {
+    let body = "VARIABLE x\nSpec == x = 0 /\\ [][x' = 1 - x]_x /\\ WF_x(x' = 1)"
+    assert plain(body, "SPECIFICATION Spec")? == "0\ninitial 1 1\nsuccess\n3 2 0 2\n"
+}
+
+test "a fact that only describes TLC is refused" {
+    let found = plain(counter("Inv == TLCGet(\"revision\") = 1"), "INVARIANT Inv")?
+    assert found.contains("2102 seirei-tla does not evaluate TLCGet(\"revision\") yet.")
+}
+
+test "a behavior with random steps can be found again, and the seed decides it" {
+    let body = "VARIABLE x\nInit == x = RandomElement(1..1000)\nNext == x' = x + RandomElement(1..1000) + RandomElement(1..1000)\nInv == TLCGet(\"level\") < 5"
+    let first = run_model(body, "INVARIANT Inv", Options { verify_traces: true, ..DEFAULT })?
+    assert first.summary.status == 12
+    assert first.summary.traces.len() == 1
+    assert first.summary.traces[0].len() == 5
+    assert run_model(body, "INVARIANT Inv", DEFAULT)?.notes == first.notes
+    assert run_model(body, "INVARIANT Inv", Options { seed: 2, ..DEFAULT })?.notes != first.notes
+}
+
+test "another fingerprint polynomial gives the same answer, and an unknown one is refused" {
+    let body = counter("Inv == x # 3")
+    assert answer(body, "INVARIANT Inv", Options { polynomial: 130, ..DEFAULT })? == plain(body, "INVARIANT Inv")?
+    assert answer(body, "INVARIANT Inv", Options { polynomial: 131, ..DEFAULT })?.starts_with("255\n1000 There is no")
+}
+
+test "a queue that does not fit in memory gives the same answer" {
+    let body = "VARIABLES x, y\nInit == x \\in 0..9 /\\ y = 0\nNext == x' \\in 0..9 /\\ y' = (y + x) % 40\nInv == y # 39 \\/ x # 9"
+    let usual = plain(body, "INVARIANT Inv")?
+    assert answer(body, "INVARIANT Inv", Options { queue_memory: 512, ..DEFAULT })? == usual
+}
+
+test "a folder that is there already is left alone" {
+    provide { std.sys.MemFs, Notes.Live, Noted, Quiet } {
+        std.sys.Fs.make_dir_all("/run/states")?
+        std.sys.write_text("/run/states/mine", "1")?
+        std.sys.write_text("/M.tla", "---- MODULE M ----\nVARIABLE x\nInit == x = 0\nNext == x' = x\n====\n")?
+        let bound = model.bind(sema.load("/M.tla", [])?, config.parse(std.bytes.of_str("INIT Init\nNEXT Next"))?)?
+        let failed = try run(mut bound, DEFAULT)
+        assert failed is .Err(_)
+        assert std.sys.Fs.read_text("/run/states/mine")? == "1"
+    }
 }

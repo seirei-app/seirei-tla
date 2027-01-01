@@ -81,8 +81,8 @@ priv fn print_fields(
         if previous is .Some(earlier) && name != ALIAS_ERROR_FIELD && is_unchanged(mut bound, earlier, name, held) { continue }
         let text = "null"
         if held is .Some(known) {
-            // A state outside of a constraint was not sorted yet. One that cannot be sorted is printed as it is.
-            let _ = try eval.sort(bound.program, mut bound.arena, known)
+            // A state outside of a constraint was not sorted yet.
+            eval.sort(bound.program, mut bound.arena, known) catch { error => fail failure_of(mut bound, error) }
             let line = eval.print(bound.program, mut bound.arena, known, bound.strings) catch { error => fail failure_of(mut bound, error) }
             text = value.wrap(line, value.DEFAULT_WIDTH)
         }
@@ -101,7 +101,7 @@ priv fn is_unchanged(
         if known != name { continue }
         let .Some(old) = before else { return held.is_none() }
         let .Some(new) = held else { return false }
-        return eval.equal(bound.program, mut bound.arena, old, new) catch { _ => false }
+        return (try eval.equal(bound.program, mut bound.arena, old, new)) is .Ok(true)
     }
     false
 }

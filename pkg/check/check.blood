@@ -128,7 +128,8 @@ priv fn run_in(
     Summary { status: exit_status(code), code, counts, traces }
 }
 
-priv fn remove_quietly(folder: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove_tree(folder) }
+/// Another error matters more than one here.
+priv fn remove_quietly(folder: str) needs { std.sys.Fs } { if (try std.sys.Fs.remove_tree(folder)) is .Err(_) { return } }
 
 priv fn close(move run: Run) needs { std.sys.Fs } fails { std.sys.IoError } {
     let Run { seen, states, .. } = move run
@@ -138,7 +139,8 @@ priv fn close(move run: Run) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 priv fn label_of(mut bound: model.Model, action: eval.Action) -> str needs { eval.World } {
-    let name = eval.print_action(bound.program, mut bound.arena, action, bound.strings) catch { _ => eval.UNNAMED_ACTION.clone() }
+    let printed = try eval.print_action(bound.program, mut bound.arena, action, bound.strings)
+    let name = printed.ok() ?? eval.UNNAMED_ACTION.clone()
     let shown = if name == eval.UNNAMED_ACTION { "Action" } else { name }
     "<$shown ${eval.place_text(bound.program, action.place)}>"
 }
@@ -181,6 +183,10 @@ priv fn search(
         .Failed { failure, at } => return fail_initial(mut run, mut bound, failure, at)?
     }
     Listener.report(.InitialDone { generated: run.tally.initial, distinct: run.tally.distinct })?
+    if run.actions.is_empty() && run.tally.queued > 0 {
+        report_problem(NO_NEXT_ACTION, "The model has states, but no next-state action that leads on from them.")?
+        return NO_NEXT_ACTION
+    }
     let code = search_from_initial(mut run, mut bound)?
     Listener.report(.Finished(run.counts()))?
     if code != NO_ERROR { return code }
@@ -224,10 +230,6 @@ priv fn search_from_initial(
     mut bound: model.Model
 ) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
     if run.actions.is_empty() {
-        if run.tally.queued > 0 {
-            report_problem(NO_NEXT_ACTION, "The model has states, but no next-state action that leads on from them.")?
-            return NO_NEXT_ACTION
-        }
         report_success(run)?
         return NO_ERROR
     }

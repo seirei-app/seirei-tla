@@ -194,8 +194,7 @@ priv fn step_to(
             }
             if result.is_some() || complete != target.complete { continue }
             // States that do not compare differ.
-            let same = eval.equal(bound.program, mut bound.arena, target.state, state) catch { _ => false }
-            if same { result = .Some(Found { state, level: from.level + 1, print: target.print, at: target.at, complete }) }
+            if (try eval.equal(bound.program, mut bound.arena, target.state, state)) is .Ok(true) { result = .Some(Found { state, level: from.level + 1, print: target.print, at: target.at, complete }) }
         }
         if result is .Some(found) { return Step { found, action: .Some(i) } }
     }

@@ -1,5 +1,5 @@
 // Generated from what TLC 1.8.0 (revision 76957193632dfd942458f266b907ed32d591e4fd) answers for these models with
-// `-tool -workers 1 -seed 1 -fp 0`. The only changes are those that the README lists: the exit status with `-continue`,
+// `-tool -workers 1 -seed 1 -fp 0` and one more option. The only changes are those that the README lists: the exit status with `-continue`,
 // and the texts of messages that it words in its own way, which `brief` leaves out.
 namespace check
 
@@ -7,13 +7,14 @@ struct Recorded {
     name: str
     body: str
     settings: str
-    goes_on: bool
+    /// The option of TLC that was added.
+    option: str
     answer: str
 }
 
-const RECORDED: [Recorded; 57] = [
+const RECORDED: [Recorded; 82] = [
     Recorded {
-        name: "C2", goes_on: false, settings: r#"INIT Init
+        name: "C2", option: "", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv Inv2
 CONSTRAINT Con
@@ -113,7 +114,61 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "actcon", goes_on: false, settings: r#"INIT Init
+        name: "Life3", option: "", settings: r#"CONSTANT N = 3
+INVARIANT TypeOK
+SPECIFICATION Spec"#
+        body: r#"
+CONSTANT N
+VARIABLE grid
+
+ASSUME N \in Nat
+
+vars == grid
+
+RECURSIVE Sum(_, _)
+Sum(f, S) == IF S = {} THEN 0
+                       ELSE LET x == CHOOSE x \in S : TRUE
+                            IN  f[x] + Sum(f, S \ {x})
+                            
+Pos == {<<x, y>> : x, y \in 1..N}
+TypeOK == grid \in [Pos -> BOOLEAN]
+
+sc[<<x, y>> \in (0 .. N + 1) \X
+                (0 .. N + 1)] == CASE \/ x = 0 \/ y = 0
+                                      \/ x > N \/ y > N
+                                      \/ ~grid[<<x, y>>] -> 0
+                                   [] OTHER -> 1
+
+score(p) == LET nbrs == {x \in {-1, 0, 1} \X
+                               {-1, 0, 1} : x /= <<0, 0>>}
+                points == {<<p[1] + x, p[2] + y>> : <<x, y>> \in nbrs}
+            IN Sum(sc, points)
+                   
+Init == grid \in [Pos -> BOOLEAN]
+Next == grid' = [p \in Pos |-> IF \/  (grid[p] /\ score(p) \in {2, 3})
+                                  \/ (~grid[p] /\ score(p) = 3)
+                                THEN TRUE
+                                ELSE FALSE]
+
+Spec == Init /\ [][Next]_vars
+
+========================================================================="#
+        answer: r#"0
+initial 2
+initial 4
+initial 8
+initial 16
+initial 32
+initial 64
+initial 128
+initial 256
+initial 512 512
+success
+1024 512 0 1
+"#
+    }
+    Recorded {
+        name: "actcon", option: "", settings: r#"INIT Init
 NEXT Next
 ACTION_CONSTRAINT A
 PROPERTY P"#
@@ -135,7 +190,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "acte", goes_on: false, settings: r#"INIT Init
+        name: "acte", option: "", settings: r#"INIT Init
 NEXT Next
 PROPERTY P"#
         body: r#"VARIABLE x
@@ -154,7 +209,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "actp", goes_on: false, settings: r#"INIT Init
+        name: "actp", option: "", settings: r#"INIT Init
 NEXT Next
 PROPERTY P"#
         body: r#"VARIABLE x
@@ -173,7 +228,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "aliasbad", goes_on: false, settings: r#"INIT Init
+        name: "aliasbad", option: "", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv
 ALIAS Al"#
@@ -193,7 +248,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "aliasfmt", goes_on: false, settings: r#"INIT Init
+        name: "aliasfmt", option: "", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv
 ALIAS Al"#
@@ -213,7 +268,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "aliasnorec", goes_on: false, settings: r#"INIT Init
+        name: "aliasnorec", option: "", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv
 ALIAS Al"#
@@ -233,7 +288,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "asi", goes_on: false, settings: r#"INIT Init
+        name: "asi", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x
 Init == x = 0 /\ Assert(FALSE, "b")
@@ -245,7 +300,7 @@ Next == x' = x"#
 "#
     }
     Recorded {
-        name: "asn", goes_on: false, settings: r#"INIT Init
+        name: "asn", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x
 Init == x = 0
@@ -261,7 +316,18 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "assf", goes_on: false, settings: r#"INIT Init
+        name: "asserr", option: "", settings: r#"INIT Init
+NEXT Next"#
+        body: r#"VARIABLE x
+ASSUME 1 = "a"
+Init == x = 0
+Next == x' = x"#
+        answer: r#"10
+2105
+"#
+    }
+    Recorded {
+        name: "assf", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x
 ASSUME 1 = 2
@@ -272,7 +338,27 @@ Next == x' = x"#
 "#
     }
     Recorded {
-        name: "conev", goes_on: false, settings: r#"INIT Init
+        name: "asunder", option: "", settings: r#"INIT Init
+NEXT Next"#
+        body: r#"VARIABLE x
+D == TLCGet("distinct")
+ASSUME PrintT(D)
+Init == x = D
+Next == x' = (IF D < 5 THEN D ELSE 0) /\ PrintT(<<TLCGet("duration") < 60, TLCGet("level")>>)"#
+        answer: r#"0
+0
+initial 1 1
+<<TRUE, 1>>
+<<TRUE, 2>>
+<<TRUE, 3>>
+<<TRUE, 4>>
+<<TRUE, 5>>
+success
+6 5 0 5
+"#
+    }
+    Recorded {
+        name: "conev", option: "", settings: r#"INIT Init
 NEXT Next
 CONSTRAINT C"#
         body: r#"VARIABLE x
@@ -286,7 +372,7 @@ C == x # 2 => x = "a""#
 "#
     }
     Recorded {
-        name: "conmod", goes_on: false, settings: r#"INIT Init
+        name: "conmod", option: "", settings: r#"INIT Init
 NEXT Next
 CONSTRAINT C
 INVARIANT Inv"#
@@ -306,7 +392,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "cutinit", goes_on: false, settings: r#"INIT Init
+        name: "cutinit", option: "", settings: r#"INIT Init
 NEXT Next
 CONSTRAINT C
 INVARIANT Inv"#
@@ -320,7 +406,7 @@ Inv == x # 1"#
 "#
     }
     Recorded {
-        name: "cutinv", goes_on: false, settings: r#"INIT Init
+        name: "cutinv", option: "", settings: r#"INIT Init
 NEXT Next
 CONSTRAINT C
 INVARIANT Inv"#
@@ -340,7 +426,7 @@ initial 2 2
 "#
     }
     Recorded {
-        name: "dead", goes_on: false, settings: r#"INIT Init
+        name: "dead", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLES x, y
 Init == x = 0 /\ y = {3,1}
@@ -356,7 +442,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "deadcut", goes_on: false, settings: r#"INIT Init
+        name: "deadcut", option: "", settings: r#"INIT Init
 NEXT Next
 CONSTRAINT C"#
         body: r#"VARIABLE x
@@ -370,7 +456,7 @@ success
 "#
     }
     Recorded {
-        name: "deadinit", goes_on: false, settings: r#"INIT Init
+        name: "deadinit", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x
 Init == x = 0
@@ -383,7 +469,70 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "divnext", goes_on: false, settings: r#"INIT Init
+        name: "diff1", option: "", settings: r#"INIT Init
+NEXT Next
+INVARIANT Inv"#
+        body: r#"VARIABLES x, y, z
+Init == x = 0 /\ y = {1} /\ z = 5
+Next == x' = x + 1 /\ z' = 5 /\ y' = IF x % 2 = 0 THEN y \cup {x} ELSE y
+Inv == x < 6"#
+        answer: r#"12
+initial 1 1
+2110 Invariant Inv is violated.
+1 <Initial predicate> | /\ x = 0 | /\ y = {1} | /\ z = 5
+2 <Next line 5, col 9 to line 5, col 72 of module M> | /\ x = 1 | /\ y = {0, 1} | /\ z = 5
+3 <Next line 5, col 9 to line 5, col 72 of module M> | /\ x = 2 | /\ y = {0, 1} | /\ z = 5
+4 <Next line 5, col 9 to line 5, col 72 of module M> | /\ x = 3 | /\ y = {0, 1, 2} | /\ z = 5
+5 <Next line 5, col 9 to line 5, col 72 of module M> | /\ x = 4 | /\ y = {0, 1, 2} | /\ z = 5
+6 <Next line 5, col 9 to line 5, col 72 of module M> | /\ x = 5 | /\ y = {0, 1, 2, 4} | /\ z = 5
+7 <Next line 5, col 9 to line 5, col 72 of module M> | /\ x = 6 | /\ y = {0, 1, 2, 4} | /\ z = 5
+7 7 0 7
+"#
+    }
+    Recorded {
+        name: "diff2", option: "", settings: r#"INIT Init
+NEXT Next
+ALIAS Al2"#
+        body: r#"VARIABLES x, y, z
+Init == x = 0 /\ y = {1} /\ z = 5
+Next == x < 5 /\ x' = x + 1 /\ z' = 5 /\ y' = IF x % 2 = 0 THEN y \cup {x} ELSE y
+Al == [x |-> x, y |-> y, h |-> x \div 2, e |-> Head(<<>>)]
+Al2 == [x |-> x, y |-> y, h |-> x \div 2]"#
+        answer: r#"11
+initial 1 1
+2114 Deadlock reached.
+1 <Initial predicate> | /\ h = 0 | /\ x = 0 | /\ y = {1}
+2 <Next line 5, col 9 to line 5, col 81 of module M> | /\ h = 0 | /\ x = 1 | /\ y = {0, 1}
+3 <Next line 5, col 9 to line 5, col 81 of module M> | /\ h = 1 | /\ x = 2 | /\ y = {0, 1}
+4 <Next line 5, col 9 to line 5, col 81 of module M> | /\ h = 1 | /\ x = 3 | /\ y = {0, 1, 2}
+5 <Next line 5, col 9 to line 5, col 81 of module M> | /\ h = 2 | /\ x = 4 | /\ y = {0, 1, 2}
+6 <Next line 5, col 9 to line 5, col 81 of module M> | /\ h = 2 | /\ x = 5 | /\ y = {0, 1, 2, 4}
+6 6 0 6
+"#
+    }
+    Recorded {
+        name: "diff3", option: "", settings: r#"INIT Init
+NEXT Next
+ALIAS Al"#
+        body: r#"VARIABLES x, y, z
+Init == x = 0 /\ y = {1} /\ z = 5
+Next == x < 5 /\ x' = x + 1 /\ z' = 5 /\ y' = IF x % 2 = 0 THEN y \cup {x} ELSE y
+Al == [x |-> x, y |-> y, h |-> x \div 2, e |-> Head(<<>>)]
+Al2 == [x |-> x, y |-> y, h |-> x \div 2]"#
+        answer: r#"11
+initial 1 1
+2114 Deadlock reached.
+1 <Initial predicate> | /\ _ALIASEvalError = "Attempted to apply Head to the empty sequence." | /\ x = 0 | /\ y = {1} | /\ z = 5
+2 <Next line 5, col 9 to line 5, col 81 of module M> | /\ _ALIASEvalError = "Attempted to apply Head to the empty sequence." | /\ x = 1 | /\ y = {0, 1} | /\ z = 5
+3 <Next line 5, col 9 to line 5, col 81 of module M> | /\ _ALIASEvalError = "Attempted to apply Head to the empty sequence." | /\ x = 2 | /\ y = {0, 1} | /\ z = 5
+4 <Next line 5, col 9 to line 5, col 81 of module M> | /\ _ALIASEvalError = "Attempted to apply Head to the empty sequence." | /\ x = 3 | /\ y = {0, 1, 2} | /\ z = 5
+5 <Next line 5, col 9 to line 5, col 81 of module M> | /\ _ALIASEvalError = "Attempted to apply Head to the empty sequence." | /\ x = 4 | /\ y = {0, 1, 2} | /\ z = 5
+6 <Next line 5, col 9 to line 5, col 81 of module M> | /\ _ALIASEvalError = "Attempted to apply Head to the empty sequence." | /\ x = 5 | /\ y = {0, 1, 2, 4} | /\ z = 5
+6 6 0 6
+"#
+    }
+    Recorded {
+        name: "divnext", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x
 Init == x = 3
@@ -400,7 +549,25 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "evm", goes_on: false, settings: r#"INIT Init
+        name: "errlater", option: "", settings: r#"INIT Init
+NEXT Next
+CONSTRAINT C"#
+        body: r#"VARIABLE x
+Init == x = 0
+Next == \/ x' = x + 1 /\ (x < 2 \/ x' = 3 \/ x = "a")
+        \/ x' = x + 5
+C == x < 9"#
+        answer: r#"75
+initial 1 1
+1000 Attempted to check equality of integer 5 with non-integer: | "a"
+1 <Initial predicate> | x = 0
+2 <Next line 6, col 12 to line 6, col 21 of module M> | x = 5
+2103
+5 5 2 3
+"#
+    }
+    Recorded {
+        name: "evm", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x
 Init == x = 0
@@ -416,7 +583,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "evn", goes_on: false, settings: r#"INIT Init
+        name: "evn", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x
 Init == x = 0
@@ -432,7 +599,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "exitass", goes_on: false, settings: r#"INIT Init
+        name: "exitass", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x
 ASSUME TLCSet("exit", TRUE)
@@ -446,7 +613,7 @@ success
 "#
     }
     Recorded {
-        name: "exitinit", goes_on: false, settings: r#"INIT Init
+        name: "exitinit", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x
 Init == x \in 0..3 /\ TLCSet("exit", x = 1)
@@ -459,7 +626,7 @@ success
 "#
     }
     Recorded {
-        name: "exitnext", goes_on: false, settings: r#"INIT Init
+        name: "exitnext", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x
 Init == x = 0
@@ -471,7 +638,7 @@ success
 "#
     }
     Recorded {
-        name: "facts1", goes_on: false, settings: r#"CONSTANT N = 2
+        name: "facts1", option: "", settings: r#"CONSTANT N = 2
 INIT Init
 NEXT Next
 CONSTRAINT Con
@@ -553,7 +720,7 @@ initial 2 2
 "#
     }
     Recorded {
-        name: "fpe", goes_on: false, settings: r#"INIT Init
+        name: "fpe", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x
 Init == x = {}
@@ -568,7 +735,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "inc", goes_on: false, settings: r#"INIT Init
+        name: "inc", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x, y
 Init == x = 0 /\ y = 0
@@ -582,7 +749,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "initasr", goes_on: false, settings: r#"INIT Init
+        name: "initasr", option: "", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv"#
         body: r#"VARIABLE x
@@ -596,7 +763,7 @@ Inv == x = 1 \/ x = "a""#
 "#
     }
     Recorded {
-        name: "initinc", goes_on: false, settings: r#"INIT Init
+        name: "initinc", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLES x, y
 Init == x \in {0,1}
@@ -606,7 +773,7 @@ Next == x' = x"#
 "#
     }
     Recorded {
-        name: "initmod", goes_on: false, settings: r#"INIT Init
+        name: "initmod", option: "", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv"#
         body: r#"VARIABLE x
@@ -620,7 +787,7 @@ Inv == Head(x) = 1"#
 "#
     }
     Recorded {
-        name: "initprop", goes_on: false, settings: r#"INIT Init
+        name: "initprop", option: "", settings: r#"INIT Init
 NEXT Next
 PROPERTY P"#
         body: r#"VARIABLE x
@@ -632,7 +799,7 @@ P == x = 0"#
 "#
     }
     Recorded {
-        name: "inits", goes_on: false, settings: r#"INIT Init
+        name: "inits", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLES x
 Init == x \in {0, 1} \/ x \in 1..9
@@ -647,7 +814,7 @@ success
 "#
     }
     Recorded {
-        name: "initsort", goes_on: false, settings: r#"INIT Init
+        name: "initsort", option: "", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLES x, y
 Init == \/ x = 1 /\ y = 1
@@ -658,7 +825,7 @@ Next == UNCHANGED <<x, y>>"#
 "#
     }
     Recorded {
-        name: "invas", goes_on: false, settings: r#"INIT Init
+        name: "invas", option: "", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv"#
         body: r#"VARIABLE x
@@ -675,7 +842,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "invbool", goes_on: false, settings: r#"INIT Init
+        name: "invbool", option: "", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv"#
         body: r#"VARIABLE x
@@ -693,7 +860,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "invc", goes_on: false, settings: r#"INIT Init
+        name: "invc", option: "", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv"#
         body: r#"VARIABLE x
@@ -710,7 +877,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "invev", goes_on: false, settings: r#"INIT Init
+        name: "invev", option: "", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv"#
         body: r#"VARIABLE x
@@ -727,7 +894,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "invevc", goes_on: false, settings: r#"INIT Init
+        name: "invevc", option: "", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv
 CONSTRAINT C"#
@@ -747,7 +914,64 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "post", goes_on: false, settings: r#"INIT Init
+        name: "lvlenab", option: "", settings: r#"INIT Init
+NEXT Next
+INVARIANT Inv
+PROPERTY P"#
+        body: r#"VARIABLE x
+Init == x = 0
+L == TLCGet("level")
+Next == x < 3 /\ x' = x + L' - L
+Inv == PrintT(<<x, L, ENABLED (x < 2 /\ L = 2 /\ x' = 1)>>)
+P == [][L' = L + 1 /\ L = x + 1]_x"#
+        answer: r#"11
+<<0, 1, FALSE>>
+initial 1 1
+<<1, 2, TRUE>>
+<<2, 3, FALSE>>
+<<3, 4, FALSE>>
+2114 Deadlock reached.
+1 <Initial predicate> | x = 0
+2 <Next line 6, col 9 to line 6, col 32 of module M> | x = 1
+3 <Next line 6, col 9 to line 6, col 32 of module M> | x = 2
+4 <Next line 6, col 9 to line 6, col 32 of module M> | x = 3
+4 4 0 4
+"#
+    }
+    Recorded {
+        name: "nobeh2", option: "", settings: r#""#
+        body: r#"ASSUME PrintT(TLCGet("distinct"))
+ASSUME 1 + 1 = 2"#
+        answer: r#"0
+0
+initial 0 0
+success
+0 0 0 0
+"#
+    }
+    Recorded {
+        name: "nonext", option: "", settings: r#"INIT Init"#
+        body: r#"VARIABLE x
+Init == x \in 1..2
+Next == x' = x"#
+        answer: r#"75
+initial 2 2
+2115
+"#
+    }
+    Recorded {
+        name: "nonext0", option: "", settings: r#"INIT Init"#
+        body: r#"VARIABLE x
+Init == x \in {}
+Next == x' = x"#
+        answer: r#"0
+initial 0 0
+success
+0 0 0 0
+"#
+    }
+    Recorded {
+        name: "post", option: "", settings: r#"INIT Init
 NEXT Next
 POSTCONDITION P"#
         body: r#"VARIABLE x
@@ -761,7 +985,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "posterr", goes_on: false, settings: r#"INIT Init
+        name: "posterr", option: "", settings: r#"INIT Init
 NEXT Next
 POSTCONDITION Post"#
         body: r#"VARIABLE x
@@ -775,7 +999,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "postviol", goes_on: false, settings: r#"INIT Init
+        name: "postviol", option: "", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv
 POSTCONDITION Post"#
@@ -796,7 +1020,52 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "spec1", goes_on: false, settings: r#"SPECIFICATION Spec
+        name: "regs", option: "", settings: r#"INIT Init
+NEXT Next
+INVARIANT Inv
+POSTCONDITION Post"#
+        body: r#"VARIABLE x
+Init == x \in {1,2} /\ TLCSet(3, x)
+Next == x < 6 /\ x' = x + 1 /\ TLCSet(3, TLCGet(3) + 1) /\ TLCSet("s:a", x)
+Inv == PrintT(TLCGet(3))
+Post == PrintT(<<TLCGet("all"), TLCGet("all:named"), TLCGet(3)>>)"#
+        answer: r#"11
+1
+2
+initial 2 2
+4
+5
+6
+7
+2114 Deadlock reached.
+1 <Initial predicate> | x = 2
+2 <Next line 5, col 9 to line 5, col 75 of module M> | x = 3
+3 <Next line 5, col 9 to line 5, col 75 of module M> | x = 4
+4 <Next line 5, col 9 to line 5, col 75 of module M> | x = 5
+5 <Next line 5, col 9 to line 5, col 75 of module M> | x = 6
+<<(3 :> <<6>>), ("s:a" :> <<5>>), 6>>
+7 6 0 5
+"#
+    }
+    Recorded {
+        name: "replayadd", option: "", settings: r#"INIT Init
+NEXT Next
+INVARIANT Inv"#
+        body: r#"VARIABLE x
+Init == x = 0
+Next == x' \in {x + 1, x + 10, x + 20}
+Inv == x # 2 \/ x = "a""#
+        answer: r#"76
+initial 1 1
+2111 Evaluating invariant Inv failed. | Attempted to check equality of integer 2 with non-integer: | "a"
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 38 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 38 of module M> | x = 2
+5 7 4 3
+"#
+    }
+    Recorded {
+        name: "spec1", option: "", settings: r#"SPECIFICATION Spec
 INVARIANT Inv
 PROPERTY P
 CONSTRAINT C
@@ -941,7 +1210,27 @@ success
 "#
     }
     Recorded {
-        name: "unnamed", goes_on: false, settings: r#"SPECIFICATION Spec
+        name: "twoinv", option: "", settings: r#"INIT Init
+NEXT Next
+INVARIANT I1 I2
+PROPERTY P"#
+        body: r#"VARIABLE x
+Init == x = 0
+Next == x < 4 /\ x' = x + 1
+I1 == x # 2
+I2 == x < 2
+P == [][x' # 2]_x"#
+        answer: r#"12
+initial 1 1
+2110 Invariant I1 is violated.
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 27 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 27 of module M> | x = 2
+3 3 0 3
+"#
+    }
+    Recorded {
+        name: "unnamed", option: "", settings: r#"SPECIFICATION Spec
 INVARIANT Inv"#
         body: r#"VARIABLE x
 Spec == x = 0 /\ [][x' = x + 1 \/ x' = 9]_x
@@ -955,7 +1244,79 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "C2", goes_on: true, settings: r#"INIT Init
+        name: "acte", option: "-continue", settings: r#"INIT Init
+NEXT Next
+PROPERTY P"#
+        body: r#"VARIABLE x
+Init == x = 0
+Next == x' = (x+1)%4
+P == [][x # 2 \/ x = "a"]_x"#
+        answer: r#"75
+initial 1 1
+2113 Evaluating action property P failed. | Attempted to check equality of integer 2 with non-integer: | "a"
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
+4 <Next line 5, col 9 to line 5, col 20 of module M> | x = 3
+1000 Attempted to check equality of integer 2 with non-integer: | "a"
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
+4 <Next line 5, col 9 to line 5, col 20 of module M> | x = 3
+2113 Evaluating action property P failed. | Attempted to check equality of integer 2 with non-integer: | "a"
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
+4 <Next line 5, col 9 to line 5, col 20 of module M> | x = 3
+1000 Attempted to check equality of integer 2 with non-integer: | "a"
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
+4 <Next line 5, col 9 to line 5, col 20 of module M> | x = 3
+2103
+4 4 0 4
+"#
+    }
+    Recorded {
+        name: "actp", option: "-continue", settings: r#"INIT Init
+NEXT Next
+PROPERTY P"#
+        body: r#"VARIABLE x
+Init == x = 0
+Next == x' = (x+1)%4
+P == [][x' = x + 1]_x"#
+        answer: r#"13
+initial 1 1
+2112 Action property P is violated.
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
+4 <Next line 5, col 9 to line 5, col 20 of module M> | x = 3
+5 <Next line 5, col 9 to line 5, col 20 of module M> | x = 0
+5 4 0 4
+"#
+    }
+    Recorded {
+        name: "asn", option: "-continue", settings: r#"INIT Init
+NEXT Next"#
+        body: r#"VARIABLE x
+Init == x = 0
+Next == x' = x+1 /\ Assert(x # 2, "boom")"#
+        answer: r#"11
+initial 1 1
+2132 The first argument of Assert evaluated to FALSE; the second argument was: | "boom"
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 41 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 41 of module M> | x = 2
+2114 Deadlock reached.
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 41 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 41 of module M> | x = 2
+3 3 0 3
+"#
+    }
+    Recorded {
+        name: "C2", option: "-continue", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv Inv2
 CONSTRAINT Con
@@ -1079,79 +1440,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "acte", goes_on: true, settings: r#"INIT Init
-NEXT Next
-PROPERTY P"#
-        body: r#"VARIABLE x
-Init == x = 0
-Next == x' = (x+1)%4
-P == [][x # 2 \/ x = "a"]_x"#
-        answer: r#"75
-initial 1 1
-2113 Evaluating action property P failed. | Attempted to check equality of integer 2 with non-integer: | "a"
-1 <Initial predicate> | x = 0
-2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
-3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
-4 <Next line 5, col 9 to line 5, col 20 of module M> | x = 3
-1000 Attempted to check equality of integer 2 with non-integer: | "a"
-1 <Initial predicate> | x = 0
-2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
-3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
-4 <Next line 5, col 9 to line 5, col 20 of module M> | x = 3
-2113 Evaluating action property P failed. | Attempted to check equality of integer 2 with non-integer: | "a"
-1 <Initial predicate> | x = 0
-2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
-3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
-4 <Next line 5, col 9 to line 5, col 20 of module M> | x = 3
-1000 Attempted to check equality of integer 2 with non-integer: | "a"
-1 <Initial predicate> | x = 0
-2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
-3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
-4 <Next line 5, col 9 to line 5, col 20 of module M> | x = 3
-2103
-4 4 0 4
-"#
-    }
-    Recorded {
-        name: "actp", goes_on: true, settings: r#"INIT Init
-NEXT Next
-PROPERTY P"#
-        body: r#"VARIABLE x
-Init == x = 0
-Next == x' = (x+1)%4
-P == [][x' = x + 1]_x"#
-        answer: r#"13
-initial 1 1
-2112 Action property P is violated.
-1 <Initial predicate> | x = 0
-2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
-3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
-4 <Next line 5, col 9 to line 5, col 20 of module M> | x = 3
-5 <Next line 5, col 9 to line 5, col 20 of module M> | x = 0
-5 4 0 4
-"#
-    }
-    Recorded {
-        name: "asn", goes_on: true, settings: r#"INIT Init
-NEXT Next"#
-        body: r#"VARIABLE x
-Init == x = 0
-Next == x' = x+1 /\ Assert(x # 2, "boom")"#
-        answer: r#"11
-initial 1 1
-2132 The first argument of Assert evaluated to FALSE; the second argument was: | "boom"
-1 <Initial predicate> | x = 0
-2 <Next line 5, col 9 to line 5, col 41 of module M> | x = 1
-3 <Next line 5, col 9 to line 5, col 41 of module M> | x = 2
-2114 Deadlock reached.
-1 <Initial predicate> | x = 0
-2 <Next line 5, col 9 to line 5, col 41 of module M> | x = 1
-3 <Next line 5, col 9 to line 5, col 41 of module M> | x = 2
-3 3 0 3
-"#
-    }
-    Recorded {
-        name: "conev", goes_on: true, settings: r#"INIT Init
+        name: "conev", option: "-continue", settings: r#"INIT Init
 NEXT Next
 CONSTRAINT C"#
         body: r#"VARIABLE x
@@ -1165,43 +1454,7 @@ C == x # 2 => x = "a""#
 "#
     }
     Recorded {
-        name: "cutinit", goes_on: true, settings: r#"INIT Init
-NEXT Next
-CONSTRAINT C
-INVARIANT Inv"#
-        body: r#"VARIABLE x
-Init == x \in {0,1}
-Next == x' = x
-C == x < 1
-Inv == x # 1"#
-        answer: r#"12
-2107 Invariant Inv is violated by the initial state: | x = 1
-initial 2 1
-3 1 0 1
-"#
-    }
-    Recorded {
-        name: "cutinv", goes_on: true, settings: r#"INIT Init
-NEXT Next
-CONSTRAINT C
-INVARIANT Inv"#
-        body: r#"VARIABLE x
-Init == x \in {0,1}
-Next == x' = x+2
-C == x < 6
-Inv == x # 7"#
-        answer: r#"12
-initial 2 2
-2110 Invariant Inv is violated.
-1 <Initial predicate> | x = 1
-2 <Next line 5, col 9 to line 5, col 16 of module M> | x = 3
-3 <Next line 5, col 9 to line 5, col 16 of module M> | x = 5
-4 <Next line 5, col 9 to line 5, col 16 of module M> | x = 7
-8 6 0 3
-"#
-    }
-    Recorded {
-        name: "evm", goes_on: true, settings: r#"INIT Init
+        name: "evm", option: "-continue", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x
 Init == x = 0
@@ -1220,7 +1473,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "evn", goes_on: true, settings: r#"INIT Init
+        name: "evn", option: "-continue", settings: r#"INIT Init
 NEXT Next"#
         body: r#"VARIABLE x
 Init == x = 0
@@ -1239,19 +1492,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "initprop", goes_on: true, settings: r#"INIT Init
-NEXT Next
-PROPERTY P"#
-        body: r#"VARIABLE x
-Init == x \in {0,1}
-Next == x' = x
-P == x = 0"#
-        answer: r#"13
-2108 Property P is violated by the initial state: | x = 1
-"#
-    }
-    Recorded {
-        name: "invas", goes_on: true, settings: r#"INIT Init
+        name: "invas", option: "-continue", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv"#
         body: r#"VARIABLE x
@@ -1272,7 +1513,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "invc", goes_on: true, settings: r#"INIT Init
+        name: "invc", option: "-continue", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv"#
         body: r#"VARIABLE x
@@ -1289,28 +1530,7 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "invev", goes_on: true, settings: r#"INIT Init
-NEXT Next
-INVARIANT Inv"#
-        body: r#"VARIABLE x
-Init == x = 0
-Next == x' = (x+1)%4
-Inv == x # 2 \/ x = "a""#
-        answer: r#"255
-initial 1 1
-2111 Evaluating invariant Inv failed. | Attempted to check equality of integer 2 with non-integer: | "a"
-1 <Initial predicate> | x = 0
-2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
-3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
-1000 Attempted to check equality of integer 2 with non-integer: | "a"
-1 <Initial predicate> | x = 0
-2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
-3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
-3 3 0 3
-"#
-    }
-    Recorded {
-        name: "invevc", goes_on: true, settings: r#"INIT Init
+        name: "invevc", option: "-continue", settings: r#"INIT Init
 NEXT Next
 INVARIANT Inv
 CONSTRAINT C"#
@@ -1342,7 +1562,28 @@ initial 1 1
 "#
     }
     Recorded {
-        name: "post", goes_on: true, settings: r#"INIT Init
+        name: "invev", option: "-continue", settings: r#"INIT Init
+NEXT Next
+INVARIANT Inv"#
+        body: r#"VARIABLE x
+Init == x = 0
+Next == x' = (x+1)%4
+Inv == x # 2 \/ x = "a""#
+        answer: r#"255
+initial 1 1
+2111 Evaluating invariant Inv failed. | Attempted to check equality of integer 2 with non-integer: | "a"
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
+1000 Attempted to check equality of integer 2 with non-integer: | "a"
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 20 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 20 of module M> | x = 2
+3 3 0 3
+"#
+    }
+    Recorded {
+        name: "post", option: "-continue", settings: r#"INIT Init
 NEXT Next
 POSTCONDITION P"#
         body: r#"VARIABLE x
@@ -1353,6 +1594,278 @@ P == TLCGet("distinct") = 3"#
 initial 1 1
 2404 Postcondition P at line 6, col 6 to line 6, col 27 of module M is false.
 5 4 0 4
+"#
+    }
+    Recorded {
+        name: "initprop", option: "-continue", settings: r#"INIT Init
+NEXT Next
+PROPERTY P"#
+        body: r#"VARIABLE x
+Init == x \in {0,1}
+Next == x' = x
+P == x = 0"#
+        answer: r#"13
+2108 Property P is violated by the initial state: | x = 1
+"#
+    }
+    Recorded {
+        name: "cutinit", option: "-continue", settings: r#"INIT Init
+NEXT Next
+CONSTRAINT C
+INVARIANT Inv"#
+        body: r#"VARIABLE x
+Init == x \in {0,1}
+Next == x' = x
+C == x < 1
+Inv == x # 1"#
+        answer: r#"12
+2107 Invariant Inv is violated by the initial state: | x = 1
+initial 2 1
+3 1 0 1
+"#
+    }
+    Recorded {
+        name: "cutinv", option: "-continue", settings: r#"INIT Init
+NEXT Next
+CONSTRAINT C
+INVARIANT Inv"#
+        body: r#"VARIABLE x
+Init == x \in {0,1}
+Next == x' = x+2
+C == x < 6
+Inv == x # 7"#
+        answer: r#"12
+initial 2 2
+2110 Invariant Inv is violated.
+1 <Initial predicate> | x = 1
+2 <Next line 5, col 9 to line 5, col 16 of module M> | x = 3
+3 <Next line 5, col 9 to line 5, col 16 of module M> | x = 5
+4 <Next line 5, col 9 to line 5, col 16 of module M> | x = 7
+8 6 0 3
+"#
+    }
+    Recorded {
+        name: "twoinv", option: "-continue", settings: r#"INIT Init
+NEXT Next
+INVARIANT I1 I2
+PROPERTY P"#
+        body: r#"VARIABLE x
+Init == x = 0
+Next == x < 4 /\ x' = x + 1
+I1 == x # 2
+I2 == x < 2
+P == [][x' # 2]_x"#
+        answer: r#"11
+initial 1 1
+2110 Invariant I1 is violated.
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 27 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 27 of module M> | x = 2
+2112 Action property P is violated.
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 27 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 27 of module M> | x = 2
+2110 Invariant I2 is violated.
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 27 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 27 of module M> | x = 2
+4 <Next line 5, col 9 to line 5, col 27 of module M> | x = 3
+2110 Invariant I2 is violated.
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 27 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 27 of module M> | x = 2
+4 <Next line 5, col 9 to line 5, col 27 of module M> | x = 3
+5 <Next line 5, col 9 to line 5, col 27 of module M> | x = 4
+2114 Deadlock reached.
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 27 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 27 of module M> | x = 2
+4 <Next line 5, col 9 to line 5, col 27 of module M> | x = 3
+5 <Next line 5, col 9 to line 5, col 27 of module M> | x = 4
+5 5 0 5
+"#
+    }
+    Recorded {
+        name: "errlater", option: "-continue", settings: r#"INIT Init
+NEXT Next
+CONSTRAINT C"#
+        body: r#"VARIABLE x
+Init == x = 0
+Next == \/ x' = x + 1 /\ (x < 2 \/ x' = 3 \/ x = "a")
+        \/ x' = x + 5
+C == x < 9"#
+        answer: r#"11
+initial 1 1
+1000 Attempted to check equality of integer 5 with non-integer: | "a"
+1 <Initial predicate> | x = 0
+2 <Next line 6, col 12 to line 6, col 21 of module M> | x = 5
+2114 Deadlock reached.
+1 <Initial predicate> | x = 0
+2 <Next line 6, col 12 to line 6, col 21 of module M> | x = 5
+5 5 2 3
+"#
+    }
+    Recorded {
+        name: "replayadd", option: "-continue", settings: r#"INIT Init
+NEXT Next
+INVARIANT Inv"#
+        body: r#"VARIABLE x
+Init == x = 0
+Next == x' \in {x + 1, x + 10, x + 20}
+Inv == x # 2 \/ x = "a""#
+        answer: r#"255
+initial 1 1
+2111 Evaluating invariant Inv failed. | Attempted to check equality of integer 2 with non-integer: | "a"
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 38 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 38 of module M> | x = 2
+1000 Attempted to check equality of integer 2 with non-integer: | "a"
+1 <Initial predicate> | x = 0
+2 <Next line 5, col 9 to line 5, col 38 of module M> | x = 1
+3 <Next line 5, col 9 to line 5, col 38 of module M> | x = 2
+5 7 4 3
+"#
+    }
+    Recorded {
+        name: "diff1", option: "-difftrace", settings: r#"INIT Init
+NEXT Next
+INVARIANT Inv"#
+        body: r#"VARIABLES x, y, z
+Init == x = 0 /\ y = {1} /\ z = 5
+Next == x' = x + 1 /\ z' = 5 /\ y' = IF x % 2 = 0 THEN y \cup {x} ELSE y
+Inv == x < 6"#
+        answer: r#"12
+initial 1 1
+2110 Invariant Inv is violated.
+1 <Initial predicate> | /\ x = 0 | /\ y = {1} | /\ z = 5
+2 <Next line 5, col 9 to line 5, col 72 of module M> | /\ x = 1 | /\ y = {0, 1}
+3 <Next line 5, col 9 to line 5, col 72 of module M> | /\ x = 2
+4 <Next line 5, col 9 to line 5, col 72 of module M> | /\ x = 3 | /\ y = {0, 1, 2}
+5 <Next line 5, col 9 to line 5, col 72 of module M> | /\ x = 4
+6 <Next line 5, col 9 to line 5, col 72 of module M> | /\ x = 5 | /\ y = {0, 1, 2, 4}
+7 <Next line 5, col 9 to line 5, col 72 of module M> | /\ x = 6 | /\ y = {0, 1, 2, 4} | /\ z = 5
+7 7 0 7
+"#
+    }
+    Recorded {
+        name: "diff2", option: "-difftrace", settings: r#"INIT Init
+NEXT Next
+ALIAS Al2"#
+        body: r#"VARIABLES x, y, z
+Init == x = 0 /\ y = {1} /\ z = 5
+Next == x < 5 /\ x' = x + 1 /\ z' = 5 /\ y' = IF x % 2 = 0 THEN y \cup {x} ELSE y
+Al == [x |-> x, y |-> y, h |-> x \div 2, e |-> Head(<<>>)]
+Al2 == [x |-> x, y |-> y, h |-> x \div 2]"#
+        answer: r#"11
+initial 1 1
+2114 Deadlock reached.
+1 <Initial predicate> | /\ h = 0 | /\ x = 0 | /\ y = {1}
+2 <Next line 5, col 9 to line 5, col 81 of module M> | /\ x = 1 | /\ y = {0, 1}
+3 <Next line 5, col 9 to line 5, col 81 of module M> | /\ h = 1 | /\ x = 2
+4 <Next line 5, col 9 to line 5, col 81 of module M> | /\ x = 3 | /\ y = {0, 1, 2}
+5 <Next line 5, col 9 to line 5, col 81 of module M> | /\ h = 2 | /\ x = 4
+6 <Next line 5, col 9 to line 5, col 81 of module M> | /\ h = 2 | /\ x = 5 | /\ y = {0, 1, 2, 4}
+6 6 0 6
+"#
+    }
+    Recorded {
+        name: "diff3", option: "-difftrace", settings: r#"INIT Init
+NEXT Next
+ALIAS Al"#
+        body: r#"VARIABLES x, y, z
+Init == x = 0 /\ y = {1} /\ z = 5
+Next == x < 5 /\ x' = x + 1 /\ z' = 5 /\ y' = IF x % 2 = 0 THEN y \cup {x} ELSE y
+Al == [x |-> x, y |-> y, h |-> x \div 2, e |-> Head(<<>>)]
+Al2 == [x |-> x, y |-> y, h |-> x \div 2]"#
+        answer: r#"11
+initial 1 1
+2114 Deadlock reached.
+1 <Initial predicate> | /\ _ALIASEvalError = "Attempted to apply Head to the empty sequence." | /\ x = 0 | /\ y = {1} | /\ z = 5
+2 <Next line 5, col 9 to line 5, col 81 of module M> | /\ _ALIASEvalError = "Attempted to apply Head to the empty sequence." | /\ x = 1 | /\ y = {0, 1}
+3 <Next line 5, col 9 to line 5, col 81 of module M> | /\ _ALIASEvalError = "Attempted to apply Head to the empty sequence." | /\ x = 2
+4 <Next line 5, col 9 to line 5, col 81 of module M> | /\ _ALIASEvalError = "Attempted to apply Head to the empty sequence." | /\ x = 3 | /\ y = {0, 1, 2}
+5 <Next line 5, col 9 to line 5, col 81 of module M> | /\ _ALIASEvalError = "Attempted to apply Head to the empty sequence." | /\ x = 4
+6 <Next line 5, col 9 to line 5, col 81 of module M> | /\ _ALIASEvalError = "Attempted to apply Head to the empty sequence." | /\ x = 5 | /\ y = {0, 1, 2, 4} | /\ z = 5
+6 6 0 6
+"#
+    }
+    Recorded {
+        name: "aliasfmt", option: "-difftrace", settings: r#"INIT Init
+NEXT Next
+INVARIANT Inv
+ALIAS Al"#
+        body: r#"VARIABLES x, y
+Init == x = 0 /\ y = <<>>
+Next == x' = x + 1 /\ y' = Append(y, x)
+Inv == x < 3
+Al == [x |-> x, _format |-> "%s is %s;", d |-> <<x', y'>>]"#
+        answer: r#"12
+initial 1 1
+2110 Invariant Inv is violated.
+1 <Initial predicate> | x is 0;d is <<1, <<0>>>>;
+2 <Next line 5, col 9 to line 5, col 39 of module M> | x is 1;d is <<2, <<0, 1>>>>;
+3 <Next line 5, col 9 to line 5, col 39 of module M> | x is 2;d is <<3, <<0, 1, 2>>>>;
+4 <Next line 5, col 9 to line 5, col 39 of module M> | x is 3;d is <<3, <<0, 1, 2>>>>;
+4 4 0 4
+"#
+    }
+    Recorded {
+        name: "aliasbad", option: "-difftrace", settings: r#"INIT Init
+NEXT Next
+INVARIANT Inv
+ALIAS Al"#
+        body: r#"VARIABLES x, y
+Init == x = 0 /\ y = <<>>
+Next == x' = x + 1 /\ y' = Append(y, x)
+Inv == x < 3
+Al == [x |-> x, h |-> Head(y), d |-> x' - x]"#
+        answer: r#"12
+initial 1 1
+2110 Invariant Inv is violated.
+1 <Initial predicate> | /\ _ALIASEvalError = "Attempted to apply Head to the empty sequence." | /\ x = 0 | /\ y = <<>>
+2 <Next line 5, col 9 to line 5, col 39 of module M> | /\ d = 1 | /\ h = 0 | /\ x = 1
+3 <Next line 5, col 9 to line 5, col 39 of module M> | /\ x = 2
+4 <Next line 5, col 9 to line 5, col 39 of module M> | /\ d = 0 | /\ h = 0 | /\ x = 3
+4 4 0 4
+"#
+    }
+    Recorded {
+        name: "dead", option: "-deadlock", settings: r#"INIT Init
+NEXT Next"#
+        body: r#"VARIABLES x, y
+Init == x = 0 /\ y = {3,1}
+Next == x < 3 /\ x' = x+1 /\ y' = y \cup {x}"#
+        answer: r#"0
+initial 1 1
+success
+4 4 0 4
+"#
+    }
+    Recorded {
+        name: "deadinit", option: "-deadlock", settings: r#"INIT Init
+NEXT Next"#
+        body: r#"VARIABLE x
+Init == x = 0
+Next == x = 5 /\ x' = 1"#
+        answer: r#"0
+initial 1 1
+success
+1 1 0 1
+"#
+    }
+    Recorded {
+        name: "diff2", option: "-deadlock", settings: r#"INIT Init
+NEXT Next
+ALIAS Al2"#
+        body: r#"VARIABLES x, y, z
+Init == x = 0 /\ y = {1} /\ z = 5
+Next == x < 5 /\ x' = x + 1 /\ z' = 5 /\ y' = IF x % 2 = 0 THEN y \cup {x} ELSE y
+Al == [x |-> x, y |-> y, h |-> x \div 2, e |-> Head(<<>>)]
+Al2 == [x |-> x, y |-> y, h |-> x \div 2]"#
+        answer: r#"0
+initial 1 1
+success
+6 6 0 6
 "#
     }
 ]
