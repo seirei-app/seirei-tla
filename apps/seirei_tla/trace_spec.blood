@@ -1,0 +1,243 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/TraceExplorationSpec.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/output/SpecTraceExpressionWriter.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/output/AbstractSpecWriter.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/TLC.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the specification for a behavior that violates a safety property and
+// the names of its files only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace seirei_tla
+
+/// Where a trace exploration specification goes. It is a module that extends the root and has only the behavior of an
+/// error, and an ALIAS to add expressions to.
+struct TraceSpec {
+    folder: str
+    /// The name of the module.
+    name: str
+}
+
+/// What became of it.
+enum TraceSpecEnd {
+    Written { path: str }
+    /// No behavior with more than one state was reported.
+    NoBehavior
+    /// A variable has no value in the last state, so no module can have the behavior.
+    Incomplete
+}
+
+/// The files for the root module in `file`. `out` is the folder or the `.tla` file that the user asks for. Without it the
+/// files go beside the root. `seconds` counts from 1970.
+fn trace_spec_for(file: str, out: Option<str>, seconds: i64) -> TraceSpec {
+    let name = "${module_name_of(file)}_TTrace_$seconds"
+    let .Some(given) = out else { return TraceSpec { folder: folder_of(file), name } }
+    if !std.text.ascii_lower_str(given).ends_with(".tla") { return TraceSpec { folder: given.clone(), name } }
+    TraceSpec { folder: folder_of(given), name: module_name_of(given) }
+}
+
+priv fn folder_of(path: str) -> str {
+    let folder = std.path.parent(path) ?? ""
+    if folder == "" { "." } else { folder }
+}
+
+priv fn module_name_of(path: str) -> str {
+    let name = std.path.file_name(path) ?? path.clone()
+    if std.text.ascii_lower_str(name).ends_with(".tla") { name[0..name.len() - 4].clone() } else { name }
+}
+
+/// Whether the file has the name of a trace exploration specification. Those get none of their own unless asked.
+fn is_trace_spec(file: str) -> bool { module_name_of(file).contains("_TTrace") }
+
+/// The file with the behavior in the format of TLC, for a module that has too long a text. `after` is the number of
+/// postconditions on the command line.
+fn TraceSpec.binary(spec: TraceSpec, after: u64) -> check.TraceFile {
+    check.TraceFile { path: std.path.join(spec.folder, "${spec.name}.bin"), format: .Tlc, is_silent: true, after }
+}
+
+/// Writes the module for the first behavior of `traces`. `settings` is the configuration of `bound`, and `date` comes into
+/// the last line.
+fn write_trace_spec(
+    spec: TraceSpec
+    mut bound: model.Model
+    settings: config.Config
+    traces: [check.Trace]
+    date: str
+) -> TraceSpecEnd needs { eval.World, std.sys.Fs } fails { std.sys.IoError } {
+    if traces.is_empty() || traces[0].len() <= 1 { return .NoBehavior }
+    if traces[0].ends_incomplete() { return .Incomplete }
+    let path = std.path.join(spec.folder, "${spec.name}.tla")
+    let states = traces[0].texts(mut bound) catch { _ => fail std.sys.io(.Invalid, path) }
+    let text = trace_spec_text(spec.name, bound, settings, states, date)
+    std.sys.Fs.make_dir_all(spec.folder)?
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+    .Written { path }
+}
+
+/// The configuration that the file of a module holds after `---- CONFIG name ----`, up to the next line of `====`. The
+/// option `-config` can name such a file. `.None` if there is none.
+fn embedded_config(source: str, name: str) -> Option<str> {
+    let found: Option<str> = .None
+    for line in source.split("\n") {
+        if found is .Some(text) {
+            if line.starts_with("====") { return found }
+            found = .Some("$text$line\n")
+            continue
+        }
+        let words = [word.clone() for word in line.trim().split(" ") if word != ""]
+        if words.len() == 4 && is_rule(words[0], 4) && words[1] == "CONFIG" && words[2] == name && is_rule(words[3], 4) {
+            found = .Some("")
+        }
+    }
+    found
+}
+
+priv fn is_rule(word: str, least: u64) -> bool { word.len() >= least && word.replace("-", "") == "" }
+
+priv const MODULE_END: str = "=============================================================================\n"
+
+priv fn trace_spec_text(
+    name: str
+    bound: model.Model
+    settings: config.Config
+    states: [Vec<(str, str)>]
+    date: str
+) -> str {
+    let root = bound.spec.modules[bound.spec.root.index.to_u64()]
+    let variables = [bound.spec.name(.Variable(id)) for id in root.variables]
+    let unknown = [model_value.clone() for model_value in bound.model_values if !is_exported(root, model_value)]
+    let constants = if unknown.is_empty() { "" } else { ", ${root.name}_TEConstants" }
+    let extends = "${root.name}, Sequences, TLCExt, Toolbox, Naturals, TLC$constants"
+    let text = "---- MODULE $name ----\nEXTENDS $extends\n\n"
+    for (definition, module, value) in [("_expression", "TEExpression", "expression"), ("_trace", "TETrace", "trace")] {
+        let instance = "${root.name}_$module"
+        text.push("$definition ==\n    LET $instance == INSTANCE $instance\n    IN $instance!$value\n----\n\n")
+    }
+    push_invariant(states[states.len() - 1], mut text)
+    push_behavior(name, variables, mut text)
+    text.push(MODULE_END)
+    push_expression_module(root.name, extends, variables, mut text)
+    push_trace_modules(name, root.name, constants, states, mut text)
+    if !unknown.is_empty() {
+        text.push("$MODULE_END\n---- MODULE ${root.name}_TEConstants ----\nEXTENDS ${root.name}\n\n")
+        text.push("CONSTANTS ${std.text.join(unknown, ", ")}\n\n")
+    }
+    push_configuration(name, bound, settings, mut text)
+    text.push("$MODULE_END\\* Generated on $date")
+    text
+}
+
+/// Whether a module that extends `root` knows the name.
+priv fn is_exported(root: sema.Module, name: str) -> bool {
+    root.scope.names.lookup(name) is .Some(entry) && !entry.local
+}
+
+/// Says that the last state never comes.
+priv fn push_invariant(last: [(str, str)], mut text: str) {
+    text.push("_inv ==\n    ~(\n        TLCGet(\"level\") = Len(_TETrace)")
+    for (variable, value) in last { text.push("\n        /\\\n        $variable = ($value)") }
+    text.push("\n    )\n----\n\n")
+}
+
+priv fn push_behavior(name: str, variables: [str], mut text: str) {
+    text.push("_init ==\n")
+    for variable in variables { text.push("    /\\ $variable = _TETrace[1].$variable\n") }
+    text.push("----\n\n_next ==\n    /\\ \\E i,j \\in DOMAIN _TETrace:\n        /\\ \\/ /\\ j = i + 1\n")
+    text.push("              /\\ i = TLCGet(\"level\")\n")
+    for variable in variables {
+        text.push("        /\\ $variable  = _TETrace[i].$variable\n        /\\ $variable' = _TETrace[j].$variable\n")
+    }
+    text.push("""
+
+        \\* Uncomment the ASSUME below to write the states of the error trace
+        \\* to the given file in Json format. Note that you can pass any tuple
+        \\* to `JsonSerialize`. For example, a sub-sequence of _TETrace.
+            \\* ASSUME
+            \\*     LET J == INSTANCE Json
+            \\*         IN J!JsonSerialize("$name.json", _TETrace)
+
+
+        """)
+}
+
+/// The module with the ALIAS, which has the variables and examples of what to add.
+priv fn push_expression_module(root: str, extends: str, variables: [str], mut text: str) {
+    let module = "${root}_TEExpression"
+    text.push("\n Note that you can extract this module `$module`\n")
+    text.push("  to a dedicated file to reuse `expression` (the module in the \n")
+    text.push("  dedicated `$module.tla` file takes precedence \n  over the module `$module` below).\n\n")
+    text.push("---- MODULE $module ----\nEXTENDS $extends\n\nexpression == \n    [\n")
+    text.push("        \\* To hide variables of the `$root` spec from the error trace,\n")
+    text.push("        \\* remove the variables below.  The trace will be written in the order\n")
+    text.push("        \\* of the fields of this record.\n")
+    for i in 0..variables.len() {
+        text.push("        ${if i == 0 { "" } else { "," }}${variables[i]} |-> ${variables[i]}\n")
+    }
+    text.push("        \n        \\* Put additional constant-, state-, and action-level expressions here:\n")
+    text.push("        \\* ,_stateNumber |-> _TEPosition\n")
+    if !variables.is_empty() {
+        let some = variables[0]
+        text.push("        \\* ,_${some}Unchanged |-> $some = $some'\n        \n")
+        text.push("        \\* Format the `$some` variable as Json value.\n        \\* ,_${some}Json |->\n")
+        text.push("        \\*     LET J == INSTANCE Json\n        \\*     IN J!ToJson($some)\n        \n")
+        text.push("        \\* Lastly, you may build expressions over arbitrary sets of states by\n")
+        text.push("        \\* leveraging the _TETrace operator.  For example, this is how to\n")
+        text.push("        \\* count the number of times a spec variable changed up to the current\n")
+        text.push("        \\* state in the trace.\n        \\* ,_${some}ModCount |->\n")
+        text.push("        \\*     LET F[s \\in DOMAIN _TETrace] ==\n        \\*         IF s = 1 THEN 0\n")
+        text.push("        \\*         ELSE IF _TETrace[s].$some # _TETrace[s-1].$some\n")
+        text.push("        \\*             THEN 1 + F[s-1] ELSE F[s-1]\n        \\*     IN F[_TEPosition - 1]\n")
+    }
+    text.push("    ]\n\n$MODULE_END\n\n\n")
+}
+
+/// The module with the states, and before it the same one for the binary file, as a comment.
+priv fn push_trace_modules(name: str, root: str, constants: str, states: [Vec<(str, str)>], mut text: str) {
+    let module = "${root}_TETrace"
+    text.push("Parsing and semantic processing can take forever if the trace below is long.\n")
+    text.push(" In this case, it is advised to uncomment the module below to deserialize the\n")
+    text.push(" trace from a generated binary file.\n\n\\*\n\\*---- MODULE $module ----\n")
+    text.push("\\*EXTENDS $root, IOUtils, TLC$constants\n\\*\n")
+    text.push("\\*trace == IODeserialize(\"$name.bin\", TRUE)\n\\*\n\\*$MODULE_END\\*\n\n")
+    text.push("---- MODULE $module ----\nEXTENDS $root, TLC$constants\n\ntrace == \n    <<\n")
+    let records: Vec<str> = []
+    for state in states {
+        records.push("    ([${std.text.join(["$variable |-> $value" for (variable, value) in state], ",")}])")
+    }
+    text.push("${std.text.join(records, ",\n")}\n    >>\n----\n\n\n")
+}
+
+/// The configuration, which stands after the modules in the same file.
+priv fn push_configuration(name: str, bound: model.Model, settings: config.Config, mut text: str) {
+    text.push("$MODULE_END\n---- CONFIG $name ----\n")
+    if !settings.constants.is_empty() {
+        text.push("CONSTANTS\n")
+        for definition in settings.constants { text.push("    ${constant_text(definition)}\n") }
+        for model_value in bound.model_values { text.push("    $model_value = $model_value\n") }
+    }
+    text.push("\nINVARIANT\n    _inv\n\nCHECK_DEADLOCK\n    \\* CHECK_DEADLOCK off because of PROPERTY or INVARIANT above.\n    FALSE\n")
+    text.push("\nINIT\n    _init\n\nNEXT\n    _next\n\nCONSTANT\n    _TETrace <- _trace\n\nALIAS\n    _expression\n")
+}
+
+priv fn constant_text(definition: config.Definition) -> str {
+    let module = if definition.module is .Some(name) { "[ ${name.text} ] " } else { "" }
+    match definition.meaning {
+        .Replacement(by) => "${definition.name.text} <- $module${by.text}"
+        .Value { arguments, value: result } => {
+            let list = if arguments.is_empty() { "" } else { " ( ${std.text.join([config_text(one) for one in arguments], " , ")} )" }
+            "${definition.name.text}$list = $module${config_text(result)}"
+        }
+    }
+}
+
+priv fn config_text(from: config.Value) -> str {
+    match from {
+        .Number(number) => "$number"
+        .String(text) => "\"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t")}\""
+        .Boolean(answer) => if answer { "TRUE" } else { "FALSE" }
+        .ModelValue(name) => name.clone()
+        .Set(elements) => if elements.is_empty() { "{ }" } else { "{ ${std.text.join([config_text(one) for one in elements], " , ")} }" }
+    }
+}
