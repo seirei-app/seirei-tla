@@ -1,162 +1,330 @@
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/trans.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/PcalParams.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/ParseAlgorithm.java
 // MIT license, see THIRD-PARTY-NOTICES.md
 namespace pcal
 
-/// The versions whose algorithms mean what they mean today, as the translator counts them.
-/// Its own version, 1.12, comes out as 1120 and turns on the rules from before 1.5.
-priv const OLDEST_VERSION: u64 = 1600
-priv const NEWEST_VERSION: u64 = 1903
-
-/// Reads the first `PlusCal options (...)` of the file on top of the options of the caller.
-priv fn options_in_file(source: [u8], caller: Options) -> Options fails { Error } {
-    let options = caller.clone()
-    if options_start(source) is .Some(start) {
-        apply_options(source, option_words(source, start)?, mut options)?
-    }
-    if options.termination && options.fairness is .Unset { options.fairness = .Weak }
-    options
+/// The options of a translation, and those that only concern the files around it.
+@derive(Eq, Show)
+pub struct Settings {
+    pub options: Options = Options {}
+    /// Writes a `.cfg` file for the model checker. `-nocfg` turns this off.
+    pub writes_config: bool = true
+    /// Keeps the file from before the translation as `.old`. `-noold` turns this off.
+    pub keeps_old: bool = true
+    /// `-reportLabels`
+    pub reports_labels: bool = false
 }
 
-/// The byte after the parenthesis that opens the options.
-///
-/// Text such as "the PlusCal options below" is prose. The translator prints an error there, looks no
-/// further and still translates the algorithm without options.
-priv fn options_start(source: [u8]) -> Option<u64> {
-    let at = skip_space(source, 0)
-    while at < source.len() {
-        let is_product = starts_word(source, at, "PlusCal")
-        at = skip_space(source, end_of_word(source, at))
-        if is_product && starts_word(source, at, "options") && !is_digit_at(source, at + 7) {
-            let open = skip_space(source, at + 7)
-            return if source[open..].starts_with(b"(") { .Some(open + 1) } else { .None }
+/// Why an option is not accepted.
+@derive(Eq)
+pub enum OptionError {
+    Unknown(str)
+    Unsupported { option: str, reason: str }
+    InvalidValue { option: str, expected: str }
+    /// A second fairness option.
+    Conflict(str)
+}
+
+impl std.Show for OptionError {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .Unknown(option) => s.push("the option `$option` does not exist"),
+            .Unsupported { option, reason } => push_unsupported(mut s, option, reason),
+            .InvalidValue { option, expected } => s.push("the option `$option` needs $expected"),
+            .Conflict(option) => s.push("the option `$option` follows another fairness option"),
         }
+    }
+}
+
+priv fn push_unsupported(mut s: str, option: str, reason: str) {
+    s.push("the option `$option` is not supported, because $reason")
+}
+
+/// Reads the flags of a command line. The name of the file is not one of them.
+///
+/// `-unixEOL` is accepted and changes nothing, because every line ends in `\n`.
+pub fn parse_flags(flags: [str]) -> Settings fails { OptionError } {
+    let settings = Settings {}
+    match try apply_options(flags, .CommandLine, mut settings) {
+        .Ok(_) => settings,
+        .Err(mistake) => fail mistake.error,
+    }
+}
+
+priv struct Flag {
+    /// Without its dash.
+    priv name: str
+    priv scope: Flag.Scope
+    priv effect: Flag.Effect
+}
+
+@derive(Copy, Eq)
+priv enum Flag.Scope {
+    /// In a file, it does not need the dash.
+    Everywhere
+    /// Also in a file, it needs the dash.
+    Dashed
+    CommandLine
+}
+
+@derive(Copy, Eq)
+priv enum Flag.Effect {
+    AddLabels
+    ReportLabels
+    LabelRoot
+    Fairness(Options.Fairness)
+    Termination
+    NoDoneDisjunct
+    Version
+    LineWidth
+    NoConfig
+    NoOld
+    Nothing
+    TranslateBySpecification
+    WriteTree
+    Debug
+}
+
+priv const FLAGS: [Flag; 20] = [
+    Flag { name: "label", scope: .Everywhere, effect: .AddLabels },
+    Flag { name: "reportLabels", scope: .CommandLine, effect: .ReportLabels },
+    Flag { name: "labelRoot", scope: .Everywhere, effect: .LabelRoot },
+    Flag { name: "nof", scope: .Everywhere, effect: .Fairness(.None) },
+    Flag { name: "wf", scope: .Everywhere, effect: .Fairness(.Weak) },
+    Flag { name: "sf", scope: .Everywhere, effect: .Fairness(.Strong) },
+    Flag { name: "wfNext", scope: .Everywhere, effect: .Fairness(.WeakNext) },
+    Flag { name: "termination", scope: .Everywhere, effect: .Termination },
+    Flag { name: "noDoneDisjunct", scope: .Everywhere, effect: .NoDoneDisjunct },
+    Flag { name: "version", scope: .Everywhere, effect: .Version },
+    Flag { name: "lineWidth", scope: .Dashed, effect: .LineWidth },
+    Flag { name: "nocfg", scope: .Dashed, effect: .NoConfig },
+    Flag { name: "noold", scope: .Dashed, effect: .NoOld },
+    Flag { name: "unixEOL", scope: .CommandLine, effect: .Nothing },
+    Flag { name: "spec", scope: .Everywhere, effect: .TranslateBySpecification },
+    Flag { name: "myspec", scope: .Everywhere, effect: .TranslateBySpecification },
+    Flag { name: "spec2", scope: .CommandLine, effect: .TranslateBySpecification },
+    Flag { name: "myspec2", scope: .CommandLine, effect: .TranslateBySpecification },
+    Flag { name: "writeAST", scope: .CommandLine, effect: .WriteTree },
+    Flag { name: "debug", scope: .CommandLine, effect: .Debug },
+]
+
+@derive(Copy, Eq)
+priv enum OptionSource { CommandLine, File }
+
+priv fn effect_of(word: str, source: OptionSource) -> Option<Flag.Effect> {
+    let has_dash = word.starts_with("-")
+    let name = if has_dash { word[1..].clone() } else { word.clone() }
+    for flag in FLAGS {
+        if flag.name != name { continue }
+        let fits = match source {
+            .CommandLine => has_dash,
+            .File => flag.scope is .Everywhere || (flag.scope is .Dashed && has_dash),
+        }
+        if fits { return .Some(flag.effect) }
     }
     .None
 }
 
-priv struct OptionWord {
-    priv text: str
-    priv offset: u64
+priv struct Mistake {
+    /// Which word is wrong.
+    priv index: u64
+    priv error: OptionError
 }
 
-priv fn option_words(source: [u8], start: u64) -> Vec<OptionWord> fails { Error } {
-    let words: Vec<OptionWord> = []
-    let at = start
-    loop {
-        at = skip_space(source, at)
-        if at == source.len() { fail error_at(position_at(source, start - 1), .UnclosedBracket("(")) }
-        if source[at] == ')' { return words }
-        let end = at
-        while end < source.len() && !is_space(source[end]) && source[end] != ',' && source[end] != ')' { end += 1 }
-        if end > at { words.push(OptionWord { text: std.text.from_utf8_lossy(source[at..end]), offset: at }) }
-        at = if end > at { end } else { at + 1 }
-    }
-}
-
-priv fn apply_options(source: [u8], words: Vec<OptionWord>, mut options: Options) fails { Error } {
+/// Keeps what it read before a mistake, as the translator does.
+priv fn apply_options(words: [str], source: OptionSource, mut settings: Settings) fails { Mistake } {
     let has_fairness = false
     let index: u64 = 0
     while index < words.len() {
-        let word = words[index].text.clone()
-        let position = position_at(source, words[index].offset)
-        let value = if index + 1 < words.len() { words[index + 1].text.clone() } else { "" }
-        index += 1
-        let has_dash = word.starts_with("-")
-        let name = if has_dash { word[1..].clone() } else { word.clone() }
-        if fairness_named(name) is .Some(fairness) {
-            if has_fairness { fail error_at(position, .ConflictingOption(word)) }
-            has_fairness = true
-            options.fairness = fairness
-            continue
+        let word = words[index].clone()
+        let at = index
+        let .Some(effect) = effect_of(word, source) else { fail Mistake { index: at, error: .Unknown(word) } }
+        let value: str = ""
+        if effect is .LabelRoot | .Version | .LineWidth {
+            index += 1
+            if index < words.len() { value = words[index].clone() }
         }
-        match name {
-            "label" => options.labels = .Added,
-            "termination" => options.termination = true,
-            "noDoneDisjunct" => options.done_disjunct = false,
-            "labelRoot" => {
-                if !is_label_root(value) { fail error_at(position, .InvalidOptionValue(word)) }
-                options.label_root = value
-                index += 1
+        index += 1
+        match effect {
+            .AddLabels => settings.options.labels = .Added,
+            .ReportLabels => {
+                settings.options.labels = .Added
+                settings.reports_labels = true
             },
-            "version" => {
-                let .Some(version) = version_number(value) else { fail error_at(position, .InvalidOptionValue(word)) }
-                if version > NEWEST_VERSION { fail error_at(position, .InvalidOptionValue(word)) }
-                if version < OLDEST_VERSION { fail error_at(position, .UnsupportedOption("$word $value")) }
-                index += 1
+            .LabelRoot => {
+                if !is_label_root(value) {
+                    let expected = "a name that starts with a letter and has only letters, digits and `_`"
+                    fail Mistake { index: at, error: .InvalidValue { option: word, expected } }
+                }
+                settings.options.label_root = value
             },
-            "spec" | "myspec" => fail error_at(position, .UnsupportedOption(word)),
-            "noold" | "nocfg" if has_dash => (),
-            "lineWidth" if has_dash => {
-                if (std.num.parse_i32(value) ?? 0) < 60 { fail error_at(position, .InvalidOptionValue(word)) }
-                index += 1
+            .Fairness(fairness) => {
+                if has_fairness { fail Mistake { index: at, error: .Conflict(word) } }
+                has_fairness = true
+                settings.options.fairness = fairness
             },
-            _ => fail error_at(position, .UnknownOption(word)),
+            .Termination => settings.options.termination = true,
+            .NoDoneDisjunct => settings.options.done_disjunct = false,
+            .Version => {
+                let version = version_number(value) ?? NEWEST_VERSION + 1
+                if version > NEWEST_VERSION {
+                    fail Mistake { index: at, error: .InvalidValue { option: word, expected: "a version up to 1.903, such as `1.8`" } }
+                }
+                settings.options.version = version
+            },
+            .LineWidth => {
+                let width = std.num.parse_i32(value) ?? 0
+                if width < 60 {
+                    fail Mistake { index: at, error: .InvalidValue { option: word, expected: "a number from 60" } }
+                }
+                settings.options.line_width = width.to_u64()
+            },
+            .NoConfig => settings.writes_config = false,
+            .NoOld => settings.keeps_old = false,
+            .Nothing => (),
+            .TranslateBySpecification => {
+                let reason = "it runs a translator written in TLA+, which covers neither processes nor procedures"
+                fail Mistake { index: at, error: .Unsupported { option: word, reason } }
+            },
+            .WriteTree => {
+                let reason = "it writes the syntax tree of `pcal.trans` in place of a translation"
+                fail Mistake { index: at, error: .Unsupported { option: word, reason } }
+            },
+            .Debug => {
+                let reason = "it only adds places to the syntax tree of `pcal.trans`"
+                fail Mistake { index: at, error: .Unsupported { option: word, reason } }
+            },
         }
     }
+    settle(mut settings)
 }
 
-priv fn fairness_named(name: str) -> Option<Options.Fairness> {
-    match name {
-        "nof" => .Some(.None),
-        "wf" => .Some(.Weak),
-        "sf" => .Some(.Strong),
-        "wfNext" => .Some(.WeakNext),
-        _ => .None,
-    }
+/// `-termination` needs fairness, so it chooses one when the author did not.
+priv fn settle(mut settings: Settings) {
+    if settings.options.termination && settings.options.fairness is .Unset { settings.options.fairness = .Weak }
 }
 
 priv fn is_label_root(text: str) -> bool {
-    if text.is_empty() || !is_letter(text.byte(0)) { return false }
-    let bytes: [u8] = text
-    for byte in bytes {
-        if !is_letter(byte) && !is_digit(byte) && byte != '_' { return false }
-    }
-    true
+    !text.is_empty() && is_letter(text.byte(0)) && text.skip_bytes(0) { byte => is_word(byte) } == text.len()
 }
 
-/// 1000 times the version, which has at most three digits after its point.
+/// The version of the translator itself is 1.12, which comes out as 1120. So it turns on the rules
+/// from before 1.5, and so does 1.11.
+priv const NEWEST_VERSION: u64 = 1903
+
+/// 1000 times the version. It has at most three digits after its first point, and the translator
+/// ignores every other point.
 priv fn version_number(text: str) -> Option<u64> {
     let number: u64 = 0
-    let decimals: Option<u64> = .None
+    let has_point = false
+    let missing: u64 = 3
     let bytes: [u8] = text
     for byte in bytes {
-        if byte == '.' && decimals.is_none() {
-            decimals = .Some(0)
-        } else if is_digit(byte) && number < 1_000_000 {
+        if byte == '.' {
+            has_point = true
+        } else if is_digit(byte) && number < 1_000_000 && (!has_point || missing > 0) {
             number = number * 10 + (byte - '0').to_u64()
-            if decimals is .Some(count) { decimals = .Some(count + 1) }
+            if has_point { missing -= 1 }
         } else {
             return .None
         }
     }
-    let count = decimals ?? 0
-    if text.is_empty() || count > 3 { return .None }
-    for _ in count..3 { number *= 10 }
+    if text.is_empty() { return .None }
+    for _ in 0..missing { number *= 10 }
     .Some(number)
 }
 
-/// Whether `word` is at `at` and no letter or underscore follows it.
-priv fn starts_word(source: [u8], at: u64, word: str) -> bool {
-    let end = at + word.len()
-    source[at..].starts_with(word) && (end == source.len() || !(is_letter(source[end]) || source[end] == '_' || source[end] >= 128))
+/// Reads the first `PlusCal options (...)` of the file on top of `settings`.
+///
+/// The translator prints an error for a wrong option, and then it goes on without the rest of them.
+/// So this warns. Only an option that would start another translator is an error.
+priv fn apply_options_in_file(lines: [str], mut settings: Settings, mut warnings: Vec<Warning>) fails { Error } {
+    let .Some(cursor) = find_options(lines) else { return }
+    let start = cursor.position(lines)
+    cursor.offset += "options".len()
+    cursor.skip_spaces(lines)
+    if !cursor.is_at(lines, "(") {
+        warnings.push(Warning { position: start, text: "no option is read, because `PlusCal options` has no `(` after it" })
+        return
+    }
+    let open = cursor.position(lines)
+    cursor.offset += 1
+    let words: Vec<str> = []
+    let positions: Vec<syntax.Position> = []
+    loop {
+        cursor.skip_spaces(lines)
+        if cursor.line == lines.len() {
+            warnings.push(Warning { position: open, text: "no option is read, because nothing closes this `(`" })
+            return
+        }
+        if cursor.is_at(lines, ")") { break }
+        let line = lines[cursor.line]
+        let end = line.skip_bytes(cursor.offset) { byte => byte != ' ' && byte != ',' && byte != ')' }
+        if end == cursor.offset {
+            cursor.offset += 1
+            continue
+        }
+        words.push(line[cursor.offset..end].clone())
+        positions.push(cursor.position(lines))
+        cursor.offset = end
+    }
+    apply_options(words, .File, mut settings) catch {
+        Mistake { index, error } => {
+            if error is .Unsupported { option, reason } {
+                fail error_at(positions[index], .UnsupportedOption { option: option.clone(), reason: reason.clone() })
+            }
+            warnings.push(Warning { position: positions[index], text: "$error, so the options from here on are ignored" })
+        },
+    }
 }
 
-priv fn is_digit_at(source: [u8], at: u64) -> bool { at < source.len() && is_digit(source[at]) }
-
-priv fn end_of_word(source: [u8], start: u64) -> u64 {
-    let at = start
-    while at < source.len() && !is_space(source[at]) { at += 1 }
-    at
+/// A place in the prepared lines, or behind the last one.
+@derive(Copy)
+priv struct Cursor {
+    priv line: u64
+    priv offset: u64
 }
 
-priv fn skip_space(source: [u8], start: u64) -> u64 {
-    let at = start
-    while at < source.len() && is_space(source[at]) { at += 1 }
-    at
+priv fn Cursor.is_at(cursor: Cursor, lines: [str], text: str) -> bool {
+    cursor.line < lines.len() && lines[cursor.line].matches_at(cursor.offset, text)
 }
 
-priv fn is_space(byte: u8) -> bool { byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r' }
+priv fn Cursor.skip_spaces(mut cursor: Cursor, lines: [str]) {
+    while cursor.line < lines.len() {
+        let line = lines[cursor.line]
+        cursor.offset = line.skip_bytes(cursor.offset) { byte => byte == ' ' }
+        if cursor.offset < line.len() { return }
+        cursor = Cursor { line: cursor.line + 1, offset: 0 }
+    }
+}
 
-priv fn is_digit(byte: u8) -> bool { byte >= '0' && byte <= '9' }
+/// The old translation is still in the lines here, so an index is a line of the file.
+priv fn Cursor.position(cursor: Cursor, lines: [str]) -> syntax.Position {
+    syntax.Position { line: cursor.line + 1, column: column_at(lines[cursor.line], cursor.offset) }
+}
 
-priv fn is_letter(byte: u8) -> bool { (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') }
+/// Where the word `options` is after the word `PlusCal`.
+priv fn find_options(lines: [str]) -> Option<Cursor> {
+    let cursor = Cursor { line: 0, offset: 0 }
+    cursor.skip_spaces(lines)
+    while cursor.line < lines.len() {
+        let line = lines[cursor.line]
+        let is_product = cursor.is_at(lines, "PlusCal") && !continues_word(line, cursor.offset + "PlusCal".len(), false)
+        cursor.offset = line.skip_bytes(cursor.offset) { byte => byte != ' ' }
+        cursor.skip_spaces(lines)
+        if !is_product || !cursor.is_at(lines, "options") { continue }
+        if !continues_word(lines[cursor.line], cursor.offset + "options".len(), true) { return .Some(cursor) }
+    }
+    .None
+}
+
+/// Whether a letter, an underscore or, with `counts_digits`, a digit is at `at`. Java looks at one
+/// UTF-16 unit, so no character outside the Basic Multilingual Plane is a letter.
+priv fn continues_word(text: str, at: u64, counts_digits: bool) -> bool {
+    if at == text.len() { return false }
+    let character = std.text.decode_char(text, at).c
+    let code: u32 = character
+    if code >= 0x10000 { return false }
+    character == '_' || if counts_digits { std.text.is_alphanumeric(character) } else { std.text.is_alphabetic(character) }
+}

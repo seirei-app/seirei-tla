@@ -1,0 +1,169 @@
+namespace pcal
+
+/// Whether `old` is the translation of the algorithm in `source`, wherever the algorithm was in the file.
+///
+/// A flag of the command line leaves no trace in the file. This allows for `-label`, `-labelRoot` and
+/// `-lineWidth`, which leave the meaning of the translation alone. Any other one looks as if the author
+/// had deleted the option from the file, so it counts as a change.
+priv fn is_translation_of(source: [u8], old: [str]) -> bool {
+    let options = Options { labels: .Added }
+    let fresh = fresh_translation(source, options) catch { Error { .. } => return false }
+    let .Some((new_word, old_word)) = first_difference_in(fresh.generated, old) else { return true }
+    let .Some(root) = other_root(fresh.added, new_word, old_word) else { return false }
+    options.label_root = root
+    let renamed = fresh_translation(source, options) catch { Error { .. } => return false }
+    first_difference_in(renamed.generated, old).is_none()
+}
+
+priv struct Fresh {
+    priv generated: Generated
+    priv added: Vec<MissingLabel>
+}
+
+priv fn fresh_translation(source: [u8], options: Options) -> Fresh fails { Error } {
+    let .Some(algorithm) = parse(source, options)? else {
+        fail error_at(syntax.Position { line: 1, column: 1 }, .NoAlgorithm)
+    }
+    Fresh { generated: generate(algorithm)?, added: algorithm.added_labels.clone() }
+}
+
+/// The root in `old_word`, when `new_word` is an added label with the same number.
+priv fn other_root(added: Vec<MissingLabel>, new_word: str, old_word: str) -> Option<str> {
+    let name = new_word.replace("\"", "")
+    let old_name = old_word.replace("\"", "")
+    if added.find_index({ label => label.name == name }).is_none() { return .None }
+    let end = name.len()
+    while end > 0 && is_digit(name.byte(end - 1)) { end -= 1 }
+    let number = name[end..].clone()
+    if !old_name.ends_with(number) { return .None }
+    let root = old_name[..old_name.len() - number.len()].clone()
+    if is_label_root(root) { .Some(root) } else { .None }
+}
+
+/// The first words that differ, or `.None` when `old` says the same as `generated`.
+priv fn first_difference_in(generated: Generated, old: [str]) -> Option<(str, str)> {
+    if std.slice.eq(generated.lines.view_of(), old) { return .None }
+    let .Some(new_words) = words_of(generated.lines, generated.joins) else { return .Some(("", "")) }
+    let .Some(old_words) = words_of(old, generated.joins) else { return .Some(("", "")) }
+    for index in 0..std.num.max(new_words.len(), old_words.len()) {
+        let new_word = new_words.get_cloned(index) ?? ""
+        let old_word = old_words.get_cloned(index) ?? ""
+        if new_word != old_word { return .Some((new_word, old_word)) }
+    }
+    .None
+}
+
+/// What a translation says, without what depends on the place of the algorithm, on the line width or on
+/// the version of the translator. `.None` when it has text that is not TLA+.
+///
+/// Comments and spaces are left out. A junction list keeps its structure, with a word for its start,
+/// for each item and for its end.
+priv fn words_of(lines: [str], joins: [str]) -> Option<Vec<str>> {
+    let text = "---- MODULE M\n"
+    push_lines(mut text, lines)
+    let lexed = syntax.lex(text) catch { syntax.Error { .. } => return .None }
+    let tokens = lexed.tokens.view_of()[2..]
+    let words: Vec<str> = []
+    let lists = OpenLists { open: [], after_operand: false }
+    let in_join = false
+    let index: u64 = 0
+    while index < tokens.len() {
+        let token = tokens[index]
+        let word = text[token.span.start..token.span.end].clone()
+        let is_place = token.kind is .String && word.starts_with("\"Failure of assertion at line ")
+        index += 1
+        if token.position.column == 1 && token.kind is .Identifier { in_join = has(joins, word) }
+        // The line width decides whether the message starts a line, so it ends no list.
+        if !is_place { lists.end_before(token, mut words) }
+        if token.kind is .Operator(.And | .Or) {
+            if !in_join { words.push("$word${lists.role_of(token)}") }
+            lists.after_operand = false
+            continue
+        }
+        lists.after_operand = ends_operand(token.kind)
+        // The message has the place of the statement.
+        if is_place { word = "\"Failure of assertion" }
+        words.push(word.clone())
+        if !lists_variables(words) { continue }
+        // The order of the variables changed in June 2024, when the translator put `pc` first.
+        let names: Vec<str> = []
+        while index < tokens.len() && tokens[index].kind is .Identifier {
+            names.push(text[tokens[index].span.start..tokens[index].span.end].clone())
+            index += 1
+            if index == tokens.len() || !(tokens[index].kind is .Punctuation(.Comma)) { break }
+            index += 1
+        }
+        names.sort()
+        words.append_move(names)
+    }
+    .Some(words)
+}
+
+/// The brackets and junction lists around a token. As in TLA+, a `/\` or `\/` starts a list where an
+/// operand can start, and the list ends before the first token that is not to the right of its bullet.
+priv struct OpenLists {
+    priv open: Vec<OpenLists.Entry>
+    priv after_operand: bool
+}
+
+@derive(Copy)
+priv enum OpenLists.Entry {
+    /// Also `IF` up to `THEN`, `THEN` up to `ELSE`, and `LET` up to `IN`.
+    Bracket
+    List { kind: syntax.Token.Kind, column: u64 }
+}
+
+priv fn OpenLists.end_before(mut lists: OpenLists, token: syntax.Token, mut words: Vec<str>) {
+    let closes = match token.kind {
+        .Punctuation(
+            .RightParen | .RightBracket | .RightBracketUnderscore | .RightBrace | .RightAngle | .RightAngleUnderscore,
+        ) => true,
+        .Keyword(.Then | .Else | .In) => true,
+        _ => false,
+    }
+    while lists.open.len() > 0 {
+        if lists.open[lists.open.len() - 1] is .List { kind, column } {
+            let is_item = token.kind == kind && token.position.column == column
+            if !closes && (token.position.column > column || is_item) { break }
+            words.push("end of list")
+        } else if !closes {
+            break
+        } else {
+            lists.open.truncate(lists.open.len() - 1)
+            break
+        }
+        lists.open.truncate(lists.open.len() - 1)
+    }
+    let opens = match token.kind {
+        .Punctuation(.LeftParen | .LeftBracket | .LeftBrace | .LeftAngle) | .Keyword(.If | .Then | .Let) => true,
+        _ => false,
+    }
+    if opens { lists.open.push(.Bracket) }
+}
+
+/// What a `/\` or `\/` is, after `end_before`.
+priv fn OpenLists.role_of(mut lists: OpenLists, token: syntax.Token) -> str {
+    if lists.open.len() > 0 && lists.open[lists.open.len() - 1] is .List { kind, column }
+        && kind == token.kind && column == token.position.column { return " item" }
+    if lists.after_operand { return "" }
+    lists.open.push(.List { kind: token.kind, column: token.position.column })
+    " list"
+}
+
+priv fn ends_operand(kind: syntax.Token.Kind) -> bool {
+    match kind {
+        .Identifier | .Integer(_) | .Decimal | .String => true,
+        .Punctuation(.RightParen | .RightBracket | .RightBrace | .RightAngle | .At) => true,
+        .Operator(.Prime | .CaretPlus | .CaretAsterisk | .CaretHash) => true,
+        _ => false,
+    }
+}
+
+/// Whether variables of the translation follow: after `VARIABLES`, `vars == <<` or `UNCHANGED <<`.
+priv fn lists_variables(words: Vec<str>) -> bool {
+    let count = words.len()
+    let last = words[count - 1]
+    if last == "VARIABLES" { return true }
+    if last != "<<" || count < 2 { return false }
+    words[count - 2] == "UNCHANGED" || (count > 2 && words[count - 2] == "==" && words[count - 3] == "vars")
+}

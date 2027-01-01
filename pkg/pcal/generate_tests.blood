@@ -1,0 +1,1867 @@
+namespace pcal
+
+/// The module around an algorithm. The algorithm starts at line 3.
+priv fn module_with(algorithm: str) -> str { "---- MODULE M ----\n(*\n$algorithm\n*)\n====\n" }
+
+priv fn translate(source: str, options: Options) -> Generated needs { std.test.Asserts } fails { Error } {
+    let .Some(algorithm) = parse(source, options)? else {
+        std.test.fail_msg("no algorithm in: $source")
+        fail error_at(syntax.Position { line: 1, column: 1 }, .NoVariables)
+    }
+    generate(algorithm)?
+}
+
+/// `want` is what the PlusCal translator writes, from the first marker up to the second one.
+priv fn expect_translation(source: str, want: str, options: Options = Options {}) needs { std.test.Asserts } {
+    match try translate(source, options) {
+        .Ok(found) => {
+            let text = "\\* BEGIN TRANSLATION (chksum(pcal) = \"${found.algorithm_checksum}\" /\\ chksum(tla) = \"${found.translation_checksum}\")"
+            for line in found.lines { text.push("\n$line") }
+            std.test.assert_eq_str(source, text, want)
+        },
+        .Err(error) => std.test.fail_msg("$error, in: $source"),
+    }
+}
+
+priv fn expect_untranslated(algorithm: str, want: str) needs { std.test.Asserts } {
+    match try translate(module_with(algorithm), Options {}) {
+        .Ok(_) => std.test.fail_msg("accepted: $algorithm"),
+        .Err(error) => std.test.assert_eq_str(algorithm, "$error", want),
+    }
+}
+
+test "translates an algorithm without processes" {
+    expect_translation(module_with(r#"--algorithm A
+variables x = 0, y \in 1..3;
+begin
+a: if x = 0 then x := y + 1; else skip; end if;
+   either await y > 1; y := 1; or print <<x, "s">>; end either;
+b: while x < 3 do x := x + 1; end while;
+   with v \in {1, 2}, w = v do y := v + w; end with;
+end algorithm"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "12946cfc" /\ chksum(tla) = "e51af341")
+VARIABLES pc, x, y
+
+vars == << pc, x, y >>
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ y \in 1..3
+        /\ pc = "a"
+
+a == /\ pc = "a"
+     /\ IF x = 0
+           THEN /\ x' = y + 1
+           ELSE /\ TRUE
+                /\ x' = x
+     /\ \/ /\ y > 1
+           /\ y' = 1
+        \/ /\ PrintT(<<x', "s">>)
+           /\ y' = y
+     /\ pc' = "b"
+
+b == /\ pc = "b"
+     /\ IF x < 3
+           THEN /\ x' = x + 1
+                /\ pc' = "b"
+                /\ y' = y
+           ELSE /\ \E v \in {1, 2}:
+                     LET w == v IN
+                       y' = v + w
+                /\ pc' = "Done"
+                /\ x' = x
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == a \/ b
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#)
+}
+
+test "translates a procedure with recursion" {
+    expect_translation(module_with(r#"--algorithm A {
+variable r = 1;
+procedure fact(n = 0) variables m = 2; k; {
+ f1: if (n = 0) { return } else { m := n; f3: call fact(n - 1) };
+ f2: r := r * m;
+     return }
+{ a: call fact(3); b: skip } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "583e9622" /\ chksum(tla) = "28a74193")
+CONSTANT defaultInitValue
+VARIABLES pc, r, stack, n, m, k
+
+vars == << pc, r, stack, n, m, k >>
+
+Init == (* Global variables *)
+        /\ r = 1
+        (* Procedure fact *)
+        /\ n = 0
+        /\ m = 2
+        /\ k = defaultInitValue
+        /\ stack = << >>
+        /\ pc = "a"
+
+f1 == /\ pc = "f1"
+      /\ IF n = 0
+            THEN /\ pc' = Head(stack).pc
+                 /\ m' = Head(stack).m
+                 /\ k' = Head(stack).k
+                 /\ n' = Head(stack).n
+                 /\ stack' = Tail(stack)
+            ELSE /\ m' = n
+                 /\ pc' = "f3"
+                 /\ UNCHANGED << stack, n, k >>
+      /\ r' = r
+
+f3 == /\ pc = "f3"
+      /\ /\ n' = n - 1
+         /\ stack' = << [ procedure |->  "fact",
+                          pc        |->  "f2",
+                          m         |->  m,
+                          k         |->  k,
+                          n         |->  n ] >>
+                      \o stack
+      /\ m' = 2
+      /\ k' = defaultInitValue
+      /\ pc' = "f1"
+      /\ r' = r
+
+f2 == /\ pc = "f2"
+      /\ r' = r * m
+      /\ pc' = Head(stack).pc
+      /\ m' = Head(stack).m
+      /\ k' = Head(stack).k
+      /\ n' = Head(stack).n
+      /\ stack' = Tail(stack)
+
+fact == f1 \/ f3 \/ f2
+
+a == /\ pc = "a"
+     /\ /\ n' = 3
+        /\ stack' = << [ procedure |->  "fact",
+                         pc        |->  "b",
+                         m         |->  m,
+                         k         |->  k,
+                         n         |->  n ] >>
+                     \o stack
+     /\ m' = 2
+     /\ k' = defaultInitValue
+     /\ pc' = "f1"
+     /\ r' = r
+
+b == /\ pc = "b"
+     /\ TRUE
+     /\ pc' = "Done"
+     /\ UNCHANGED << r, stack, n, m, k >>
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == fact \/ a \/ b
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#)
+}
+
+test "translates a call before a return" {
+    expect_translation(module_with(r#"--algorithm A {
+variable r = 1;
+procedure p(a) variable b = a; { p1: call q(b, 2); return }
+procedure q(c, d) { q1: if (c = 0) { call q(c, d); return } else return }
+procedure r0() { r1: call p(3); return }
+{ m: call p(1) } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "977d48b3" /\ chksum(tla) = "6ceed9c")
+CONSTANT defaultInitValue
+VARIABLES pc, r, stack, a, b, c, d
+
+vars == << pc, r, stack, a, b, c, d >>
+
+Init == (* Global variables *)
+        /\ r = 1
+        (* Procedure p *)
+        /\ a = defaultInitValue
+        /\ b = a
+        (* Procedure q *)
+        /\ c = defaultInitValue
+        /\ d = defaultInitValue
+        /\ stack = << >>
+        /\ pc = "m"
+
+p1 == /\ pc = "p1"
+      /\ /\ b' = Head(stack).b
+         /\ c' = b
+         /\ d' = 2
+         /\ stack' = << [ procedure |->  "q",
+                          pc        |->  Head(stack).pc,
+                          c         |->  c,
+                          d         |->  d ] >>
+                      \o Tail(stack)
+      /\ pc' = "q1"
+      /\ UNCHANGED << r, a >>
+
+p == p1
+
+q1 == /\ pc = "q1"
+      /\ IF c = 0
+            THEN /\ /\ c' = c
+                    /\ d' = d
+                 /\ pc' = "q1"
+                 /\ stack' = stack
+            ELSE /\ pc' = Head(stack).pc
+                 /\ c' = Head(stack).c
+                 /\ d' = Head(stack).d
+                 /\ stack' = Tail(stack)
+      /\ UNCHANGED << r, a, b >>
+
+q == q1
+
+r1 == /\ pc = "r1"
+      /\ /\ a' = 3
+         /\ stack' = << [ procedure |->  "p",
+                          pc        |->  Head(stack).pc,
+                          b         |->  b,
+                          a         |->  a ] >>
+                      \o Tail(stack)
+      /\ b' = a'
+      /\ pc' = "p1"
+      /\ UNCHANGED << r, c, d >>
+
+r0 == r1
+
+m == /\ pc = "m"
+     /\ /\ a' = 1
+        /\ stack' = << [ procedure |->  "p",
+                         pc        |->  "Done",
+                         b         |->  b,
+                         a         |->  a ] >>
+                     \o stack
+     /\ b' = a'
+     /\ pc' = "p1"
+     /\ UNCHANGED << r, c, d >>
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == p \/ q \/ r0 \/ m
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#)
+}
+
+test "translates a call before a goto" {
+    expect_translation(module_with(r#"--algorithm A {
+variable r = 1;
+procedure p(a) { p1: return }
+{ m: r := 2; n: call p(r); goto Done; o: goto m } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "4aad26c8" /\ chksum(tla) = "38886144")
+CONSTANT defaultInitValue
+VARIABLES pc, r, stack, a
+
+vars == << pc, r, stack, a >>
+
+Init == (* Global variables *)
+        /\ r = 1
+        (* Procedure p *)
+        /\ a = defaultInitValue
+        /\ stack = << >>
+        /\ pc = "m"
+
+p1 == /\ pc = "p1"
+      /\ pc' = Head(stack).pc
+      /\ a' = Head(stack).a
+      /\ stack' = Tail(stack)
+      /\ r' = r
+
+p == p1
+
+m == /\ pc = "m"
+     /\ r' = 2
+     /\ pc' = "n"
+     /\ UNCHANGED << stack, a >>
+
+n == /\ pc = "n"
+     /\ /\ a' = r
+        /\ stack' = << [ procedure |->  "p",
+                         pc        |->  "Done",
+                         a         |->  a ] >>
+                     \o stack
+     /\ pc' = "p1"
+     /\ r' = r
+
+o == /\ pc = "o"
+     /\ pc' = "m"
+     /\ UNCHANGED << r, stack, a >>
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == p \/ m \/ n \/ o
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#)
+}
+
+test "translates branches that break a step" {
+    expect_translation(module_with(r#"--algorithm A
+variables x = 0, longer = 1;
+begin
+a: if x = 1 then x := 2; b: longer := 1; elsif x = 2 then either c: skip; or x := 3; goto a; end either; end if;
+d: either x := 1; or longer := 2; e: x := 2; end either;
+f: if x = 1 then x := 2; elsif x = 3 then goto a; end if;
+g: with w \in {1} do if w = x then goto a; end if; end with;
+end algorithm"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "a34955ce" /\ chksum(tla) = "622580c9")
+VARIABLES pc, x, longer
+
+vars == << pc, x, longer >>
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ longer = 1
+        /\ pc = "a"
+
+a == /\ pc = "a"
+     /\ IF x = 1
+           THEN /\ x' = 2
+                /\ pc' = "b"
+           ELSE /\ IF x = 2
+                      THEN /\ \/ /\ pc' = "c"
+                                 /\ x' = x
+                              \/ /\ x' = 3
+                                 /\ pc' = "a"
+                      ELSE /\ pc' = "d"
+                           /\ x' = x
+     /\ UNCHANGED longer
+
+b == /\ pc = "b"
+     /\ longer' = 1
+     /\ pc' = "d"
+     /\ x' = x
+
+c == /\ pc = "c"
+     /\ TRUE
+     /\ pc' = "d"
+     /\ UNCHANGED << x, longer >>
+
+d == /\ pc = "d"
+     /\ \/ /\ x' = 1
+           /\ pc' = "f"
+           /\ UNCHANGED longer
+        \/ /\ longer' = 2
+           /\ pc' = "e"
+           /\ x' = x
+
+e == /\ pc = "e"
+     /\ x' = 2
+     /\ pc' = "f"
+     /\ UNCHANGED longer
+
+f == /\ pc = "f"
+     /\ IF x = 1
+           THEN /\ x' = 2
+                /\ pc' = "g"
+           ELSE /\ IF x = 3
+                      THEN /\ pc' = "a"
+                      ELSE /\ pc' = "g"
+                /\ x' = x
+     /\ UNCHANGED longer
+
+g == /\ pc = "g"
+     /\ \E w \in {1}:
+          IF w = x
+             THEN /\ pc' = "a"
+             ELSE /\ pc' = "Done"
+     /\ UNCHANGED << x, longer >>
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == a \/ b \/ c \/ d \/ e \/ f \/ g
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#)
+}
+
+test "translates a while with a label in its body" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+{ a: while (x < 3) { x := x + 1; b: while (TRUE) { x := 2; c: if (x = 1) goto d } };
+     x := 9;
+  d: skip } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "a2cf8783" /\ chksum(tla) = "3f3fff0a")
+VARIABLES pc, x
+
+vars == << pc, x >>
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ pc = "a"
+
+a == /\ pc = "a"
+     /\ IF x < 3
+           THEN /\ x' = x + 1
+                /\ pc' = "b"
+           ELSE /\ x' = 9
+                /\ pc' = "d"
+
+b == /\ pc = "b"
+     /\ x' = 2
+     /\ pc' = "c"
+
+c == /\ pc = "c"
+     /\ IF x = 1
+           THEN /\ pc' = "d"
+           ELSE /\ pc' = "b"
+     /\ x' = x
+
+d == /\ pc = "d"
+     /\ TRUE
+     /\ pc' = "Done"
+     /\ x' = x
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == a \/ b \/ c \/ d
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#)
+}
+
+test "translates a multiple assignment" {
+    expect_translation(module_with(r#"--algorithm A {
+variables y = [i \in 1..2 |-> 0], x = [f |-> 0], z = 0;
+process (P \in 1..2) variable v = [i \in 1..2 |-> 0]; {
+ a: y[1] := x.f || x.f := y[1] || z := 1 || y[2] := z || v[1] := 1 || v[self] := v[2] } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "ce00859a" /\ chksum(tla) = "319868a9")
+VARIABLES pc, y, x, z, v
+
+vars == << pc, y, x, z, v >>
+
+ProcSet == (1..2)
+
+Init == (* Global variables *)
+        /\ y = [i \in 1..2 |-> 0]
+        /\ x = [f |-> 0]
+        /\ z = 0
+        (* Process P *)
+        /\ v = [self \in 1..2 |-> [i \in 1..2 |-> 0]]
+        /\ pc = [self \in ProcSet |-> "a"]
+
+a(self) == /\ pc[self] = "a"
+           /\ /\ v' = [v EXCEPT ![self][1] = 1,
+                                ![self][self] = v[self][2]]
+              /\ x' = [x EXCEPT !.f = y[1]]
+              /\ y' = [y EXCEPT ![1] = x.f,
+                                ![2] = z]
+              /\ z' = 1
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+
+P(self) == a(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == (\E self \in 1..2: P(self))
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates processes with = and \\in" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+process (One = "one") variable u = 1, w \in {1, 2}; { a: u := w; x := self }
+process (Set \in 1..2) variable s = self, t \in {s, 1}; { b: s := t + x; await pc["one"] = "Done"; c: t := s } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "7783e604" /\ chksum(tla) = "7f40e68d")
+VARIABLES pc, x, u, w, s, t
+
+vars == << pc, x, u, w, s, t >>
+
+ProcSet == {"one"} \cup (1..2)
+
+Init == (* Global variables *)
+        /\ x = 0
+        (* Process One *)
+        /\ u = 1
+        /\ w \in {1, 2}
+        (* Process Set *)
+        /\ s = [self \in 1..2 |-> self]
+        /\ t \in [1..2 -> {s[CHOOSE self \in  1..2 : TRUE], 1}]
+        /\ pc = [self \in ProcSet |-> CASE self = "one" -> "a"
+                                        [] self \in 1..2 -> "b"]
+
+a == /\ pc["one"] = "a"
+     /\ u' = w
+     /\ x' = self
+     /\ pc' = [pc EXCEPT !["one"] = "Done"]
+     /\ UNCHANGED << w, s, t >>
+
+One == a
+
+b(self) == /\ pc[self] = "b"
+           /\ s' = [s EXCEPT ![self] = t[self] + x]
+           /\ pc["one"] = "Done"
+           /\ pc' = [pc EXCEPT ![self] = "c"]
+           /\ UNCHANGED << x, u, w, t >>
+
+c(self) == /\ pc[self] = "c"
+           /\ t' = [t EXCEPT ![self] = s[self]]
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+           /\ UNCHANGED << x, u, w, s >>
+
+Set(self) == b(self) \/ c(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == One
+           \/ (\E self \in 1..2: Set(self))
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates a procedure that processes share" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+procedure p(a = x) variable b = a; { p1: b := a + 1; x := b; p2: return }
+process (One = 0) { a: call p(1) }
+process (Set \in 1..2) { b: call p(self); c: skip } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "55126609" /\ chksum(tla) = "b2676a8f")
+\* Label a of process One at line 6 col 24 changed to a_
+\* Label b of process Set at line 7 col 29 changed to b_
+VARIABLES pc, x, stack, a, b
+
+vars == << pc, x, stack, a, b >>
+
+ProcSet == {0} \cup (1..2)
+
+Init == (* Global variables *)
+        /\ x = 0
+        (* Procedure p *)
+        /\ a = [ self \in ProcSet |-> x]
+        /\ b = [ self \in ProcSet |-> a[self]]
+        /\ stack = [self \in ProcSet |-> << >>]
+        /\ pc = [self \in ProcSet |-> CASE self = 0 -> "a_"
+                                        [] self \in 1..2 -> "b_"]
+
+p1(self) == /\ pc[self] = "p1"
+            /\ b' = [b EXCEPT ![self] = a[self] + 1]
+            /\ x' = b'[self]
+            /\ pc' = [pc EXCEPT ![self] = "p2"]
+            /\ UNCHANGED << stack, a >>
+
+p2(self) == /\ pc[self] = "p2"
+            /\ pc' = [pc EXCEPT ![self] = Head(stack[self]).pc]
+            /\ b' = [b EXCEPT ![self] = Head(stack[self]).b]
+            /\ a' = [a EXCEPT ![self] = Head(stack[self]).a]
+            /\ stack' = [stack EXCEPT ![self] = Tail(stack[self])]
+            /\ x' = x
+
+p(self) == p1(self) \/ p2(self)
+
+a_ == /\ pc[0] = "a_"
+      /\ /\ a' = [a EXCEPT ![0] = 1]
+         /\ stack' = [stack EXCEPT ![0] = << [ procedure |->  "p",
+                                               pc        |->  "Done",
+                                               b         |->  b[0],
+                                               a         |->  a[0] ] >>
+                                           \o stack[0]]
+      /\ b' = [b EXCEPT ![0] = a'[0]]
+      /\ pc' = [pc EXCEPT ![0] = "p1"]
+      /\ x' = x
+
+One == a_
+
+b_(self) == /\ pc[self] = "b_"
+            /\ /\ a' = [a EXCEPT ![self] = self]
+               /\ stack' = [stack EXCEPT ![self] = << [ procedure |->  "p",
+                                                        pc        |->  "c",
+                                                        b         |->  b[self],
+                                                        a         |->  a[self] ] >>
+                                                    \o stack[self]]
+            /\ b' = [b EXCEPT ![self] = a'[self]]
+            /\ pc' = [pc EXCEPT ![self] = "p1"]
+            /\ x' = x
+
+c(self) == /\ pc[self] = "c"
+           /\ TRUE
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+           /\ UNCHANGED << x, stack, a, b >>
+
+Set(self) == b_(self) \/ c(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == One
+           \/ (\E self \in ProcSet: p(self))
+           \/ (\E self \in 1..2: Set(self))
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates names that clash" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+procedure p(a) variable b = a; { x: b := a; a: return }
+process (Q = 0) variable a = 1; { a: a := 2; x: goto a }
+process (R \in 1..2) variable a = x; { a: call p(a); c: a := a + self } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "66dd3997" /\ chksum(tla) = "d9229f5")
+\* Label x of procedure p at line 5 col 37 changed to x_
+\* Label a of procedure p at line 5 col 48 changed to a_
+\* Label a of process Q at line 6 col 38 changed to a_Q
+\* Label x of process Q at line 6 col 49 changed to x_Q
+\* Label a of process R at line 7 col 43 changed to a_R
+\* Process variable a of process Q at line 6 col 26 changed to a_Q4
+\* Process variable a of process R at line 7 col 31 changed to a_R4
+CONSTANT defaultInitValue
+VARIABLES pc, x, stack, a, b, a_Q4, a_R4
+
+vars == << pc, x, stack, a, b, a_Q4, a_R4 >>
+
+ProcSet == {0} \cup (1..2)
+
+Init == (* Global variables *)
+        /\ x = 0
+        (* Procedure p *)
+        /\ a = [ self \in ProcSet |-> defaultInitValue]
+        /\ b = [ self \in ProcSet |-> a[self]]
+        (* Process Q *)
+        /\ a_Q4 = 1
+        (* Process R *)
+        /\ a_R4 = [self \in 1..2 |-> x]
+        /\ stack = [self \in ProcSet |-> << >>]
+        /\ pc = [self \in ProcSet |-> CASE self = 0 -> "a_Q"
+                                        [] self \in 1..2 -> "a_R"]
+
+x_(self) == /\ pc[self] = "x_"
+            /\ b' = [b EXCEPT ![self] = a[self]]
+            /\ pc' = [pc EXCEPT ![self] = "a_"]
+            /\ UNCHANGED << x, stack, a, a_Q4, a_R4 >>
+
+a_(self) == /\ pc[self] = "a_"
+            /\ pc' = [pc EXCEPT ![self] = Head(stack[self]).pc]
+            /\ b' = [b EXCEPT ![self] = Head(stack[self]).b]
+            /\ a' = [a EXCEPT ![self] = Head(stack[self]).a]
+            /\ stack' = [stack EXCEPT ![self] = Tail(stack[self])]
+            /\ UNCHANGED << x, a_Q4, a_R4 >>
+
+p(self) == x_(self) \/ a_(self)
+
+a_Q == /\ pc[0] = "a_Q"
+       /\ a_Q4' = 2
+       /\ pc' = [pc EXCEPT ![0] = "x_Q"]
+       /\ UNCHANGED << x, stack, a, b, a_R4 >>
+
+x_Q == /\ pc[0] = "x_Q"
+       /\ pc' = [pc EXCEPT ![0] = "a_Q"]
+       /\ UNCHANGED << x, stack, a, b, a_Q4, a_R4 >>
+
+Q == a_Q \/ x_Q
+
+a_R(self) == /\ pc[self] = "a_R"
+             /\ /\ a' = [a EXCEPT ![self] = a_R4[self]]
+                /\ stack' = [stack EXCEPT ![self] = << [ procedure |->  "p",
+                                                         pc        |->  "c",
+                                                         b         |->  b[self],
+                                                         a         |->  a[self] ] >>
+                                                     \o stack[self]]
+             /\ b' = [b EXCEPT ![self] = a'[self]]
+             /\ pc' = [pc EXCEPT ![self] = "x_"]
+             /\ UNCHANGED << x, a_Q4, a_R4 >>
+
+c(self) == /\ pc[self] = "c"
+           /\ a_R4' = [a_R4 EXCEPT ![self] = a_R4[self] + self]
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+           /\ UNCHANGED << x, stack, a, b, a_Q4 >>
+
+R(self) == a_R(self) \/ c(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == Q
+           \/ (\E self \in ProcSet: p(self))
+           \/ (\E self \in 1..2: R(self))
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates lines that are too long" {
+    expect_translation(module_with(r#"--algorithm A {
+variables firstVariable = 0, secondVariable = 1, thirdVariable = 2, fourthVariable = 3, fifthVariable = 4;
+procedure aProcedure() { firstLabel: skip; secondLabel: skip; thirdLabel: skip; fourthLabel: return }
+{ oneMoreLabel: if (firstVariable = 1) { secondVariable := 1; thirdVariable := 2; fourthVariable := 3; fifthVariable := 1 };
+  anotherLabel: assert firstVariable = 1;
+  theLastLabel: call aProcedure() } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "7872e60e" /\ chksum(tla) = "ba722dd0")
+VARIABLES pc, firstVariable, secondVariable, thirdVariable, 
+          fourthVariable, fifthVariable, stack
+
+vars == << pc, firstVariable, secondVariable, thirdVariable, 
+           fourthVariable, fifthVariable, stack >>
+
+Init == (* Global variables *)
+        /\ firstVariable = 0
+        /\ secondVariable = 1
+        /\ thirdVariable = 2
+        /\ fourthVariable = 3
+        /\ fifthVariable = 4
+        /\ stack = << >>
+        /\ pc = "oneMoreLabel"
+
+firstLabel == /\ pc = "firstLabel"
+              /\ TRUE
+              /\ pc' = "secondLabel"
+              /\ UNCHANGED << firstVariable, secondVariable, 
+                              thirdVariable, fourthVariable, 
+                              fifthVariable, stack >>
+
+secondLabel == /\ pc = "secondLabel"
+               /\ TRUE
+               /\ pc' = "thirdLabel"
+               /\ UNCHANGED << firstVariable, secondVariable, 
+                               thirdVariable, fourthVariable, 
+                               fifthVariable, stack >>
+
+thirdLabel == /\ pc = "thirdLabel"
+              /\ TRUE
+              /\ pc' = "fourthLabel"
+              /\ UNCHANGED << firstVariable, secondVariable, 
+                              thirdVariable, fourthVariable, 
+                              fifthVariable, stack >>
+
+fourthLabel == /\ pc = "fourthLabel"
+               /\ pc' = Head(stack).pc
+               /\ stack' = Tail(stack)
+               /\ UNCHANGED << firstVariable, secondVariable, 
+                               thirdVariable, fourthVariable, 
+                               fifthVariable >>
+
+aProcedure == firstLabel \/ secondLabel \/ thirdLabel
+                 \/ fourthLabel
+
+oneMoreLabel == /\ pc = "oneMoreLabel"
+                /\ IF firstVariable = 1
+                      THEN /\ secondVariable' = 1
+                           /\ thirdVariable' = 2
+                           /\ fourthVariable' = 3
+                           /\ fifthVariable' = 1
+                      ELSE /\ TRUE
+                           /\ UNCHANGED << secondVariable, 
+                                           thirdVariable, 
+                                           fourthVariable, 
+                                           fifthVariable >>
+                /\ pc' = "anotherLabel"
+                /\ UNCHANGED << firstVariable, stack >>
+
+anotherLabel == /\ pc = "anotherLabel"
+                /\ Assert(firstVariable = 1, 
+                          "Failure of assertion at line 7, column 17.")
+                /\ pc' = "theLastLabel"
+                /\ UNCHANGED << firstVariable, 
+                                secondVariable, 
+                                thirdVariable, 
+                                fourthVariable, 
+                                fifthVariable, stack >>
+
+theLastLabel == /\ pc = "theLastLabel"
+                /\ stack' = << [ procedure |->  "aProcedure",
+                                 pc        |->  "Done" ] >>
+                             \o stack
+                /\ pc' = "firstLabel"
+                /\ UNCHANGED << firstVariable, 
+                                secondVariable, 
+                                thirdVariable, 
+                                fourthVariable, 
+                                fifthVariable >>
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == aProcedure \/ oneMoreLabel \/ anotherLabel
+           \/ theLastLabel
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#, Options { line_width: 60 })
+}
+
+test "translates junction lists in several rows" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0, y = 1;
+process (P \in 1..2) variable v = 1; {
+ a: v := 2; x := 1;
+    await /\ v = 1 /\ \/ x = 1
+                     \/ v = 2
+          /\ y = v;
+    y := IF v = 1
+           THEN x
+           ELSE v } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "110837e9" /\ chksum(tla) = "bccc689c")
+VARIABLES pc, x, y, v
+
+vars == << pc, x, y, v >>
+
+ProcSet == (1..2)
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ y = 1
+        (* Process P *)
+        /\ v = [self \in 1..2 |-> 1]
+        /\ pc = [self \in ProcSet |-> "a"]
+
+a(self) == /\ pc[self] = "a"
+           /\ v' = [v EXCEPT ![self] = 2]
+           /\ x' = 1
+           /\ /\ v'[self] = 1 /\ \/ x' = 1
+                                \/ v'[self] = 2
+              /\ y = v'[self]
+           /\ y' = (IF v'[self] = 1
+                      THEN x'
+                      ELSE v'[self])
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+
+P(self) == a(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == (\E self \in 1..2: P(self))
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates records, strings and fields" {
+    expect_translation(module_with(r#"--algorithm A {
+variables r = [x |-> 1, y |-> "x"], x = 1;
+{ a: x := 2; r := [x |-> x, y |-> r.x]; b: r.x := x || r.y := "x"; x := Len("a\\b") } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "1a35d06a" /\ chksum(tla) = "d8bea636")
+VARIABLES pc, r, x
+
+vars == << pc, r, x >>
+
+Init == (* Global variables *)
+        /\ r = [x |-> 1, y |-> "x"]
+        /\ x = 1
+        /\ pc = "a"
+
+a == /\ pc = "a"
+     /\ x' = 2
+     /\ r' = [x |-> x', y |-> r.x]
+     /\ pc' = "b"
+
+b == /\ pc = "b"
+     /\ r' = [r EXCEPT !.x = x,
+                       !.y = "x"]
+     /\ x' = Len("a\\b")
+     /\ pc' = "Done"
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == a \/ b
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#)
+}
+
+test "translates a define" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+define { Limit == 3
+         Ok == /\ x < Limit
+               /\ x > 0 }
+process (P \in 1..2) variable v = 1; { a: await Ok; v := Limit } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "fb2f8e48" /\ chksum(tla) = "e5a9f2ca")
+VARIABLES pc, x
+
+(* define statement *)
+Limit == 3
+Ok == /\ x < Limit
+      /\ x > 0
+
+VARIABLE v
+
+vars == << pc, x, v >>
+
+ProcSet == (1..2)
+
+Init == (* Global variables *)
+        /\ x = 0
+        (* Process P *)
+        /\ v = [self \in 1..2 |-> 1]
+        /\ pc = [self \in ProcSet |-> "a"]
+
+a(self) == /\ pc[self] = "a"
+           /\ Ok
+           /\ v' = [v EXCEPT ![self] = Limit]
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+           /\ x' = x
+
+P(self) == a(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == (\E self \in 1..2: P(self))
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates labels that change the fairness" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+procedure p() { p1:+ x := 1; p2:- return }
+fair process (One = 1) { a:+ call p(); b:- skip; c:- skip }
+fair+ process (Two = 2) { d:+ call p(); e:- skip }
+fair process (Set \in 3..4) { f:+ skip }
+process (Four \in 5..6) { g: skip } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "f6432c16" /\ chksum(tla) = "550466f0")
+VARIABLES pc, x, stack
+
+vars == << pc, x, stack >>
+
+ProcSet == {1} \cup {2} \cup (3..4) \cup (5..6)
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ stack = [self \in ProcSet |-> << >>]
+        /\ pc = [self \in ProcSet |-> CASE self = 1 -> "a"
+                                        [] self = 2 -> "d"
+                                        [] self \in 3..4 -> "f"
+                                        [] self \in 5..6 -> "g"]
+
+p1(self) == /\ pc[self] = "p1"
+            /\ x' = 1
+            /\ pc' = [pc EXCEPT ![self] = "p2"]
+            /\ stack' = stack
+
+p2(self) == /\ pc[self] = "p2"
+            /\ pc' = [pc EXCEPT ![self] = Head(stack[self]).pc]
+            /\ stack' = [stack EXCEPT ![self] = Tail(stack[self])]
+            /\ x' = x
+
+p(self) == p1(self) \/ p2(self)
+
+a == /\ pc[1] = "a"
+     /\ stack' = [stack EXCEPT ![1] = << [ procedure |->  "p",
+                                           pc        |->  "b" ] >>
+                                       \o stack[1]]
+     /\ pc' = [pc EXCEPT ![1] = "p1"]
+     /\ x' = x
+
+b == /\ pc[1] = "b"
+     /\ TRUE
+     /\ pc' = [pc EXCEPT ![1] = "c"]
+     /\ UNCHANGED << x, stack >>
+
+c == /\ pc[1] = "c"
+     /\ TRUE
+     /\ pc' = [pc EXCEPT ![1] = "Done"]
+     /\ UNCHANGED << x, stack >>
+
+One == a \/ b \/ c
+
+d == /\ pc[2] = "d"
+     /\ stack' = [stack EXCEPT ![2] = << [ procedure |->  "p",
+                                           pc        |->  "e" ] >>
+                                       \o stack[2]]
+     /\ pc' = [pc EXCEPT ![2] = "p1"]
+     /\ x' = x
+
+e == /\ pc[2] = "e"
+     /\ TRUE
+     /\ pc' = [pc EXCEPT ![2] = "Done"]
+     /\ UNCHANGED << x, stack >>
+
+Two == d \/ e
+
+f(self) == /\ pc[self] = "f"
+           /\ TRUE
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+           /\ UNCHANGED << x, stack >>
+
+Set(self) == f(self)
+
+g(self) == /\ pc[self] = "g"
+           /\ TRUE
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+           /\ UNCHANGED << x, stack >>
+
+Four(self) == g(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == One \/ Two
+           \/ (\E self \in ProcSet: p(self))
+           \/ (\E self \in 3..4: Set(self))
+           \/ (\E self \in 5..6: Four(self))
+           \/ Terminating
+
+Spec == /\ Init /\ [][Next]_vars
+        /\ /\ WF_vars((pc[1] \notin {"b", "c"}) /\ One) /\ SF_vars(a)
+           /\ WF_vars((pc[1] # "p2") /\ p(1)) /\ SF_vars(p1(1))
+        /\ SF_vars((pc[2] # "e") /\ Two) /\ SF_vars((pc[2] # "p2") /\ p(2))
+        /\ \A self \in 3..4 : WF_vars(Set(self)) /\ SF_vars(f(self))
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates a process whose identifier has two rows" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+procedure p(v) { p1: v := 1; p2: return }
+fair process (One = [a |-> 1,
+                     b |-> 2]) { a: call p(1); b: skip }
+fair process (Set \in {1} \cup
+                      {2}) variable s = 1; { c: s := /\ s = 1
+                                                   /\ s = 2; d: skip } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "303503d6" /\ chksum(tla) = "3f029d67")
+CONSTANT defaultInitValue
+VARIABLES pc, x, stack, v, s
+
+vars == << pc, x, stack, v, s >>
+
+ProcSet == {[a |-> 1,
+             b |-> 2]} \cup ({1} \cup
+                             {2})
+
+Init == (* Global variables *)
+        /\ x = 0
+        (* Procedure p *)
+        /\ v = [ self \in ProcSet |-> defaultInitValue]
+        (* Process Set *)
+        /\ s = [self \in {1} \cup
+                         {2} |-> 1]
+        /\ stack = [self \in ProcSet |-> << >>]
+        /\ pc = [self \in ProcSet |-> CASE self = [a |-> 1,
+                                                   b |-> 2] -> "a"
+                                        [] self \in {1} \cup
+                                                    {2} -> "c"]
+
+p1(self) == /\ pc[self] = "p1"
+            /\ v' = [v EXCEPT ![self] = 1]
+            /\ pc' = [pc EXCEPT ![self] = "p2"]
+            /\ UNCHANGED << x, stack, s >>
+
+p2(self) == /\ pc[self] = "p2"
+            /\ pc' = [pc EXCEPT ![self] = Head(stack[self]).pc]
+            /\ v' = [v EXCEPT ![self] = Head(stack[self]).v]
+            /\ stack' = [stack EXCEPT ![self] = Tail(stack[self])]
+            /\ UNCHANGED << x, s >>
+
+p(self) == p1(self) \/ p2(self)
+
+a == /\ pc[[a |-> 1,
+            b |-> 2]] = "a"
+     /\ /\ stack' = [stack EXCEPT ![[a |-> 1,
+                                     b |-> 2]] = << [ procedure |->  "p",
+                                                      pc        |->  "b",
+                                                      v         |->  v[[a |-> 1,
+                                                                        b |-> 2]] ] >>
+                                                  \o stack[[a |-> 1,
+                                                            b |-> 2]]]
+        /\ v' = [v EXCEPT ![[a |-> 1,
+                             b |-> 2]] = 1]
+     /\ pc' = [pc EXCEPT ![[a |-> 1,
+                            b |-> 2]] = "p1"]
+     /\ UNCHANGED << x, s >>
+
+b == /\ pc[[a |-> 1,
+            b |-> 2]] = "b"
+     /\ TRUE
+     /\ pc' = [pc EXCEPT ![[a |-> 1,
+                            b |-> 2]] = "Done"]
+     /\ UNCHANGED << x, stack, v, s >>
+
+One == a \/ b
+
+c(self) == /\ pc[self] = "c"
+           /\ s' = [s EXCEPT ![self] =   /\ s[self] = 1
+                                       /\ s[self] = 2]
+           /\ pc' = [pc EXCEPT ![self] = "d"]
+           /\ UNCHANGED << x, stack, v >>
+
+d(self) == /\ pc[self] = "d"
+           /\ TRUE
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+           /\ UNCHANGED << x, stack, v, s >>
+
+Set(self) == c(self) \/ d(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == One
+           \/ (\E self \in ProcSet: p(self))
+           \/ (\E self \in {1} \cup
+                           {2}: Set(self))
+           \/ Terminating
+
+Spec == /\ Init /\ [][Next]_vars
+        /\ LET self == [a |-> 1,
+                        b |-> 2]
+           IN WF_vars(One) /\ WF_vars(p(self))
+        /\ \A self \in {1} \cup
+                       {2} : WF_vars(Set(self))
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates processes that never end" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+process (P \in 1..2) variable v = 1; { a: while (TRUE) { await x = 0; if (v = 1) x := self else v := 2 } }
+process (Q = 3) { b: while (TRUE) x := 1 } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "7e0703fe" /\ chksum(tla) = "252f9796")
+VARIABLES x, v
+
+vars == << x, v >>
+
+ProcSet == (1..2) \cup {3}
+
+Init == (* Global variables *)
+        /\ x = 0
+        (* Process P *)
+        /\ v = [self \in 1..2 |-> 1]
+
+P(self) == /\ x = 0
+           /\ IF v[self] = 1
+                 THEN /\ x' = self
+                      /\ v' = v
+                 ELSE /\ v' = [v EXCEPT ![self] = 2]
+                      /\ x' = x
+
+Q == /\ x' = 1
+     /\ v' = v
+
+Next == Q
+           \/ (\E self \in 1..2: P(self))
+
+Spec == Init /\ [][Next]_vars
+"#)
+}
+
+test "translates one endless step that changes everything" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+{ a: while (TRUE) { either x := 1
+                    or { x := 2 } } } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "f4b7ff19" /\ chksum(tla) = "dc648d33")
+VARIABLE x
+
+vars == << x >>
+
+Init == (* Global variables *)
+        /\ x = 0
+
+Next == \/ /\ x' = 1
+        \/ /\ x' = 2
+
+Spec == Init /\ [][Next]_vars
+"#)
+}
+
+test "translates a fair algorithm with processes" {
+    expect_translation(module_with(r#"--fair algorithm A {
+variables x = 0;
+process (P \in 1..2) { a: x := 1 } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "7c28162a" /\ chksum(tla) = "1a2a90aa")
+VARIABLES pc, x
+
+vars == << pc, x >>
+
+ProcSet == (1..2)
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ pc = [self \in ProcSet |-> "a"]
+
+a(self) == /\ pc[self] = "a"
+           /\ x' = 1
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+
+P(self) == a(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == (\E self \in 1..2: P(self))
+           \/ Terminating
+
+Spec == /\ Init /\ [][Next]_vars
+        /\ WF_vars(Next)
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates the option wfNext" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+process (P \in 1..2) { a: x := 1 } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "e93965ee" /\ chksum(tla) = "1a2a90aa")
+VARIABLES pc, x
+
+vars == << pc, x >>
+
+ProcSet == (1..2)
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ pc = [self \in ProcSet |-> "a"]
+
+a(self) == /\ pc[self] = "a"
+           /\ x' = 1
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+
+P(self) == a(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == (\E self \in 1..2: P(self))
+           \/ Terminating
+
+Spec == /\ Init /\ [][Next]_vars
+        /\ WF_vars(Next)
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#, Options { fairness: .WeakNext })
+}
+
+test "translates the option nof" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+fair process (P \in 1..2) { a: x := 1 } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "b4dd3410" /\ chksum(tla) = "2488a628")
+VARIABLES pc, x
+
+vars == << pc, x >>
+
+ProcSet == (1..2)
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ pc = [self \in ProcSet |-> "a"]
+
+a(self) == /\ pc[self] = "a"
+           /\ x' = 1
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+
+P(self) == a(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == (\E self \in 1..2: P(self))
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#, Options { fairness: .None })
+}
+
+test "translates an algorithm without a disjunct for its end" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+{ a: x := 1 } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "6a89691e" /\ chksum(tla) = "2b054289")
+VARIABLES pc, x
+
+vars == << pc, x >>
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ pc = "a"
+
+a == /\ pc = "a"
+     /\ x' = 1
+     /\ pc' = "Done"
+
+Next == a
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#, Options { done_disjunct: false })
+}
+
+test "translates the rules from before version 1.5" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+process (P = 1) { a: while (TRUE) x := 1 } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "d17c8a2e" /\ chksum(tla) = "2faad010")
+VARIABLES pc, x
+
+vars == << pc, x >>
+
+ProcSet == {1}
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ pc = [self \in ProcSet |-> "a"]
+
+a == /\ pc[1] = "a"
+     /\ x' = 1
+     /\ pc' = [pc EXCEPT ![1] = "a"]
+
+P == a
+
+Next == P
+
+Spec == Init /\ [][Next]_vars
+"#, Options { version: 1400 })
+}
+
+test "translates a variable without an initial value" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x, y = 1;
+process (P \in 1..2) variable z; { a: x := z } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "7cbc3dfa" /\ chksum(tla) = "74afd408")
+CONSTANT defaultInitValue
+VARIABLES pc, x, y, z
+
+vars == << pc, x, y, z >>
+
+ProcSet == (1..2)
+
+Init == (* Global variables *)
+        /\ x = defaultInitValue
+        /\ y = 1
+        (* Process P *)
+        /\ z = [self \in 1..2 |-> defaultInitValue]
+        /\ pc = [self \in ProcSet |-> "a"]
+
+a(self) == /\ pc[self] = "a"
+           /\ x' = z[self]
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+           /\ UNCHANGED << y, z >>
+
+P(self) == a(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == (\E self \in 1..2: P(self))
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates an assertion in a macro" {
+    expect_translation(module_with(r#"--algorithm A {
+variables x = 0;
+macro check(e) { assert e = x;
+  x := e }
+{ a: check(1 + 1) } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "aee866df" /\ chksum(tla) = "858e74d9")
+VARIABLES pc, x
+
+vars == << pc, x >>
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ pc = "a"
+
+a == /\ pc = "a"
+     /\ Assert((1 + 1) = x, 
+               "Failure of assertion at line 5, column 18 of macro called at line 7, column 6.")
+     /\ x' = 1 + 1
+     /\ pc' = "Done"
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == a
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#)
+}
+
+test "refuses a body without statements" {
+    expect_untranslated("--algorithm A variable x = 0;\nbegin end algorithm", "3:13: this `algorithm` has a body without a statement")
+    expect_untranslated("--algorithm A variable x = 0;\nprocess P = 1 begin end process\nend algorithm", "4:1: this `process` has a body without a statement")
+}
+
+test "refuses a loop that does nothing" {
+    expect_untranslated("--algorithm A variable x = 0;\nmacro m() begin end macro;\nbegin a: while TRUE do m(); end while; end algorithm", "5:10: this `while` has a body without a statement")
+}
+
+test "refuses a call of itself that changes nothing" {
+    expect_untranslated("--algorithm A\nprocedure p() begin\na: call p(); return;\nend procedure;\nbegin b: call p(); end algorithm", "5:4: this step calls its own procedure and returns, but the procedure has no parameters, so use a `goto` to its first label")
+}
+
+test "an earlier translation above the algorithm does not change the lines in assertions" {
+    let want = r#"\* BEGIN TRANSLATION (chksum(pcal) = "687e5daa" /\ chksum(tla) = "a19b5af2")
+VARIABLES pc, x
+
+vars == << pc, x >>
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ pc = "a"
+
+a == /\ pc = "a"
+     /\ Assert(x = 0, "Failure of assertion at line 7, column 6.")
+     /\ pc' = "b"
+     /\ x' = x
+
+b == /\ pc = "b"
+     /\ Assert(x = 1, "Failure of assertion at line 7, column 23.")
+     /\ pc' = "Done"
+     /\ x' = x
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == a \/ b
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#
+    let algorithm = r#"--algorithm A {
+variables x = 0;
+{ a: assert x = 0; b: assert x = 1 } }"#
+    for old in ["VARIABLE old\n\nInit == old = 1\n", ""] {
+        let source = "---- MODULE M ----\n\\* BEGIN TRANSLATION\n$old\\* END TRANSLATION\n(*\n$algorithm\n*)\n====\n"
+        expect_translation(source, want)
+    }
+}
+
+test "refuses two variables with one name" {
+    expect_untranslated(r#"--algorithm A { variables x = 0;
+process (P = 1) variable x; { a: skip } }"#, "4:26: the variable `x` has a name that is already declared")
+}
+
+test "refuses two parameters with one name" {
+    expect_untranslated(r#"--algorithm A { variable x;
+procedure p(a, a) { p1: return }
+{ a: skip } }"#, "4:16: the parameter `a` has a name that is already declared")
+}
+
+test "refuses two procedures with one name" {
+    expect_untranslated(r#"--algorithm A { variable x;
+procedure p() { p1: return }
+procedure p() { p2: return }
+{ a: skip } }"#, "5:1: the procedure `p` has a name that is already declared")
+}
+
+test "refuses two processes with one name" {
+    expect_untranslated(r#"--algorithm A { variable x;
+process (P = 1) { a: skip }
+process (P = 2) { b: skip } }"#, "5:1: the process `P` has a name that is already declared")
+}
+
+test "refuses two labels with one name" {
+    expect_untranslated(r#"--algorithm A { variable x;
+{ a: skip;
+  a: x := 1 } }"#, "5:6: the label `a` has a name that is already declared")
+}
+
+test "refuses a variable with the name pc" {
+    expect_untranslated(r#"--algorithm A {
+variable pc; { a: skip } }"#, "4:10: `pc` cannot be a variable, because the translation declares it")
+}
+
+test "refuses a local variable with the name stack" {
+    expect_untranslated(r#"--algorithm A {
+procedure p() variable stack; { p1: return }
+{ a: skip } }"#, "4:24: `stack` cannot be a variable, because the translation declares it")
+}
+
+test "refuses a goto to a label of another process" {
+    expect_untranslated(r#"--algorithm A { variable x;
+process (P = 1) { a: skip }
+process (Q = 2) { b: goto a } }"#, "5:27: there is no label `a` in this process or procedure to go to")
+}
+
+test "refuses a call before a goto to no label" {
+    expect_untranslated(r#"--algorithm A {
+procedure p() { p1: return }
+{ a: call p(); goto c } }"#, "5:21: there is no label `c` in this process or procedure to go to")
+}
+
+test "refuses a call of no procedure" {
+    expect_untranslated(r#"--algorithm A { variable x;
+{ a: call p() } }"#, "4:6: the procedure `p` is not defined")
+}
+
+test "refuses a call with too many arguments" {
+    expect_untranslated(r#"--algorithm A {
+procedure p(x) { p1: return }
+{ a: call p(1, 2) } }"#, "5:6: wrong number of arguments for the procedure `p`, expected 1, found 2")
+}
+
+test "refuses a return from a procedure with a new name" {
+    expect_untranslated(r#"--algorithm A { variable p;
+procedure p() { p1: return }
+{ a: call p() } }"#, "4:21: this needs the procedure `p`, and something else in the algorithm has the same name, so rename one of them")
+}
+
+test "refuses a call before a return in a macro" {
+    expect_untranslated(r#"--algorithm A {
+macro m() { call p(); return }
+procedure p() { p1: m() }
+{ a: call p() } }"#, "4:13: in the macro called at 5:21: a `return` cannot follow a `call` inside a macro")
+}
+
+test "refuses an assignment to no variable" {
+    expect_untranslated(r#"--algorithm A { variable x;
+{ a: y := 1 } }"#, "4:6: this assigns to `y`, which is not a variable of the algorithm")
+}
+
+test "refuses an assignment to pc" {
+    expect_untranslated(r#"--algorithm A { variable x;
+{ a: pc := "a" } }"#, "4:6: this step assigns to `pc` twice")
+}
+
+test "refuses an algorithm without variables" {
+    expect_untranslated(r#"--algorithm A
+begin a: while TRUE do skip; end while; end algorithm"#, "3:13: the algorithm has no variables, so there is nothing to translate")
+}
+
+test "refuses a label with the name defaultInitValue" {
+    expect_untranslated(r#"--algorithm A { variable x;
+{ defaultInitValue: skip } }"#, "4:21: a label cannot have the name `defaultInitValue`, because a variable without an initial value uses it")
+}
+
+test "refuses a call of a procedure without statements" {
+    expect_untranslated(r#"--algorithm A variable x = 1;
+procedure p() begin end procedure;
+begin a: call p(); end algorithm"#, "4:1: this `procedure` has a body without a statement")
+}
+
+test "translates a renamed label on a with" {
+    expect_translation(module_with(r#"--algorithm A { variable x = 0;
+process (P = 1) variable b = 1; { a: x := 1; b: with (v = b) x := v } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "2dbe1688" /\ chksum(tla) = "b3d08370")
+\* Label b of process P at line 4 col 54 changed to b_
+VARIABLES pc, x, b
+
+vars == << pc, x, b >>
+
+ProcSet == {1}
+
+Init == (* Global variables *)
+        /\ x = 0
+        (* Process P *)
+        /\ b = 1
+        /\ pc = [self \in ProcSet |-> "a"]
+
+a == /\ pc[1] = "a"
+     /\ x' = 1
+     /\ pc' = [pc EXCEPT ![1] = "b_"]
+     /\ b' = b
+
+b_ == /\ pc[1] = "b_"
+      /\ LET v == b IN
+           x' = v
+      /\ pc' = [pc EXCEPT ![1] = "Done"]
+      /\ b' = b
+
+P == a \/ b_
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == P
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates a fair body of version 1.5" {
+    expect_translation(module_with(r#"--algorithm A
+variable x = 0;
+fair begin a: x := 1;
+end algorithm"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "6a89691e" /\ chksum(tla) = "61ea5e1e")
+VARIABLES pc, x
+
+vars == << pc, x >>
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ pc = "a"
+
+a == /\ pc = "a"
+     /\ x' = 1
+     /\ pc' = "Done"
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == a
+           \/ Terminating
+
+Spec == /\ Init /\ [][Next]_vars
+        /\ WF_vars(Next)
+
+Termination == <>(pc = "Done")
+"#, Options { version: 1500 })
+}
+
+test "translates an empty then" {
+    expect_translation(module_with(r#"--algorithm A
+variable x = 0;
+begin a: if x = 1 then else x := 1; end if;
+end algorithm"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "4569d794" /\ chksum(tla) = "6ab33d7d")
+VARIABLES pc, x
+
+vars == << pc, x >>
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ pc = "a"
+
+a == /\ pc = "a"
+     /\ IF x = 1
+           THEN /\ x' = x
+           ELSE /\ x' = 1
+     /\ pc' = "Done"
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == a
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#)
+}
+
+test "refuses an if without anything to write for its then" {
+    for otherwise in ["skip;", "await x = 1;"] {
+        expect_untranslated("--algorithm A\nvariable x = 0;\nbegin a: if x = 1 then else $otherwise end if;\nend algorithm", "5:10: this step has an `if` whose `then` is empty and whose `else` changes nothing, so add a `skip` to the `then`")
+    }
+}
+
+test "refuses a return in the main body" {
+    expect_untranslated(r#"--algorithm A {
+procedure p() { p1: return }
+{ a: return } }"#, "5:6: a `return` cannot be outside a procedure")
+}
+
+test "refuses two assignments to a whole variable in one statement" {
+    expect_untranslated(r#"--algorithm A { variable x = 0;
+{ a: x := 1 || x := 2 } }"#, "4:6: this step assigns to `x` twice")
+}
+
+test "refuses a second assignment in a with" {
+    expect_untranslated(r#"--algorithm A { variable x = 0;
+{ a: x := 1; with (v = 1) { with (w = 2) { x := 2 } } } }"#, "4:44: this step assigns to `x` twice")
+}
+
+test "translates a process set whose second row starts left of the first" {
+    expect_translation(module_with(r#"--algorithm A
+variables x = 0;
+process P \in {1,
+  2}
+variables a = 1, b \in {a, 2};
+begin l: x := b;
+end process
+end algorithm"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "96b8cd3" /\ chksum(tla) = "69ef9f54")
+VARIABLES pc, x, a, b
+
+vars == << pc, x, a, b >>
+
+ProcSet == (            {1,
+            2})
+
+Init == (* Global variables *)
+        /\ x = 0
+        (* Process P *)
+        /\ a = [self \in             {1,
+                         2} |-> 1]
+        /\ b \in [            {1,
+                  2} -> {a[CHOOSE self \in              {1,
+                          2} : TRUE], 2}]
+        /\ pc = [self \in ProcSet |-> "l"]
+
+l(self) == /\ pc[self] = "l"
+           /\ x' = b[self]
+           /\ pc' = [pc EXCEPT ![self] = "Done"]
+           /\ UNCHANGED << a, b >>
+
+P(self) == l(self)
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == (\E self \in             {1,
+                     2}: P(self))
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates a renamed variable before a macro argument in several rows" {
+    expect_translation(module_with(r#"--algorithm A
+variables x = 0;
+macro check(p) begin await count = p; end macro;
+process P = 1 variables count = 1; begin
+  a: check(x
+          + 1
+ + 2);
+end process;
+process Q = 2 variables count = 1; begin
+  b: count := 2;
+end process;
+end algorithm"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "e234a2fe" /\ chksum(tla) = "27adb050")
+\* Process variable count of process P at line 6 col 25 changed to count_
+VARIABLES pc, x, count_, count
+
+vars == << pc, x, count_, count >>
+
+ProcSet == {1} \cup {2}
+
+Init == (* Global variables *)
+        /\ x = 0
+        (* Process P *)
+        /\ count_ = 1
+        (* Process Q *)
+        /\ count = 1
+        /\ pc = [self \in ProcSet |-> CASE self = 1 -> "a"
+                                        [] self = 2 -> "b"]
+
+a == /\ pc[1] = "a"
+     /\ count_ = (          x
+                 + 1
+        + 2)
+     /\ pc' = [pc EXCEPT ![1] = "Done"]
+     /\ UNCHANGED << x, count_, count >>
+
+P == a
+
+b == /\ pc[2] = "b"
+     /\ count' = 2
+     /\ pc' = [pc EXCEPT ![2] = "Done"]
+     /\ UNCHANGED << x, count_ >>
+
+Q == b
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == /\ \A self \in ProcSet: pc[self] = "Done"
+               /\ UNCHANGED vars
+
+Next == P \/ Q
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(\A self \in ProcSet: pc[self] = "Done")
+"#)
+}
+
+test "translates an empty macro beside a clause that jumps" {
+    expect_translation(module_with(r#"--algorithm A
+variables x = 0, y = 1;
+macro m() begin end macro;
+begin
+a: either goto c; or m(); end either;
+b: x := 1;
+c: x := 2;
+end algorithm"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "e1639540" /\ chksum(tla) = "809031a7")
+VARIABLES pc, x, y
+
+vars == << pc, x, y >>
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ y = 1
+        /\ pc = "a"
+
+a == /\ pc = "a"
+     /\ \/ /\ pc' = "c"
+        \/ /\ pc' = "b"
+     /\ UNCHANGED << x, y >>
+
+b == /\ pc = "b"
+     /\ x' = 1
+     /\ pc' = "c"
+     /\ y' = y
+
+c == /\ pc = "c"
+     /\ x' = 2
+     /\ pc' = "Done"
+     /\ y' = y
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == a \/ b \/ c
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+"#)
+}
+
+test "a while with the wrong bracket behind TRUE is not endless" {
+    let .Some(algorithm) = parse("--algorithm A variable x = 0; begin a: while (TRUE] do x := 1; end while; end algorithm")? else { return std.test.fail_msg("no algorithm") }
+    assert std.text.join(generate(algorithm)?.lines, "\n").contains("IF (TRUE]")
+}
+
+test "refuses an empty macro beside a clause that does not jump" {
+    expect_untranslated("--algorithm A\nvariable x = 0;\nmacro m() begin end macro;\nbegin a: either x := 1; or m(); end either;\nend algorithm", "6:10: this `either` has a body without a statement")
+}

@@ -1,0 +1,115 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/trans.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// What `translate_file` did.
+@derive(Eq, Show)
+pub struct Report {
+    /// The module with its new translation.
+    pub module_path: str
+    /// Where the module from before the translation is. `.None` with `-noold`.
+    pub old_path: Option<str>
+    pub config: Report.Config
+    pub warnings: Vec<Warning>
+    /// The labels that the author left out. Empty without `-reportLabels`.
+    pub added_labels: Vec<MissingLabel>
+    /// Whether the translation renames something, because two things in the algorithm share a name.
+    pub renamed: bool
+}
+
+@derive(Eq, Show)
+pub enum Report.Config {
+    /// `-nocfg`
+    Off
+    Written { path: str, has_own_specification: bool }
+    /// The file is there, and its permissions do not let us read and write it.
+    ReadOnly(str)
+}
+
+/// Why `translate_file` refused a file that it could read. An `Error` is about the module.
+@derive(Eq)
+pub enum FileError {
+    /// The path of a module with an extension other than `.tla`.
+    WrongExtension(str)
+    /// The path of a configuration that is not UTF-8.
+    InvalidConfig(str)
+}
+
+impl std.Show for FileError {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .WrongExtension(path) => s.push("$path does not end in `.tla`"),
+            .InvalidConfig(path) => s.push("$path is not valid UTF-8"),
+        }
+    }
+}
+
+/// Translates the algorithm in a `.tla` file, and writes the `.old` and `.cfg` files beside it. The
+/// path can leave out `.tla`.
+///
+/// The module is the last file that this writes, and it changes in one step. So after an error, it is
+/// as it was. When the path is a symbolic link, the file that it points to changes.
+pub fn translate_file(path: str, settings: Settings) -> Report
+    needs { std.sys.Fs } fails { Error, FileError, std.sys.IoError } {
+    let stem = stem_of(path)?
+    let module_path = "$stem.tla"
+    let target = std.sys.Fs.resolve(module_path)?
+    let translation = translate_source(std.sys.Fs.read(target)?, settings)?
+    let Settings { writes_config, keeps_old, reports_labels, .. } = translation.settings
+    // Without an `.old` file, nothing would be left of a module that its author protected.
+    if !keeps_old { open_for_writing(target)? }
+
+    let config = if writes_config { write_config("$stem.cfg", translation)? } else { Report.Config.Off }
+    let old_path: Option<str> = if keeps_old { .Some("$stem.old") } else { .None }
+    if old_path is .Some(old) { replace_by_copy(old, target)? }
+    std.sys.Fs.write(target, std.bytes.of_str(translation.module_text))?
+    Report {
+        module_path
+        old_path
+        config
+        warnings: translation.warnings.clone()
+        added_labels: if reports_labels { translation.added_labels.clone() } else { [] }
+        renamed: translation.renamed
+    }
+}
+
+/// Like the translator, this replaces a symbolic link and leaves the file behind it alone.
+priv fn replace_by_copy(path: str, source: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found = try std.sys.Fs.lstat(path)
+    if found is .Ok(stat) && stat.kind is .Symlink { std.sys.Fs.remove(path)? }
+    let _ = std.sys.Fs.copy_file(source, path)?
+}
+
+/// The path without `.tla`. Like the translator, this takes `M.TLA` for `M.tla`.
+priv fn stem_of(path: str) -> str fails { FileError } {
+    let slash = try path.rfind("/")
+    let name_start = if slash is .Ok(at) { at + 1 } else { 0 }
+    let dot = name_start + (path[name_start..].rfind(".") catch { NotFound => return path.clone() })
+    if std.text.ascii_lower_str(path[dot..].clone()) != ".tla" { fail .WrongExtension(path.clone()) }
+    path[..dot].clone()
+}
+
+priv fn write_config(path: str, translation: Translation) -> Report.Config
+    needs { std.sys.Fs } fails { FileError, std.sys.IoError } {
+    let target = std.sys.Fs.resolve(path)?
+    if !std.sys.Fs.exists(target)? {
+        let config = update_config(.None, translation)
+        std.sys.Fs.write_atomic(target, config.text)?
+        return .Written { path: path.clone(), has_own_specification: false }
+    }
+    open_for_writing(target) catch {
+        std.sys.IoError { kind: .Denied | .NotPermitted, .. } => return .ReadOnly(path.clone()),
+        e => fail e,
+    }
+    let bytes = std.sys.Fs.read(target)?
+    let old = std.text.from_utf8(bytes) catch { std.Malformed { .. } => fail .InvalidConfig(path.clone()) }
+    let config = update_config(.Some(old), translation)
+    std.sys.Fs.write(target, std.bytes.of_str(config.text))?
+    .Written { path: path.clone(), has_own_specification: config.has_own_specification }
+}
+
+/// Fails when the permissions of the file refuse a change. To replace a file by a new one does not
+/// need them.
+priv fn open_for_writing(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.close(std.sys.Fs.open(path, .ReadWrite)?)?
+}

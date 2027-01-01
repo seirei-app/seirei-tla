@@ -1,0 +1,119 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/Validator.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/trans.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// The zeros only hold the place of the checksums.
+priv const NEW_BEGIN: str = "\\* BEGIN TRANSLATION (chksum(pcal) = \"0\" /\\ chksum(tla) = \"0\")"
+
+/// Only this spelling can have checksums. A marker without the `\*` still holds the translation.
+priv const BEGIN_MARKER: str = "\\* BEGIN TRANSLATION"
+
+priv const NEW_END: str = "\\* END TRANSLATION "
+
+/// Where the digits of a checksum are in the `BEGIN TRANSLATION` line.
+@derive(Copy)
+priv struct Digits {
+    priv start: u64
+    priv end: u64
+}
+
+/// The checksums of a `BEGIN TRANSLATION` line. The author writes `\in STRING` in place of `= "..."`
+/// to turn off the check of one, and then it is `.None`.
+@derive(Copy)
+priv struct Checksums {
+    priv algorithm: Option<Digits>
+    priv translation: Option<Digits>
+}
+
+/// Gives `.None` for a line without checksums. An author can delete them, and the translator does not
+/// bring them back.
+priv fn find_checksums(line: str) -> Option<Checksums> {
+    let from: u64 = 0
+    loop {
+        let marker = line.find_from(BEGIN_MARKER, from) catch { NotFound => return .None }
+        from = marker + 1
+        let reader = ChecksumReader { line: line.clone(), at: marker + BEGIN_MARKER.len() }
+        if reader.read() is .Some(checksums) { return .Some(checksums) }
+    }
+}
+
+/// Each method moves behind what it finds, and gives false or `.None` when that is not there.
+priv struct ChecksumReader {
+    priv line: str
+    priv at: u64
+}
+
+priv fn ChecksumReader.read(mut reader: ChecksumReader) -> Option<Checksums> {
+    let gap = reader.at
+    reader.skip_spaces()
+    if reader.at == gap || !reader.take("(") { return .None }
+    if !reader.take_name(["chksum(pcal)", "checksum(pcal)", "chksum(pluscal)", "checksum(pluscal)"]) { return .None }
+    let .Some(algorithm) = reader.value() else { return .None }
+    if !reader.take("/\\") { return .None }
+    if !reader.take_name(["chksum(tla)", "checksum(tla)", "chksum(tla+)", "checksum(tla+)"]) { return .None }
+    let .Some(translation) = reader.value() else { return .None }
+    if !reader.take(")") { return .None }
+    .Some(Checksums { algorithm, translation })
+}
+
+/// The spaces of Java, which are these six.
+priv fn ChecksumReader.skip_spaces(mut reader: ChecksumReader) {
+    reader.at = reader.line.skip_bytes(reader.at) { byte => byte == ' ' || (byte >= '\t' && byte <= '\r') }
+}
+
+priv fn ChecksumReader.take(mut reader: ChecksumReader, text: str) -> bool {
+    reader.skip_spaces()
+    let found = reader.line.matches_at(reader.at, text)
+    if found { reader.at += text.len() }
+    found
+}
+
+/// A name in upper or lower case.
+priv fn ChecksumReader.take_name(mut reader: ChecksumReader, names: [str]) -> bool {
+    reader.skip_spaces()
+    let rest = std.text.ascii_lower_str(reader.line[reader.at..].clone())
+    for name in names {
+        if rest.starts_with(name) {
+            reader.at += name.len()
+            return true
+        }
+    }
+    false
+}
+
+priv fn ChecksumReader.value(mut reader: ChecksumReader) -> Option<Option<Digits>> {
+    if reader.take("\\in") { return if reader.take("STRING") { .Some(.None) } else { .None } }
+    if !reader.take("=") || !reader.take("\"") { return .None }
+    let start = reader.at
+    let end = reader.line.skip_bytes(start) { byte => std.text.is_ascii_hexdigit(byte) }
+    reader.at = end
+    if !reader.line.matches_at(end, "\"") { return .None }
+    reader.at += 1
+    .Some(.Some(Digits { start, end }))
+}
+
+priv fn with_checksums(begin: str, generated: Generated) -> str {
+    let .Some(found) = find_checksums(begin) else { return begin.clone() }
+    let line = begin.clone()
+    // The second one goes first, so that the place of the other stays right.
+    for (place, checksum) in [(found.translation, generated.translation_checksum.clone()), (found.algorithm, generated.algorithm_checksum.clone())] {
+        if place is .Some(digits) { line = "${line[..digits.start]}$checksum${line[digits.end..]}" }
+    }
+    line
+}
+
+/// Whether the translation between the markers is another one than the checksum in `begin` tells.
+priv fn is_translation_changed(checksums: Checksums, begin: str, lines: [str]) -> bool {
+    checksums.translation is .Some(digits) && begin[digits.start..digits.end] != checksum(std.text.join(lines.to_vec(), ""))
+}
+
+/// A warning for a translation that the author changed by hand, because the new one replaces it. The
+/// translator says nothing here.
+priv fn hand_edit(begin: str, lines: [str]) -> Option<str> {
+    if find_checksums(begin) is .Some(checksums) && is_translation_changed(checksums, begin, lines) {
+        .Some("the old translation was changed by hand, and the new one replaces it")
+    } else {
+        .None
+    }
+}

@@ -1,0 +1,131 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/TLAExpr.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+priv fn spaces(count: u64) -> str { std.text.repeat(" ", count) }
+
+/// The lines of an expression. Each one has the spaces that align it with the others. A row without
+/// a token gives an empty line.
+priv fn rows(expression: Expression) -> Vec<str> {
+    let lines: Vec<str> = []
+    let end: u64 = 0
+    for token in expression.tokens {
+        while lines.len() <= token.row {
+            lines.push("")
+            end = 0
+        }
+        // Tokens that the translation adds can overlap, and then they print without a space.
+        let gap = if token.column > end { token.column - end } else { 0 }
+        lines[token.row].push(spaces(gap))
+        lines[token.row].push(token.text)
+        end = end_column(token)
+    }
+    lines
+}
+
+/// A token that is not in the file.
+priv fn added(kind: syntax.Token.Kind, text: str, column: u64) -> Token {
+    Token { kind, text: text.clone(), row: 0, column, position: .None }
+}
+
+priv fn string_expression(content: str) -> Expression { Expression { tokens: [added(.String, "\"$content\"", 0)] } }
+
+/// The value of a variable without an initial value.
+priv fn default_value() -> Expression { Expression { tokens: [added(.Identifier, DEFAULT_VALUE, 0)] } }
+
+priv const DEFAULT_VALUE: str = "defaultInitValue"
+
+/// Whether the translation added this `pc` or `stack`. One that the author wrote has its own
+/// subscript already.
+priv fn is_added_variable(token: Token) -> bool {
+    token.position.is_none() && (token.text == "pc" || token.text == "stack")
+}
+
+/// `[e]`, where `e` is the process.
+///
+/// The translator forgets the quotes of a last token that is a string, and puts the bracket two
+/// columns too far to the left. That shows in the rows below an expression that ends with it.
+priv fn subscript_of(process: Expression) -> Expression {
+    let tokens: Vec<Token> = [added(.Punctuation(.LeftBracket), "[", 0)]
+    for token in process.tokens { tokens.push(Token { column: token.column + 1, ..token.clone() }) }
+    let last = tokens[tokens.len() - 1]
+    let quotes: u64 = if last.kind is .String { 2 } else { 0 }
+    tokens.push(Token { row: last.row, ..added(.Punctuation(.RightBracket), "]", end_column(last) - quotes) })
+    Expression { tokens }
+}
+
+/// A name and what stands for it.
+priv struct Replacement {
+    priv name: str
+    priv tokens: Vec<Token>
+}
+
+/// Puts `replacements` in the place of their names, without parentheses. The rows below move with
+/// their anchors. Afterwards the columns decide the anchors again.
+priv fn replace(expression: Expression, replacements: Vec<Replacement>) -> Expression {
+    if replacements.is_empty() { return Expression { tokens: expression.tokens.clone() } }
+    let source = expression.tokens
+    let uses = parameter_uses(source, [replacement.name.clone() for replacement in replacements])
+    let placed: Vec<Token> = []
+    let columns: Vec<u64> = []
+    let shift = Shift { from: 0, to: 0 }
+    let added_rows: u64 = 0
+    for index in 0..source.len() {
+        let token = source[index]
+        if starts_row(source, index) { shift = shift_to(source, columns, anchor_in(expression, index)) }
+        let column = moved_by(shift, token.column)
+        columns.push(column)
+        if uses[index] is .Some(used) {
+            placed.append_move(moved_right(Expression { tokens: replacements[used].tokens.clone() }, token.row + added_rows, column))
+        } else {
+            placed.push(Token { row: token.row + added_rows, column, ..token.clone() })
+        }
+        let last = placed[placed.len() - 1]
+        shift = Shift { from: end_column(token), to: end_column(last) }
+        added_rows = last.row - token.row
+    }
+    Expression { tokens: placed }
+}
+
+/// Whether an equation needs parentheses around its right side.
+///
+/// The translator looks at the first row once for each row, so an operator in another row does not
+/// count, but a bracket that the first row leaves open does.
+priv fn needs_parentheses(lines: Vec<str>) -> bool {
+    if lines.is_empty() { return false }
+    let line: [u8] = lines[0]
+    let depth: u64 = 0
+    for _ in 0..lines.len() {
+        let in_string = false
+        let at: u64 = 0
+        while at < line.len() {
+            let byte = line[at]
+            let next = if at + 1 < line.len() { line[at + 1] } else { ' ' }
+            at += 1
+            if in_string {
+                if byte == '"' { in_string = false }
+                if byte == '\\' { at += 1 }
+                continue
+            }
+            let is_pair = (byte == '<' || byte == '>') && next == byte
+            if is_pair { at += 1 }
+            let binds_loosely = match byte {
+                '=' | '#' => true,
+                '<' | '>' => !is_pair,
+                '|' => next == '-' || (at > 1 && line[at - 2] == '-'),
+                '\\' => next != ' ' && next != 'o' && next != 'X',
+                '/' => next == '\\',
+                _ => false,
+            }
+            if binds_loosely && depth == 0 { return true }
+            if byte == '"' { in_string = true }
+            if byte == '(' || byte == '[' || byte == '{' || (byte == '<' && is_pair) { depth += 1 }
+            if byte == ')' || byte == ']' || byte == '}' || (byte == '>' && is_pair) {
+                if depth == 0 { return true }
+                depth -= 1
+            }
+        }
+        if in_string { return true }
+    }
+    false
+}

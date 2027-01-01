@@ -1,105 +1,370 @@
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/trans.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/ParseAlgorithm.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/PcalCharReader.java
 // MIT license, see THIRD-PARTY-NOTICES.md
 namespace pcal
 
-/// The bytes `source[start..end]`. They start right after `--algorithm` or `--fair`.
-@derive(Copy)
-priv struct Region {
-    priv start: u64
-    priv end: u64
+/// A file that is ready for the parser. It keeps what is needed to put a translation into the file.
+priv struct Document {
+    /// The lines as they are in the file, without their line ends.
+    priv original: Vec<str>
+    /// The lines that the translator looks at. They have no tabs, every one ends in a space, and the
+    /// old translation between the two markers is left out.
+    priv prepared: Vec<str>
+    priv translation: Option<Markers>
+    priv start: Option<AlgorithmStart>
+    priv settings: Settings
+    priv warnings: Vec<Warning>
+}
+
+/// The algorithm starts at `prepared[line][offset..]`, right after `--algorithm` or `--fair`.
+@derive(Copy, Eq, Show)
+priv struct AlgorithmStart {
+    priv line: u64
+    priv offset: u64
     priv fair: bool
 }
 
-priv fn find_region(source: [u8], trivia: [syntax.Trivia]) -> Option<Region> {
-    for piece in trivia {
-        let end = match piece.kind {
-            .OutsideModule => piece.span.end,
-            .BlockComment => piece.span.end - 2,
-            .Whitespace | .LineComment => continue,
+/// An option in the file wins over the same one in `settings`.
+priv fn read_document(source: [u8], move settings: Settings) -> Document fails { Error } {
+    let original = lines_of(source)?
+    let prepared = [without_tabs(line) for line in original]
+    let warnings: Vec<Warning> = []
+    settle(mut settings)
+    apply_options_in_file(prepared, mut settings, mut warnings)?
+
+    let translation: Option<Markers> = .None
+    if find_marker(prepared, 0, "BEGIN") is .Some(begin) {
+        let .Some(end) = find_marker(prepared, begin + 1, "END") else {
+            let at = prepared[begin].find("BEGIN") ?? 0
+            fail error_at(syntax.Position { line: begin + 1, column: column_at(prepared[begin], at) }, .UnendedTranslation)
         }
-        if region_within(source, piece.span.start, end) is .Some(found) { return .Some(found) }
+        translation = .Some(Markers { begin: begin + 1, end: end + 1 })
+        let after = prepared.view_of()[end..].to_vec()
+        prepared.truncate(begin + 1)
+        prepared.append_move(after)
+    }
+    let start = find_algorithm(prepared)
+    Document { original, prepared, translation, start, settings, warnings }
+}
+
+/// The line in the file of `prepared[index]`.
+priv fn Document.line_number(document: Document, index: u64) -> u64 {
+    if document.translation is .Some(markers) && index >= markers.begin {
+        index + markers.end - markers.begin
+    } else {
+        index + 1
+    }
+}
+
+/// Splits like `Files.readAllLines` of Java, which also refuses a file that is not UTF-8.
+priv fn lines_of(source: [u8]) -> Vec<str> fails { Error } {
+    std.bytes.validate_utf8(source) catch {
+        std.Malformed { at: behind } => {
+            let at = std.bytes.utf8_rewind_incomplete(source, behind)
+            let before = split_lines(source[..at])
+            let is_new_line = at == 0 || source[at - 1] == '\n' || source[at - 1] == '\r'
+            let position = if is_new_line {
+                syntax.Position { line: before.len() + 1, column: 1 }
+            } else {
+                // The space that `without_tabs` adds stands for the malformed byte.
+                syntax.Position { line: before.len(), column: utf16_width(without_tabs(before[before.len() - 1])) }
+            }
+            fail error_at(position, .Lexical(.InvalidUtf8))
+        }
+    }
+    split_lines(source)
+}
+
+priv fn split_lines(source: [u8]) -> Vec<str> {
+    let lines: Vec<str> = []
+    let start: u64 = 0
+    while start < source.len() {
+        let end = std.bytes.find_byte2(source, start, source.len(), '\n', '\r')
+        lines.push(std.text.from_utf8_lossy(source[start..end]))
+        start = if source[end..].starts_with(b"\r\n") { end + 2 } else { end + 1 }
+    }
+    lines
+}
+
+/// A tab goes to the next multiple of 8, also inside a string.
+priv fn without_tabs(line: str) -> str {
+    let pieces = line.split("\t")
+    let out = ""
+    let column: u64 = 0
+    for index in 0..pieces.len() {
+        if index > 0 {
+            let stop = column / 8 * 8 + 8
+            out.push(std.text.repeat(" ", stop - column))
+            column = stop
+        }
+        out.push(pieces[index])
+        column += utf16_width(pieces[index])
+    }
+    out.push(" ")
+    out
+}
+
+/// The length of the text in Java, which counts UTF-16 units.
+priv fn utf16_width(text: [u8]) -> u64 {
+    let width: u64 = 0
+    for byte in text {
+        if byte < 0x80 || byte >= 0xc0 { width += 1 }
+        if byte >= 0xf0 { width += 1 }
+    }
+    width
+}
+
+priv fn column_at(line: str, offset: u64) -> u64 { utf16_width(line[..offset]) + 1 }
+
+/// The first line from `from` that has `first` and then `TRANSLATION`.
+priv fn find_marker(lines: [str], from: u64, first: str) -> Option<u64> {
+    for index in from..lines.len() {
+        let line = lines[index]
+        let at = line.find(first) catch { NotFound => continue }
+        let after = line.skip_bytes(at + first.len()) { byte => byte == ' ' }
+        let second = line.find("TRANSLATION") catch { NotFound => continue }
+        if second == after { return .Some(index) }
     }
     .None
 }
 
 /// Takes the first line with a marker. `--algorithm` wins over an earlier `--fair` in that line.
-priv fn region_within(source: [u8], start: u64, end: u64) -> Option<Region> {
-    let line = start
-    while line < end {
-        let line_end = std.bytes.find_byte2(source, line, end, '\n', '\r')
+priv fn find_algorithm(lines: [str]) -> Option<AlgorithmStart> {
+    for index in 0..lines.len() {
         for (marker, fair) in [("--algorithm", false), ("--fair", true)] {
-            let at = std.bytes.find(source, line, line_end, marker)
-            if at < line_end { return .Some(Region { start: at + marker.len(), end, fair }) }
+            let at = lines[index].find(marker) catch { NotFound => continue }
+            return .Some(AlgorithmStart { line: index, offset: at + marker.len(), fair })
         }
-        line = line_end + 1
     }
     .None
 }
 
-/// A token of the algorithm. A semicolon has the kind of a comma, because TLA+ has none.
+/// The text from the start of the algorithm to the end of its comment, with a space for each column
+/// of a comment inside it.
+priv struct Uncommented {
+    priv lines: Vec<str>
+    priv end: syntax.Position
+    /// The `(*` of a comment that nothing closes.
+    priv unclosed: Option<syntax.Position>
+}
+
+/// The algorithm ends with its comment, or with the file when it is not in one. An open quote is an
+/// error up to there, also in the prose after the algorithm.
+priv fn uncomment(document: Document, start: AlgorithmStart) -> Uncommented fails { Error } {
+    let lines: Vec<str> = []
+    let depth: u64 = 0
+    let outermost = syntax.Position { line: 0, column: 0 }
+    let end = outermost
+    for index in start.line..document.prepared.len() {
+        let line = document.prepared[index]
+        let number = document.line_number(index)
+        end = syntax.Position { line: number, column: utf16_width(line) }
+        let out = std.bytes.Bytes.new()
+        let quote: Option<u64> = .None
+        let at = if index == start.line { start.offset } else { 0 }
+        while at < line.len() {
+            let byte = line.byte(at)
+            let pair = at + 1 < line.len()
+            let next = if pair { line.byte(at + 1) } else { ' ' }
+            if quote is .Some(_) {
+                out.push_byte(byte)
+                if byte == '"' {
+                    quote = .None
+                } else if byte == '\\' && pair {
+                    out.push_byte(next)
+                    at += 1
+                }
+            } else if byte == '(' && next == '*' {
+                if depth == 0 { outermost = syntax.Position { line: number, column: column_at(line, at) } }
+                depth += 1
+                out.push_str("  ")
+                at += 1
+            } else if byte == '*' && next == ')' {
+                if depth == 0 {
+                    lines.push(std.text.from_utf8_lossy(out))
+                    end = syntax.Position { line: number, column: column_at(line, at) }
+                    return Uncommented { lines, end, unclosed: .None }
+                }
+                depth -= 1
+                out.push_str("  ")
+                at += 1
+            } else if depth > 0 {
+                if byte < 0x80 || byte >= 0xc0 { out.push_byte(' ') }
+                if byte >= 0xf0 { out.push_byte(' ') }
+            } else if byte == '\\' && next == '*' {
+                out.push_byte(' ')
+                break
+            } else {
+                if byte == '"' { quote = .Some(at) }
+                out.push_byte(byte)
+            }
+            at += 1
+        }
+        if quote is .Some(open) {
+            fail error_at(syntax.Position { line: number, column: column_at(line, open) }, .Lexical(.UnterminatedString))
+        }
+        lines.push(std.text.from_utf8_lossy(out))
+    }
+    Uncommented { lines, end, unclosed: if depth > 0 { .Some(outermost) } else { .None } }
+}
+
+/// A token of the algorithm, as the translator splits it. A semicolon has the kind of a comma, because
+/// TLA+ has none.
 priv struct Lexeme {
     priv kind: syntax.Token.Kind
     priv text: str
+    /// What the token is outside an expression. The translator drops the quotes of a string there, so
+    /// that `goto "Done"` jumps to `Done`.
+    priv word: str
     priv position: syntax.Position
+    /// Counts the lines without those of the old translation.
+    priv row: u64
 }
 
 priv struct Lexemes {
     priv list: Vec<Lexeme>
-    /// Where the region ends.
     priv end: syntax.Position
     /// Why there are no lexemes after the last one. The prose after an algorithm often has text that
     /// is not TLA+, so this matters only to a parser that needs another lexeme.
     priv error: Option<Error>
 }
 
-/// Lexes the region in a copy that is a module and that has every lexeme in its column.
-priv fn lex_region(source: [u8], algorithm: Region) -> Lexemes {
-    let start = position_at(source, algorithm.start)
-    let copy = std.bytes.Bytes.new()
-    copy.push_str("----MODULE")
-    for _ in 0..start.line { copy.push_byte('\n') }
-    for _ in 1..start.column { copy.push_byte(' ') }
-    let shift = copy.len()
-    for byte in source[algorithm.start..algorithm.end] { copy.push_byte(if byte == ';' { ',' } else { byte }) }
+/// Lexes the algorithm in a copy that is a module and that has every lexeme in its column.
+priv fn lex_algorithm(document: Document, start: AlgorithmStart) -> Lexemes fails { Error } {
+    let Uncommented { lines, end, unclosed } = uncomment(document, start)?
+    let text = "----MODULE\n"
+    let marker = document.prepared[start.line][..start.offset].clone()
+    text.push(std.text.repeat(" ", utf16_width(marker)))
+    if behind_wide_characters(lines[0], marker) is .Some(first) {
+        text.push(first)
+        for line in lines.view_of()[1..] { text.push("\n$line") }
+    }
+    let masked = std.bytes.Bytes.new()
+    let bytes: [u8] = text
+    for byte in bytes {
+        masked.push_byte(if byte == ';' { ',' } else if byte == '\x0c' { ' ' } else { byte })
+    }
 
-    let lexemes = Lexemes { list: [], end: position_at(source, algorithm.end), error: .None }
-    let end = copy.len()
-    loop {
-        match try syntax.lex(copy.view_of()[..end]) {
-            .Ok(lexed) => {
-                for token in lexed.tokens.view_of()[1..] {
-                    let from = token.span.start - shift + algorithm.start
-                    let to = token.span.end - shift + algorithm.start
-                    lexemes.list.push(Lexeme {
-                        kind: token.kind
-                        text: std.text.from_utf8_lossy(source[from..to])
-                        position: line_before(token.position)
-                    })
-                }
-                break
-            },
+    let cause: Option<Error> = .None
+    let limit = text.len()
+    let lexed = loop {
+        match try syntax.lex(masked.view_of()[..limit]) {
+            .Ok(lexed) => break lexed,
             .Err(error) => {
-                if lexemes.error.is_none() {
-                    lexemes.error = .Some(error_at(line_before(error.position), .Lexical(error.kind)))
+                // The next round can only fail in what this one cuts.
+                if cause.is_none() {
+                    cause = .Some(error_at(place_in_file(document, start, error.position), .Lexical(error.kind)))
                 }
-                end = error.span.start
+                limit = error.span.start
             },
         }
+    }
+    if cause.is_none() && unclosed is .Some(position) {
+        cause = .Some(error_at(position, .Lexical(.UnterminatedComment)))
+    }
+    let lexemes = Lexemes { list: [], end, error: cause }
+    for token in lexed.tokens.view_of()[1..] {
+        let position = place_in_file(document, start, token.position)
+        if refusal(text, token) is .Some(kind) {
+            lexemes.error = .Some(error_at(position, kind))
+            break
+        }
+        lexemes.add(text[token.span.start..token.span.end].clone(), token.kind, position, token.position.line)
     }
     lexemes
 }
 
-/// The copy in `lex_region` has one line more than the source.
-priv fn line_before(position: syntax.Position) -> syntax.Position {
-    syntax.Position { line: position.line - 1, column: position.column }
+/// The translator finds the end of the marker in UTF-16 units and then counts characters. So a
+/// character of two units before the marker makes it skip one character after the marker.
+priv fn behind_wide_characters(line: str, marker: str) -> Option<str> {
+    let at: u64 = 0
+    let bytes: [u8] = marker
+    for byte in bytes {
+        if byte < 0xf0 { continue }
+        if at == line.len() { return .None }
+        at += std.text.decode_char(line, at).len
+    }
+    .Some(line[at..].clone())
 }
 
-/// The lexer counts the columns, because tabs and wide characters make that hard. It gives the place
-/// of the module that this puts at `offset`, and nothing before a module is an error.
-priv fn position_at(source: [u8], offset: u64) -> syntax.Position {
-    let copy = std.bytes.Bytes.new()
-    for byte in source[..offset] { copy.push_byte(if byte == '-' { '_' } else { byte }) }
-    copy.push_str("----MODULE")
-    let lexed = syntax.lex(copy) catch { error => return error.position }
-    lexed.tokens[0].position
+/// The first line of the copy in `lex_algorithm` is its own.
+priv fn place_in_file(document: Document, start: AlgorithmStart, place: syntax.Position) -> syntax.Position {
+    syntax.Position { line: document.line_number(start.line + place.line - 2), column: place.column }
 }
+
+priv fn Lexemes.add(mut lexemes: Lexemes, text: str, kind: syntax.Token.Kind, position: syntax.Position, row: u64) {
+    let parts: Vec<(str, syntax.Token.Kind)> = if kind is .Decimal {
+        let point = text.find(".") ?? 0
+        [(text[..point].clone(), .Integer(.Decimal)), (".", .Punctuation(.Dot)), (text[point + 1..].clone(), .Integer(.Decimal))]
+    } else if kind is .Punctuation(.ColonColon) {
+        [(":", .Punctuation(.Colon)), (":", .Punctuation(.Colon))]
+    } else {
+        [(text.clone(), kind)]
+    }
+    let column = position.column
+    for (part, part_kind) in parts {
+        let count = lexemes.list.len()
+        // The translator has one token for the `\o9` in `s \o9`, and its checksum counts tokens.
+        if count > 0 && part_kind is .Integer(.Decimal) {
+            let last = lexemes.list[count - 1]
+            let touches = last.row == row && last.position.column + last.text.len() == column
+            if touches && last.text == "\\o" {
+                lexemes.list[count - 1].text.push(part)
+                lexemes.list[count - 1].word.push(part)
+                column += part.len()
+                continue
+            }
+        }
+        lexemes.list.push(Lexeme {
+            kind: part_kind
+            text: part.clone()
+            word: if kind is .String { part[1..part.len() - 1].clone() } else { part.clone() }
+            position: syntax.Position { line: position.line, column }
+            row
+        })
+        column += part.len()
+    }
+}
+
+/// Why the translator, or TLA+ after it, has no token like this one. For some of these, such as `\b12`
+/// and `1_`, the translator writes a translation that TLA+ refuses.
+priv fn refusal(text: str, token: syntax.Token) -> Option<Error.Kind> {
+    let bytes: [u8] = text
+    let found = bytes[token.span.start..token.span.end]
+    let next = if token.span.end < bytes.len() { bytes[token.span.end] } else { ' ' }
+    let is_refused = match token.kind {
+        .String => {
+            for byte in found {
+                if byte < ' ' || byte > '~' { return .Some(.InvalidString) }
+            }
+            false
+        },
+        .StepLabel(_) | .Keyword(.BoxAssume | .BoxProve) => true,
+        .Punctuation(.ColonColon) => found[0] != ':',
+        .Operator(.Cong) if found[0] == '\\' => true,
+        .Operator(.MinusMinus) => next == '-',
+        .Punctuation(.Define) => found[0] == '=' && next == '=',
+        .Punctuation(.Underscore) => next == '_' || is_digit(next),
+        .Decimal | .Integer(.Decimal) => next == '_',
+        // The translator takes the digits in `s \o9` with the operator, and refuses a name there.
+        .Operator(.Circ) if found == b"\\o" && is_digit(next) => {
+            let after = text.skip_bytes(token.span.end) { byte => is_digit(byte) }
+            after < bytes.len() && is_word(bytes[after])
+        },
+        .Integer(_) => is_word(next) || std.slice.any(found[2..]) { byte => is_letter(byte) },
+        // The translator takes every letter after a backslash, so it finds no `\` and `T` in `S \T`.
+        .Operator(_) | .Punctuation(_) => found[0] == '\\' && is_letter(next) && (found.len() == 1 || is_letter(found[1])),
+        _ => false,
+    }
+    if !is_refused { return .None }
+    let end = token.span.end
+    while end < bytes.len() && (is_word(bytes[end]) || bytes[end] == found[0]) { end += 1 }
+    .Some(.UnknownToken(text[token.span.start..end].clone()))
+}
+
+priv fn is_digit(byte: u8) -> bool { byte >= '0' && byte <= '9' }
+
+priv fn is_letter(byte: u8) -> bool { (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') }
+
+priv fn is_word(byte: u8) -> bool { is_letter(byte) || is_digit(byte) || byte == '_' }

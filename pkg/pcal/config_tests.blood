@@ -1,0 +1,57 @@
+namespace pcal
+
+/// The expected configurations in this file are output of the PlusCal translator.
+priv const WITH_DEFAULT: str = "---- MODULE M ----\n(* --algorithm A { variables x = 0, y; { a: x := 1 } } *)\n====\n"
+
+priv const WITHOUT_DEFAULT: str = "---- MODULE M ----\n(* --algorithm A { variables x = 0; { a: x := 1 } } *)\n====\n"
+
+priv fn config_after(old: Option<str>, source: str, terminates: bool) -> Config fails { Error, OptionError } {
+    let flags: Vec<str> = if terminates { ["-termination"] } else { [] }
+    update_config(old, translate_source(source, parse_flags(flags)?)?)
+}
+
+test "a new configuration" {
+    for (source, terminates, want) in [
+        (WITHOUT_DEFAULT, false, "SPECIFICATION Spec\n\\* Add statements after this line.\n"),
+        (WITH_DEFAULT, false, "SPECIFICATION Spec\nCONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\n"),
+        (WITHOUT_DEFAULT, true, "SPECIFICATION Spec\nPROPERTY Termination\n\\* Add statements after this line.\n"),
+        (WITH_DEFAULT, true, "SPECIFICATION Spec\nPROPERTY Termination\nCONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\n"),
+    ] {
+        let config = config_after(.None, source, terminates)?
+        std.test.assert_eq_str(want, config.text, want)
+        assert !config.has_own_specification
+    }
+}
+
+/// Each row has an old configuration, the new one, and whether the old one has a `SPECIFICATION`.
+test "the lines of the author stay" {
+    for (old, want, has_own) in [
+        ("", "SPECIFICATION Spec\nCONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\n", false),
+        ("INVARIANT Inv\nCONSTANT N = 1", "SPECIFICATION Spec\nCONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\nINVARIANT Inv\nCONSTANT N = 1\n", false),
+        ("A\n\\* add statements after this line.\nB\n", "SPECIFICATION Spec\nCONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\nA\n\\* add statements after this line.\nB\n", false),
+        ("SPECIFICATION Mine \\* mine\n", "CONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\nSPECIFICATION Mine \\* mine\n", true),
+        ("\\* Add statements after this line.\nSPECIFICATION Mine\n", "CONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\nSPECIFICATION Mine\n", true),
+        ("(* SPECIFICATION Mine *)\n", "CONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\n(* SPECIFICATION Mine *)\n", true),
+        ("\\* SPECIFICATION Mine\n", "SPECIFICATION Spec\nCONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\n\\* SPECIFICATION Mine\n", false),
+        ("CONSTANT MY_SPECIFICATIONS = 1\n", "CONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\nCONSTANT MY_SPECIFICATIONS = 1\n", true),
+        ("A\nB \\* Add statements after this line. C\nD\n", "SPECIFICATION Spec\nCONSTANT defaultInitValue = defaultInitValue\nB \\* Add statements after this line. C\nD\n", false),
+        ("A\n\\* Add statements after this line.\nB\n\\* Add statements after this line.\nC\n", "SPECIFICATION Spec\nCONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\nB\n\\* Add statements after this line.\nC\n", false),
+        ("A\r\n\\* Add statements after this line.\r\nB\r\n\tC\rD", "SPECIFICATION Spec\nCONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\nB\n\tC\nD\n", false),
+    ] {
+        let config = config_after(.Some(old.clone()), WITH_DEFAULT, false)?
+        std.test.assert_eq_str(old, config.text, want)
+        assert config.has_own_specification == has_own
+        std.test.assert_eq_str("a second time", config_after(.Some(config.text.clone()), WITH_DEFAULT, false)?.text, want)
+    }
+}
+
+test "the lines above the delimiter follow the flags" {
+    for (old, want) in [
+        ("SPECIFICATION Old\nINVARIANT Above\n\\* Add statements after this line.\nINVARIANT Below\n", "SPECIFICATION Spec\nPROPERTY Termination\nCONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\nINVARIANT Below\n"),
+        ("SPECIFICATION Mine\n", "PROPERTY Termination\nCONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\nSPECIFICATION Mine\n"),
+    ] {
+        std.test.assert_eq_str(old, config_after(.Some(old.clone()), WITH_DEFAULT, true)?.text, want)
+    }
+    let with_termination = "SPECIFICATION Spec\nPROPERTY Termination\nCONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\n"
+    std.test.assert_eq_str("off again", config_after(.Some(with_termination), WITH_DEFAULT, false)?.text, "SPECIFICATION Spec\nCONSTANT defaultInitValue = defaultInitValue\n\\* Add statements after this line.\n")
+}

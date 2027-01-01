@@ -57,27 +57,22 @@ test "assignments on different paths, or after a label or a while, share no step
     }
 }
 
-test "a with that assigns again needs a label" {
-    let reason = "it is a `with` that assigns to `x`, and so does a statement before it"
-    expect_missing(with_body("a: x := 1;\n with (v = 1) x := v"), "5:2", reason)
-    expect_missing(with_body("a: with (v = 1) x := v;\n with (v = 1) x := v"), "5:2", reason)
-    expect_missing(with_body("a: x := 1; y := 2;\n with (v = 1, w = 2) if (v) x := w"), "5:2", reason)
-}
-
-/// The translator adds a label here, so the steps are different without one.
 test "a with needs a label for an assignment before the branch around it, even after another label" {
     let reason = "it is a `with` that assigns to `x`, and so does a statement before it"
+    expect_missing(with_body("a: x := 1; if (c) { y := 2;\n with (v = 1) x := v }"), "5:2", reason)
     expect_missing(with_body("a: x := 1; if (c) { b: skip;\n with (v = 1) x := v }"), "5:2", reason)
 }
 
-/// The translator adds no label here. It then fails with "Multiple assignment to x".
-test "a step remembers its assignments after a with" {
-    expect_missing(with_body("a: x := 1; with (v = 1) y := v;\n x := 2"), "5:2", "its step has already assigned to `x`")
-    expect_missing(
-        with_body("a: skip; x := 1;\n with (v = 1) x := v"),
-        "5:2",
-        "it is a `with` that assigns to `x`, and so does a statement before it",
-    )
+/// The label pass of the translator misses these. The translation then refuses them.
+test "some second assignments get no label" {
+    for body in [
+        "x := 1; with (v = 1) x := v",
+        "x := 1; with (v = 1) y := v; x := 2",
+        "with (v = 1) { x := 1; with (w = 1) x := 2 }",
+        "x := 1 || x := 2",
+    ] {
+        std.test.assert_eq_str(body, added_labels(parse(with_body("a: $body"))?), "")
+    }
 }
 
 test "a call or return that changes a variable again needs a label" {
@@ -85,44 +80,14 @@ test "a call or return that changes a variable again needs a label" {
     expect_missing(with_procedure("p1: a := 1;\n call p(2)"), "4:2", "it is a `call` or `return`, and its step has already assigned to `a`")
     expect_missing(with_procedure("p1: a := 1;\n call q(2); return"), "4:2", "it is a `call` or `return`, and its step has already assigned to `a`")
     expect_missing(with_body("a: stack := 1;\n call p(2)"), "5:2", "it is a `call` or `return`, and its step has already assigned to `stack`")
-    std.test.assert_eq_str("another procedure", added_labels(parse(with_procedure("p1: a := 1; call q(2)"))?), "")
-}
-
-/// The label pass of the translator misses these, and it then fails with "Multiple assignment to a".
-test "a call changes the variables of the procedure it calls" {
-    expect_missing(with_body("a: a := 1;\n call p(2)"), "5:2", "it is a `call` or `return`, and its step has already assigned to `a`")
-    expect_missing(with_body("a: b := 1;\n call p(2)"), "5:2", "it is a `call` or `return`, and its step has already assigned to `b`")
-    expect_refused(
-        with_body("a: with (v = 1) {\n a := 1; call p(2) }"),
-        "5:10: a `call` or `return` cannot follow an assignment to `a` inside a `with`",
-    )
-}
-
-test "a return inside a with does not change the variables of another procedure" {
+    // The translator counts the variables of every procedure.
     let source = "--algorithm A {
-  procedure p() { p1: c := 1; with (w = 1) return }
+  procedure p() { p1: c := 1;
+ return }
   procedure r(c) { r1: return }
 { m: skip } }"
-    std.test.assert_eq_str(source, added_labels(parse(source)?), "")
-}
-
-/// The translator drops these statements, so they need no label of their own.
-test "the statements after an endless loop do not count" {
-    for condition in ["TRUE", "(TRUE)"] {
-        let body = "a: while ($condition) skip; y := 1; with (v = 1) y := 2"
-        std.test.assert_eq_str(body, added_labels(parse(with_body(body))?), "")
-    }
-    let nested = "a: while (TRUE) skip; if (c) { b: y := 1; with (v = 1) y := 2 }"
-    std.test.assert_eq_str(nested, added_labels(parse(with_body(nested))?), "")
-    let source = with_body("a: while (TRUE) skip;\n b: y := 1;\n with (v = 1) y := 2")
-    expect_missing(source, "6:2", "it is a `with` that assigns to `y`, and so does a statement before it")
-    expect_missing(with_body("a: while (x) skip; y := 1;\n with (v = 1) y := 2"), "5:2", "it is a `with` that assigns to `y`, and so does a statement before it")
-}
-
-test "one statement cannot assign to a whole variable and to it again" {
-    let message = "this statement assigns to the whole of `x` and to `x` again"
-    expect_refused(with_body("a: skip;\n x := 1 || x := 2"), "5:2: $message")
-    expect_refused(with_body("a: skip;\n x[1] := 1 || y := 2 || x := 2"), "5:2: $message")
+    expect_missing(source, "3:2", "it is a `call` or `return`, and its step has already assigned to `c`")
+    std.test.assert_eq_str("another procedure", added_labels(parse(with_procedure("p1: a := 1; call q(2)"))?), "")
 }
 
 test "every missing label is in the message" {
@@ -141,17 +106,18 @@ test "a with is part of one step" {
     expect_refused(with_procedure("$start return; skip }"), "4:10: $jump")
     let twice = "this is the second assignment to `x` inside a `with`"
     expect_refused(with_body("$start x := 1; x := 2 }"), "5:10: $twice")
-    expect_refused(with_body("$start x := 1; with (w = 1) x := 2 }"), "5:23: $twice")
+    expect_refused(with_body("$start x := 1; if (c) with (w = 1) x := 2 }"), "5:30: $twice")
     expect_refused(with_body("$start with (w = 1) x := 2; x := 1 }"), "5:23: $twice")
     expect_refused(with_procedure("$start a := 1; return }"), "4:10: a `call` or `return` cannot follow an assignment to `a` inside a `with`")
 }
 
 test "a return belongs to a procedure" {
     let message = "a `return` cannot be outside a procedure"
-    expect_refused(with_body("a: skip;\n return"), "5:2: $message")
-    expect_refused(with_body("a: call p(1);\n return"), "4:4: $message")
+    expect_refused("--algorithm A { {\n a: return } }", "2:5: $message")
     expect_refused("--algorithm A { macro m() { return }\n { a: m() } }", "1:29: in the macro called at 2:7: $message")
     expect_refused("--algorithm A { process (p = 1) {\n a: return } }", "2:5: $message")
+    // The translation refuses this one, and only when it does not drop the statement.
+    std.test.assert_eq_str("main body", added_labels(parse(with_body("a: while (TRUE) skip; return"))?), "")
 }
 
 test "labels that cannot be there" {

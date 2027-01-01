@@ -9,13 +9,20 @@ priv fn name_of(source: str) -> str fails { Error } {
 }
 
 test "a file without an algorithm" {
-    for source in ["", "---- MODULE M ----\n====\n", in_comment("-algorithm A"), "---- MODULE M ----\n\\* --algorithm A\nx == \"--algorithm\"\n===="] {
+    for source in ["", "\n", "---- MODULE M ----\n====\n", in_comment("-algorithm A"), "---- MODULE M ----\nx == \"- -algorithm\"\n===="] {
         std.test.assert_eq_str(source, name_of(source)?, "")
     }
 }
 
-test "the algorithm can be in a comment, or before or after the module" {
-    for source in [in_comment("--$BODY"), "--$BODY\n---- MODULE M ----\n====", "---- MODULE M ----\n====\n(* --$BODY *)", "text * -----$BODY text"] {
+test "the algorithm can be anywhere in the file" {
+    for source in [
+        in_comment("--$BODY"),
+        "--$BODY\n---- MODULE M ----\n====",
+        "---- MODULE M ----\n====\n(* --$BODY *)",
+        "text * -----$BODY text",
+        "---- MODULE M ----\n\\* --algorithm A\n{ { a: skip } } *)\n====",
+        "x == \"--$BODY",
+    ] {
         std.test.assert_eq_str(source, name_of(source)?, "A")
     }
 }
@@ -29,15 +36,20 @@ test "the first line with a marker has the algorithm, and --algorithm wins in a 
     expect_refused("--fair\nis prose\n--$BODY", "2:1: expected `algorithm`, found `is`")
 }
 
+/// The translator reads on after the comment, and then it puts the translation nowhere useful.
 test "the algorithm ends with its comment" {
     expect_refused(in_comment("--algorithm A { { skip }"), "3:29: expected `}`, found the end of the text that holds the algorithm")
+    expect_refused("(* --algorithm A { { a: x := F(1, *); skip } }", "1:35: expected the end of the expression, found the end of the text that holds the algorithm")
 }
 
-test "nothing after the algorithm matters" {
-    for prose in ["It's \"open", "é ¿ \\q", "\"\\q\"", "end algorithm (", "1 ==== 2"] {
+test "the prose after the algorithm can have anything but an open quote" {
+    for prose in ["é ¿ \\q", "\"\\q\"", "end algorithm (", "1 ==== 2", "(* It's \"open *)", "\\* It's \"open"] {
         std.test.assert_eq_str(prose, name_of("--$BODY $prose")?, "A")
     }
-    std.test.assert_eq_str("in a comment", name_of(in_comment("--$BODY It's \"open (* a *)"))?, "A")
+    std.test.assert_eq_str("behind the comment", name_of(in_comment("--$BODY *) \"open"))?, "A")
+    expect_refused("--$BODY It's \"open", "1:36: this string has no closing quote on its line")
+    expect_refused("--$BODY\n\"a\\\"\n\"closed\"", "2:1: this string has no closing quote on its line")
+    expect_refused(in_comment("--$BODY It's \"open (* a *)"), "3:39: this string has no closing quote on its line")
 }
 
 test "an error of the lexer counts only inside the algorithm" {
@@ -45,12 +57,40 @@ test "an error of the lexer counts only inside the algorithm" {
     expect_refused("--algorithm A {\n { x := \"a\n } }", "2:9: this string has no closing quote on its line")
     expect_refused("--algorithm A { { print \"\\q\" } }", "1:26: this escape is not valid in a string")
     expect_refused("--algorithm A { { skip (* } }", "1:24: this comment has no closing `*)`")
-    expect_refused("---- MODULE M ----\n(* --$BODY *)\nx == \"a\n====", "3:6: this string has no closing quote on its line")
+    std.test.assert_eq_str("outside", name_of("---- MODULE M ----\ny == \"\\q\" ¿\n(* --$BODY *)\nx == \"a\n(* open\n====")?, "A")
+}
+
+/// The translator refuses most of these. It accepts the others, and then TLA+ refuses the translation.
+test "a token must be one in PlusCal and in TLA+" {
+    for token in [
+        "\\hFF", "\\h1F", "\\bFF", "\\b12", "\\oFF", "\\o9a", "\\o9_", "\\o18", "\\b101a", "1_", "_1", "__", "1.5_", "===", "\\T", "\\inx", "\\cong", "a∷", "<1>", "[]ASSUME",
+    ] {
+        let text = if token == "a∷" { "∷" } else { token.clone() }
+        expect_refused("--algorithm A { { print $text } }", "1:25: `$text` is not a token that PlusCal and TLA+ have")
+    }
+    expect_refused("--algorithm A { { print x---y } }", "1:26: `---y` is not a token that PlusCal and TLA+ have")
+    expect_refused("--algorithm A { { print é } }", "1:25: this character cannot start a token")
+    for token in ["\\b101", "\\B101", "\\o17", "\\h12", "1a", "_a", "a_", "S \\ T", "S \\1", "s \\o9", "x--y", "x -- -y", "a ≅ b", "ℕ", "WF_x", "[a]_b", "\\/ b"] {
+        std.test.assert_eq_str(token, name_of("--algorithm A { { print $token } }")?, "A")
+    }
+}
+
+test "a string in the algorithm has only printable ASCII characters" {
+    for text in ["é", "a\u{1}", "𝒙", "\x7f"] {
+        expect_refused("--algorithm A { { print \"$text\" } }", "1:25: a string in an algorithm can have only printable ASCII characters")
+    }
 }
 
 test "comments and strings do not change the algorithm" {
     expect_tree("--algorithm A { (* a; (* b *) *) { \\* c; }
  a: print \"; (* end\" (* ; *) } }", "algorithm A\nbody\n  a:\n  print \"; (* end\"")
+    expect_tree("--algorithm A { { a: print \"\\\\* b\" } }", "algorithm A\nbody\n  a:\n  print \"\\\\* b\"")
+}
+
+test "a tab becomes spaces, also inside a string" {
+    expect_tree("--algorithm A {\n{ a:\tprint \"a\tb\" } }", "algorithm A\nbody\n  a:\n  print \"a        b\"")
+    expect_tree("--algorithm A {\n{ a: await \t/\\ x\n\t\t/\\ y } }", "algorithm A\nbody\n  a:\n  await /\\ x\n        /\\ y")
+    assert without_tabs("\tab\té𝒙\t") == "        ab      é𝒙      "
 }
 
 test "a module inside the algorithm is not a silent end" {
@@ -63,7 +103,7 @@ test "positions count tabs, wide characters and every kind of line break" {
         ("\t--algorithm A {\t{ skip } }", 1, 27),
         ("--algorithm A {\n\t{ skip } }", 2, 11),
         ("\r\n\r--algorithm A { { skip } }", 3, 19),
-        ("é 𝒙 --algorithm A { (* é𝒙 *) { skip } }", 1, 34),
+        ("é --algorithm A { (* é𝒙 *) { skip } }", 1, 31),
         ("- ---- - --algorithm A { { skip } }", 1, 28),
     ]
     for (source, line, column) in places {
@@ -72,4 +112,62 @@ test "positions count tabs, wide characters and every kind of line break" {
         let want = syntax.Position { line, column }
         std.test.assert_eq_str(source, "$position", "$want")
     }
+}
+
+/// The name of the algorithm is in the checksum, so this matters.
+test "a wide character before the marker hides a character after it" {
+    std.test.assert_eq_str("one", name_of("𝒙 --algorithm Name { { skip } }")?, "Name")
+    std.test.assert_eq_str("three", name_of("𝒙𝒙𝒙 --algorithm Name { { skip } }")?, "me")
+    expect_refused("𝒙𝒙𝒙 --algorithm\nA { { skip } }", "2:15: expected the name of the algorithm, found the end of the text that holds the algorithm")
+}
+
+test "a file must be UTF-8" {
+    let files: Vec<(Vec<u8>, str)> = [(b"\xff".to_vec(), "1:1"), (b"a\r\n\tb\xc3".to_vec(), "2:10"), (b"a\n\xed\xa0\x80".to_vec(), "2:1")]
+    for (bytes, place) in files {
+        match try parse(bytes) {
+            .Ok(_) => std.test.fail_msg("accepted"),
+            .Err(error) => std.test.assert_eq_str(place, "$error", "$place: the file is not valid UTF-8 here"),
+        }
+    }
+}
+
+priv fn markers_of(source: str) -> Option<Markers> fails { Error } {
+    if parse(source)? is .Some(algorithm) { algorithm.translation } else { .None }
+}
+
+test "where the old translation is" {
+    assert markers_of("--$BODY")? == .None
+    let old = "\\* BEGIN TRANSLATION\nx == \"open\n--algorithm B\n\\* END TRANSLATION"
+    assert markers_of("(* --$BODY *)\n$old\n")? == .Some(Markers { begin: 2, end: 5 })
+    assert markers_of("$old\n(* --$BODY *)")? == .Some(Markers { begin: 1, end: 4 })
+    assert markers_of("(* BEGIN \t TRANSLATION *)\nENDTRANSLATION (chksum(pcal) = \"1\")\n--$BODY")? == .Some(Markers { begin: 1, end: 2 })
+    // Neither line has the word right after the other one.
+    assert markers_of("TRANSLATION BEGIN TRANSLATION\nBEGIN THE TRANSLATION\n--$BODY")? == .None
+    expect_refused("--$BODY\n \\* BEGIN TRANSLATION\nx == 1", "2:5: this `BEGIN TRANSLATION` has no `END TRANSLATION` after it")
+}
+
+test "the old translation is left out, and the lines after it keep their numbers" {
+    let old = "\\* BEGIN TRANSLATION\njunk ( \"\n\n\\* END TRANSLATION"
+    expect_refused("$old\n--algorithm A { { ] } }", "5:19: expected a statement, found `]`")
+    let source = "--algorithm A { { a: await x\n$old\n /\\ y } }"
+    let .Some(algorithm) = parse(source)? else { return std.test.fail_msg("no algorithm") }
+    let .Uniprocess(statements) = algorithm.body else { return std.test.fail_msg("no body") }
+    let .Await(expression) = statements[0].kind else { return std.test.fail_msg("no await") }
+    assert expression.tokens[1].position == .Some(syntax.Position { line: 6, column: 2 })
+    // The two markers stay, as empty lines.
+    assert expression.tokens[1].row == 3
+}
+
+test "a document keeps what a file needs" {
+    let document = read_document("a\tb\n\\* BEGIN TRANSLATION\nold\n\\* END TRANSLATION\r\n\t--fair $BODY", Settings {})?
+    assert document.original == ["a\tb", "\\* BEGIN TRANSLATION", "old", "\\* END TRANSLATION", "\t--fair $BODY"]
+    assert document.prepared == ["a       b ", "\\* BEGIN TRANSLATION ", "\\* END TRANSLATION ", "        --fair $BODY "]
+    assert document.start == .Some(AlgorithmStart { line: 3, offset: 14, fair: true })
+}
+
+/// The translator gives the word the place of the form feed.
+test "a form feed is a space, and the word after it keeps its own place" {
+    let .Some(algorithm) = parse("--algorithm A { {\n\x0c\n  skip } }")? else { return std.test.fail_msg("no algorithm") }
+    let position = algorithm.added_labels[0].place.position
+    std.test.assert_eq_str("place", "${position.line}:${position.column}", "3:3")
 }

@@ -16,6 +16,30 @@ pub struct Algorithm {
     pub body: Body
     /// The labels that the author left out, in the order in which they were numbered.
     pub added_labels: Vec<MissingLabel>
+    /// What the text jumps to, also in a macro that nothing calls.
+    pub gotos: Gotos = .Unused
+    /// Where an earlier translation is.
+    pub translation: Option<Markers> = .None
+    pub warnings: Vec<Warning> = []
+}
+
+/// A `goto` keeps the variable `pc` in the translation. One to `Done` also keeps the disjunct that
+/// stutters when every process has ended.
+@derive(Copy, Eq, Show)
+pub enum Gotos { Unused, Labels, Done }
+
+/// The lines of `BEGIN TRANSLATION` and `END TRANSLATION`. Lines start at 1.
+@derive(Copy, Eq, Show)
+pub struct Markers {
+    pub begin: u64
+    pub end: u64
+}
+
+/// Something that the translator reports before it goes on.
+@derive(Eq, Show)
+pub struct Warning {
+    pub position: syntax.Position
+    pub text: str
 }
 
 @derive(Eq, Show)
@@ -64,6 +88,8 @@ pub struct Procedure {
     pub parameters: Vec<Variable>
     pub variables: Vec<Variable>
     pub body: Vec<Statement>
+    /// The procedures that the text of the body calls, each one once.
+    pub calls: Vec<str> = []
 }
 
 @derive(Eq, Show)
@@ -76,6 +102,8 @@ pub struct Process {
     pub fairness: Fairness
     pub variables: Vec<Variable>
     pub body: Vec<Statement>
+    /// The procedures that the text of the body calls, each one once.
+    pub calls: Vec<str> = []
 }
 
 @derive(Copy, Eq, Show)
@@ -96,6 +124,9 @@ pub struct Statement {
     pub label: Option<Label>
     pub place: Place
     pub kind: Statement.Kind
+    /// Where the translator says that the statement is, if that is not `place.position`. In the
+    /// c-syntax it gives a `with` the place of the parenthesis after that word.
+    pub translator_position: Option<syntax.Position> = .None
 }
 
 @derive(Eq, Show)
@@ -157,6 +188,10 @@ pub struct Assignment {
 @derive(Eq, Show)
 pub struct Expression {
     pub tokens: Vec<Token>
+    /// For each token, the one that its row moves with when a name before it changes its length. Empty
+    /// when the columns decide. After a macro expansion they do not, because an argument can move a row
+    /// past its anchor.
+    pub anchors: Vec<Option<u64>> = []
 }
 
 /// `row` and `column` say where to print the token. They start at 0, and they keep the items of a
@@ -179,6 +214,10 @@ pub struct Options {
     pub fairness: Options.Fairness = .Unset
     pub termination: bool = false
     pub done_disjunct: bool = true
+    /// The line length that the translation aims for.
+    pub line_width: u64 = 78
+    /// 1000 times the version of PlusCal that the algorithm is written for.
+    pub version: u64 = 1903
 }
 
 @derive(Copy, Eq, Show)

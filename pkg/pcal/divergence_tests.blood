@@ -1,0 +1,407 @@
+namespace pcal
+
+priv const CURRENT: str = "\\* BEGIN TRANSLATION (chksum(pcal) = \"2e16f5d7\" /\\ chksum(tla) = \"ce810541\")"
+
+/// The translator gives the algorithm the first checksum above. The second one is the CRC-32 of the
+/// line between the markers.
+priv fn stale_module(begin: str) -> str {
+    "---- MODULE M ----\nEXTENDS Integers\n(* --algorithm A {\n  variables x = 0, y;\n  { a: x := 1;\n    b: x := 2; }\n} *)\n$begin\nVARIABLE old\n\\* END TRANSLATION\n====\n"
+}
+
+priv fn expect_divergence(source: str, want: Divergence) needs { std.test.Asserts } {
+    std.test.assert_eq_str(source, "${divergence(source)}", "$want")
+}
+
+test "the algorithm and the translation fit their checksums" {
+    let source = translate_source(stale_module(CURRENT), Settings {})?.module_text
+    expect_divergence(source, .UpToDate)
+    expect_divergence(source.replace("\n", "\r\n"), .UpToDate)
+    expect_divergence(source.replace("x = 0, y", "x  =  0,  y"), .UpToDate)
+}
+
+/// Both checksums are right here, and only a new translation tells that these lines are not one.
+test "the lines between the markers are not the translation" {
+    expect_divergence(stale_module(CURRENT), .AlgorithmChanged)
+}
+
+test "the algorithm has changed" {
+    let source = stale_module(CURRENT)
+    expect_divergence(source.replace("x := 2", "x := 3"), .AlgorithmChanged)
+    expect_divergence(source.replace("x := 2", "x = 2"), .AlgorithmChanged)
+    expect_divergence(source.replace("x := 2", "goto c"), .AlgorithmChanged)
+    expect_divergence(source.replace("b: x", "x"), .AlgorithmChanged)
+}
+
+test "the translation has changed" {
+    let source = stale_module(CURRENT).replace("VARIABLE old", "VARIABLE new")
+    expect_divergence(source, .TranslationChanged)
+    expect_divergence(source.replace("x := 2", "x := 3"), .BothChanged)
+    expect_divergence(source.replace("x := 2", "x = 2"), .BothChanged)
+}
+
+test "a checksum that is turned off fits everything" {
+    let source = stale_module("\\* BEGIN TRANSLATION (chksum(pcal) \\in STRING /\\ chksum(tla) \\in STRING)")
+    for (from, to) in [("x := 2", "x := 3"), ("x := 2", "x = 2"), ("VARIABLE old", "VARIABLE new")] {
+        expect_divergence(source.replace(from, to), .UpToDate)
+    }
+    let only_translation = stale_module("\\* BEGIN TRANSLATION (chksum(pcal) \\in STRING /\\ chksum(tla) = \"1\")")
+    expect_divergence(only_translation, .TranslationChanged)
+    let only_algorithm = stale_module("\\* BEGIN TRANSLATION (chksum(pcal) = \"1\" /\\ chksum(tla) \\in STRING)")
+    expect_divergence(only_algorithm, .AlgorithmChanged)
+}
+
+/// The translator says that this module has no checksums.
+test "the checksums count when a line comment ends the comment of the algorithm" {
+    let source = translate_source(stale_module(CURRENT).replace("} *)", "}\n\\****)"), Settings {})?.module_text
+    expect_divergence(source, .UpToDate)
+    expect_divergence(source.replace("b: x := 2", "b: x := 3"), .AlgorithmChanged)
+}
+
+/// An algorithm in the p-syntax and the same one in the c-syntax. Every `--fair algorithm` has the same
+/// checksum, so only its translation tells whether it has changed.
+priv const FAIR: [str; 2] = [
+    r#"--fair algorithm A
+variables x = 0, lock = FALSE;
+define Small == x < 9 end define;
+macro add(n) begin x := x + n; end macro;
+procedure wait(t = 1) begin w: await x >= t; return; end procedure;
+fair process P \in 1..2 variable mine = 0; begin
+  a: add(1); mine := self;
+  b:+ assert x > 0; call wait(1);
+  c:- lock := TRUE;
+end process;
+process Q = 3 begin
+  d: await lock; x := 0;
+end process;
+end algorithm"#,
+    r#"--fair algorithm A {
+variables x = 0, lock = FALSE;
+define { Small == x < 9 }
+macro add(n) { x := x + n; }
+procedure wait(t = 1) { w: await x >= t; return; }
+fair process (P \in 1..2) variable mine = 0; {
+  a: add(1); mine := self;
+  b:+ assert x > 0; call wait(1);
+  c:- lock := TRUE;
+}
+process (Q = 3) {
+  d: await lock; x := 0;
+}
+}"#,
+]
+
+priv fn translated(algorithm: str, flags: str = "") -> str fails { Error, OptionError } {
+    let words = flags.split(" ").filter { word => !word.is_empty() }
+    translate_source("---- MODULE M ----\nEXTENDS Integers, TLC, Sequences\n(* $algorithm *)\n====\n", parse_flags(words)?)?.module_text
+}
+
+/// Changes the algorithm and leaves its translation alone.
+priv fn with_change(module: str, from: str, to: str) -> str needs { std.test.Asserts } {
+    let end = module.find("\\* BEGIN TRANSLATION") ?? 0
+    let algorithm = module[..end].clone()
+    if !algorithm.contains(from) { std.test.fail_msg("there is no `$from` in: $algorithm") }
+    "${algorithm.replace(from, to)}${module[end..]}"
+}
+
+test "a fair algorithm has changed" {
+    for algorithm in FAIR {
+        let module = translated(algorithm)?
+        expect_divergence(module, .UpToDate)
+        for (from, to) in [
+            ("x := 0;", "x := 1;"), ("x = 0", "x \\in {0}"), ("x < 9", "x < 8"), ("x + n", "x - n"), ("x > 0", "x >= 0"),
+            ("t = 1", "t = 2"), ("1..2", "1..3"), ("add(1)", "add(2)"), ("mine := self", "mine := 1"), ("d:", "e:"),
+            ("lock := TRUE;", "skip;"), ("x := 0;", "x = 0;"), ("x := 0;", "goto f;"), ("call wait(1);", "skip;"),
+        ] {
+            expect_divergence(with_change(module, from, to), .AlgorithmChanged)
+        }
+    }
+}
+
+test "the fairness of an algorithm has changed" {
+    for algorithm in FAIR {
+        let module = translated(algorithm)?
+        for (from, to) in [
+            ("fair process", "process"), ("fair process", "fair+ process"), ("\nprocess", "\nfair process"), ("b:+", "b:"), ("c:-", "c:"),
+            ("a:", "a:+"), ("--fair algorithm", "--algorithm"),
+        ] {
+            expect_divergence(with_change(module, from, to), .AlgorithmChanged)
+        }
+        let plain = translated(algorithm.replace("--fair ", "--"))?
+        expect_divergence(plain, .UpToDate)
+        for (from, to) in [("--algorithm", "--fair algorithm"), ("fair process", "process"), ("\nprocess", "\nfair process")] {
+            expect_divergence(with_change(plain, from, to), .AlgorithmChanged)
+        }
+        for (option, other) in [("-sf", "-wf"), ("-wf", "-nof"), ("-nof", "-wf")] {
+            let chosen = translated("PlusCal options ($option)\n$algorithm")?
+            expect_divergence(chosen, .UpToDate)
+            expect_divergence(with_change(chosen, "($option)", "($other)"), .AlgorithmChanged)
+            expect_divergence(with_change(chosen, "PlusCal options ($option)", ""), .AlgorithmChanged)
+            expect_divergence(with_change(module, "--fair", "PlusCal options ($option)\n--fair"), .AlgorithmChanged)
+        }
+    }
+}
+
+test "a fair algorithm without processes has changed" {
+    for algorithm in ["--fair algorithm A\nvariable x = 0;\nbegin a: x := 1;\n b: x := 2;\nend algorithm", "--fair algorithm A {\nvariable x = 0;\n{ a: x := 1;\n b: x := 2;\n} }"] {
+        let module = translated(algorithm)?
+        expect_divergence(module, .UpToDate)
+        for (from, to) in [("x := 2", "x := 3"), ("--fair ", "--"), ("x := 2", "x = 2"), ("b:", "c:")] {
+            expect_divergence(with_change(module, from, to), .AlgorithmChanged)
+        }
+        expect_divergence(with_change(translated(algorithm.replace("--fair ", "--"))?, "--", "--fair "), .AlgorithmChanged)
+    }
+}
+
+test "a fair algorithm that is only moved or laid out in another way has not changed" {
+    for algorithm in FAIR {
+        let module = translated(algorithm)?
+        for (from, to) in [
+            ("EXTENDS", "\n\n\nEXTENDS"), ("(* --fair", "(* prose\n    --fair"), ("x := 0;", "x  :=  0  ;"), ("x := 0;", "x := 0; (* note *) \\* note"),
+            ("await lock;", "\n\n   await lock;"), ("b:+ assert", "b:+\n      assert"), ("x + n", "x\n + n"),
+        ] {
+            expect_divergence(with_change(module, from, to), .UpToDate)
+        }
+        expect_divergence(module.replace("\n", "\r\n"), .UpToDate)
+        assert translate_source(module, Settings {})?.module_text == module
+    }
+}
+
+test "a fair algorithm with names that the translation changes" {
+    let clash = "--fair algorithm A { variable x = 0;\nprocess (P = 1) variable y = 1; { a: x := y }\nprocess (Q = 2) variable y = 2; { a: x := y } }"
+    let module = translated(clash)?
+    assert module.contains("changed to")
+    expect_divergence(with_change(module, "EXTENDS", "\n\nEXTENDS"), .UpToDate)
+    expect_divergence(with_change(module, "y = 2", "y = 3"), .AlgorithmChanged)
+}
+
+/// Flags of the command line that leave the meaning of the algorithm alone. They are not in the file.
+test "a fair algorithm that was translated with flags has not changed" {
+    for algorithm in FAIR {
+        let unlabeled = algorithm.replace("a: add", "add").replace("d: await", "await")
+        for flags in ["-label", "-reportLabels", "-label -labelRoot step_", "-label -labelRoot s"] {
+            let module = translated(unlabeled, flags)?
+            expect_divergence(module, .UpToDate)
+            expect_divergence(with_change(module, "x := 0;", "x := 1;"), .AlgorithmChanged)
+        }
+        for flags in ["-lineWidth 60", "-lineWidth 200", "-wfNext", "-wfNext -lineWidth 64"] {
+            let module = translated(algorithm, flags)?
+            expect_divergence(module, .UpToDate)
+            expect_divergence(with_change(module, "x := 0;", "x := 1;"), .AlgorithmChanged)
+            expect_divergence(with_change(module, "fair process", "process"), .AlgorithmChanged)
+        }
+    }
+}
+
+/// Both algorithms have the checksum of their old translation, so only the lists tell them apart.
+test "a line has moved into another junction list" {
+    for fair in ["", "fair "] {
+        let item = translated("--${fair}algorithm A { variable x = 0; { a: await\n    \\/ /\\ x = 0\n       /\\ x = 1\n    \\/ x = 2; } }")?
+        expect_divergence(item, .UpToDate)
+        expect_divergence(with_change(item, "\n       /\\ x = 1", "\n    /\\ x = 1"), .AlgorithmChanged)
+        for module in [
+            translated("--${fair}algorithm A { variables x = 0, y = 0;\n{ a: await /\\ x = 1\n           /\\ y = 1\n           => x = 2;\n  b: x := 5; } }")?,
+            translated("--${fair}algorithm A { variables x = 0, y = 0;\ndefine {\n  Opera == /\\ x = 1\n           /\\ y = 1\n           => x = 2 }\n{ a: x := 5; } }")?,
+        ] {
+            expect_divergence(module, .UpToDate)
+            expect_divergence(with_change(module, "           => x", "              => x"), .AlgorithmChanged)
+            // For TLC this is a change, because the checksum has the columns of the lists.
+            if fair != "" { expect_divergence(with_change(module, "           => x", "         => x"), .UpToDate) }
+        }
+    }
+}
+
+test "a space or a comment in front of an operator is no change of a fair algorithm" {
+    let module = translated("--fair algorithm A { variables x = 0;\n{ a: await x = 0 /\\ x < 2 \\/ x = 3; } }")?
+    for to in ["x = 0   /\\", "x = 0 (* note *) /\\", "x = 0\n   /\\"] { expect_divergence(with_change(module, "x = 0 /\\", to), .UpToDate) }
+    expect_divergence(with_change(module, "/\\ x < 2", "\\/ x < 2"), .AlgorithmChanged)
+    let choice = translated("--fair algorithm A { variables x = 0;\n{ a: x := IF /\\ x = 0\n            /\\ x < 2\n         THEN 1 ELSE 2; } }")?
+    expect_divergence(with_change(choice, "         THEN", "              THEN"), .UpToDate)
+}
+
+/// TLC reads such a file, and the lexer does too when the byte is in a comment.
+test "a byte outside the algorithm that is not UTF-8 is no change" {
+    for fair in ["", "fair "] {
+        let module = translated("--${fair}algorithm A { variable x = 0; { a: x := 1 } }")?
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_str("\\* caf")
+        bytes.push_byte(0xe9)
+        bytes.push_str("\n$module")
+        std.test.assert_eq_str(module, "${divergence(bytes)}", "${Divergence.UpToDate}")
+    }
+}
+
+test "the fairness of a body in version 1.5 has changed" {
+    for (fair, unfair) in [("A variable x = 0; fair begin", "A variable x = 0; begin"), ("A { variable x = 0; fair {", "A { variable x = 0; {")] {
+        let end = if fair.contains("begin") { "end algorithm" } else { "} }" }
+        let module = translated("PlusCal options (version 1.5)\n--algorithm $fair a: x := 1; $end")?
+        expect_divergence(module, .UpToDate)
+        expect_divergence(with_change(module, fair, unfair), .AlgorithmChanged)
+        let plain = translated("PlusCal options (version 1.5)\n--algorithm $unfair a: x := 1; $end")?
+        expect_divergence(plain, .UpToDate)
+        expect_divergence(with_change(plain, unfair, fair), .AlgorithmChanged)
+    }
+}
+
+/// The checksum of the translator leaves out the steps inside an `if` that is inside another one.
+test "a step that the checksum leaves out has changed" {
+    let nested = "--algorithm A { variable x = 0;\n{ a: if (x = 0) { if (x = 1) { b: x := 2 } else { c: x := 3 } } else { skip };\n d: skip } }"
+    let module = translated(nested)?
+    expect_divergence(module, .UpToDate)
+    let changed = with_change(module, "x := 2", "x := 4")
+    assert translate_source(changed, Settings {})?.module_text.contains(checksum_in(module)?)
+    expect_divergence(changed, .AlgorithmChanged)
+}
+
+/// From `chksum(pcal)` up to the other checksum.
+priv fn checksum_in(module: str) -> str fails { NotFound } {
+    let start = module.find("chksum(pcal)")?
+    module[start..module.find_from("/\\", start)?].clone()
+}
+
+/// A flag of the command line leaves no trace in the file. So a fairness that the file does not ask for
+/// counts as a change, because it can also be there since before the author deleted a `fair`.
+test "the translation has another fairness than the file asks for" {
+    let one = "--algorithm A { variable x = 0; { a: x := 1; b: x := 2 } }"
+    let several = "--algorithm A { variable x = 0; process (P = 1) { a: x := 1 } fair process (Q = 2) { b: x := 2 } }"
+    for (algorithm, options) in [(one, ["wf", "sf", "wfNext", "termination"]), (several.clone(), ["wf", "nof", "wfNext", "termination"])] {
+        expect_divergence(translated(algorithm)?, .UpToDate)
+        for option in options {
+            expect_divergence(translated(algorithm, "-$option")?, .AlgorithmChanged)
+            let module = translated("PlusCal options ($option)\n$algorithm")?
+            expect_divergence(module, .UpToDate)
+            expect_divergence(with_change(module, "PlusCal options ($option)", ""), .AlgorithmChanged)
+            expect_divergence(with_change(translated(algorithm)?, "(* --", "(* PlusCal options ($option)\n--"), .AlgorithmChanged)
+        }
+    }
+    expect_divergence(with_change(translated(several)?, "fair process", "process"), .AlgorithmChanged)
+}
+
+/// Without the option, `Next` has the step `Terminating`. With it, the algorithm ends in a deadlock.
+test "the option noDoneDisjunct has changed" {
+    let one = "--fair algorithm A\nvariable x = 0;\nbegin a: x := 1;\nend algorithm"
+    let one_in_braces = "--fair algorithm A { variable x = 0;\n{ a: x := 1 } }"
+    for fair in [FAIR[0].clone(), FAIR[1].clone(), one, one_in_braces] {
+        for algorithm in [fair.clone(), fair.replace("--fair ", "--")] {
+            let default = translated(algorithm)?
+            assert default.contains("\\/ Terminating")
+            expect_divergence(default, .UpToDate)
+            expect_divergence(with_change(default, "(* --", "(* PlusCal options (noDoneDisjunct)\n--"), .AlgorithmChanged)
+
+            let module = translated("PlusCal options (noDoneDisjunct)\n$algorithm")?
+            assert !module.contains("Terminating")
+            expect_divergence(module, .UpToDate)
+            expect_divergence(with_change(module, "PlusCal options (noDoneDisjunct)", ""), .AlgorithmChanged)
+            expect_divergence(with_change(module, "(noDoneDisjunct)", "()"), .AlgorithmChanged)
+            assert translate_source(module, Settings {})?.module_text == module
+
+            // In the file, a flag looks the same as an option that was deleted.
+            let by_flag = translated(algorithm, "-noDoneDisjunct")?
+            expect_divergence(by_flag, .AlgorithmChanged)
+            expect_divergence(with_change(by_flag, "(* --", "(* PlusCal options (noDoneDisjunct)\n--"), .UpToDate)
+        }
+    }
+}
+
+test "the option noDoneDisjunct does not count in an algorithm that never ends" {
+    for fair in [
+        "--fair algorithm A\nvariable x = 0;\nbegin a: while TRUE do x := 1 - x; end while;\nend algorithm",
+        "--fair algorithm A { variable x = 0;\n{ a: while (TRUE) { x := 1 - x } } }",
+        "--fair algorithm A\nvariable x = 0;\nprocess P = 1 begin a: while TRUE do x := 1; b: x := 0; end while; end process;\nend algorithm",
+        "--fair algorithm A { variable x = 0;\nprocess (P = 1) { a: while (TRUE) { x := 1; b: x := 0 } } }",
+    ] {
+        for algorithm in [fair.clone(), fair.replace("--fair ", "--")] {
+            let default = translated(algorithm)?
+            assert !default.contains("Terminating")
+            for module in [
+                default.clone(),
+                translated(algorithm, "-noDoneDisjunct")?,
+                with_change(default, "(* --", "(* PlusCal options (noDoneDisjunct)\n--"),
+                with_change(translated("PlusCal options (noDoneDisjunct)\n$algorithm")?, "PlusCal options (noDoneDisjunct)", ""),
+            ] {
+                expect_divergence(module, .UpToDate)
+            }
+            expect_divergence(with_change(default, "x = 0", "x = 1"), .AlgorithmChanged)
+        }
+    }
+}
+
+/// Until July 2021, a fair algorithm had the checksum of the same algorithm without `--fair`.
+test "the fair of an algorithm with an older translation was deleted" {
+    let fair = "--fair algorithm A { variable x = 0; { a: x := 1; b: x := 2 } }"
+    let checksum_then = checksum_in(translated(fair.replace("--fair ", "--"))?)?
+    let module = translated(fair)?
+    let old = module.replace(checksum_in(module)?, checksum_then)
+    expect_divergence(old, .UpToDate)
+    expect_divergence(with_change(old, "--fair ", "--"), .AlgorithmChanged)
+}
+
+/// The translator put `pc` behind the global variables until June 2024.
+test "a fair algorithm with an older translation has not changed" {
+    let module = "---- MODULE M ----\n(* --fair algorithm A { variables x = 0, long_name = 0; { a: x := 1; b: skip } } *)\n\\* BEGIN TRANSLATION (chksum(pcal) = \"7c28162a\" /\\ chksum(tla) = \"CHECKSUM\")
+VARIABLES x, long_name, pc
+
+vars == << x, long_name, pc >>
+
+Init == (* Global variables *)
+        /\\ x = 0
+        /\\ long_name = 0
+        /\\ pc = \"a\"
+
+a == /\\ pc = \"a\"
+     /\\ x' = 1
+     /\\ pc' = \"b\"
+     /\\ UNCHANGED long_name
+
+b == /\\ pc = \"b\"
+     /\\ TRUE
+     /\\ pc' = \"Done\"
+     /\\ UNCHANGED << x, long_name >>
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = \"Done\" /\\ UNCHANGED vars
+
+Next == a \\/ b
+           \\/ Terminating
+
+Spec == /\\ Init /\\ [][Next]_vars
+        /\\ WF_vars(Next)
+
+Termination == <>(pc = \"Done\")
+
+\\* END TRANSLATION
+====\n"
+    let lines = module.lines()
+    let begin = std.slice.find_index(lines, { line => line.contains("BEGIN TRANSLATION") }) ?? 0
+    let end = std.slice.find_index(lines, { line => line.contains("END TRANSLATION") }) ?? 0
+    let source = module.replace("CHECKSUM", checksum(std.text.join(lines.view_of()[begin + 1..end].to_vec(), "")))
+    expect_divergence(source, .UpToDate)
+    expect_divergence(with_change(source, "b: skip", "b: x := 2"), .AlgorithmChanged)
+}
+
+/// Without the old translation, there is nothing to compare a fair algorithm with.
+test "a fair algorithm whose translation was changed by hand" {
+    let module = translated(FAIR[1])?
+    let edited = module.replace("Terminating == /\\ \\A", "Terminating == /\\  \\A")
+    expect_divergence(edited, .TranslationChanged)
+    expect_divergence(with_change(edited, "x := 0;", "x := 1;"), .TranslationChanged)
+    let at = module.find("chksum(tla) = ")?
+    let unchecked = "${module[..at]}chksum(tla) \\in STRING)${module[at + 25..]}"
+    expect_divergence(unchecked, .UpToDate)
+    expect_divergence(unchecked.replace("Terminating == /\\ \\A", "Terminating == /\\  \\A"), .UpToDate)
+}
+
+test "nothing to compare" {
+    let source = stale_module(CURRENT)
+    expect_divergence("", .NoAlgorithm)
+    expect_divergence(source.replace("--algorithm", "algorithm"), .NoAlgorithm)
+    expect_divergence(source.replace("BEGIN TRANSLATION", ""), .NoTranslation)
+    expect_divergence(source.replace("END TRANSLATION", ""), .NoTranslation)
+    expect_divergence(stale_module("\\* BEGIN TRANSLATION"), .NoChecksums)
+}
+
+test "only a change gives a warning" {
+    for quiet in [Divergence.UpToDate, .NoAlgorithm, .NoTranslation, .NoChecksums] { assert quiet.warning().is_none() }
+    std.test.assert_eq_str("algorithm", Divergence.AlgorithmChanged.warning() ?? "", "the PlusCal algorithm or its options have changed since its last translation. If an option was only on the command line, put it into the file")
+    std.test.assert_eq_str("translation", Divergence.TranslationChanged.warning() ?? "", "the TLA+ translation of the PlusCal algorithm was changed by hand")
+    std.test.assert_eq_str("both", Divergence.BothChanged.warning() ?? "", "both the PlusCal algorithm and its TLA+ translation have changed since the last translation")
+}

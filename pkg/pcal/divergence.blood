@@ -1,0 +1,89 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/Validator.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// Whether a module still has the translation of its algorithm.
+@derive(Copy, Eq, Show)
+pub enum Divergence {
+    /// Also for a checksum that the author turned off with `\in STRING`.
+    UpToDate
+    /// Also when the algorithm no longer parses.
+    AlgorithmChanged
+    /// The author changed the translation by hand.
+    TranslationChanged
+    BothChanged
+    NoAlgorithm
+    NoTranslation
+    /// A translation from an old translator, or from an author who deleted the checksums.
+    NoChecksums
+}
+
+/// Compares the algorithm and its translation with the checksums that the translator left, and the
+/// translation with a new one.
+///
+/// The checksum of the algorithm is not enough. It is the same for every `--fair algorithm`, and it
+/// leaves out some steps inside an `if` or `either` that is inside another one. So an algorithm has
+/// also changed when it translates to something else now. That needs the old translation as it was.
+/// After a change by hand, or when its checksum is turned off, only the checksum of the algorithm
+/// counts.
+///
+/// Only the options in the file count here. So an algorithm also counts as changed when its translation
+/// used an option of the command line that changes its fairness or its steps, such as `-wf`,
+/// `-noDoneDisjunct` or `-version`. In the file, that looks as if the author had deleted the option or a
+/// `fair`.
+///
+/// Unlike the translator, this also compares an algorithm that is outside the module, and one whose
+/// comment ends behind a `\*`.
+pub fn divergence(source: [u8]) -> Divergence {
+    let text = std.text.from_utf8_lossy(source)
+    let original = split_lines(text)
+    let prepared = [without_tabs(line) for line in original]
+    let .Some(start) = find_algorithm(prepared) else { return .NoAlgorithm }
+    let .Some(begin) = find_marker(prepared, 0, "BEGIN") else { return .NoTranslation }
+    let .Some(end) = find_marker(prepared, begin + 1, "END") else { return .NoTranslation }
+    let .Some(checksums) = find_checksums(original[begin]) else { return .NoChecksums }
+
+    let translation = original.view_of()[begin + 1..end]
+    let translation_changed = is_translation_changed(checksums, original[begin], translation)
+    let has_old_translation = checksums.translation.is_some() && !translation_changed
+    let algorithm_changed = checksums.algorithm is .Some(digits) && (
+        // Older versions gave a fair algorithm another checksum, so there only the translation counts.
+        !(start.fair && has_old_translation) && is_algorithm_changed(text, original[begin][digits.start..digits.end])
+            || has_old_translation && !is_translation_of(text, translation)
+    )
+    if algorithm_changed && translation_changed {
+        .BothChanged
+    } else if algorithm_changed {
+        .AlgorithmChanged
+    } else if translation_changed {
+        .TranslationChanged
+    } else {
+        .UpToDate
+    }
+}
+
+priv fn is_algorithm_changed(source: [u8], checksum: str) -> bool {
+    let found = checksum_now(source) catch { Error { .. } => return true }
+    found != checksum
+}
+
+priv fn checksum_now(source: [u8]) -> str fails { Error } {
+    let document = read_document(source, Settings {})?
+    if document.start is .Some(start) && start.fair {
+        let _ = uncomment(document, start)?
+        return checksum("fair")
+    }
+    let .Some(algorithm) = parse_document(document)? else { return "" }
+    generate(algorithm)?.algorithm_checksum.clone()
+}
+
+/// What to tell the author before a check of the module. A module without a translation or without
+/// checksums gives nothing, because there is nothing to compare.
+pub fn Divergence.warning(divergence: Divergence) -> Option<str> {
+    match divergence {
+        .AlgorithmChanged => .Some("the PlusCal algorithm or its options have changed since its last translation. If an option was only on the command line, put it into the file"),
+        .TranslationChanged => .Some("the TLA+ translation of the PlusCal algorithm was changed by hand"),
+        .BothChanged => .Some("both the PlusCal algorithm and its TLA+ translation have changed since the last translation"),
+        .UpToDate | .NoAlgorithm | .NoTranslation | .NoChecksums => .None,
+    }
+}

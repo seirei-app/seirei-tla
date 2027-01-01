@@ -1,0 +1,302 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/PcalTranslate.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// A step whose jumps are assignments to `pc` and `stack`.
+priv struct Action {
+    priv label: str
+    priv position: syntax.Position
+    priv commands: Vec<Command>
+}
+
+/// The actions of steps that follow each other. `next` is the label after the last one.
+priv fn actions_of(program: Program, steps: [Step], next: str) -> Vec<Action> fails { Error } {
+    let actions: Vec<Action> = []
+    for index in 0..steps.len() {
+        actions.append_move(step_actions(program, steps[index], label_after(steps, index, next))?)
+    }
+    actions
+}
+
+priv fn label_after(steps: [Step], index: u64, next: str) -> str {
+    if index + 1 < steps.len() { steps[index + 1].label.clone() } else { next.clone() }
+}
+
+/// Where control goes at the end of the start of a branch.
+priv fn label_in(branch: Branch, next: str) -> str {
+    if branch.steps.is_empty() { next.clone() } else { branch.steps[0].label.clone() }
+}
+
+/// The step itself and the steps inside it.
+priv fn step_actions(program: Program, step: Step, next: str) -> Vec<Action> fails { Error } {
+    let commands: Vec<Command> = []
+    if !program.omits_pc { commands.push(.Await(at_label(step.label))) }
+    match step.body {
+        .Plain(block) => {
+            let Finished { commands: own, actions, .. } = finish_with_goto(program, block, next)?
+            if program.omits_pc { return actions }
+            commands.append_move(own)
+            let all: Vec<Action> = [Action { label: step.label.clone(), position: step.position, commands }]
+            all.append_move(actions)
+            all
+        },
+        .Loop { condition, body, rest } => {
+            let Finished { commands: again, actions: in_body, .. } = finish_with_goto(program, body.start, label_in(body, step.label))?
+            let Finished { commands: after, actions: in_rest, .. } = finish_with_goto(program, rest, next)?
+            let is_endless = is_true(condition)
+            if is_endless {
+                commands.append_move(again)
+            } else {
+                commands.push(.If { condition: condition.clone(), then: again, otherwise: after })
+            }
+            let all: Vec<Action> = [Action { label: step.label.clone(), position: step.position, commands }]
+            all.append_move(actions_of(program, body.steps, step.label)?)
+            all.append_move(in_body)
+            // The translator drops what follows `while TRUE` in the same step.
+            if !is_endless { all.append_move(in_rest) }
+            all
+        },
+    }
+}
+
+/// `TRUE` or `(TRUE)`, in one row
+priv fn is_true(condition: Expression) -> bool {
+    let tokens = condition.tokens
+    (tokens.len() == 1 && tokens[0].text == "TRUE") ||
+        (tokens.len() == 3 && tokens[0].text == "(" && tokens[1].text == "TRUE" && tokens[2].text == ")" && tokens[2].row == 0)
+}
+
+/// `pc = "a"`
+priv fn at_label(label: str) -> Expression {
+    Expression {
+        tokens: [added(.Identifier, "pc", 0), added(.Operator(.Equal), "=", 3), added(.String, "\"$label\"", 5)]
+    }
+}
+
+/// What a block does in its action, and the actions of the steps inside it.
+priv struct Finished {
+    priv commands: Vec<Command>
+    priv actions: Vec<Action>
+    /// Whether the commands do not set `pc` yet.
+    priv needs_goto: bool
+}
+
+priv fn finish_with_goto(program: Program, block: Block, next: str) -> Finished fails { Error } {
+    let finished = finish(program, block, next)?
+    if finished.needs_goto { finished.commands.push(goto_command(next)) }
+    finished.needs_goto = false
+    finished
+}
+
+/// An `if` or `either` at the end sets `pc` in its branches only if one of them jumps.
+priv fn finish(program: Program, block: Block, next: str) -> Finished fails { Error } {
+    let commands = block.commands.clone()
+    let actions: Vec<Action> = []
+    let needs_goto = false
+    match block.end {
+        .Next => { needs_goto = true },
+        .Goto(label) => commands.push(goto_command(label)),
+        .Return { from, place } => commands.append_move(return_commands(program, from, place)?),
+        .Call(call) => commands.append_move(call_commands(program, call, next)?),
+        .With { variable, value, body } => {
+            let inner = finish(program, body, next)?
+            needs_goto = inner.needs_goto
+            let Finished { commands: body, actions: inside, .. } = move inner
+            commands.push(.With { variable: variable.clone(), value: value.clone(), body })
+            actions = inside
+        },
+        .If { condition, then, otherwise } => {
+            let clauses: Vec<Finished> = [finish(program, then, next)?, finish(program, otherwise, next)?]
+            needs_goto = join_clauses(mut clauses, next)
+            let sides = split_clauses(move clauses, mut actions)
+            commands.push(if_of(condition, move sides))
+        },
+        .Either(blocks) => {
+            let clauses: Vec<Finished> = []
+            for clause in blocks { clauses.push(finish(program, clause, next)?) }
+            needs_goto = join_clauses(mut clauses, next)
+            commands.push(.Either(split_clauses(move clauses, mut actions)))
+        },
+        .LabeledIf { condition, then, otherwise } => {
+            let yes = finish_with_goto(program, then.start, label_in(then, next))?
+            let no = finish_with_goto(program, otherwise.start, label_in(otherwise, next))?
+            actions.append_move(actions_of(program, then.steps, next)?)
+            actions.append_move(actions_of(program, otherwise.steps, next)?)
+            let sides = split_clauses([yes, no], mut actions)
+            commands.push(if_of(condition, move sides))
+        },
+        .LabeledEither(branches) => {
+            let clauses: Vec<Vec<Command>> = []
+            for branch in branches {
+                let Finished { commands: own, actions: inside, .. } = finish_with_goto(program, branch.start, label_in(branch, next))?
+                clauses.push(own)
+                actions.append_move(inside)
+                actions.append_move(actions_of(program, branch.steps, next)?)
+            }
+            commands.push(.Either(clauses))
+        },
+    }
+    Finished { commands, actions, needs_goto: needs_goto && !program.omits_pc }
+}
+
+/// Sets `pc` in the clauses that do not, unless none of them does. Returns whether none does.
+priv fn join_clauses(mut clauses: Vec<Finished>, next: str) -> bool {
+    if clauses.find_index({ clause => !clause.needs_goto }).is_none() { return true }
+    for clause in mut clauses {
+        if clause.needs_goto { clause.commands.push(goto_command(next)) }
+    }
+    false
+}
+
+priv fn split_clauses(move clauses: Vec<Finished>, mut actions: Vec<Action>) -> Vec<Vec<Command>> {
+    let all: Vec<Vec<Command>> = []
+    for clause in move clauses {
+        let Finished { commands, actions: inside, .. } = move clause
+        all.push(commands)
+        actions.append_move(inside)
+    }
+    all
+}
+
+/// `sides` has the two branches.
+priv fn if_of(condition: Expression, move sides: Vec<Vec<Command>>) -> Command {
+    let otherwise = sides.pop() ?? []
+    let then = sides.pop() ?? []
+    .If { condition: condition.clone(), then, otherwise }
+}
+
+priv fn assign(variable: str, value: Expression, place: Place) -> Assignment {
+    Assignment {
+        variable: Name { text: variable.clone(), position: place.position }
+        subscript: .None
+        value: value.clone()
+    }
+}
+
+/// The assignment to `pc` at the end of a path. It belongs to no place of the file.
+priv fn goto_command(label: str) -> Command {
+    .Assign([assign("pc", string_expression(label), Place { position: NOWHERE, macro_call: .None })])
+}
+
+priv const NOWHERE: syntax.Position = syntax.Position { line: 0, column: 0 }
+
+priv fn called(program: Program, name: str, place: Place) -> u64 fails { Error } {
+    let .Some(index) = program.procedures.find_index({ procedure => procedure.name == name }) else {
+        let is_renamed = program.procedures.find_index({ procedure => procedure.name_in_file == name }).is_some()
+        fail Error { place, kind: if is_renamed { .RenamedProcedure(name.clone()) } else { .UnknownProcedure(name.clone()) } }
+    }
+    index
+}
+
+priv fn first_step(steps: [Step]) -> str { steps[0].label.clone() }
+
+priv fn call_commands(program: Program, call: Call, next: str) -> Vec<Command> fails { Error } {
+    let assignments: Vec<Assignment> = []
+    let caller: Option<u64> = .None
+    let return_to = next.clone()
+    match call.then {
+        .Next => (),
+        .Goto(label) => { return_to = label.clone() },
+        .Return(from) => { caller = .Some(called(program, from, call.place)?) },
+    }
+    let callee = program.procedures[called(program, call.procedure, call.place)?]
+    match caller {
+        .None => {
+            assignments.push(assign("stack", stack_with(callee, [added(.String, "\"$return_to\"", 0)], ["stack"]), call.place))
+        },
+        // A procedure that ends with a call of itself leaves its frame on the stack.
+        .Some(index) if program.procedures[index].name == callee.name => (),
+        .Some(index) => {
+            for variable in program.procedures[index].variables {
+                assignments.push(assign(variable.name.text, saved(variable.name.text), call.place))
+            }
+            let frame = stack_with(callee, saved("pc").tokens, ["Tail", "(", "stack", ")"])
+            assignments.push(assign("stack", frame, call.place))
+        },
+    }
+    if callee.parameters.len() != call.arguments.len() {
+        fail Error {
+            place: call.place
+            kind: .WrongCallArguments {
+                procedure: callee.name_in_file.clone()
+                expected: callee.parameters.len()
+                found: call.arguments.len()
+            }
+        }
+    }
+    for index in 0..callee.parameters.len() {
+        assignments.push(assign(callee.parameters[index].name.text, call.arguments[index], call.place))
+    }
+    let commands: Vec<Command> = [.Assign(assignments)]
+    for variable in callee.variables {
+        commands.push(.Assign([assign(variable.name.text, initial_value(variable), call.place)]))
+    }
+    commands.push(goto_command(first_step(callee.steps)))
+    commands
+}
+
+priv fn initial_value(variable: Variable) -> Expression {
+    if variable.initial is .Some(initial) { initial.expression.clone() } else { default_value() }
+}
+
+priv fn return_commands(program: Program, from: str, place: Place) -> Vec<Command> fails { Error } {
+    let procedure = program.procedures[called(program, from, place)?]
+    let commands: Vec<Command> = [.Assign([assign("pc", saved("pc"), place)])]
+    for variable in procedure.variables { commands.push(.Assign([assign(variable.name.text, saved(variable.name.text), place)])) }
+    for parameter in procedure.parameters { commands.push(.Assign([assign(parameter.name.text, saved(parameter.name.text), place)])) }
+    commands.push(.Assign([assign("stack", Expression { tokens: stacked(["Tail", "(", "stack", ")"]) }, place)]))
+    commands
+}
+
+/// `Head(stack).x`
+priv fn saved(field: str) -> Expression { Expression { tokens: stacked(["Head", "(", "stack", ")", ".", field.clone()]) } }
+
+/// Every token is at column 0. That is how the translator makes them, and it decides where the rows
+/// below a process in several rows start.
+priv fn stacked(texts: [str]) -> Vec<Token> {
+    [added(match text {
+        "(" => .Punctuation(.LeftParen),
+        ")" => .Punctuation(.RightParen),
+        "." => .Punctuation(.Dot),
+        _ => .Identifier,
+    }, text, 0) for text in texts]
+}
+
+/// Puts tokens next to each other, from `column` of `row` on.
+priv fn place_tokens(tokens: [Token], row: u64, column: u64, mut placed: Vec<Token>) {
+    let at = column
+    for token in tokens {
+        let moved = Token { row, column: at, ..token.clone() }
+        at = end_column(moved)
+        placed.push(moved)
+    }
+}
+
+/// `<<[procedure |-> "p", pc |-> ..., x |-> x]>> \o rest`, with one row for each field.
+priv fn stack_with(callee: ProcedureSteps, return_to: Vec<Token>, rest: [str]) -> Expression {
+    let fields: Vec<(str, Vec<Token>)> = [("procedure", [added(.String, "\"${callee.name}\"", 0)]), ("pc", return_to.clone())]
+    for variable in callee.variables {
+        fields.push((variable.name.text.clone(), [added(.Identifier, variable.name.text, 0)]))
+    }
+    for parameter in callee.parameters {
+        fields.push((parameter.name.text.clone(), [added(.Identifier, parameter.name.text, 0)]))
+    }
+    let tokens: Vec<Token> = [added(.Punctuation(.LeftAngle), "<<", 0), added(.Punctuation(.LeftBracket), "[", 3)]
+    for row in 0..fields.len() {
+        let (name, value) = fields[row]
+        let arrow = std.num.max(15, 5 + utf16_width(name) + 1)
+        place_tokens([added(.Identifier, name, 0)], row, 5, mut tokens)
+        place_tokens([added(.Punctuation(.MapsTo), "|->", 0)], row, arrow, mut tokens)
+        place_tokens(value, row, arrow + 5, mut tokens)
+        let end = end_column(tokens[tokens.len() - 1])
+        if row + 1 < fields.len() {
+            place_tokens([added(.Punctuation(.Comma), ",", 0)], row, end, mut tokens)
+        } else {
+            place_tokens([added(.Punctuation(.RightBracket), "]", 0)], row, end + 1, mut tokens)
+            place_tokens([added(.Punctuation(.RightAngle), ">>", 0)], row, end + 3, mut tokens)
+        }
+    }
+    place_tokens([added(.Operator(.Circ), "\\o", 0)], fields.len(), 1, mut tokens)
+    place_tokens(stacked(rest), fields.len(), 4, mut tokens)
+    Expression { tokens }
+}

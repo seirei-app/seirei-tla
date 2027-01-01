@@ -1,0 +1,226 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/PcalTLAGen.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// `Terminating`, the step that an algorithm takes for ever after its end.
+priv fn has_ending(program: Program) -> bool { program.options.done_disjunct && !program.omits_ending }
+
+/// Writes `Next`. `labels` has those of all actions of an algorithm without processes.
+priv fn write_next(mut lines: Lines, program: Program, labels: Vec<str>) {
+    if program.omits_pc && program.body is .Uniprocess(_) { return }
+    if has_ending(program) {
+        add_line(mut lines, "(* Allow infinite stuttering to prevent deadlock on termination. *)")
+        match program.body {
+            .Uniprocess(_) => add_line(mut lines, "Terminating == pc = \"Done\" /\\ UNCHANGED vars"),
+            .Multiprocess(_) => {
+                add_line(mut lines, "Terminating == /\\ \\A self \\in ProcSet: pc[self] = \"Done\"")
+                add_line(mut lines, "               /\\ UNCHANGED vars")
+            },
+        }
+        add_line(mut lines, "")
+    }
+    let limit = lines.limit
+    let prefix = "Next == "
+    match program.body {
+        .Uniprocess(_) => {
+            let names = [procedure.name.clone() for procedure in program.procedures]
+            names.append_cloned(labels)
+            for line in joined_lines(names, limit - "Next == \\/ ".len()) { write_disjunct(mut lines, mut prefix, line) }
+        },
+        .Multiprocess(processes) => {
+            let single = [process.name.clone() for process in processes if process.identifier.kind is .Equal]
+            for line in joined_lines(single, limit - "Next == \\/ ".len()) { write_disjunct(mut lines, mut prefix, line) }
+            write_procedures(mut lines, mut prefix, program.procedures)
+            for process in processes {
+                if process.identifier.kind is .In { write_process_set(mut lines, mut prefix, process) }
+            }
+        },
+    }
+    if has_ending(program) { add_line(mut lines, "${prefix}Terminating") }
+    add_line(mut lines, "")
+}
+
+/// Writes a line of `Next`. `prefix` is then what goes in front of the next one.
+priv fn write_disjunct(mut lines: Lines, mut prefix: str, text: str) {
+    add_line(mut lines, "$prefix$text")
+    prefix = "           \\/ "
+}
+
+/// The names with `\/` between them, in as many lines as they need. A first name that is too long
+/// gives an empty line, as in upstream.
+priv fn joined_lines(names: [str], limit: u64) -> Vec<str> {
+    let result: Vec<str> = []
+    let line = ""
+    for name in names {
+        if name.len() + 4 + line.len() > limit { result.push(std.mem.take(mut line)) }
+        if !line.is_empty() { line.push(" \\/ ") }
+        line.push(name)
+    }
+    if !line.is_empty() { result.push(line) }
+    result
+}
+
+priv fn write_procedures(mut lines: Lines, mut prefix: str, procedures: [ProcedureSteps]) {
+    if procedures.is_empty() { return }
+    let names = ["${procedure.name}(self)" for procedure in procedures]
+    let calls = joined_lines(names, lines.limit - "Next == \\/ (\\E self \\in ProcSet: \\/ ".len())
+    let start = "$prefix(\\E self \\in ProcSet: "
+    let margin = spaces(start.len())
+    for index in 0..calls.len() {
+        let bullet = if calls.len() > 1 { " \\/ " } else { "" }
+        let close = if index + 1 == calls.len() { ")" } else { "" }
+        add_line(mut lines, "${if index > 0 { margin } else { start }}$bullet${calls[index]}$close")
+    }
+    prefix = "           \\/ "
+}
+
+/// An identifier of several rows keeps them, each one under the first.
+priv fn write_process_set(mut lines: Lines, mut prefix: str, process: ProcessSteps) {
+    let texts = rows(process.identifier.expression)
+    let is_first = prefix == "Next == "
+    for index in 0..texts.len() {
+        let open = if index == 0 { "(\\E self \\in " } else { "             " }
+        let close = if index + 1 == texts.len() { ": ${process.name}(self))" } else { "" }
+        let margin = if index == 0 { prefix.clone() } else { spaces(if is_first { 8 } else { 14 }) }
+        add_line(mut lines, "$margin$open${texts[index]}$close")
+    }
+    prefix = "           \\/ "
+}
+
+/// Writes `Spec`.
+priv fn write_spec(mut lines: Lines, program: Program) {
+    let safety = "Init /\\ [][Next]_vars"
+    let fairness = program.options.fairness
+    let conjuncts: Vec<str> = []
+    match program.body {
+        .Uniprocess(_) => {
+            // A `--fair algorithm` has the option `wf`, whatever the caller asks for.
+            if program.fair || fairness is .Weak | .Strong | .WeakNext { conjuncts.push("WF_vars(Next)") }
+        },
+        .Multiprocess(processes) => if !(fairness is .None) {
+            if program.fair || fairness is .WeakNext { conjuncts.push("WF_vars(Next)") }
+            for process in processes {
+                if !(process.fairness is .Unfair) { conjuncts.push(process_fairness(program, process, lines.limit)) }
+            }
+        },
+    }
+    if conjuncts.is_empty() {
+        add_line(mut lines, "Spec == $safety")
+    } else {
+        add_line(mut lines, "Spec == /\\ $safety")
+        for conjunct in conjuncts {
+            for line in "        /\\ $conjunct".split("\n") { add_line(mut lines, line) }
+        }
+    }
+    add_line(mut lines, "")
+}
+
+/// The fairness of a process or of a procedure that it calls.
+priv struct Fairness.Formula {
+    priv main: str
+    /// `SF_vars` of the labels with a plus, when the process has weak fairness.
+    priv strong: Option<str>
+}
+
+priv fn one_line(formula: Fairness.Formula) -> str {
+    match formula.strong {
+        .Some(strong) => "${formula.main} /\\ $strong",
+        .None => formula.main.clone(),
+    }
+}
+
+/// `who` is the process in `pc[who]`. `argument` goes after the name of an action.
+priv fn formula_of(process: Fairness, name: str, signs: SignedLabels, who: str, argument: str) -> Fairness.Formula {
+    let operator = if process is .Strong { "SF_vars" } else { "WF_vars" }
+    let guard = match signs.unfair.len() {
+        0 => "",
+        1 => "(pc[$who] # \"${signs.unfair[0]}\") /\\ ",
+        _ => "(pc[$who] \\notin {\"${std.text.join(signs.unfair, "\", \"")}\"}) /\\ ",
+    }
+    let strong: Option<str> = if process is .Strong || signs.strong.is_empty() {
+        .None
+    } else {
+        .Some(std.text.join(["SF_vars($label$argument)" for label in signs.strong], " /\\ "))
+    }
+    Fairness.Formula { main: "$operator($guard$name$argument)", strong }
+}
+
+/// Starts at column 11 of `Spec`.
+priv fn process_fairness(program: Program, process: ProcessSteps, limit: u64) -> str {
+    let identifier = rows(process.identifier.expression)
+    let is_set = process.identifier.kind is .In
+    let has_prefix = is_set || identifier.len() > 1
+    let prefix: Vec<str> = []
+    if has_prefix {
+        let title = if is_set { "\\A self \\in " } else { "LET self == " }
+        let margin = spaces(title.len())
+        for index in 0..identifier.len() {
+            let end = if is_set && index + 1 == identifier.len() { " : " } else { "" }
+            prefix.push("${if index == 0 { title } else { margin }}${identifier[index]}$end")
+        }
+        if !is_set { prefix.push("IN ") }
+    }
+    let who = if has_prefix { "self" } else { identifier[0].clone() }
+    let own = formula_of(process.fairness, process.name, process.signs, who, if is_set { "(self)" } else { "" })
+    let others: Vec<Fairness.Formula> = []
+    for name in process.calls {
+        for procedure in program.procedures {
+            if procedure.name == name { others.push(formula_of(process.fairness, name, procedure.signs, who, "($who)")) }
+        }
+    }
+
+    let column: u64 = 11
+    let text = std.text.join(prefix, "\n${spaces(column)}")
+    if column + fairness_width(prefix, own, others) <= limit || (own.strong.is_none() && others.is_empty()) {
+        text.push(one_line(own))
+        for other in others { text.push(" /\\ ${one_line(other)}") }
+        return text
+    }
+    let start = column + if prefix.is_empty() { 0 } else { utf16_width(prefix[prefix.len() - 1]) }
+    text.push(list_item(own, start, limit).text)
+    for index in 0..others.len() {
+        let item = list_item(others[index], start, limit)
+        if index == 0 { text.push("\n") }
+        text.push("${spaces(start)}${item.text}")
+        // Upstream forgets the line break after an item of two lines.
+        if item.is_single { text.push("\n") }
+    }
+    text.trim_end()
+}
+
+priv struct ListItem {
+    priv text: str
+    priv is_single: bool
+}
+
+priv fn list_item(formula: Fairness.Formula, column: u64, limit: u64) -> ListItem {
+    let line = one_line(formula)
+    if column + utf16_width(line) + 3 <= limit { return ListItem { text: "/\\ $line", is_single: true } }
+    let text = "/\\ ${formula.main}"
+    if formula.strong is .Some(strong) { text.push("\n${spaces(column)}/\\ $strong") }
+    ListItem { text, is_single: false }
+}
+
+/// How long upstream thinks that the formulas are. It leaves out some `/\`, and a prefix of one line.
+priv fn fairness_width(prefix: [str], own: Fairness.Formula, others: [Fairness.Formula]) -> u64 {
+    let longest: u64 = 0
+    let total: u64 = 0
+    if prefix.len() > 1 {
+        for index in 0..prefix.len() - 1 { longest = std.num.max(longest, utf16_width(prefix[index])) }
+        total = utf16_width(prefix[prefix.len() - 1])
+    }
+    total += utf16_width(own.main)
+    if own.strong is .Some(strong) { total += utf16_width(strong) }
+    for other in others { total += utf16_width(one_line(other)) }
+    std.num.max(longest, total)
+}
+
+/// Writes `Termination`.
+priv fn write_termination(mut lines: Lines, program: Program) {
+    if program.omits_pc || program.omits_ending { return }
+    match program.body {
+        .Uniprocess(_) => add_line(mut lines, "Termination == <>(pc = \"Done\")"),
+        .Multiprocess(_) => add_line(mut lines, "Termination == <>(\\A self \\in ProcSet: pc[self] = \"Done\")"),
+    }
+    add_line(mut lines, "")
+}

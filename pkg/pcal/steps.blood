@@ -1,0 +1,515 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/ParseAlgorithm.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/PcalFixIDs.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// An algorithm cut into steps, with the names that the translation gives to everything.
+priv struct Program {
+    priv name: str
+    priv fair: bool
+    priv options: Options
+    priv markers: Option<Markers>
+    priv variables: Vec<Variable>
+    priv definitions: Option<Expression>
+    priv procedures: Vec<ProcedureSteps>
+    priv body: Program.Body
+    /// Each process is one endless step, so the translation needs no `pc`.
+    priv omits_pc: bool
+    /// A process never ends, so the translation needs no step for a finished algorithm.
+    priv omits_ending: bool
+}
+
+priv enum Program.Body {
+    Uniprocess(Vec<Step>)
+    Multiprocess(Vec<ProcessSteps>)
+}
+
+priv struct ProcedureSteps {
+    priv name: str
+    priv name_in_file: str
+    /// Where the word `procedure` is.
+    priv position: syntax.Position
+    priv parameters: Vec<Variable>
+    priv variables: Vec<Variable>
+    priv steps: Vec<Step>
+    /// With several processes, also the procedures that those call.
+    priv calls: Vec<str>
+    priv signs: SignedLabels
+}
+
+priv struct ProcessSteps {
+    priv name: str
+    priv identifier: Binding
+    priv fairness: Fairness
+    priv variables: Vec<Variable>
+    priv steps: Vec<Step>
+    /// Also the procedures that those call.
+    priv calls: Vec<str>
+    priv signs: SignedLabels
+}
+
+/// The labels with a sign.
+priv struct SignedLabels {
+    /// `a:+`
+    priv strong: Vec<str>
+    /// `a:-`
+    priv unfair: Vec<str>
+}
+
+/// A label and what runs up to the next label on each path.
+priv struct Step {
+    priv label: str
+    priv position: syntax.Position
+    priv body: Step.Body
+}
+
+priv enum Step.Body {
+    Plain(Block)
+    /// A `while` starts its step. `rest` is what follows the loop in the same step.
+    Loop { condition: Expression, body: Branch, rest: Block }
+}
+
+/// The statements of a step on one path. Only the last one can jump.
+priv struct Block {
+    priv commands: Vec<Command>
+    priv end: End
+}
+
+/// The start belongs to the step around the branch. The first label after it starts `steps`.
+priv struct Branch {
+    priv start: Block
+    priv steps: Vec<Step>
+}
+
+/// A statement without a jump inside.
+priv enum Command {
+    Assign(Vec<Assignment>)
+    If { condition: Expression, then: Vec<Command>, otherwise: Vec<Command> }
+    Either(Vec<Vec<Command>>)
+    With { variable: str, value: Binding, body: Vec<Command> }
+    Await(Expression)
+    Print(Expression)
+    Assert { condition: Expression, place: Place }
+    Skip
+}
+
+/// How a block ends.
+priv enum End {
+    /// Control goes to the next step.
+    Next
+    If { condition: Expression, then: Block, otherwise: Block }
+    Either(Vec<Block>)
+    With { variable: str, value: Binding, body: Block }
+    /// An `if` with a label inside.
+    LabeledIf { condition: Expression, then: Branch, otherwise: Branch }
+    LabeledEither(Vec<Branch>)
+    Goto(str)
+    Call(Call)
+    Return { from: str, place: Place }
+}
+
+priv struct Call {
+    priv procedure: str
+    priv arguments: Vec<Expression>
+    priv then: Call.Then
+    priv place: Place
+}
+
+priv enum Call.Then {
+    Next
+    /// `call p(); return`, with the procedure that returns.
+    Return(str)
+    Goto(str)
+}
+
+priv fn program_of(algorithm: Algorithm, names: Names) -> Program fails { Error } {
+    let main = cutter_of(names, "", .None)
+    let procedures: Vec<ProcedureSteps> = []
+    for index in 0..algorithm.procedures.len() {
+        let procedure = algorithm.procedures[index]
+        // The translator adds the signs of the main body to those of the last procedure.
+        let main_body: [Statement] = match algorithm.body {
+            .Uniprocess(statements) if index + 1 == algorithm.procedures.len() => statements,
+            _ => [],
+        }
+        let name = new_name_of(names, .Procedure, procedure.name.text)
+        let cutter = cutter_of(names, procedure.name.text, .Some(name.clone()))
+        procedures.push(ProcedureSteps {
+            name
+            name_in_file: procedure.name.text.clone()
+            position: procedure.position
+            parameters: cutter.declarations(procedure.parameters)
+            variables: cutter.declarations(procedure.variables)
+            steps: cutter.steps(procedure.body)?
+            calls: procedure.calls.clone()
+            signs: cutter.signed_labels(procedure.body, main_body)
+        })
+    }
+    let body: Program.Body = match algorithm.body {
+        .Uniprocess(statements) => .Uniprocess(main.steps(statements)?),
+        .Multiprocess(processes) => {
+            close_calls(mut procedures)
+            let cut: Vec<ProcessSteps> = []
+            for process in processes { cut.push(process_of(process, names, procedures)?) }
+            .Multiprocess(cut)
+        },
+    }
+    let omits_pc = algorithm.options.version >= 1500 &&
+        procedures.is_empty() &&
+        algorithm.gotos is .Unused &&
+        !has_signs(algorithm) &&
+        runs_in_one_step(body)
+    Program {
+        name: algorithm.name.text.clone()
+        fair: algorithm.fair
+        options: algorithm.options.clone()
+        markers: algorithm.translation
+        variables: main.declarations(algorithm.variables)
+        definitions: algorithm.definitions.clone()
+        procedures
+        omits_pc
+        omits_ending: !(algorithm.gotos is .Done) && never_ends(body, algorithm.options)
+        body
+    }
+}
+
+priv fn process_of(process: Process, names: Names, procedures: [ProcedureSteps]) -> ProcessSteps fails { Error } {
+    let cutter = cutter_of(names, process.name.text, .None)
+    // Every procedure that is already in the list adds the ones that it calls.
+    let calls = process.calls.clone()
+    let index: u64 = 0
+    while index < calls.len() {
+        for procedure in procedures {
+            if procedure.name == calls[index] { add_names(mut calls, procedure.calls) }
+        }
+        index += 1
+    }
+    ProcessSteps {
+        name: new_name_of(names, .Process, process.name.text)
+        identifier: process.identifier.clone()
+        fairness: process.fairness
+        variables: cutter.declarations(process.variables)
+        steps: cutter.steps(process.body)?
+        calls
+        signs: cutter.signed_labels(process.body, [])
+    }
+}
+
+/// Turns the calls of each procedure into all that can follow from them, in the order of the
+/// declarations.
+priv fn close_calls(mut procedures: Vec<ProcedureSteps>) {
+    let count = procedures.len()
+    let reaches = [[caller.calls.contains(callee.name) for callee in procedures] for caller in procedures]
+    for middle in 0..count {
+        for from in 0..count {
+            for to in 0..count {
+                if reaches[from][middle] && reaches[middle][to] { reaches[from][to] = true }
+            }
+        }
+    }
+    let names = [procedure.name.clone() for procedure in procedures]
+    for from in 0..count {
+        let calls: Vec<str> = []
+        for to in 0..count {
+            if reaches[from][to] { calls.push(names[to].clone()) }
+        }
+        procedures[from].calls = calls
+    }
+}
+
+/// Whether the one step of every process is `while TRUE` without a label inside.
+priv fn runs_in_one_step(body: Program.Body) -> bool {
+    match body {
+        .Uniprocess(steps) => is_one_step(steps),
+        .Multiprocess(processes) => processes.find_index({ process => !is_one_step(process.steps) }).is_none(),
+    }
+}
+
+priv fn is_one_step(steps: Vec<Step>) -> bool {
+    if !is_endless(steps) { return false }
+    let .Loop { body, .. } = steps[0].body else { return false }
+    body.steps.is_empty() && !(body.start.end is .LabeledIf { .. } | .LabeledEither(_))
+}
+
+/// Upstream starts with the rules from before version 1.5 only when there is one process.
+priv fn never_ends(body: Program.Body, options: Options) -> bool {
+    match body {
+        .Uniprocess(steps) => options.version >= 1500 && is_endless(steps),
+        .Multiprocess(processes) => processes.find_index({ process => is_endless(process.steps) }).is_some(),
+    }
+}
+
+/// Whether the steps are one `while TRUE` and nothing after it.
+priv fn is_endless(steps: Vec<Step>) -> bool {
+    if steps.len() != 1 { return false }
+    let .Loop { condition, rest, .. } = steps[0].body else { return false }
+    rest.commands.is_empty() && rest.end is .Next && condition.tokens.len() == 1 && condition.tokens[0].text == "TRUE"
+}
+
+priv fn has_signs(algorithm: Algorithm) -> bool {
+    match algorithm.body {
+        .Uniprocess(statements) => has_sign(statements),
+        .Multiprocess(processes) => processes.find_index({ process => has_sign(process.body) }).is_some(),
+    }
+}
+
+priv fn has_sign(statements: [Statement]) -> bool {
+    let strong: Vec<str> = []
+    let unfair: Vec<str> = []
+    collect_signs(statements, mut strong, mut unfair)
+    !strong.is_empty() || !unfair.is_empty()
+}
+
+priv fn collect_signs(statements: [Statement], mut strong: Vec<str>, mut unfair: Vec<str>) {
+    for statement in statements {
+        if statement.label is .Some(label) {
+            match label.fairness {
+                .Inherited => (),
+                .Strong => strong.push(label.name.text.clone()),
+                .Unfair => unfair.push(label.name.text.clone()),
+            }
+        }
+        match statement.kind {
+            .If { then, otherwise, .. } => {
+                collect_signs(then, mut strong, mut unfair)
+                collect_signs(otherwise, mut strong, mut unfair)
+            },
+            .Either(clauses) => for clause in clauses { collect_signs(clause, mut strong, mut unfair) },
+            .While { body, .. } | .With { body, .. } => collect_signs(body, mut strong, mut unfair),
+            _ => (),
+        }
+    }
+}
+
+/// Cuts the statements of one process, procedure or main body, and renames what is in them.
+priv struct Cutter {
+    /// The new name of each label here.
+    priv labels: Map<str, str>
+    /// The new name of each variable that has one.
+    priv variables: Map<str, str>
+    /// The new name of each procedure. Only the main body of an algorithm without processes has them,
+    /// because the translator finds no renamed procedure from anywhere else.
+    priv procedures: Map<str, str>
+    /// The new name of the procedure around the statements.
+    priv current: Option<str>
+    /// The name that it has in the file.
+    priv current_in_file: str
+}
+
+priv fn cutter_of(names: Names, context: str, current: Option<str>) -> Cutter {
+    Cutter {
+        labels: new_names(names, .Label, context)
+        variables: renamed_variables(names, context)
+        procedures: if context == "" { new_names(names, .Procedure, "") } else { Map.new() }
+        current: current.clone()
+        current_in_file: context.clone()
+    }
+}
+
+priv fn Cutter.declarations(cutter: Cutter, variables: [Variable]) -> Vec<Variable> {
+    [Variable {
+        name: cutter.variable(variable.name)
+        initial: if variable.initial is .Some(initial) { .Some(cutter.binding(initial)) } else { .None }
+    } for variable in variables]
+}
+
+priv fn Cutter.variable(cutter: Cutter, name: Name) -> Name {
+    Name { text: cutter.variables.lookup(name.text) ?? name.text.clone(), position: name.position }
+}
+
+priv fn Cutter.binding(cutter: Cutter, binding: Binding) -> Binding {
+    Binding { kind: binding.kind, expression: cutter.expression(binding.expression) }
+}
+
+priv fn Cutter.expression(cutter: Cutter, expression: Expression) -> Expression {
+    let replacements: Vec<Replacement> = []
+    for token in expression.tokens {
+        if !(token.kind is .Identifier) { continue }
+        let .Some(new_name) = cutter.variables.lookup(token.text) else { continue }
+        if replacements.find_index({ other => other.name == token.text }).is_some() { continue }
+        replacements.push(Replacement { name: token.text.clone(), tokens: [Token { text: new_name, column: 0, row: 0, ..token.clone() }] })
+    }
+    replace(expression, replacements)
+}
+
+priv fn Cutter.signed_labels(cutter: Cutter, statements: [Statement], more: [Statement]) -> SignedLabels {
+    let strong: Vec<str> = []
+    let unfair: Vec<str> = []
+    collect_signs(statements, mut strong, mut unfair)
+    collect_signs(more, mut strong, mut unfair)
+    SignedLabels {
+        strong: [cutter.labels.lookup(label) ?? label.clone() for label in strong]
+        unfair: [cutter.labels.lookup(label) ?? label.clone() for label in unfair]
+    }
+}
+
+/// Every step starts with a label, and so does the first statement.
+priv fn Cutter.steps(cutter: Cutter, statements: [Statement]) -> Vec<Step> fails { Error } {
+    let steps: Vec<Step> = []
+    let start: u64 = 0
+    while start < statements.len() {
+        let end = start + 1 + first_label(statements[start + 1..])
+        steps.push(cutter.step(statements[start..end])?)
+        start = end
+    }
+    steps
+}
+
+/// The number of statements before the first label.
+priv fn first_label(statements: [Statement]) -> u64 {
+    std.slice.find_index(statements, { statement => statement.label.is_some() }) ?? statements.len()
+}
+
+priv fn Cutter.step(cutter: Cutter, statements: [Statement]) -> Step fails { Error } {
+    let label = match statements[0].label {
+        .Some(label) => cutter.labels.lookup(label.name.text) ?? label.name.text.clone(),
+        .None => "",
+    }
+    let position = statements[0].place.position
+    if statements[0].kind is .While { condition, body } {
+        return Step {
+            label
+            position
+            body: .Loop {
+                condition: cutter.expression(condition)
+                body: cutter.branch(body)?
+                rest: cutter.block(statements[1..])?
+            }
+        }
+    }
+    Step { label, position, body: .Plain(cutter.block(statements)?) }
+}
+
+priv fn Cutter.branch(cutter: Cutter, statements: [Statement]) -> Branch fails { Error } {
+    let split = first_label(statements)
+    Branch { start: cutter.block(statements[..split])?, steps: cutter.steps(statements[split..])? }
+}
+
+priv fn Cutter.branches(cutter: Cutter, clauses: [Vec<Statement>]) -> Vec<Branch> fails { Error } {
+    let branches: Vec<Branch> = []
+    for clause in clauses { branches.push(cutter.branch(clause)?) }
+    branches
+}
+
+priv fn Cutter.block(cutter: Cutter, statements: [Statement]) -> Block fails { Error } {
+    let block = Block { commands: [], end: .Next }
+    for index in 0..statements.len() {
+        let statement = statements[index]
+        if index + 1 == statements.len() && !(simple_command(cutter, statement) is .Some(_)) {
+            block.end = cutter.end(statement)?
+        } else {
+            block.commands.push(cutter.command(statement))
+        }
+    }
+    block
+}
+
+/// A statement that holds no other one and does not jump.
+priv fn simple_command(cutter: Cutter, statement: Statement) -> Option<Command> {
+    match statement.kind {
+        .Assign(assignments) => .Some(.Assign([Assignment {
+            variable: cutter.variable(assignment.variable)
+            subscript: if assignment.subscript is .Some(subscript) { .Some(cutter.expression(subscript)) } else { .None }
+            value: cutter.expression(assignment.value)
+        } for assignment in assignments])),
+        .Await(condition) => .Some(.Await(cutter.expression(condition))),
+        .Print(value) => .Some(.Print(cutter.expression(value))),
+        .Assert(condition) => .Some(.Assert { condition: cutter.expression(condition), place: statement.place }),
+        .Skip => .Some(.Skip),
+        _ => .None,
+    }
+}
+
+/// A statement that is not the last one of its block. The label pass makes sure that it has no jump.
+priv fn Cutter.command(cutter: Cutter, statement: Statement) -> Command {
+    match statement.kind {
+        .If { condition, then, otherwise } => .If {
+            condition: cutter.expression(condition)
+            then: cutter.commands(then)
+            otherwise: cutter.commands(otherwise)
+        },
+        .Either(clauses) => .Either([cutter.commands(clause) for clause in clauses]),
+        .With { variable, value, body } => .With {
+            variable: variable.text.clone()
+            value: cutter.binding(value)
+            body: cutter.commands(body)
+        },
+        _ => {
+            let command = simple_command(cutter, statement)
+            assert command.is_some()
+            command ?? .Skip
+        },
+    }
+}
+
+priv fn Cutter.commands(cutter: Cutter, statements: [Statement]) -> Vec<Command> {
+    [cutter.command(statement) for statement in statements]
+}
+
+/// The last statement of a block.
+priv fn Cutter.end(cutter: Cutter, statement: Statement) -> End fails { Error } {
+    match statement.kind {
+        .If { condition, then, otherwise } => {
+            let choice = cutter.expression(condition)
+            let yes = cutter.branch(then)?
+            let no = cutter.branch(otherwise)?
+            if has_steps(yes) || has_steps(no) { return .LabeledIf { condition: choice, then: yes, otherwise: no } }
+            .If { condition: choice, then: start_of(move yes), otherwise: start_of(move no) }
+        },
+        .Either(clauses) => {
+            let branches = cutter.branches(clauses)?
+            if branches.find_index({ branch => has_steps(branch) }).is_some() { return .LabeledEither(branches) }
+            .Either([start_of(move branch) for branch in move branches])
+        },
+        .With { variable, value, body } => .With {
+            variable: variable.text.clone()
+            value: cutter.binding(value)
+            body: cutter.block(body)?
+        },
+        .Goto(label) => .Goto(cutter.target(label)?),
+        .Return => {
+            // The translator looks up the name in the file, but a macro does not have one.
+            let .Some(current) = cutter.current else { fail Error { place: statement.place, kind: .ReturnOutsideProcedure } }
+            let from = if statement.place.macro_call.is_some() { current.clone() } else { cutter.current_in_file.clone() }
+            .Return { from, place: statement.place }
+        },
+        .Call { procedure, arguments, then } => .Call(Call {
+            procedure: cutter.procedures.lookup(procedure.text) ?? procedure.text.clone()
+            arguments: [cutter.expression(argument) for argument in arguments]
+            then: cutter.after_call(then, statement.place)?
+            place: statement.place
+        }),
+        _ => {
+            // A `while` always has a label, so it is the first statement of a step.
+            assert !(statement.kind is .While { .. })
+            .Next
+        },
+    }
+}
+
+priv fn start_of(move branch: Branch) -> Block {
+    let Branch { start, .. } = move branch
+    start
+}
+
+priv fn has_steps(branch: Branch) -> bool {
+    !branch.steps.is_empty() || branch.start.end is .LabeledIf { .. } | .LabeledEither(_)
+}
+
+priv fn Cutter.after_call(cutter: Cutter, then: AfterCall, place: Place) -> Call.Then fails { Error } {
+    match then {
+        .Next => .Next,
+        .Goto(label) => .Goto(cutter.target(label)?),
+        .Return => {
+            if cutter.current.is_none() { fail Error { place, kind: .ReturnOutsideProcedure } }
+            if place.macro_call.is_some() { fail Error { place, kind: .CallReturnInMacro } }
+            .Return(cutter.current_in_file.clone())
+        },
+    }
+}
+
+priv fn Cutter.target(cutter: Cutter, label: Name) -> str fails { Error } {
+    if cutter.labels.lookup(label.text) is .Some(new_name) { return new_name }
+    if label.text != "Done" { fail error_at(label.position, .UnknownLabel(label.text.clone())) }
+    "Done"
+}

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Compares our tree for each PlusCal algorithm with what the PlusCal translator makes of the same file.
-# FIRST picks other generated algorithms than the default ones, so that several runs cover more.
+# Each FIRST picks other generated algorithms than the default ones, so that a run can cover more.
 set -eu
 
 examples_commit=edebd2a47f09eb49e8c5a2fe6ea02259bed252f2
@@ -8,14 +8,15 @@ tlaplus_commit=76957193632dfd942458f266b907ed32d591e4fd
 jar_sha256=31fe0a81bb10c68f42b1a3fbfb9b3134122e866bfe6191869291b4d41a55191c
 generated_algorithms=1200
 
-[ $# -eq 3 ] || [ $# -eq 4 ] || {
-  echo "usage: compare.sh EXAMPLES_CHECKOUT TLAPLUS_CHECKOUT TLA2TOOLS_JAR [FIRST]" >&2; exit 2; }
-first=${4:-0}
+[ $# -ge 3 ] || {
+  echo "usage: compare.sh EXAMPLES_CHECKOUT TLAPLUS_CHECKOUT TLA2TOOLS_JAR [FIRST...]" >&2; exit 2; }
 examples=$(cd "$1" && pwd)
 tlaplus=$(cd "$2" && pwd)
 jar=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
 package=$(cd "$(dirname "$0")/.." && pwd)
 workspace=$(cd "$package/../.." && pwd)
+shift 3
+[ $# -gt 0 ] || set -- 0
 blood=$(command -v "${BLOOD:-blood}")
 case $blood in /*) ;; *) blood=$PWD/$blood ;; esac
 
@@ -49,15 +50,9 @@ checks=$!
 # The translator can write files into the current directory.
 mkdir "$out/run"
 cd "$out/run"
-"${JAVA:-java}" -cp "$jar" "$package/oracle/PcalTrees.java" dump "$out" "$tlaplus" "$examples" "$first" "$generated_algorithms"
+"${JAVA:-java}" -cp "$jar" "$package/oracle/PcalTrees.java" dump "$out" "$tlaplus" "$examples" "$generated_algorithms" "$@"
 wait "$checks"
 
 cd "$out/workspace/pkg/pcal"
 export SEIREI_PCAL_OUT="$out"
-status=0
-"$blood" --db "$out/store" test --release --show-output corpus_tests.blood || status=1
-
-# The comparison wrote down which labels we ask for. The whole translator now has to agree with them.
-cd "$out/run"
-"${JAVA:-java}" -cp "$jar" "$package/oracle/PcalTrees.java" verify "$out" "$tlaplus" || status=1
-exit $status
+"$blood" --db "$out/store" test --release --show-output corpus_tests.blood

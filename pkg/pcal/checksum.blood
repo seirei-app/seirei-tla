@@ -1,0 +1,458 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/AST.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/TLAExpr.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/Validator.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// Java does not pad the number.
+priv fn checksum(text: str) -> str {
+    let digits = std.bytes.Bytes.new()
+    digits.push_hex(std.hash.crc32(text).to_u64(), 1, .Lower)
+    digits.to_str() ?? ""
+}
+
+/// The translator forgets to add the algorithm to the word `fair`, so every fair algorithm has the
+/// same checksum.
+priv fn algorithm_checksum(program: Program) -> str fails { Error } {
+    checksum(if program.fair { "fair" } else { tree_text(program)? })
+}
+
+/// The tree as upstream prints it after the translation.
+///
+/// The translation changes parts of that tree in place, and the checksum sees those changes:
+/// - In an `if`, `either` or `with` that ends a step, the branches set `pc` and have no jumps left.
+///   When there is a label inside, that holds only for a branch with statements before its label.
+/// - The last statement of the step itself stays what it was, and so does the last one before the
+///   first label in a `while`.
+/// - The parts of `x := 1 || y := 2` are sorted, except after `while TRUE`, which the translation
+///   leaves out.
+priv fn tree_text(program: Program) -> str fails { Error } {
+    let text = TreeText { out: "", columns: [0], sorts: true }
+    text.program(program)?
+    text.out
+}
+
+priv struct TreeText {
+    priv out: str
+    /// Where a new line starts. The last one applies.
+    priv columns: Vec<u64>
+    priv sorts: bool
+}
+
+priv fn TreeText.add(mut text: TreeText, more: str) { text.out.push(more) }
+
+/// Adds `title`. New lines start after it, up to the matching `close`.
+priv fn TreeText.open(mut text: TreeText, title: str) {
+    text.columns.push(text.columns[text.columns.len() - 1] + title.len())
+    text.out.push(title)
+}
+
+priv fn TreeText.close(mut text: TreeText, end: str) {
+    text.out.push(end)
+    text.columns.truncate(text.columns.len() - 1)
+}
+
+priv fn TreeText.new_line(mut text: TreeText) {
+    text.out.push("\n")
+    text.out.push(spaces(text.columns[text.columns.len() - 1]))
+}
+
+/// Starts item `index` of a list with one item on each line.
+priv fn TreeText.item(mut text: TreeText, index: u64) {
+    if index == 0 { return }
+    text.add(", ")
+    text.new_line()
+}
+
+priv fn TreeText.program(mut text: TreeText, program: Program) fails { Error } {
+    let is_uniprocess = program.body is .Uniprocess(_)
+    text.add(if is_uniprocess { "[type     |-> \"uniprocess\", " } else { "[type    |-> \"multiprocess\", " })
+    text.new_line()
+    text.add(" name  |-> \"${program.name}\", ")
+    text.new_line()
+    text.open(if is_uniprocess { " decls  |-> " } else { " decls |-> " })
+    text.variables(program.variables)
+    text.close(",")
+    text.new_line()
+    text.add(if is_uniprocess { " defs   |-> " } else { " defs  |-> " })
+    text.optional(program.definitions)
+    text.add(",")
+    text.new_line()
+    text.open(if is_uniprocess { " prcds  |-> " } else { " prcds |-> " })
+    text.procedures(program)?
+    text.close(",")
+    text.new_line()
+    match program.body {
+        .Uniprocess(steps) => {
+            text.open(" body  |-> ")
+            text.steps(program, steps, "Done")?
+            text.close("]")
+        },
+        .Multiprocess(processes) => {
+            text.open(" procs |-> ")
+            text.processes(program, processes)?
+            text.close("]")
+        },
+    }
+}
+
+priv fn TreeText.procedures(mut text: TreeText, program: Program) fails { Error } {
+    text.open("<<")
+    for index in 0..program.procedures.len() {
+        let procedure = program.procedures[index]
+        text.item(index)
+        text.add("[name   |-> \"${procedure.name}\", ")
+        text.new_line()
+        if program.options.version >= 1500 {
+            text.add("minusLabels |-> ")
+            text.names(procedure.signs, procedure.calls)
+            text.new_line()
+        }
+        text.open(" params |-> ")
+        text.variables(procedure.parameters)
+        text.close(",")
+        text.new_line()
+        text.open(" decls  |-> ")
+        text.variables(procedure.variables)
+        text.close(",")
+        text.new_line()
+        text.open(" body   |-> ")
+        text.steps(program, procedure.steps, "Error")?
+        text.close("]")
+    }
+    text.close(">>")
+}
+
+priv fn TreeText.processes(mut text: TreeText, program: Program, processes: [ProcessSteps]) fails { Error } {
+    text.open("<<")
+    for index in 0..processes.len() {
+        let process = processes[index]
+        text.item(index)
+        if program.options.version >= 1500 {
+            text.add("[name   |-> \"${process.name}\",")
+            text.new_line()
+            let fairness = match process.fairness {
+                .Unfair => "unfair",
+                .Weak => "wf",
+                .Strong => "sf",
+            }
+            text.add(" fairness |-> \"$fairness\", minusLabels |-> ")
+            text.names(process.signs, process.calls)
+        } else {
+            text.add("[name   |-> \"${process.name}\", ")
+        }
+        text.new_line()
+        text.add(" eqOrIn |-> ${sign_text(process.identifier.kind)},")
+        text.new_line()
+        text.add(" id     |-> ")
+        text.expression(process.identifier.expression)
+        text.add(",")
+        text.new_line()
+        text.open(" decls  |-> ")
+        text.variables(process.variables)
+        text.close(",")
+        text.new_line()
+        text.open(" body   |-> ")
+        text.steps(program, process.steps, "Done")?
+        text.close("]")
+    }
+    text.close(">>")
+}
+
+priv fn TreeText.names(mut text: TreeText, signs: SignedLabels, calls: [str]) {
+    text.add("${quoted_list(signs.unfair)}, plusLabels |->${quoted_list(signs.strong)}, proceduresCalled |->${quoted_list(calls)},")
+}
+
+priv fn quoted_list(names: [str]) -> str {
+    let quoted = ["\"$name\"" for name in names]
+    "<<${std.text.join(quoted, ", ")}>>"
+}
+
+priv fn sign_text(kind: Binding.Kind) -> str { if kind is .Equal { "\"=\"" } else { r#""\\in""# } }
+
+priv fn TreeText.variables(mut text: TreeText, variables: [Variable]) {
+    text.open("<<")
+    for index in 0..variables.len() {
+        let variable = variables[index]
+        text.item(index)
+        let kind: Binding.Kind = if variable.initial is .Some(initial) { initial.kind } else { .Equal }
+        text.add("[var |-> \"${variable.name.text}\", eqOrIn |-> ${sign_text(kind)}, val |-> ")
+        text.expression(initial_value(variable))
+        text.add("]")
+    }
+    text.close(">>")
+}
+
+priv fn TreeText.optional(mut text: TreeText, expression: Option<Expression>) {
+    if expression is .Some(some) { text.expression(some) } else { text.add("<<  >>") }
+}
+
+/// A new row of an expression does not get the indentation of the tree.
+priv fn TreeText.expression(mut text: TreeText, expression: Expression) {
+    text.add("<< ")
+    let row: u64 = 0
+    for index in 0..expression.tokens.len() {
+        let token = expression.tokens[index]
+        while row < token.row {
+            text.add("\n")
+            row += 1
+        }
+        if index > 0 { text.add(", ") }
+        text.add(token_text(token))
+    }
+    text.add(" >>")
+}
+
+priv fn token_text(token: Token) -> str {
+    if token.kind is .String { return "\"\\\"\", \"${token.text[1..token.text.len() - 1]}\", \"\\\"\"" }
+    match token.text {
+        "\\/" => "\"(col${token.column}) \\\\/\"",
+        "/\\" => "\"(col${token.column}) /\\\\\"",
+        _ => if token.text.starts_with("\\") { "\"\\${token.text}\"" } else { "\"${token.text}\"" },
+    }
+}
+
+priv fn TreeText.steps(mut text: TreeText, program: Program, steps: [Step], next: str) fails { Error } {
+    text.open("<<")
+    for index in 0..steps.len() {
+        text.item(index)
+        text.add("[label |-> \"${steps[index].label}\",")
+        text.new_line()
+        text.open(" stmts |-> ")
+        text.step(program, steps[index], label_after(steps, index, next))?
+        text.close("]")
+    }
+    text.close(">>")
+}
+
+priv fn TreeText.step(mut text: TreeText, program: Program, step: Step, next: str) fails { Error } {
+    match step.body {
+        .Plain(block) => text.block(program, block, next, 0)?,
+        .Loop { condition, body, rest } => {
+            text.open("<<")
+            text.add("[type    |-> \"while\", ")
+            text.new_line()
+            text.add(" test    |-> ")
+            text.expression(condition)
+            text.add(",")
+            text.new_line()
+            text.open(" labDo   |-> ")
+            text.steps(program, body.steps, step.label)?
+            text.close(",")
+            text.new_line()
+            text.open(" unlabDo |-> ")
+            text.block(program, body.start, label_in(body, step.label), 0)?
+            text.close("]")
+            let sorted = text.sorts
+            text.sorts = sorted && !is_true(condition)
+            text.block_rest(program, rest, next, 1)?
+            text.sorts = sorted
+            text.close(">>")
+        },
+    }
+}
+
+/// A block whose last statement is still what it was in the file.
+priv fn TreeText.block(mut text: TreeText, program: Program, block: Block, next: str, first: u64) fails { Error } {
+    text.open("<<")
+    text.block_rest(program, block, next, first)?
+    text.close(">>")
+}
+
+/// `first` is the number of items in the list so far.
+priv fn TreeText.block_rest(mut text: TreeText, program: Program, block: Block, next: str, first: u64) fails { Error } {
+    for index in 0..block.commands.len() {
+        text.item(first + index)
+        text.command(block.commands[index])
+    }
+    if block.end is .Next { return }
+    text.item(first + block.commands.len())
+    text.end(program, block, next)?
+}
+
+priv fn TreeText.end(mut text: TreeText, program: Program, block: Block, next: str) fails { Error } {
+    match block.end {
+        .Next => (),
+        .If { .. } | .Either(_) | .With { .. } => {
+            // This one is changed in place, so the finished command is what upstream prints.
+            let finished = finish(program, Block { commands: [], end: block.end.clone() }, next)?
+            for command in finished.commands { text.command(command) }
+        },
+        .LabeledIf { condition, then, otherwise } => {
+            text.add("[type      |-> \"labelIf\",")
+            text.new_line()
+            text.add(" test      |-> ")
+            text.expression(condition)
+            text.add(",")
+            text.new_line()
+            text.open(" unlabThen |-> ")
+            text.start(program, then, next)?
+            text.close(",")
+            text.new_line()
+            text.open(" labThen   |-> ")
+            text.steps(program, then.steps, next)?
+            text.close(",")
+            text.new_line()
+            text.open(" unlabElse |-> ")
+            text.start(program, otherwise, next)?
+            text.close(",")
+            text.new_line()
+            text.open(" labElse   |-> ")
+            text.steps(program, otherwise.steps, next)?
+            text.close("]")
+            text.new_line()
+        },
+        .LabeledEither(branches) => {
+            text.add("[type    |-> \"labelEither\",")
+            text.new_line()
+            text.open(" clauses |-> ")
+            text.open("<<")
+            for index in 0..branches.len() {
+                text.item(index)
+                text.open("[unlabOr |-> ")
+                text.start(program, branches[index], next)?
+                text.close(",")
+                text.new_line()
+                text.open(" labOr   |-> ")
+                text.steps(program, branches[index].steps, next)?
+                text.close("]")
+                text.new_line()
+            }
+            text.close(">>")
+            text.close("]")
+            text.new_line()
+        },
+        .Goto(label) => text.add("[type |-> \"goto\",  to |-> \"$label\"]"),
+        .Return { from, .. } => text.add("[type |-> \"return\", from |-> \"$from\"]"),
+        .Call(call) => text.call(call),
+    }
+}
+
+/// The start of a branch with its jumps done. The translator makes a new list for an empty one, so
+/// the tree does not get the assignment to `pc`.
+priv fn TreeText.start(mut text: TreeText, program: Program, branch: Branch, next: str) fails { Error } {
+    if branch.start.commands.is_empty() && branch.start.end is .Next {
+        text.add("<<>>")
+        return
+    }
+    let finished = finish_with_goto(program, branch.start, label_in(branch, next))?
+    text.commands(finished.commands)
+}
+
+priv fn TreeText.call(mut text: TreeText, call: Call) {
+    let (title, after) = match call.then {
+        .Next => ("call", ""),
+        .Return(from) => ("callReturn", " from     |-> \"$from\","),
+        .Goto(label) => ("callGoto", " after    |-> \"$label\","),
+    }
+    let is_plain = call.then is .Next
+    text.add("[type     |-> \"$title\",")
+    text.new_line()
+    text.add(if is_plain { " returnTo |-> \"\"," } else { after })
+    text.new_line()
+    text.add(" to       |-> \"${call.procedure}\",")
+    text.new_line()
+    text.open(if is_plain { " args     |-> " } else { "args     |-> " })
+    text.open("<<")
+    for index in 0..call.arguments.len() {
+        text.item(index)
+        text.expression(call.arguments[index])
+    }
+    text.close(">>")
+    text.add("]")
+    if !is_plain { text.new_line() }
+    text.close("")
+}
+
+priv fn TreeText.commands(mut text: TreeText, commands: [Command]) {
+    text.open("<<")
+    for index in 0..commands.len() {
+        text.item(index)
+        text.command(commands[index])
+    }
+    text.close(">>")
+}
+
+priv fn TreeText.command(mut text: TreeText, command: Command) {
+    match command {
+        .Assign(assignments) => {
+            let parts = if text.sorts { sorted_by_variable(assignments) } else { assignments.clone() }
+            text.add("[type |-> \"assignment\",")
+            text.new_line()
+            text.open(" ass  |-> ")
+            text.open("<<")
+            for index in 0..parts.len() {
+                text.item(index)
+                text.add("[lhs |-> [var |-> \"${parts[index].variable.text}\", sub |-> ")
+                text.optional(parts[index].subscript)
+                text.add("],")
+                text.new_line()
+                text.add(" rhs |-> ")
+                text.expression(parts[index].value)
+                text.add("]")
+            }
+            text.close(">>")
+            text.close("]")
+        },
+        .If { condition, then, otherwise } => {
+            text.add("[type    |-> \"if\", ")
+            text.new_line()
+            text.add(" test    |-> ")
+            text.expression(condition)
+            text.add(",")
+            text.new_line()
+            text.open(" then |-> ")
+            text.commands(then)
+            text.close(",")
+            text.new_line()
+            text.open(" else |-> ")
+            text.commands(otherwise)
+            text.close("]")
+        },
+        .Either(clauses) => {
+            text.add("[type |-> \"either\", ")
+            text.new_line()
+            text.open(" ors  |-> ")
+            text.open("<< ")
+            for index in 0..clauses.len() {
+                text.item(index)
+                text.commands(clauses[index])
+            }
+            text.close(" >>")
+            text.close("]")
+        },
+        .With { variable, value, body } => {
+            text.add("[type   |-> \"with\", ")
+            text.new_line()
+            text.add(" var    |-> \"$variable\",")
+            text.new_line()
+            text.add(" eqOrIn |-> ${sign_text(value.kind)},")
+            text.new_line()
+            text.add(" exp    |-> ")
+            text.expression(value.expression)
+            text.add(",")
+            text.new_line()
+            text.open(" do     |-> ")
+            text.commands(body)
+            text.close("]")
+        },
+        .Await(condition) => text.leaf("when", condition),
+        .Print(value) => text.leaf("print", value),
+        .Assert { condition, .. } => text.leaf("assert", condition),
+        .Skip => text.add("[type |-> \"skip\"]"),
+    }
+}
+
+priv fn TreeText.leaf(mut text: TreeText, title: str, expression: Expression) {
+    text.add("[type |-> \"$title\", ")
+    text.new_line()
+    text.add(" exp |-> ")
+    text.expression(expression)
+    text.add("]")
+}
+
+priv fn sorted_by_variable(assignments: Vec<Assignment>) -> Vec<Assignment> {
+    let sorted = assignments.clone()
+    sorted.sort_by({ a, b => std.bytes.cmp(a.variable.text, b.variable.text) })
+    sorted
+}

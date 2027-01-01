@@ -1,0 +1,358 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/PcalTLAGen.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/PCalTLAGenerator.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// The translation of an algorithm.
+priv struct Generated {
+    /// The lines between the two markers.
+    priv lines: Vec<str>
+    priv algorithm_checksum: str
+    priv translation_checksum: str
+    /// Whether a variable starts as `defaultInitValue`. The configuration then declares it.
+    priv uses_default: bool
+    /// Whether two things had the same name. The first lines say which ones have a new name.
+    priv renamed: bool
+    /// The definitions that only join other ones. Their breaks, and with them some `/\\` and `\\/`,
+    /// depend on the line width.
+    priv joins: Vec<str>
+}
+
+/// Where the translator writes something that is not TLA+, this fails.
+priv fn generate(algorithm: Algorithm) -> Generated fails { Error } {
+    refuse_empty_bodies(algorithm)?
+    let names = names_of(algorithm)?
+    let program = program_of(algorithm, names)?
+    let report = rename_report(names, algorithm.translation)
+    let renamed = !report.is_empty()
+    let lines = Lines { done: report, current: "", limit: algorithm.options.line_width }
+    let uses_default = has_default(algorithm)
+
+    let scope = scope_of(program)
+    if scope.variables.is_empty() { fail error_at(algorithm.name.position, .NoVariables) }
+    write_declarations(mut lines, program, scope, uses_default)
+    write_processes(mut lines, program)
+    write_init(mut lines, program, scope)
+    for procedure in program.procedures {
+        let actions = actions_of(program, procedure.steps, "Error")?
+        write_unit(mut lines, actions, procedure.name, scope, true)?
+    }
+    let labels: Vec<str> = []
+    match program.body {
+        .Uniprocess(steps) => {
+            for action in actions_of(program, steps, "Done")? {
+                labels.push(action.label.clone())
+                let title = if program.omits_pc { "Next" } else { action.label.clone() }
+                write_action(mut lines, title, action, scope)?
+            }
+        },
+        .Multiprocess(processes) => for process in processes {
+            let is_set = process.identifier.kind is .In
+            let who = if is_set { self_expression() } else { process.identifier.expression.clone() }
+            let own = Scope { subscript: .Some(subscript_of(who)), process: .Some(who), ..scope.clone() }
+            let actions = actions_of(program, process.steps, "Done")?
+            if program.omits_pc {
+                for action in actions { write_action(mut lines, title_of(process.name, is_set), action, own)? }
+            } else {
+                write_unit(mut lines, actions, process.name, own, is_set)?
+            }
+        },
+    }
+    write_next(mut lines, program, labels)
+    write_spec(mut lines, program)
+    write_termination(mut lines, program)
+
+    if uses_default {
+        for symbol in names.symbols {
+            if symbol.name == DEFAULT_VALUE && symbol.position is .Some(position) {
+                fail error_at(position, .DefaultValueTaken(construct_of(symbol.kind)))
+            }
+        }
+    }
+    Generated {
+        algorithm_checksum: algorithm_checksum(program)?
+        translation_checksum: checksum(std.text.join(lines.done, ""))
+        lines: lines.done
+        uses_default
+        renamed
+        joins: joins_of(program)
+    }
+}
+
+priv fn joins_of(program: Program) -> Vec<str> {
+    let names: Vec<str> = ["Spec"]
+    // Without `pc`, the only action of a process has the name of the process, or `Next`.
+    if !program.omits_pc {
+        for procedure in program.procedures { names.push(procedure.name.clone()) }
+        if program.body is .Multiprocess(processes) { for process in processes { names.push(process.name.clone()) } }
+    }
+    if !program.omits_pc || program.body is .Multiprocess(_) { names.push("Next") }
+    names
+}
+
+/// The translator defines no action for a body without statements, but it still uses the name of one.
+priv fn refuse_empty_bodies(algorithm: Algorithm) fails { Error } {
+    for procedure in algorithm.procedures {
+        if procedure.body.is_empty() { fail error_at(procedure.position, .EmptyBody("procedure")) }
+    }
+    match algorithm.body {
+        .Uniprocess(statements) => if statements.is_empty() { fail error_at(algorithm.name.position, .EmptyBody("algorithm")) },
+        .Multiprocess(processes) => for process in processes {
+            if process.body.is_empty() { fail error_at(process.position, .EmptyBody("process")) }
+        },
+    }
+}
+
+priv fn has_default(algorithm: Algorithm) -> bool {
+    let all = algorithm.variables.clone()
+    for procedure in algorithm.procedures {
+        all.append_cloned(procedure.parameters)
+        all.append_cloned(procedure.variables)
+    }
+    if algorithm.body is .Multiprocess(processes) {
+        for process in processes { all.append_cloned(process.variables) }
+    }
+    all.find_index({ variable => variable.initial.is_none() }).is_some()
+}
+
+/// The variables in the order of `vars`. In a procedure or an algorithm without processes, `process`
+/// is right as it is.
+priv fn scope_of(program: Program) -> Scope {
+    let variables = global_variables(program)
+    variables.append_move(local_variables(program))
+    let indexed: Set<str> = Set.new()
+    let process: Option<Expression> = .None
+    if program.body is .Multiprocess(processes) {
+        process = .Some(self_expression())
+        for procedure in program.procedures {
+            for variable in procedure.parameters { let _ = indexed.insert(variable.name.text.clone()) }
+            for variable in procedure.variables { let _ = indexed.insert(variable.name.text.clone()) }
+        }
+        for process in processes {
+            if process.identifier.kind is .Equal { continue }
+            for variable in process.variables { let _ = indexed.insert(variable.name.text.clone()) }
+        }
+    }
+    let subscript: Option<Expression> = if process is .Some(who) { .Some(subscript_of(who)) } else { .None }
+    Scope { variables, indexed, process, subscript, markers: program.markers }
+}
+
+priv fn global_variables(program: Program) -> Vec<str> {
+    let names: Vec<str> = if program.omits_pc { [] } else { ["pc"] }
+    for variable in program.variables { names.push(variable.name.text.clone()) }
+    if !program.procedures.is_empty() { names.push("stack") }
+    names
+}
+
+priv fn local_variables(program: Program) -> Vec<str> {
+    let names: Vec<str> = []
+    for procedure in program.procedures {
+        for variable in procedure.parameters { names.push(variable.name.text.clone()) }
+        for variable in procedure.variables { names.push(variable.name.text.clone()) }
+    }
+    if program.body is .Multiprocess(processes) {
+        for process in processes {
+            for variable in process.variables { names.push(variable.name.text.clone()) }
+        }
+    }
+    names
+}
+
+/// Writes the constant, the variables, the body of `define`, and `vars`. The definitions can use only
+/// the global variables.
+priv fn write_declarations(mut lines: Lines, program: Program, scope: Scope, uses_default: bool) {
+    if uses_default { add_line(mut lines, "CONSTANT $DEFAULT_VALUE") }
+    if program.definitions is .Some(definitions) {
+        write_variables(mut lines, global_variables(program))
+        add_line(mut lines, "")
+        add_line(mut lines, "(* define statement *)")
+        add_expression(mut lines, definitions)
+        add_line(mut lines, "")
+        write_variables(mut lines, local_variables(program))
+    } else {
+        write_variables(mut lines, scope.variables)
+    }
+    add_line(mut lines, "")
+    add_text(mut lines, "vars == << ")
+    add_names_to_lines(mut lines, scope.variables, 11)
+    if utf16_width(lines.current) + 4 > lines.limit {
+        end_line(mut lines)
+        add_text(mut lines, spaces(7))
+    }
+    add_text(mut lines, " >>")
+    add_line(mut lines, "")
+}
+
+priv fn write_variables(mut lines: Lines, names: Vec<str>) {
+    if names.is_empty() { return }
+    let keyword = if names.len() > 1 { "VARIABLES " } else { "VARIABLE " }
+    add_text(mut lines, keyword)
+    add_names_to_lines(mut lines, names, keyword.len())
+    end_line(mut lines)
+}
+
+/// Writes `ProcSet`.
+priv fn write_processes(mut lines: Lines, program: Program) {
+    let .Multiprocess(processes) = program.body else { return }
+    add_text(mut lines, "ProcSet == ")
+    for index in 0..processes.len() {
+        let is_set = processes[index].identifier.kind is .In
+        if index > 0 { add_text(mut lines, " \\cup ") }
+        add_text(mut lines, if is_set { "(" } else { "{" })
+        add_expression(mut lines, processes[index].identifier.expression)
+        add_text(mut lines, if is_set { ")" } else { "}" })
+    }
+    end_line(mut lines)
+    add_line(mut lines, "")
+}
+
+/// Writes `Init`.
+priv fn write_init(mut lines: Lines, program: Program, scope: Scope) {
+    // The first line has the name, and every other one this margin.
+    let margin = "Init == "
+    if !program.variables.is_empty() {
+        write_title(mut lines, mut margin, "Global variables")
+        for variable in program.variables { write_initial(mut lines, variable) }
+    }
+    for procedure in program.procedures {
+        if procedure.parameters.is_empty() && procedure.variables.is_empty() { continue }
+        write_title(mut lines, mut margin, "Procedure ${procedure.name}")
+        let all = procedure.parameters.clone()
+        all.append_cloned(procedure.variables)
+        for variable in all {
+            if program.body is .Uniprocess(_) {
+                write_initial(mut lines, variable)
+                continue
+            }
+            add_text(mut lines, "        /\\ ${variable.name.text} = [ self \\in ProcSet |-> ")
+            add_expression(mut lines, in_scope(initial_value(variable), scope, Set.new()))
+            add_text(mut lines, "]")
+            end_line(mut lines)
+        }
+    }
+    if program.body is .Multiprocess(processes) {
+        for process in processes {
+            if process.variables.is_empty() { continue }
+            write_title(mut lines, mut margin, "Process ${process.name}")
+            for variable in process.variables { write_process_initial(mut lines, variable, process.identifier, scope) }
+        }
+    }
+    if !program.procedures.is_empty() {
+        add_line(mut lines, match program.body {
+            .Uniprocess(_) => "$margin/\\ stack = << >>",
+            .Multiprocess(_) => "$margin/\\ stack = [self \\in ProcSet |-> << >>]",
+        })
+        margin = "        "
+    }
+    if !program.omits_pc { write_first_steps(mut lines, margin, program) }
+    add_line(mut lines, "")
+}
+
+priv fn write_title(mut lines: Lines, mut margin: str, title: str) {
+    add_line(mut lines, "$margin(* $title *)")
+    margin = "        "
+}
+
+priv fn relation(variable: Variable) -> str {
+    if variable.initial is .Some(initial) && initial.kind is .In { "\\in" } else { "=" }
+}
+
+/// The conjunct for a variable that has one value.
+priv fn write_initial(mut lines: Lines, variable: Variable) {
+    let value = initial_value(variable)
+    let needs = needs_parentheses(rows(value))
+    add_text(mut lines, "        /\\ ${variable.name.text} ${relation(variable)} ")
+    if needs { add_text(mut lines, "(") }
+    add_expression(mut lines, value)
+    if needs { add_text(mut lines, ")") }
+    end_line(mut lines)
+}
+
+/// The conjunct for a variable of a process or of each process in a set.
+priv fn write_process_initial(mut lines: Lines, variable: Variable, identifier: Binding, scope: Scope) {
+    let name = variable.name.text.clone()
+    let value = initial_value(variable)
+    add_text(mut lines, "        /\\ $name ")
+    if identifier.kind is .Equal {
+        add_text(mut lines, "${relation(variable)} ")
+        add_expression(mut lines, value)
+    } else if relation(variable) == "=" {
+        add_text(mut lines, "= [self \\in ")
+        add_expression(mut lines, identifier.expression)
+        add_text(mut lines, " |-> ")
+        add_expression(mut lines, in_scope(value, scope, Set.new()))
+        add_text(mut lines, "]")
+    } else {
+        add_text(mut lines, "\\in [")
+        add_expression(mut lines, identifier.expression)
+        add_text(mut lines, " -> ")
+        // Here no process is at hand, so the set of values belongs to one that `CHOOSE` picks.
+        let any = Scope { subscript: .Some(any_process(identifier.expression)), ..scope.clone() }
+        add_expression(mut lines, in_scope(value, any, Set.new()))
+        add_text(mut lines, "]")
+    }
+    end_line(mut lines)
+}
+
+/// `[CHOOSE self \in S : TRUE]`. The gaps are the ones of the translator, and a row of `S` that starts
+/// to the left of the first one does not move.
+priv fn any_process(identifier: Expression) -> Expression {
+    let tokens: Vec<Token> = [added(.Punctuation(.LeftBracket), "[", 0), added(.Keyword(.Choose), "CHOOSE", 1), added(.Identifier, "self", 8), added(.Operator(.In), "\\in ", 13)]
+    tokens.append_move(moved_right(identifier, 0, 18))
+    let row = tokens[tokens.len() - 1].row
+    let end = end_column(tokens[tokens.len() - 1]) + 1
+    tokens.push(Token { row, ..added(.Punctuation(.Colon), ":", end) })
+    tokens.push(Token { row, ..added(.Identifier, "TRUE", end + 2) })
+    tokens.push(Token { row, ..added(.Punctuation(.RightBracket), "]", end + 6) })
+    Expression { tokens }
+}
+
+/// Writes the conjunct for `pc`.
+priv fn write_first_steps(mut lines: Lines, margin: str, program: Program) {
+    let processes: [ProcessSteps] = match program.body {
+        .Uniprocess(steps) => {
+            add_line(mut lines, "$margin/\\ pc = \"${first_step(steps)}\"")
+            return
+        },
+        .Multiprocess(processes) => processes,
+    }
+    add_text(mut lines, "$margin/\\ pc = [self \\in ProcSet |-> ")
+    if processes.len() == 1 {
+        add_text(mut lines, "\"${first_step(processes[0].steps)}\"]")
+        end_line(mut lines)
+        return
+    }
+    let indent = spaces(utf16_width(lines.current) + 2)
+    add_text(mut lines, "CASE ")
+    for index in 0..processes.len() {
+        let process = processes[index]
+        if index > 0 { add_text(mut lines, "$indent[] ") }
+        add_text(mut lines, if process.identifier.kind is .Equal { "self = " } else { "self \\in " })
+        add_expression(mut lines, process.identifier.expression)
+        add_text(mut lines, " -> \"${first_step(process.steps)}\"")
+        if index + 1 == processes.len() { add_text(mut lines, "]") }
+        end_line(mut lines)
+    }
+}
+
+priv fn title_of(name: str, is_shared: bool) -> str { if is_shared { "$name(self)" } else { name.clone() } }
+
+/// Writes the actions of a process or procedure, and then the disjunction of them.
+priv fn write_unit(mut lines: Lines, actions: Vec<Action>, name: str, scope: Scope, is_shared: bool) fails { Error } {
+    let has_argument = is_shared && scope.process.is_some()
+    for action in actions { write_action(mut lines, title_of(action.label, has_argument), action, scope)? }
+    add_text(mut lines, "${title_of(name, has_argument)} == ")
+    let indent = spaces(lines.current.len() + 2)
+    for index in 0..actions.len() {
+        let disjunct = title_of(actions[index].label, has_argument)
+        if index > 0 {
+            if lines.current.len() + 7 + disjunct.len() > lines.limit {
+                end_line(mut lines)
+                add_text(mut lines, indent)
+            }
+            add_text(mut lines, " \\/ ")
+        }
+        add_text(mut lines, disjunct)
+    }
+    add_line(mut lines, "")
+}

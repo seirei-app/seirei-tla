@@ -1,0 +1,37 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/trans.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// The configuration of the model checker for a translation.
+@derive(Eq, Show)
+pub struct Config {
+    pub text: str
+    /// The old configuration has its own `SPECIFICATION`, so this one does not ask for `Spec`.
+    pub has_own_specification: bool
+}
+
+/// The author writes below this line, and the translator replaces what is above it.
+priv const CONFIG_DELIMITER: str = "\\* Add statements after this line."
+
+/// Writes the statements that a translation needs on top of the author's own ones. In an old
+/// configuration without the delimiter, every line is the author's.
+pub fn update_config(old: Option<str>, translation: Translation) -> Config {
+    let own: Vec<str> = if old is .Some(text) { split_lines(text) } else { [] }
+    let kept = own.find_index({ line => line.contains(CONFIG_DELIMITER) })
+    let lines: Vec<str> = []
+    if translation.settings.options.termination { lines.push("PROPERTY Termination") }
+    if translation.uses_default { lines.push("CONSTANT defaultInitValue = defaultInitValue") }
+    if kept.is_none() { lines.push(CONFIG_DELIMITER.clone()) }
+    for line in own.view_of()[kept ?? 0..] { lines.push(line.clone()) }
+
+    let has_own_specification = std.slice.any(lines) { line => has_specification(line) }
+    let text = if has_own_specification { "" } else { "SPECIFICATION Spec\n" }
+    push_lines(mut text, lines)
+    Config { text, has_own_specification }
+}
+
+/// Like the translator, this finds the word anywhere before a `\*`, and it ignores `(* *)`.
+priv fn has_specification(line: str) -> bool {
+    let at = line.find("SPECIFICATION") catch { NotFound => return false }
+    at < (line.find("\\*") ?? line.len())
+}

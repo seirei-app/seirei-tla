@@ -1,0 +1,45 @@
+namespace pcal
+
+/// Runs our translator on the cases that `files.sh` prepared. A line of `runs` has the flags and the
+/// path of one run. After it, the line of `results` tells whether we accept, and then come the labels.
+test "translate the prepared files" {
+    provide { std.sys.Host } {
+        let root = std.sys.Env.var("SEIREI_PCAL_FILES") ?? ""
+        for entry in std.sys.Fs.list(root)? {
+            let folder = std.path.join(root, entry.name)
+            let results = ""
+            for run in std.sys.Fs.read_text("$folder/runs")?.lines() {
+                let words = run.split(" ")
+                let path = std.path.join(folder, words[words.len() - 1])
+                let result = run_once(words.view_of()[..words.len() - 1], path) catch { FailedRun { reason } => "refused\n  $reason\n" }
+                results.push(result)
+            }
+            for file in std.sys.Fs.list(folder)? {
+                if !file.name.ends_with(".tla") && !file.name.ends_with(".TLA") && !file.name.ends_with(".old") { continue }
+                results.push("divergence ${file.name} ${divergence(std.sys.Fs.read("$folder/${file.name}")?)}\n")
+            }
+            std.sys.write_text("$folder/results", results)?
+        }
+    }
+}
+
+priv struct FailedRun {
+    priv reason: str
+}
+
+priv fn run_once(flags: [str], path: str) -> str needs { std.sys.Fs } fails { FailedRun } {
+    let settings = parse_flags(flags) catch { e => fail FailedRun { reason: "$e" } }
+    let report = translate_file(path, settings) catch {
+        Error { place, kind } => fail FailedRun { reason: "${Error { place, kind }}" },
+        FileError.WrongExtension(at) => fail FailedRun { reason: "$at: wrong extension" },
+        FileError.InvalidConfig(at) => fail FailedRun { reason: "$at: not UTF-8" },
+        std.sys.IoError { path: at, kind } => fail FailedRun { reason: "$at: ${kind.message()}" },
+    }
+    let out = "accepted\n"
+    for label in report.added_labels {
+        out.push("label ${label.name} ${label.place.position.line}:${label.place.position.column}\n")
+    }
+    if report.config is .Written { has_own_specification: true, .. } { out.push("own specification\n") }
+    if report.config is .ReadOnly(_) { out.push("read only\n") }
+    out
+}
