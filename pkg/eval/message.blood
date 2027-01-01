@@ -165,15 +165,21 @@ priv fn describe(
             "The ${ordinal(operand)} argument of ${name_in_message(operator)} should be a bag, but instead it is:\n$shown\n$place"
         }
         .EmptySequence { operator } => "Attempted to apply $operator to the empty sequence."
-        .NotAnIndex { operand, sequence, index } => {
+        .NotAnIndex { operator, operand, sequence, index } => {
             let shown = wrapped(mut a, sequence, strings)?
             let given = wrapped(mut a, index, strings)?
-            "The ${ordinal(operand)} argument of SubSeq must be in the domain of its first argument:\n$shown\n, but instead it is\n$given"
+            "The ${ordinal(operand)} argument of $operator must be in the domain of its first argument:\n$shown\n, but instead it is\n$given"
         }
         .UnionOfOthers { set } => {
             let shown = wrapped(mut a, set, strings)?
             "Attempted to apply BagUnion to the following set, whose\nelement is not a bag:\n$shown"
         }
+        .FileFailed { operator, path, reason } => "$operator failed for `$path`: $reason"
+        .ProgramNotAllowed { operator } => {
+            "$operator would start a program, which a specification may not do. Allow it with --allow-programs if you trust the specification."
+        }
+        .OperatorFailed { text, .. } | .OperatorRefused { text, .. } => text.clone()
+        .Broken { text, .. } => "$text\n$place"
         .NoCardinality { found } => "Attempted to compute cardinality of the value\n${wrapped(mut a, found, strings)?}"
         .NothingToPick { set } => {
             if a.view(set) is .Interval { .. } {
@@ -181,8 +187,17 @@ priv fn describe(
             }
             "Attempted to apply RandomElement to the empty set.\n$place"
         }
-        .NotAPredicate { operator, used } => {
-            "The second argument of $operator should be a boolean-valued operator, but instead it is:\n<Operator $used>"
+        .Unchecked { operator, operand, wanted, found, .. } => {
+            let shown = wrapped(mut a, found, strings)?
+            "The ${ordinal(operand)} argument of $operator should be $wanted, but instead it is:\n$shown\n$place"
+        }
+        .NotACount { element, count } => {
+            let shown = wrapped(mut a, count, strings)?
+            let key = wrapped(mut a, element, strings)?
+            "Applying FoldBag to the following value,\nwhich is not an element of Nat:\n$shown (in: $key:>$shown)"
+        }
+        .NotAPredicate { operator, operand, wanted, used } => {
+            "The ${ordinal(operand)} argument of $operator should be a boolean-valued $wanted, but instead it is:\n<Operator $used>"
         }
         .AssertionFailed { out } => {
             let shown = wrapped(mut a, out, strings)?
@@ -254,7 +269,8 @@ priv fn ordinal(operand: u32) -> str {
     match operand {
         1 => "first"
         2 => "second"
-        _ => "third"
+        3 => "third"
+        _ => "fourth"
     }
 }
 

@@ -306,3 +306,28 @@ test "a view shows the form and the parts of a lazy set" {
     assert a.view(a.sequences(naturals)) == .Endless { which: .Sequences { range: naturals } }
     assert (try a.records([(b, naturals), (b, naturals)])) == .Err(.RepeatedSetField { name: b })
 }
+
+test "binomial coefficients are exact beyond 64 bits" {
+    assert binomial(5, 2, std.u64.MAX).limbs == [10]
+    assert binomial(5, 0, std.u64.MAX).limbs == [1]
+    assert binomial(5, 5, std.u64.MAX).limbs == [1]
+    // 100 over 50 is 100891344545564193334812497256.
+    assert binomial(100, 50, std.u64.MAX).limbs == [0xC8085568, 0x1070380D, 0x45FF5D3B, 1]
+    assert power_of_two(64).limbs == [0, 0, 1]
+    assert binomial(1000, 500, 63).bits() > 63
+    assert binomial(64, 32, std.u64.MAX).compare(power_of_two(64)) == .Less
+}
+
+test "the subsets of a size are counted without listing them" {
+    let a = Arena.new()
+    provide { Predicates.None } {
+        let pairs = a.sized_subset(2, a.interval(1, 60000))
+        assert size(mut a, pairs)? == 1799970000
+        assert member(mut a, pairs, a.set([a.int(5), a.int(60000)]))?
+        assert !member(mut a, pairs, a.set([a.int(5)]))?
+        let first = elements(mut a, pairs, .Normal)?
+        let .Some(one) = first.next(mut a)? else { fail Error.TooDeep }
+        assert equal(mut a, one, a.interval(1, 2))?
+        assert !equal(mut a, pairs, a.subset(a.interval(1, 60000)))?
+    }
+}

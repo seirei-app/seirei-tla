@@ -119,6 +119,15 @@ priv fn add_level(p: Program, mut a: value.Arena, mut l: Leveler, code: CodeId, 
             l.visit(operand, env)
             visit_argument(p, mut a, mut l, argument, env)
         }
+        .Applying { operands, arguments, .. } => {
+            l.visit_all(p, operands, env)
+            for argument in p.arguments.items(arguments) { visit_argument(p, mut a, mut l, argument, env) }
+        }
+        .Attempt { operands, .. } => l.visit_all(p, operands, env)
+        .Special { operands, .. } => {
+            if p.natives.lookup(code.index) is .Some(native) { l.raise(lowest_level(p.texts[p.operators[native.to_u64()].name.index.to_u64()])) }
+            l.visit_all(p, operands, env)
+        }
         .EvaluatedOnce { .. } => {}
         .Conjunction(items) | .Disjunction(items) | .Tuple(items) | .Set(items) | .Product(items) | .FunctionSet(items) => {
             l.visit_all(p, items, env)

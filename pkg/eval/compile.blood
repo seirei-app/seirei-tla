@@ -54,8 +54,8 @@ priv struct Compiler {
     /// The same without what an operator uses that is an argument. TLC overlooks that.
     priv seen_uses: Uses
     priv in_operator_argument: bool
-    /// Something in the current expression is above the constant level, as SANY has it.
-    priv is_above_constant: bool
+    /// The highest level in the current expression so far, as SANY has it.
+    priv level: sema.Level
     priv has_integers: bool
     /// Whether `extend` is at work. A `LET` can be there again, in a part of an expression that was compiled as a
     /// whole. So its definitions get operators of their own.
@@ -91,6 +91,8 @@ priv fn new_compiler(
         definition_count: count.to_u32()
         natives: Map.new()
         has_effects: false
+        uses_trace: false
+        picks_successors: false
         selected: Map.new()
         owners: Map.new()
         seeming: Map.new()
@@ -107,9 +109,12 @@ priv fn new_compiler(
         numerals: Map.new()
         startup: []
         strings: strings.clone()
+        fingerprints: first_fingerprints()
         occupied: a.bind(value.Env.empty(), .Value { value: a.bool(true) })
         once: Map.new()
         memos: Map.new()
+        reachable: Map.new()
+        signatures: Map.new()
         given: Map.new()
         tables: []
         is_global: Vec.filled(count, false)
@@ -136,7 +141,11 @@ priv fn new_compiler(
     for i in 0..count {
         set_native(spec, mut c.program, mut a, i, c.has_integers)
         // For SANY it is a constant, but TLC knows better.
-        if c.program.operators[i].kind is .Primitive(.Standard(.TlcGet)) { c.uses.varying[i] = true }
+        if native_of(spec, spec.definitions[i], c.has_integers).is_some()
+            && lowest_level(spec.text(original(spec, spec.definitions[i]).name)) != .Constant
+        {
+            c.uses.varying[i] = true
+        }
     }
     c.seen_uses = c.uses.clone()
     c
@@ -153,7 +162,7 @@ priv fn compiler_for(spec: sema.Spec, move program: Program) -> Compiler {
         uses: no_uses(0)
         seen_uses: no_uses(0)
         in_operator_argument: false
-        is_above_constant: false
+        level: .Constant
         has_integers: std.slice.any(spec.modules, { module => module.name == "Integers" })
         is_extension: false
     }
@@ -220,7 +229,12 @@ priv fn original(spec: sema.Spec, definition: sema.Definition) -> sema.Definitio
 
 priv fn native_of(spec: sema.Spec, definition: sema.Definition, has_integers: bool) -> Option<Native> {
     let source = original(spec, definition)
-    native(spec.modules[source.module.index.to_u64()].name, spec.text(source.name), has_integers)
+    let module = spec.modules[source.module.index.to_u64()]
+    // TLC looks only at the modules that have a file.
+    if module.outer.is_some() { return .None }
+    let shape = ""
+    for parameter in spec.local_lists.items(source.parameters) { shape.push("${spec.locals[parameter.index.to_u64()].arity}") }
+    native(module.name, spec.text(source.name), shape, has_integers)
 }
 
 priv fn new_operator(spec: sema.Spec, definition: sema.Definition) -> Operator {
@@ -233,7 +247,8 @@ priv fn new_operator(spec: sema.Spec, definition: sema.Definition) -> Operator {
     }
     let parameters = definition.parameters.count
     Operator {
-        name: definition.name, parameters, instance, definition: .None, is_bound: false, kind: .Refused(.NotAnExpression)
+        name: definition.name, parameters, instance, definition: .None, is_bound: false, has_effect: false, attempt: .None
+        kind: .Refused(.NotAnExpression)
     }
 }
 
@@ -246,7 +261,13 @@ priv fn set_native(
 ) {
     let definition = spec.definitions[index]
     let .Some(found) = native_of(spec, definition, has_integers) else { return }
+    // Its body stays what it is, and a call tries the Java code first.
+    program.operators[index].has_effect = found.has_effect()
     let source = original(spec, definition)
+    if found is .Attempt(library) {
+        if definition.parameters.count == source.parameters.count { program.operators[index].attempt = .Some(library) }
+        return
+    }
     let module = spec.modules[source.module.index.to_u64()].name
     let parameters = definition.parameters.count
     let constant: Option<Code> = match found {
@@ -268,7 +289,9 @@ priv fn set_native(
         // The parameters of an `INSTANCE` would come first, which TLC does not support either.
         .Primitive(primitive) if parameters == source.parameters.count => .Primitive(primitive)
         // Only a call has use for it, and there `compile_repeated` takes over.
-        .Repeated(_) if parameters == source.parameters.count => .Refused(.NotAnExpression)
+        .Repeated(_) | .Applying(_) if parameters == source.parameters.count => .Refused(.NotAnExpression)
+        // The call evaluates the operands. What is passed on as an operator goes by the text.
+        .Special(_) if parameters == source.parameters.count => .Refused(.NotAnExpression)
         _ => missing
     }
     program.operators[index].kind = kind
@@ -287,7 +310,7 @@ priv fn compile_definition(
     id: sema.Definition.Id
 ) fails { Error } {
     let definition = spec.definitions[id.index.to_u64()]
-    let .None = native_of(spec, definition, c.has_integers) else { return }
+    if native_of(spec, definition, c.has_integers) is .Some(found) && !(found is .Attempt(_)) { return }
     let depth = c.scope.len()
     for local in spec.local_lists.items(definition.parameters) { c.scope.push(.Local(local)) }
     let body = match definition.body {
@@ -349,9 +372,11 @@ priv fn add_all<T>(mut pool: Vec<T>, move items: Vec<T>) -> syntax.List<T> {
     list
 }
 
+fn Compiler.raise(mut c: Compiler, level: sema.Level) { if level > c.level { c.level = level } }
+
 /// The owner varies with the state, or is no state function at all.
-priv fn vary(mut c: Compiler) {
-    c.is_above_constant = true
+priv fn vary(mut c: Compiler, level: sema.Level) {
+    c.raise(level)
     if c.owner == NO_OWNER { return }
     c.uses.varying[c.owner.to_u64()] = true
     if !c.in_operator_argument { c.seen_uses.varying[c.owner.to_u64()] = true }
@@ -366,13 +391,17 @@ priv fn need_global(mut c: Compiler, id: sema.Definition.Id) {
 
 priv fn use_global(mut c: Compiler, id: sema.Definition.Id) {
     need_global(mut c, id)
-    if c.program.operators[id.index.to_u64()].kind is .Primitive(.Standard(operator)) && operator.has_effect() {
-        c.program.has_effects = true
-    }
+    if c.program.operators[id.index.to_u64()].has_effect { c.program.has_effects = true }
     if c.owner == NO_OWNER { return }
     c.uses.users[id.index.to_u64()].push(c.owner)
     if !c.in_operator_argument { c.seen_uses.users[id.index.to_u64()].push(c.owner) }
 }
+
+/// Whether an expression asks for the states before the one that it looks at, with `World.behavior`.
+pub fn needs_behavior(program: Program) -> bool { program.uses_trace }
+
+/// Whether an expression asks `World.knows_next_state`.
+pub fn needs_known_states(program: Program) -> bool { program.picks_successors }
 
 /// Helpers compile the parts, which keeps the stack of this function small. Expressions nest up to
 /// `sema.MAX_HEIGHT`.
@@ -388,7 +417,10 @@ priv fn compile_expr(
         compile_expr(spec, mut c, mut a, strings, body)?
     } else {
         let code = compile_node(spec, mut c, mut a, strings, spec.exprs[id.index.to_u64()], place)?
-        add_code(mut c, code, shown_place(spec, mut c, spec.exprs[id.index.to_u64()], place))
+        let shown = shown_place(spec, mut c, spec.exprs[id.index.to_u64()], place)
+        // The call of the text is the same expression.
+        if code is .Attempt { otherwise, .. } { c.program.places[otherwise.index.to_u64()] = shown }
+        add_code(mut c, code, shown)
     }
     if spec.exprs[id.index.to_u64()] is .Apply { operator: .Definition(used), .. } {
         let is_native = native_of(spec, spec.definitions[used.index.to_u64()], c.has_integers).is_some()
@@ -525,12 +557,12 @@ priv fn compile_step(
 ) -> Code fails { Error } {
     match expr {
         .BoxAction { action, subscript } => {
-            vary(mut c)
+            vary(mut c, .Action)
             let operands = compile_pair(spec, mut c, mut a, strings, action, subscript)?
             .Primitive { operator: .Square, operands, binds: NO_BINDS }
         }
         .AngleAction { action, subscript } => {
-            vary(mut c)
+            vary(mut c, .Action)
             let operands = compile_pair(spec, mut c, mut a, strings, action, subscript)?
             .Primitive { operator: .Angle, operands, binds: NO_BINDS }
         }
@@ -548,7 +580,7 @@ priv fn compile_step(
             let .Some(index) = shadowed_index(c.program, instance) else { return .Refused(.NotAnExpression) }
             let .Some(hops) = hops_to(c, .Local(use)) else { return .Refused(.NotAnExpression) }
             // Even a constant in its place depends on whether the state has the shadow.
-            vary(mut c)
+            vary(mut c, .State)
             let mark = c.program.shadowed[index].mark
             .Replaced { shadow: Shadow { slot, mark, hops }, name: shown_name(spec, mut c, shadow), value: code }
         }
@@ -625,7 +657,7 @@ priv fn compile_binds(
 }
 
 priv fn refuse_temporal(mut c: Compiler, construct: str) -> Code {
-    vary(mut c)
+    vary(mut c, .Temporal)
     .Refused(.Temporal(add_text(mut c.program, construct)))
 }
 
@@ -856,7 +888,7 @@ priv fn compile_let(
         if c.is_extension { add_slot(spec, mut c, id, false) }
     }
     // Only the definitions that the body uses count for its level.
-    let was_above = c.is_above_constant
+    let level_around = c.level
     let codes: Vec<CodeId> = []
     for id in ids {
         compile_definition(spec, mut c, mut a, strings, id)?
@@ -868,7 +900,7 @@ priv fn compile_let(
             .Primitive(_) => add_code(mut c, .Refused(.NotAnExpression), spec.definitions[id.index.to_u64()].place)
         })
     }
-    c.is_above_constant = was_above
+    c.level = level_around
     let result = compile_expr(spec, mut c, mut a, strings, body)?
     c.scope.truncate(depth)
     .Let { definitions: add_all(mut c.program.code_lists, codes), body: result }

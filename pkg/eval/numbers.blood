@@ -1,0 +1,295 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/Bitwise.java
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/Combinatorics.java
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/DyadicRationals.java
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/Statistics.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13.
+// Copyright (c) 2019, 2021, 2022 Microsoft Research. All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// The integers that the operands of `operator` are. TLC casts them without a check.
+priv fn integer_operands(
+    a: value.Arena
+    mut m: Machine
+    operator: str
+    values: [value.Value]
+) -> Vec<i32> fails { value.Error } {
+    let numbers: Vec<i32> = []
+    for i in 0..values.len() {
+        let .Some(number) = integer(a, values[i]) else {
+            fail m.refuse(.NotAnInteger { operator: operator.clone(), operand: i.to_u32() + 1, found: values[i] })
+        }
+        numbers.push(number)
+    }
+    numbers
+}
+
+priv fn bitwise(
+    mut a: value.Arena
+    mut m: Machine
+    operator: GraphOperator
+    values: [value.Value]
+) -> value.Value fails { value.Error } {
+    let name = match operator {
+        .BitAnd => "And"
+        .BitOr => "Or"
+        .BitXor => "Xor"
+        .BitNot => "Not"
+        _ => "shiftR"
+    }
+    let numbers = integer_operands(a, mut m, name, values)?
+    let x = numbers[0]
+    a.int(match operator {
+        .BitAnd => x & numbers[1]
+        .BitOr => x | numbers[1]
+        .BitXor => x ^ numbers[1]
+        .BitNot => flipped(x)
+        // As in Java, only the last five bits of the distance count.
+        _ => (x.to_u32() >> (numbers[1].to_u32() & 31)).to_i32()
+    })
+}
+
+/// `x` with the bits flipped that are not above its highest one. It is 0 for a negative number.
+priv fn flipped(x: i32) -> i32 {
+    if x <= 0 { return 0 }
+    let mask: u32 = 1
+    while mask < x.to_u32() { mask = mask * 2 + 1 }
+    (x.to_u32() ^ mask).to_i32()
+}
+
+/// The binomial coefficient. TLC finds it in a table for most operands, with an index that is wrong for a large `n`.
+priv fn choose(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value fails { value.Error } {
+    let numbers: Vec<u64> = []
+    for i in 0..2 {
+        let number = integer(a, values[i]) ?? -1
+        if number < 0 { fail wrong_operand(mut m, "choose", i.to_u32() + 1, "a natural number", values[i], .Argument) }
+        numbers.push(number.to_u64())
+    }
+    let (n, k) = (numbers[0], numbers[1])
+    if k > n { return a.int(0) }
+    let limit = std.i32.MAX.to_u64()
+    let result: u64 = 1
+    for i in 0..std.num.min(k, n - k) {
+        // It only grows, and the product is below 2^62.
+        result = result * (n - i) / (i + 1)
+        if result > limit { fail m.refuse(.OperatorRefused { operator: "choose", text: "Overflow when computing ${n}choose$k" }) }
+    }
+    a.int(result.to_i32())
+}
+
+/// A record with the numerator `num` and the denominator `den` in lowest terms.
+priv fn reduce(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    fraction: value.Value
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    // The message of TLC names `Half`, which is one of the two operators that use this one.
+    if !a.is_record(fraction) { fail wrong_operand(mut m, "Half", 1, "a record", fraction, .OnlyArgument) }
+    value.sort(mut a, fraction)?
+    let den = text_name(p, mut a, "den")
+    let num = text_name(p, mut a, "num")
+    let parts: Vec<i64> = []
+    for name in [den, num] {
+        let found = value.apply(mut a, fraction, a.string(name))?
+        let .Some(number) = integer(a, found) else {
+            let text = "A part of a dyadic rational should be an integer, but instead it is:\n${wrapped(mut a, found, p.strings)?}"
+            fail m.refuse(.Broken { operator: "Reduce", crash: .Cast, text })
+        }
+        parts.push(number.to_i64())
+    }
+    let divisor = common_divisor(parts[0], parts[1])
+    if divisor == 1 { return fraction }
+    if divisor == 0 { fail m.refuse(.Broken { operator: "Reduce", crash: .Other, text: "0/0 is no dyadic rational." }) }
+    if divisor > std.i32.MAX.to_i64() {
+        let text = "overflow: gcd(${java_number(parts[1].to_f64())}, ${java_number(parts[0].to_f64())}) is 2^31"
+        fail m.refuse(.OperatorFailed { operator: "Reduce", text })
+    }
+    a.record([(den, a.int((parts[0] / divisor).to_i32())), (num, a.int((parts[1] / divisor).to_i32()))])
+}
+
+priv fn common_divisor(x: i64, y: i64) -> i64 {
+    let left = if x < 0 { -x } else { x }
+    let right = if y < 0 { -y } else { y }
+    while right != 0 {
+        let rest = left % right
+        left = right
+        right = rest
+    }
+    left
+}
+
+/// A test of goodness of fit: whether the counts `actual` are so likely under the distribution `expected` that the
+/// significance level `alpha` does not reject it.
+priv fn chi_square(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    values: [value.Value]
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let counts: Vec<Vec<value.Value>> = []
+    for i in 0..2 {
+        let .Some(function) = value.as_function(mut a, values[i])? else {
+            let shown = wrapped(mut a, values[i], p.strings)?
+            let which = if i == 0 { "first" } else { "second" }
+            let text = "The $which argument of ChiSquare should be a function, but instead it is:\n$shown"
+            fail m.refuse(.Broken { operator: "ChiSquare", crash: .Null, text })
+        }
+        value.sort(mut a, function)?
+        counts.push([pair.1 for pair in value.function_pairs(mut a, function)? ?? []])
+    }
+    let .Str { name } = a.view(values[2]) else {
+        let wanted = "a StringValue representing a double in (0, .5]"
+        fail wrong_operand(mut m, "ChiSquare", 3, wanted, values[2], .Argument)
+    }
+    let expected = count_numbers(p, mut a, mut m, counts[0])?
+    let actual = count_numbers(p, mut a, mut m, counts[1])?
+    let text = a.text(name, p.strings).to_owned()
+    let alpha = java_double(mut m, text)? ?? fail failed(mut m, if java_trimmed(text).is_empty() { "empty String" } else { "For input string: \"$text\"" })
+    if alpha <= 0.0 || alpha > 0.5 {
+        fail failed(mut m, "out of bounds significance level ${java_number(alpha)}, must be between 0 and 0.5")
+    }
+    if expected.len() < 2 { fail failed(mut m, if expected.is_empty() { "shape (-0.5)" } else { "shape (0)" }) }
+    if expected.len() != actual.len() { fail failed(mut m, "${expected.len()} != ${actual.len()}") }
+    for count in expected {
+        if count <= 0.0 {
+            fail failed(mut m, "${java_number(count)} is smaller than, or equal to, the minimum (0)")
+        }
+    }
+    for count in actual {
+        if count < 0.0 { fail failed(mut m, "${java_number(count)} is smaller than the minimum (0)") }
+    }
+    let chance = chance_above(expected.len() - 1, deviation(expected, actual))
+    a.bool(!(chance < alpha))
+}
+
+priv fn failed(mut m: Machine, text: str) -> value.Error {
+    m.refuse(.OperatorFailed { operator: "ChiSquare", text: text.clone() })
+}
+
+priv fn count_numbers(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    counts: [value.Value]
+) -> Vec<f64> needs { value.Predicates } fails { value.Error } {
+    let numbers: Vec<f64> = []
+    for count in counts {
+        let .Some(number) = integer(a, count) else {
+            let text = "A count for ChiSquare should be an integer, but instead it is:\n${wrapped(mut a, count, p.strings)?}"
+            fail m.refuse(.Broken { operator: "ChiSquare", crash: .Cast, text })
+        }
+        numbers.push(number.to_f64())
+    }
+    numbers
+}
+
+/// The sum of `(actual - expected)^2 / expected`, after `expected` is scaled to the sum of `actual`.
+priv fn deviation(expected: [f64], actual: [f64]) -> f64 {
+    let all: f64 = 0.0
+    let wanted: f64 = 0.0
+    for i in 0..expected.len() {
+        all += actual[i]
+        wanted += expected[i]
+    }
+    let scale = all / wanted
+    let sum: f64 = 0.0
+    for i in 0..expected.len() {
+        let scaled = if all == wanted { expected[i] } else { scale * expected[i] }
+        let difference = actual[i] - scaled
+        sum += difference * difference / scaled
+    }
+    sum
+}
+
+/// When a step of the sums below changes nothing any more.
+priv const PRECISION: f64 = 1e-16
+
+/// The chance that a value with the chi-squared distribution of `freedom` degrees is above `x`. This is the
+/// regularized upper incomplete gamma function Q(freedom / 2, x / 2).
+priv fn chance_above(freedom: u64, x: f64) -> f64 {
+    if x.is_nan() { return x }
+    if x <= 0.0 { return 1.0 }
+    let shape = freedom.to_f64() / 2.0
+    let z = x / 2.0
+    let factor = std.f64.exp(shape * std.f64.ln(z) - z - ln_gamma_of_half(freedom))
+    if z < shape + 1.0 {
+        // P(s, z) = z^s e^-z / Gamma(s) * (1/s + z/(s (s+1)) + z^2/(s (s+1) (s+2)) + ...)
+        let term = 1.0 / shape
+        let sum = term
+        let at = shape
+        while term > sum * PRECISION {
+            at += 1.0
+            term = term * z / at
+            sum += term
+        }
+        return 1.0 - factor * sum
+    }
+    // Q(s, z) = z^s e^-z / Gamma(s) * 1/(z+1-s - 1(1-s)/(z+3-s - 2(2-s)/(z+5-s - ...))), from the top with the
+    // method of Lentz. Every denominator is above 0 here, because z is at least s + 1.
+    let bottom = z + 1.0 - shape
+    let inverse = 1.0 / bottom
+    let ratio: f64 = 1e300
+    let fraction = inverse
+    let i: f64 = 1.0
+    while true {
+        let top = i * (shape - i)
+        bottom += 2.0
+        inverse = 1.0 / (bottom + top * inverse)
+        ratio = bottom + top / ratio
+        let change = ratio * inverse
+        fraction *= change
+        if (change - 1.0).abs() < 1e-15 || i > 1e6 { break }
+        i += 1.0
+    }
+    factor * fraction
+}
+
+/// The logarithm of Gamma(n / 2), from Gamma(s + 1) = s Gamma(s), Gamma(1) = 1 and Gamma(1/2) = sqrt(pi).
+priv fn ln_gamma_of_half(n: u64) -> f64 {
+    let is_odd = n % 2 == 1
+    let sum = if is_odd { std.f64.ln(std.f64.PI) / 2.0 } else { 0.0 }
+    let s: f64 = if is_odd { 0.5 } else { 1.0 }
+    while s < n.to_f64() / 2.0 {
+        sum += std.f64.ln(s)
+        s += 1.0
+    }
+    sum
+}
+
+/// The text without the control characters and spaces around it.
+priv fn java_trimmed(text: str) -> str {
+    let low: u64 = 0
+    let high = text.len()
+    while low < high && text.byte(low) <= ' ' { low += 1 }
+    while high > low && text.byte(high - 1) <= ' ' { high -= 1 }
+    text[low..high].clone()
+}
+
+/// A number as Java's `NumberFormat` shows it: in groups of three digits, with three decimal places at most.
+priv fn java_number(x: f64) -> str {
+    let sign = if std.f64.to_bits(x) >> 63 == 1 { "-" } else { "" }
+    let size = x.abs()
+    if size.is_infinite() { return "$sign∞" }
+    // No fraction is left here, and the messages that use this need no exact digits.
+    if size >= 1e15 { return "$sign$size" }
+    let whole = std.f64.floor(size)
+    let rest = (size - whole) * 1000.0
+    let places = std.f64.round_ties_even(rest).to_u64()
+    let digits = "${whole.to_u64() + places / 1000}"
+    let shown = sign.clone()
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { shown.push(",") }
+        shown.push(digits[i..i + 1])
+    }
+    places = places % 1000
+    if places == 0 { return shown }
+    let decimals = "${places + 1000}"[1..4].clone()
+    while decimals.ends_with("0") { decimals = decimals[0..decimals.len() - 1].clone() }
+    "$shown.$decimals"
+}

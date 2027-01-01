@@ -1,0 +1,37 @@
+EFoldBag1	value	<<<<<<0, "b">>, "b">>, "a">>
+EFoldBag2	value	0
+EFoldBag3	value	<<<<<<0, 1>>, 2>>, 2>>
+EFoldBag4	value	<<<<<<0, "b">>, "b">>, "a">>
+EFoldBag5	value	<<<<0, {}>>, {1}>>
+EFoldBag6	error	eval	The third argument of FoldBag should be a bag, but instead it is:%0A5
+EFoldBag7	error	eval	The third argument of FoldBag should be a bag, but instead it is:%0A{1}
+EFoldBag8	error	eval	Applying FoldBag to the following value,%0Awhich is not an element of Nat:%0A0 (in: 2:>0)
+EFoldBag9	error	eval	Applying FoldBag to the following value,%0Awhich is not an element of Nat:%0A-3 (in: 2:>-3)
+EFoldBag10	error	eval	Applying FoldBag to the following value,%0Awhich is not an element of Nat:%0A"x" (in: 3:>"x")
+EFoldBag11	error	eval	Applying FoldBag to the following value,%0Awhich is not an element of Nat:%0A0 (in: 2:>0)	printed	<<<<>>, 3>>%0A<<<<3>>, 3>>%0A<<<<3, 3>>, 1>>%0A
+EFoldBag12	value	<<3, 3, 1>>	printed	<<<<>>, 3>>%0A<<<<3>>, 3>>%0A<<<<3, 3>>, 1>>%0A
+EFoldBag13	error	eval	Applying FoldBag to the following value,%0Awhich is not an element of Nat:%0A{1, 2} (in: 1:>{1, 2})
+EFoldBag14	error	eval	The third argument of FoldBag should be a bag, but instead it is:%0A"ab"
+EFoldBag15	error	assert	Cannot decide if element:%0A1%0A is element of:%0ANat%0Aand satisfies the predicate line 23, col 34 to line 23, col 61 of module BagExt
+EFoldBag16	cast	+
+EFoldBag17	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+EFoldBag18	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EBagAdd1	value	[b |-> 2, a |-> 2]
+EBagAdd2	value	[b |-> 2, a |-> 1, c |-> 1]
+EBagAdd3	value	<<1>>
+EBagAdd4	error	assert	Attempted to compare integer 1 with non-integer:%0A"a"
+EBagRemove1	value	[b |-> 1, a |-> 1]
+EBagRemove2	value	[b |-> 2]
+EBagRemove3	value	[b |-> 2, a |-> 1]
+EBagRemove4	value	<<>>
+EBagRemoveAll1	value	[a |-> 1]
+EBagRemoveAll2	value	[b |-> 2, a |-> 1]
+EMapThenFoldBag1	value	13
+EMapThenFoldBag2	value	<<<<<<<<0, 2>>, 2>>, 2>>, 0>>
+EMapThenFoldBag3	value	0
+EMapThenFoldBag4	error	assert	In applying the function%0A[n \in Nat \ ({0}) |-> <expression line 105, col 13 to line 105, col 52 of module BagsExt>],%0Athe first argument is:%0A0%0Awhich is not in its domain.%0A
+ESumBag1	value	11
+ESumBag2	value	0
+ESumBag3	cast	+
+EProductBag1	value	45
+EProductBag2	value	1

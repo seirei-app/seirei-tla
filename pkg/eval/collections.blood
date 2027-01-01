@@ -1,0 +1,271 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/SequencesExt.java
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/FiniteSetsExt.java
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/Functions.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13, the operators that take values only.
+// Copyright (c) 2019, 2020 Microsoft Research. All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// The operators of `SequencesExt`, `FiniteSetsExt` and `Functions` that take values and that Java code replaces.
+@derive(Copy, Eq)
+priv enum Collection {
+    Contains, SetToSeq, SetToSeqs, LongestCommonPrefix, IsPrefix, RemoveFirst, Suffixes, AllSubSeqs
+    KSubset
+    IsInjective, AntiFunction
+    /// See `attempt.blood`.
+    ReplaceFirstSubSeq, ReplaceAllSubSeqs
+}
+
+priv const COLLECTIONS: [(str, str, str, Collection); 11] = [
+    ("SequencesExt", "Contains", "00", .Contains), ("SequencesExt", "SetToSeq", "0", .SetToSeq)
+    ("SequencesExt", "SetToSeqs", "0", .SetToSeqs), ("SequencesExt", "LongestCommonPrefix", "0", .LongestCommonPrefix)
+    ("SequencesExt", "IsPrefix", "00", .IsPrefix), ("SequencesExt", "RemoveFirst", "00", .RemoveFirst)
+    ("SequencesExt", "Suffixes", "0", .Suffixes), ("SequencesExt", "AllSubSeqs", "0", .AllSubSeqs)
+    ("FiniteSetsExt", "kSubset", "00", .KSubset)
+    ("Functions", "IsInjective", "0", .IsInjective), ("Functions", "AntiFunction", "0", .AntiFunction)
+]
+
+priv fn collection_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: Collection
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let x = values[0]
+    match operator {
+        .Contains => {
+            for item in sequence_of(mut a, mut m, "Contains", x, .OnlyArgument)? {
+                if value.equal_open(mut a, item, values[1])? { return a.bool(true) }
+            }
+            a.bool(false)
+        }
+        .SetToSeq => {
+            let .Some(elements) = value.sorted_elements(mut a, x)? else {
+                fail m.refuse(.Unchecked { operator: "SetToSeq", operand: 1, wanted: "a finite set", found: x, crash: .Null })
+            }
+            a.tuple(elements)
+        }
+        .SetToSeqs => orders_of(mut a, mut m, x)?
+        .LongestCommonPrefix => longest_common_prefix(p, mut a, mut m, x)?
+        .IsPrefix => a.bool(is_prefix(p, mut a, mut m, x, values[1])?)
+        .RemoveFirst => {
+            let items = sequence_of(mut a, mut m, "RemoveFirst", x, .Argument)?
+            for i in 0..items.len() {
+                if value.equal_open(mut a, items[i], values[1])? {
+                    return a.tuple([items[j] for j in 0..items.len() if j != i])
+                }
+            }
+            a.tuple(items)
+        }
+        .Suffixes => {
+            let items = sequence_of(mut a, mut m, "Suffixes", x, .OnlyArgument)?
+            let count = items.len()
+            // A shorter sequence comes before a longer one.
+            let all = [a.tuple(items[count - length..]) for length in 0..count + 1]
+            a.sorted_set(all)
+        }
+        .AllSubSeqs => {
+            let items = sequence_of(mut a, mut m, "AllSubSeqs", x, .OnlyArgument)?
+            all_sub_sequences(mut a, items)?
+        }
+        .KSubset => {
+            let .Some(size) = integer(a, x) else { fail wrong_operand(mut m, "kSubset", 1, "a natural number", x, .Argument) }
+            let set = values[1]
+            if !a.is_enumerable(set) && !(a.view(set) is .Endless { .. }) {
+                fail wrong_operand(mut m, "kSubset", 2, "a set", set, .Argument)
+            }
+            a.sized_subset(size, set)
+        }
+        .IsInjective => a.bool(is_injective(mut a, mut m, x)?)
+        .AntiFunction => anti_function(mut a, mut m, x)?
+        .ReplaceFirstSubSeq | .ReplaceAllSubSeqs => fail m.refuse(.NotAnExpression)
+    }
+}
+
+priv fn sequence_of(
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    given: value.Value
+    wording: Wording
+) -> Vec<value.Value> needs { value.Predicates } fails { value.Error } {
+    value.tuple_items(mut a, given)? ?? fail wrong_operand(mut m, operator, 1, "a sequence", given, wording)
+}
+
+/// `SetToSeqs`. As for `Permutations`, the limit for the size of a set does not apply.
+priv fn orders_of(
+    mut a: value.Arena
+    mut m: Machine
+    set: value.Value
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let elements = value.sorted_elements(mut a, set)?
+        ?? fail wrong_operand(mut m, "SetToSeqs", 1, "a finite set", set, .Applying)
+    // Only this result counts as sorted in TLC, which decides what an element is compared with.
+    if elements.is_empty() { return a.sorted_set([a.function([])]) }
+    let count: u64 = 1
+    for i in 0..elements.len() {
+        count *= i + 1
+        if count > value.MAX_FUNCTION_SIZE.to_u64() { fail .SetTooLarge { limit: value.MAX_FUNCTION_SIZE } }
+    }
+    let sequences: Vec<value.Value> = []
+    let order = [i for i in 0..elements.len()]
+    while true {
+        sequences.push(a.tuple([elements[i] for i in order]))
+        if !next_order(mut order) { break }
+    }
+    a.set(sequences)
+}
+
+/// The sequences that the bits of 0, 1, 2 and so on choose from `items`, in this order.
+priv fn all_sub_sequences(mut a: value.Arena, items: [value.Value]) -> value.Value fails { value.Error } {
+    if items.len() >= 32 || (1 << items.len()) > value.MAX_FUNCTION_SIZE.to_u64() {
+        fail .SetTooLarge { limit: value.MAX_FUNCTION_SIZE }
+    }
+    let sequences: Vec<value.Value> = []
+    let bits: u64 = 0
+    while bits < 1 << items.len() {
+        sequences.push(a.tuple([items[i] for i in 0..items.len() if (bits >> i) & 1 == 1]))
+        bits += 1
+    }
+    a.set(sequences)
+}
+
+priv fn is_prefix(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    s: value.Value
+    t: value.Value
+) -> bool needs { value.Predicates } fails { value.Error } {
+    if a.view(s) is .Str { name } && a.view(t) is .Str { name: other } {
+        return a.text(other, p.strings).starts_with(a.text(name, p.strings))
+    }
+    let left = value.tuple_items(mut a, s)?
+    let right = value.tuple_items(mut a, t)?
+    let .Some(items) = left else { fail no_sequence(mut m, 1, s) }
+    let .Some(others) = right else { fail no_sequence(mut m, 2, t) }
+    if items.len() > others.len() { return false }
+    for i in 0..items.len() { if !value.equal_open(mut a, items[i], others[i])? { return false } }
+    true
+}
+
+priv fn no_sequence(mut m: Machine, operand: u32, found: value.Value) -> value.Error {
+    m.refuse(.Unchecked { operator: "IsPrefix", operand, wanted: "a sequence", found, crash: .Null })
+}
+
+/// The first element in the order of the set is a string or a sequence, and the others have to be of the same kind.
+priv fn longest_common_prefix(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    set: value.Value
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    let elements = value.sorted_elements(mut a, set)? ?? []
+    if elements.is_empty() { fail wrong_operand(mut m, "LongestCommonPrefix", 1, "a non-empty set", set, .OnlyArgument) }
+    if string_units(p, a, elements[0]) is .Some(units) {
+        let length = units.len()
+        for i in 1..elements.len() {
+            let .Some(other) = string_units(p, a, elements[i]) else {
+                fail wrong_operand(mut m, "LongestCommonPrefix", 1, "a sequence", set, .OnlyArgument)
+            }
+            // TLC takes the first string for the shortest one. If it is not, an index can be out of bounds there.
+            let same: u64 = 0
+            while same < length && same < other.len() && units[same] == other[same] { same += 1 }
+            length = same
+            if length == 0 { break }
+        }
+        return string_from(p, mut a, mut m, "LongestCommonPrefix", units[0..length])?
+    }
+    let items = value.tuple_items(mut a, elements[0])?
+        ?? fail wrong_operand(mut m, "LongestCommonPrefix", 1, "a sequence", set, .OnlyArgument)
+    let length = items.len()
+    for i in 1..elements.len() {
+        let others = value.tuple_items(mut a, elements[i])?
+            ?? fail wrong_operand(mut m, "LongestCommonPrefix", 1, "a sequence", set, .OnlyArgument)
+        let same: u64 = 0
+        while same < length && same < others.len() && value.equal_open(mut a, items[same], others[same])? { same += 1 }
+        if same == 0 && length > 0 { return a.tuple([]) }
+        length = same
+    }
+    a.tuple(items[0..length])
+}
+
+/// TLC sorts the values of a function that it has to convert to a tuple, and compares each pair of the others. Which
+/// values meet decides how a comparison fails.
+priv fn is_injective(
+    mut a: value.Arena
+    mut m: Machine
+    f: value.Value
+) -> bool needs { value.Predicates } fails { value.Error } {
+    let view = a.view(f)
+    let is_tuple = !a.is_open_function(f) && (view is .Tuple { .. } || (view is .Range { low, .. } && low == 1))
+    if value.tuple_items(mut a, f)? is .Some(items) {
+        if is_tuple { return are_different(mut a, items)? }
+        let order = ascending(mut a, items)?
+        for i in 1..order.len() { if value.equal_open(mut a, items[order[i - 1]], items[order[i]])? { return false } }
+        return true
+    }
+    if view is .Lazy { form: .Records, len } { return are_different(mut a, [a.item(f, i) for i in 0..len])? }
+    let pairs = value.function_pairs(mut a, f)? ?? fail wrong_operand(mut m, "IsInjective", 1, "a function", f, .OnlyArgument)
+    are_different(mut a, [pair.1 for pair in pairs])?
+}
+
+priv fn are_different(mut a: value.Arena, items: [value.Value]) -> bool needs { value.Predicates } fails { value.Error } {
+    for i in 0..items.len() {
+        for j in i + 1..items.len() { if value.equal_open(mut a, items[i], items[j])? { return false } }
+    }
+    true
+}
+
+/// The function from each value of `f` to the first argument that has it.
+priv fn anti_function(
+    mut a: value.Arena
+    mut m: Machine
+    f: value.Value
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    value.sort(mut a, f)?
+    let pairs = value.function_pairs(mut a, f)?
+        ?? fail wrong_operand(mut m, "AntiFunction", 1, "a functions", f, .OnlyArgument)
+    let found: Vec<(value.Value, value.Value)> = []
+    for i in ascending(mut a, [pair.1 for pair in pairs])? {
+        let (argument, result) = pairs[i]
+        if found.is_empty() || !value.equal_open(mut a, result, found[found.len() - 1].0)? { found.push((result, argument)) }
+    }
+    let result = a.function(found)
+    value.sort(mut a, result)?
+    result
+}
+
+/// Java sorts fewer objects than this by insertion.
+priv const INSERTION_LIMIT: u64 = 32
+
+/// The places of `items` in ascending order, where equal ones keep their order. Up to `INSERTION_LIMIT` it compares the
+/// same pairs as Java does, which decides the message when two of them do not compare.
+priv fn ascending(mut a: value.Arena, items: [value.Value]) -> Vec<u64> needs { value.Predicates } fails { value.Error } {
+    let order = [i for i in 0..items.len()]
+    if items.len() < 2 { return order }
+    if items.len() >= INSERTION_LIMIT {
+        order.sort_by({ x, y => value.compare_open(mut a, items[x], items[y])?.then(x.cmp(y)) })?
+        return order
+    }
+    // What is sorted already stays, or is turned around if it descends.
+    let descends = value.compare_open(mut a, items[1], items[0])? == .Less
+    let sorted: u64 = 2
+    while sorted < items.len() && (value.compare_open(mut a, items[sorted], items[sorted - 1])? == .Less) == descends {
+        sorted += 1
+    }
+    if descends { for i in 0..sorted { order[i] = sorted - 1 - i } }
+    for next in sorted..items.len() {
+        let low: u64 = 0
+        let high = next
+        while low < high {
+            let middle = (low + high) / 2
+            if value.compare_open(mut a, items[next], items[order[middle]])? == .Less { high = middle } else { low = middle + 1 }
+        }
+        order.copy_within(low + 1, low, next - low)
+        order[low] = next
+    }
+    order
+}

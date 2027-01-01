@@ -25,7 +25,7 @@ test "an assumption sees the values of the configuration, also in an extended mo
 }
 
 test "an operator that is not there yet is no failed assumption" {
-    assert refusal("S == INSTANCE TLCExt\nASSUME S!TLCModelValue(\"a\") = 1", "SPECIFICATION Spec")?.starts_with("255 - seirei-tla does not evaluate")
+    assert refusal("S == INSTANCE TLC\nASSUME S!TLCSet(\"pause\", TRUE)", "SPECIFICATION Spec")?.starts_with("255 - seirei-tla does not evaluate")
 }
 
 test "a number that is too big and a decimal number fail before anything is evaluated" {

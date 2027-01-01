@@ -1,0 +1,94 @@
+ESetToSeq1	value	<<1, 2, 3>>
+ESetToSeq2	value	<<>>
+ESetToSeq3	value	<<1, 2, 3>>
+ESetToSeq4	value	<<{}, {1}, {2}, {1, 2}>>
+ESetToSeq5	value	<<<<2>>, <<3>>>>
+ESetToSeq6	error	assert	Attempted to compare the set {} with the value:%0A3
+ESetToSeq7	value	<<"b", "a">>
+ESetToSeq8	crash	SetToSeq
+ESetToSeq9	crash	SetToSeq
+ESetToSeq10	crash	SetToSeq
+ESetToSeq11	error	assert	Attempted to enumerate S \ T when S:%0ANat%0Ais not enumerable.
+ESetToSeq12	error	assert	Attempted to compare string "a" with non-string:%0A1
+ESetToSeq13	value	<<[b |-> 1, a |-> 2]>>
+ESetToSeq14	value	<<m, n, 1>>
+ESetToSeqs1	value	{<<1, 2, 3>>, <<1, 3, 2>>, <<2, 1, 3>>, <<2, 3, 1>>, <<3, 1, 2>>, <<3, 2, 1>>}
+ESetToSeqs2	value	{<<>>}
+ESetToSeqs3	value	{<<1, 2>>, <<2, 1>>}
+ESetToSeqs4	value	{<<7>>}
+ESetToSeqs5	error	eval	Applying SetToSeqs to the following value,%0Awhich is not a finite set:%0A<<1>>
+ESetToSeqs6	error	eval	Applying SetToSeqs to the following value,%0Awhich is not a finite set:%0ANat
+ESetToSeqs7	value	<<<<"b", "a", "c">>, <<"b", "c", "a">>, <<"a", "b", "c">>, <<"a", "c", "b">>, <<"c", "b", "a">>, <<"c", "a", "b">>>>
+ESetToSeqs8	value	<<1, 2, 3>>
+ESetToSeqs9	value	120
+ESetToSeqs10	error	assert	Attempted to compare the set {} with the value:%0A1
+ESetToSeqs11	error	assert	Attempted to compare integer 4 with non-integer:%0A<<>>
+ESetToSeqs12	error	assert	Attempted to check equality of the function <<1>> with the value:%0A4
+EContains1	value	TRUE
+EContains2	value	TRUE
+EContains3	error	eval	The argument of Contains should be a sequence, but instead it is:%0A"abc"
+EContains4	value	TRUE
+EContains5	value	FALSE
+ELongestCommonPrefix1	value	<<1, 2>>
+ELongestCommonPrefix2	value	<<>>
+ELongestCommonPrefix3	value	<<1, 2>>
+ELongestCommonPrefix4	value	<<>>
+ELongestCommonPrefix5	error	eval	The argument of LongestCommonPrefix should be a non-empty set, but instead it is:%0A{}
+ELongestCommonPrefix6	value	"prefix_"
+ELongestCommonPrefix8	value	"r_"
+ELongestCommonPrefix9	value	""
+ELongestCommonPrefix10	value	"zz"
+ELongestCommonPrefix11	error	eval	The argument of LongestCommonPrefix should be a sequence, but instead it is:%0A{5}
+ELongestCommonPrefix12	error	eval	The argument of LongestCommonPrefix should be a sequence, but instead it is:%0A{m, "a"}
+ELongestCommonPrefix13	error	eval	The argument of LongestCommonPrefix should be a sequence, but instead it is:%0A{m, "a"}
+ELongestCommonPrefix14	error	eval	The argument of LongestCommonPrefix should be a non-empty set, but instead it is:%0A5
+ELongestCommonPrefix15	error	eval	The argument of LongestCommonPrefix should be a non-empty set, but instead it is:%0ANat
+ELongestCommonPrefix16	value	<<>>
+ELongestCommonPrefix17	error	eval	The argument of LongestCommonPrefix should be a sequence, but instead it is:%0A{[a |-> 1]}
+ELongestCommonPrefix18	error	assert	Attempted to compare string "a" with non-string:%0A1
+ELongestCommonPrefix19	value	<<4>>
+ELongestCommonPrefix20	error	eval	The argument of LongestCommonPrefix should be a sequence, but instead it is:%0A{<<4>>, (5 :> 1)}
+ELongestCommonPrefix22	value	""
+ELongestCommonPrefix23	error	assert	Attempted to compare the set {} with the value:%0A<<1, 3>>
+EIsPrefix1	value	TRUE
+EIsPrefix2	value	FALSE
+EIsPrefix3	value	FALSE
+EIsPrefix4	value	TRUE
+EIsPrefix5	value	TRUE
+EIsPrefix6	value	FALSE
+EIsPrefix7	value	TRUE
+EIsPrefix8	crash	IsPrefix
+EIsPrefix9	crash	IsPrefix
+EIsPrefix10	crash	IsPrefix
+EIsPrefix11	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+EIsPrefix12	value	FALSE
+EIsPrefix13	value	TRUE
+EIsPrefix14	value	TRUE
+EIsPrefix15	error	eval	The second argument of \div is 0.
+EIsPrefix16	error	assert	Cannot decide if element:%0A1%0A is element of:%0ANat%0Aand satisfies the predicate line 81, col 35 to line 81, col 51 of module SequenceValues
+ESetToSeq15	error	assert	Cannot decide if element:%0A1%0A is element of:%0ANat%0Aand satisfies the predicate line 82, col 35 to line 82, col 52 of module SequenceValues
+ERemoveFirst1	value	<<2, 1>>
+ERemoveFirst2	value	<<1, 2, 1>>
+ERemoveFirst3	value	<<>>
+ERemoveFirst4	value	<<"a">>
+ERemoveFirst5	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+ERemoveFirst6	value	<<"a", "c">>
+ERemoveFirst7	error	eval	The first argument of RemoveFirst should be a sequence, but instead it is:%0A"abc"
+ERemoveFirst8	error	eval	The first argument of RemoveFirst should be a sequence, but instead it is:%0A{1}
+ESuffixes1	value	{<<>>, <<2>>, <<1, 2>>, <<3, 1, 2>>}
+ESuffixes2	value	{<<>>}
+ESuffixes3	value	{<<>>, <<"c">>, <<"b", "c">>, <<"a", "b", "c">>}
+ESuffixes4	error	eval	The argument of Suffixes should be a sequence, but instead it is:%0A"abc"
+ESuffixes5	error	eval	The argument of Suffixes should be a sequence, but instead it is:%0A5
+ESuffixes6	value	{<<>>, <<"a">>, <<1, "a">>}
+ESuffixes7	value	TRUE
+EAllSubSeqs1	value	{<<>>, <<1>>, <<2>>, <<3>>, <<1, 2>>, <<3, 1>>, <<3, 2>>, <<3, 1, 2>>}
+EAllSubSeqs2	value	{<<>>}
+EAllSubSeqs3	value	{<<>>, <<1>>, <<1, 1>>}
+EAllSubSeqs4	value	{<<>>, <<"b">>, <<"a">>, <<"c">>, <<"b", "c">>, <<"a", "b">>, <<"a", "c">>, <<"a", "b", "c">>}
+EAllSubSeqs5	error	eval	The argument of AllSubSeqs should be a sequence, but instead it is:%0A"abc"
+EAllSubSeqs6	error	eval	The argument of AllSubSeqs should be a sequence, but instead it is:%0A1..2
+EAllSubSeqs7	error	assert	Attempted to compare string "a" with non-string:%0A1
+EAllSubSeqs8	value	4096
+EAllSubSeqs9	value	{<<1, 2>>, <<2, 1>>, <<2, 2>>}
+EAllSubSeqs10	error	assert	Attempted to compare the differently-typed model values u_b and t_a

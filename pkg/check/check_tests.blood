@@ -6,7 +6,7 @@ fn counter(definitions: str) -> str { "VARIABLE x\nInit == x = 0\nNext == x' = (
 test "what the search does not check is refused by its name, before anything runs" {
     for (definitions, settings, name) in [
         ("P == <>(x = 3)", "PROPERTY P", "the temporal property P"), ("V == x", "VIEW V", "VIEW V")
-        ("CONSTANTS a, b\nS == Permutations({a, b})", "CONSTANTS a = a b = b\nSYMMETRY S", "SYMMETRY S"), ("W == x = 2", "_POSSIBLE W", "_POSSIBLE W")
+        ("CONSTANTS a, b\nS == Permutations({a, b})", "CONSTANTS a = a b = b\nSYMMETRY S", "SYMMETRY S"), ("W == TRUE", "_PERIODIC W", "_PERIODIC W")
     ] {
         assert plain(counter(definitions), settings)? == "255\n2156 seirei-tla does not check $name yet.\n"
     }
@@ -61,4 +61,51 @@ test "a folder that is there already is left alone" {
         assert failed is .Err(_)
         assert std.sys.Fs.read_text("/run/states/mine")? == "1"
     }
+}
+
+const SEARCH: str = "VARIABLES x, y\nInit == x = 0 /\\ y = 0\nNext == x < 3 /\\ x' = x + 1 /\\ y' = 1 - y\nOf(t) == [i \\in DOMAIN t |-> t[i].x]\n"
+
+/// A module of the user with the operator that the one of TLC 1.8.0 lacks.
+const OWN_TRACE: str = "---- MODULE TLCExt ----\nTrace == TRUE\n====\n"
+
+test "Trace has the same value each time, and prints of the next states do not come again" {
+    // TLC gives another value from the second use on, and prints again while it generates the states for it.
+    let body = "INSTANCE TLCExt\n$SEARCH\nLoud == Next /\\ PrintT(x)\nInv == /\\ PrintT(Of(Trace))\n       /\\ Of(Trace) = Of(Trace)\n       /\\ Len(Trace) = TLCGet(\"level\")"
+    let found = run_modules(body, "INIT Init\nNEXT Loud\nINVARIANT Inv\nCHECK_DEADLOCK FALSE", DEFAULT, [("TLCExt.tla", OWN_TRACE)])?
+    assert found.notes.starts_with("<<0>>\ninitial 1 1\n0\n<<0, 1>>\n1\n<<0, 1, 2>>\n2\n<<0, 1, 2, 3>>\nsuccess\n")
+}
+
+test "Trace in an ALIAS works in the last state too, also outside of a constraint" {
+    // TLC ends up with an index out of bounds there.
+    let body = "INSTANCE TLCExt\n$SEARCH\nShown == [n |-> x, past |-> Of(Trace), next |-> Of(Trace')]\nSmall == x < 2\nLow == x < 2"
+    let settings = "INIT Init\nNEXT Next\nCONSTRAINT Small\nINVARIANT Low\nALIAS Shown"
+    let found = run_modules(body, settings, Options { verify_traces: true, ..DEFAULT }, [("TLCExt.tla", OWN_TRACE)])?
+    assert found.summary.status == 12
+    assert found.notes.contains("| /\\ n = 1 | /\\ past = <<0, 1>> | /\\ next = <<0, 1, 2>>\n")
+    assert found.notes.contains("| /\\ n = 2 | /\\ past = <<0, 1, 2>> | /\\ next = <<0, 1, 2>>\n")
+}
+
+test "a behavior whose steps read Trace can be found again and verified" {
+    let body = "INSTANCE TLCExt\nVARIABLE x\nInit == x = 1\nNext == x' = x + Len(Trace)\nInv == x < 11"
+    let found = run_modules(body, "INIT Init\nNEXT Next\nINVARIANT Inv", Options { verify_traces: true, ..DEFAULT }, [("TLCExt.tla", OWN_TRACE)])?
+    assert found.summary.status == 12
+    assert found.summary.traces[0].len() == 5
+}
+
+test "PickSuccessor is true where there is no complete step, and refuses to ask a person" {
+    // TLC meets a null pointer in the first one.
+    let body = "INSTANCE TLCExt\n$SEARCH\nPicked == PickSuccessor(FALSE)"
+    assert plain(body, "INVARIANT Picked\nCHECK_DEADLOCK FALSE")?.starts_with("0\n")
+    let refused = plain(body, "ACTION_CONSTRAINT Picked")?
+    assert refused.contains("seirei-tla does not evaluate a PickSuccessor that has to ask a person yet.")
+    assert !refused.starts_with("0\n")
+}
+
+test "the counterexample of a violation is gone afterwards" {
+    let body = "INSTANCE TLCExt\nINSTANCE FiniteSets\n$SEARCH\nInv == x # 2 \\/ CounterExample.state # {}\nPost == PrintT(Cardinality(CounterExample.state)) /\\ PrintT(DOMAIN CounterExample)"
+    let once = plain(body, "INVARIANT Inv\nPOSTCONDITION Post\nCHECK_DEADLOCK FALSE")?
+    assert once.contains("3\n{\"state\", \"action\"}\n")
+    // With `-continue` the postcondition comes only at the end, where nothing ended the search.
+    let all = answer(body, "INVARIANT Inv\nPOSTCONDITION Post\nCHECK_DEADLOCK FALSE", Options { goes_on: true, ..DEFAULT })?
+    assert all.contains("0\n{\"state\", \"action\"}\n")
 }

@@ -6,6 +6,9 @@ pub struct Position {
     priv index: u64
 }
 
+/// How many records the trace had before this one.
+pub fn Position.number(p: Position) -> u64 { p.index }
+
 /// For each state found, the fingerprint and the state it was found from. Records are only added.
 priv linear struct Trace {
     file: std.os.Fd

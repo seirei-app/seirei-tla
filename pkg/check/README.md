@@ -25,17 +25,20 @@ provide { std.sys.Host, eval.World.Live, MyListener } {
 | Action properties | In every step, also to a known state |
 | Deadlock | A state has to have a next one. A next state that a constraint cuts counts. |
 | Postconditions | At the end, and once more after a violation, where the result changes nothing |
+| `_POSSIBLE` | Somewhere. A predicate on states has to hold in a state inside of the constraints, and one on steps in such a step. It is checked with the postconditions, before the others. |
 
 A state outside of a constraint is generated, but it is not distinct and nothing is explored from it. An action constraint cuts a step in the same way.
 
-`run` refuses a model with a temporal property, `VIEW`, `SYMMETRY`, `_PERIODIC` or `_POSSIBLE`. The event has the code 2156 and names the construct, and the status is 255. Fairness in the specification matters only for a temporal property, and `_RL_REWARD` only for a simulation, so neither changes anything here.
+A predicate of `_POSSIBLE` is evaluated where the constraints are, after those of the user. The register `"s:_possible"` counts how often each one held, and the specification can read it. A predicate that never held is reported with the code 2780, its name and its place, after the counts are printed.
+
+`run` refuses a model with a temporal property, `VIEW`, `SYMMETRY` or `_PERIODIC`. The event has the code 2156 and names the construct, and the status is 255. Fairness in the specification matters only for a temporal property, and `_RL_REWARD` only for a simulation, so neither changes anything here.
 
 ## How a run ends
 
 | Status | Reason |
 |---|---|
 | 0 | Nothing is wrong, or `TLCSet("exit", TRUE)` ended the search |
-| 10 | An assumption or a postcondition is false or has no value |
+| 10 | An assumption or a postcondition is false or has no value, or a predicate of `_POSSIBLE` never held |
 | 11 | Deadlock |
 | 12 | Invariant |
 | 13 | Property of the initial states, or action property |
@@ -54,9 +57,22 @@ An `ALIAS` is evaluated for each step that is shown. Its value can be a record, 
 
 `Options.verify_traces` evaluates the initial predicate and the next-state relation on each behavior that was reported. That uses neither the search nor its fingerprints. If the specification does not allow a behavior, the run ends with 255.
 
+## Behaviors inside of the specification
+
+| Operator | Value |
+|---|---|
+| `TLCExt!CounterExample` | In a postcondition after a violation, the graph of its behavior: a record with the sets `action` and `state`. A state is a pair of its number and the record that is shown for it, after the `ALIAS`. Everywhere else the sets are empty. After the first violation of a run the record also has the field `console`, which is false. |
+| `TLCExt!ToTrace(graph)` | The states of a `CounterExample` as a sequence. Anything else is an error, also a record with the same fields. |
+| `TLCExt!Trace` | The states from an initial one to the one that the expression looks at, as records. It works in every place. The module of TLC 1.8.0 does not define this operator any more, but TLC still has code for it. So it only works with a file `TLCExt.tla` of the user that defines it, as in TLC. |
+| `TLCExt!PickSuccessor(e)` | True where TLC answers alone: if the next state is known or not complete, and if `e` is true. Where TLC asks a person, it fails with an error that says so. |
+
+Only a model that uses `Trace` pays for it: the search then keeps the bytes of every distinct state in memory. For 160,000 small states that took 20 MiB and 30 % more time, with one `Trace` in the last state. Each use decodes all states of the behavior, so `Trace` in an invariant takes time for the number of states times their depth.
+
+The modules that export a behavior, such as `_JsonTrace`, are made of these operators. A model can extend one of them and use its operator as a postcondition.
+
 ## Random numbers
 
-The random numbers of the initial states start from the seed. Those for the next states of a state start from the seed and the fingerprint of that state, as in TLC. So the same states come up again for a behavior. The fingerprints are not those of TLC, so `RandomElement` in the next-state relation gives other values than there.
+The random numbers of the initial states start from the seed. Those for the next states of a state start from the seed and the fingerprint of that state, as in TLC. So the same states come up again for a behavior. The fingerprints are not those of TLC, so `RandomElement` and `Randomization` give other values in the next-state relation than there. In an assumption and in the initial states they give the same ones, unless a constant definition has a random value too.
 
 ## Facts
 
@@ -92,11 +108,18 @@ These are not in the corpus:
 
 | Case | TLC | Here |
 |---|---|---|
+| `Trace` for the second time in the same state, from level 3 on | States are missing, because TLC loses track of its current state | The same value as the first time |
+| `Trace` where the initial predicate or the next-state relation prints something | TLC generates the states again for each `Trace`, and they print again | They print once |
+| `Trace` in an `ALIAS`, in the last state of some behaviors, such as one that a constraint cut | An index out of bounds | The value |
+| `PickSuccessor` in an invariant, a constraint or an incomplete step | A null pointer, although the comment in `TLCExt` says that it is true | True |
+| `AssertError` with `-tool`, for an error with a code | False, because TLC puts the marks of `-tool` into the text that it compares | True, as in TLC without `-tool` |
+| `ToString` of a state from `Trace`, `CounterExample` or `_TLCState` | The variables in the order of a Java hash table | In the order of the module |
 | An error inside a set, a tuple or an operator in Java, such as `2 \in {1, "a"}` or `Cardinality({1, "a"})` | The second report has the code 2147 if the values that do not compare are parts of a value, and 2103 if an operator in Java compares them | 2147 if a set cannot be sorted, else 2103. The status is 75 for both. |
 | A state with values nested more than 1000 levels deep | It goes on | An error that names the limit, with 255 |
 | `TLCGet("action")` in a definition that replaces a constant | The record of an unnamed action | An error that names it |
 | A warning about an `EXCEPT` outside the domain, and the other warnings of an evaluation | Printed | Nothing |
-| `RandomElement` in a constant definition | Starts from the seed | Starts from 0, because `model` evaluates those before it knows a seed |
+| `RandomElement` in a constant definition | Starts from the seed, and what comes later goes on from there | Starts from 0, because `model` evaluates those before it knows a seed. The assumptions and the initial states start from the seed again, so their random values differ from those of TLC. |
+| A constant that the configuration replaces with a definition that prints | Prints once less | Prints once more |
 
 The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval`](../eval/README.md#differences-from-tlc) apply too.
 
@@ -108,10 +131,19 @@ The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval
 | `initial.blood`, `step.blood` | The initial states, the next states, and the second pass after an error |
 | `trace.blood`, `alias.blood` | Behaviors, postconditions, and how a state is shown |
 | `run.blood` | The state of a search, and how an error is noted |
-| `facts.blood` | What `TLCGet` answers |
+| `facts.blood` | What `TLCGet`, `Trace` and `CounterExample` answer |
+| `counterexample.blood` | The graph for `CounterExample` |
 | `verify.blood` | `Options.verify_traces` |
 | `degrees.blood` | How many new states the explored ones led to |
 | `event.blood`, `code.blood` | Events, codes and statuses |
+
+## What later parts have to connect
+
+- **Command line ([#22](https://github.com/seirei-app/seirei-tla/issues/22)).** `-dumpTrace` is a postcondition from one of the export modules, with its constant for the file. TLC evaluates the postconditions of the command line first, then those of `_POSSIBLE`, then those of the configuration. `-loadTrace` is a constraint and a `VIEW` from `_TLCTrace` or `_JsonTrace`, so it also needs #23.
+- **Symmetry and `VIEW` ([#23](https://github.com/seirei-app/seirei-tla/issues/23)).** `Board.keep` has to get the state that was generated, not the one that stands for it. `value_in` asks for the fingerprint of a next state for `PickSuccessor`, which has to be the same as that in `visit`.
+- **Liveness ([#24](https://github.com/seirei-app/seirei-tla/issues/24)).** `counterexample_of` makes a graph without a loop. For a lasso TLC adds one more action, from the last state to the one where the loop starts, with the action that closes it. For stuttering that is the last state itself. There TLC leaves out the `ALIAS`, and checks the postconditions with this graph right after it printed the behavior.
+- **Simulation ([#26](https://github.com/seirei-app/seirei-tla/issues/26)).** `TLCDefer` is true and never evaluates its operand here. A simulation evaluates it once it has chosen the next state, in that step. `Trace` comes from the walk itself, and each of its records starts with the field `_action`. `PickSuccessor` knows no states. `TLCCache` keeps the value of an expression on states as long as the state exists, while here it evaluates the expression twice, as TLC does in this kind of search. The random numbers do not start over in each state.
+- **Several workers.** `_Counts` adds up the registers of all workers, and here there is only one. `Board` is shared, and holds what one worker looks at.
 
 ## Tests
 

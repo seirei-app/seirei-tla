@@ -1,0 +1,101 @@
+EC1	value	"b,a\n1,{1, 2}\n"
+EC2	value	"1,{1, 2}\n"
+EC3	value	"p; q\n\"p\"; \"q\"\n"
+EC4	error	eval	The argument of CSVWriteRecord should be a record, but instead it is:%0A<<1>>
+EC5	error	eval	The argument of CSVWriteRecord should be a record, but instead it is:%0A1
+EC6	value	"\n\n"
+EC7	cast	CSVWriteRecord
+EC8	cast	CSVWriteRecord
+EC9	cast	CSVWriteRecord
+EC10	error	assert	files: Is a directory
+EC11	value	"a\nNat\n"
+EC12	error	assert	Attempted to compare string "a" with non-string:%0A1
+EC13	value	<<[b |-> 1, a |-> {1, 2}], "ba\n1{1, 2}\n", [b |-> 1, a |-> {1, 2}]>>
+EC14	value	"b,a\n\"z\",\"x,y\"\n"
+EC15	error	eval	The argument of CSVWriteRecord should be a record, but instead it is:%0A<<1>>
+EC16	error	assert	files/no/x
+ED1	value	<<[a |-> "a"]>>
+ED2	value	<<[a |-> "a"]>>
+ED3	value	<<[a |-> "a"]>>
+ED4	value	<<[a |-> ""]>>
+ED5	value	<<[a |-> "a"]>>
+ED6	value	<<>>
+ED8	value	<<[a |-> ""]>>
+ED9	value	<<[a |-> "a"]>>
+ED10	value	<<[a |-> "a"]>>
+ED13	value	<<[a |-> "a"]>>
+ED14	value	<<[a |-> "a"]>>
+ED15	value	<<[a |-> "a"]>>
+ED16	value	<<[a |-> "a"]>>
+ED17	value	<<[a |-> "a"]>>
+ED18	value	<<[a |-> "a"]>>
+ED19	value	<<[a |-> "a"]>>
+ED20	value	<<[a |-> "a"]>>
+ED31	value	<<[a |-> "a"]>>
+ED32	value	<<[a |-> "a"]>>
+ED33	value	<<[a |-> "x"]>>
+ED35	value	<<[a |-> "a"]>>
+ED36	value	<<[a |-> "a"]>>
+ED37	value	<<[a |-> "a"]>>
+ED38	value	<<[a |-> "a"]>>
+ED39	value	<<[a |-> "a"], [a |-> "b"]>>
+ED40	value	<<[a |-> "a"]>>
+ED42	value	<<[a |-> "a"]>>
+ED43	value	<<[a |-> ""]>>
+ED44	value	<<[a |-> ""]>>
+EH1	value	<<[a |-> "a", b |-> "b"]>>
+EH2	value	<<[a |-> "a", b |-> "b"]>>
+EH3	value	<<[a |-> "a", b |-> "b:c"]>>
+EH4	value	<<[a |-> "", b |-> "a"]>>
+EH6	value	<<>>
+EH8	value	<<[a |-> "", b |-> ""]>>
+EH9	value	<<[a |-> "a", b |-> "b"]>>
+EH10	value	<<[a |-> "a", b |-> ""]>>
+EH13	value	<<[a |-> "a", b |-> "b"]>>
+EH14	value	<<[a |-> "a", b |-> "b"]>>
+EH15	value	<<[a |-> "a", b |-> "b"]>>
+EH16	value	<<[a |-> "a", b |-> "b"]>>
+EH17	value	<<[a |-> "a", b |-> "b"]>>
+EH18	value	<<[a |-> "a", b |-> "b"]>>
+EH19	value	<<[a |-> "a", b |-> "b"]>>
+EH20	value	<<[a |-> "a", b |-> "b"]>>
+EH31	value	<<[a |-> "a", b |-> "b"]>>
+EH32	value	<<[a |-> "a", b |-> "b"]>>
+EH33	value	<<[a |-> "x", b |-> "y"]>>
+EH35	value	<<[a |-> "a", b |-> "b"]>>
+EH36	value	<<[a |-> "a", b |-> "b"]>>
+EH37	value	<<[a |-> "a", b |-> "b"]>>
+EH38	value	<<[a |-> "a", b |-> "b"]>>
+EH40	value	<<[a |-> "a", b |-> "b"]>>
+EH42	value	<<[a |-> "a", b |-> "b"]>>
+EH43	value	<<[a |-> "", b |-> "a"]>>
+EH44	value	<<[a |-> "", b |-> ""]>>
+EJ2	value	<<[a |-> "a", b |-> "b", c |-> "c"]>>
+EJ6	value	<<>>
+EJ8	value	<<[a |-> "", b |-> "", c |-> "a"]>>
+EJ10	value	<<[a |-> "a", b |-> "", c |-> "b"]>>
+EJ44	value	<<[a |-> "", b |-> "", c |-> "a"]>>
+EF2	value	<<>>
+EF3	value	<<>>
+EF4	error	assert	Input length = 1
+EF5	value	7
+EF6	value	0
+EF7	value	0
+EF8	error	assert	java.nio.charset.MalformedInputException: Input length = 1
+EF9	cast	CSVRecords
+EF10	error	eval	The argument of CSVRead should be a sequence, but instead it is:%0A1
+EF11	cast	CSVRead
+EF12	cast	CSVRead
+EF13	error	assert	Is a directory
+EF14	error	assert	java.io.IOException: Is a directory
+EF16	value	<<[], [], [], [], [], [], []>>
+EF18	value	<<>>
+EG1	value	TRUE
+EG2	value	<<[k |-> "b", l |-> "a"], [k |-> "1", l |-> "\"x\""], [k |-> "1", l |-> "\"x\""]>>
+EG3	value	3
+EG4	value	<<[a |-> "a"]>>
+EG5	value	<<[a |-> "a", b |-> "b"]>>
+EG6	value	<<[c |-> "1", a |-> "2", b |-> "3"], [c |-> "x", a |-> " y ", b |-> "\"z\""], [c |-> "", a |-> "", b |-> "0"]>>
+EG7	value	<<>>
+EG8	value	<<[a |-> "1", b |-> "2", c |-> "3"], [a |-> "4", b |-> "5", c |-> "6"]>>
+EG9	value	<<[a |-> "é"], [a |-> ""]>>

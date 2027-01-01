@@ -11,9 +11,12 @@ pub struct Error {
     pub omitted: u64
     /// What states were being generated for, if the error ended that.
     pub phase: Option<Phase>
-    /// It came up in a `TLCEval` or a `TLCGet`. TLC turns every error there into one of another class, so a
-    /// membership test does not report it as undecided.
+    /// It came up in a `TLCEval`, a `TLCGet`, or an operator of `ATTEMPTED`. TLC turns every error there into one of
+    /// another class, so a membership test does not report it as undecided.
     pub wrapped: bool
+    /// It came up inside an operator that TLC has in Java. Unless it is undecided, TLC puts a text with the signature of
+    /// the Java method around its message, which only `AssertError` can see.
+    pub in_java: bool
     /// The text, if making it was part of the evaluation. Making it again could print again.
     priv text: Option<Box<str>>
 }
@@ -82,6 +85,16 @@ pub enum Wording {
     Applying
 }
 
+/// How an operator that TLC has in Java stops where it does not check an operand. TLC turns only a null pointer into an
+/// `EvalException`, and the exit status depends on that.
+@derive(Copy, Eq, Show)
+pub enum Crash {
+    Null
+    Cast
+    /// A bad index or a division by zero.
+    Other
+}
+
 pub enum Error.Kind {
     /// A question about values that has no answer.
     Value(value.Error)
@@ -115,15 +128,20 @@ pub enum Error.Kind {
     NotABag { operator: str, operand: u32, found: value.Value }
     /// `Head` or `Tail` of an empty sequence or string.
     EmptySequence { operator: str }
-    /// `SubSeq(s, m, n)` where `m` or `n`, by `operand`, is no index of `s`.
-    NotAnIndex { operand: u32, sequence: value.Value, index: value.Value }
+    /// `SubSeq(s, m, n)` or `SelectInSubSeq(s, m, n, P)` where `m` or `n`, by `operand`, is no index of `s`.
+    NotAnIndex { operator: str, operand: u32, sequence: value.Value, index: value.Value }
     /// An element of the operand of `BagUnion` is no bag.
     UnionOfOthers { set: value.Value }
     NoCardinality { found: value.Value }
     /// `RandomElement({})`, where an index out of bounds stops TLC.
     NothingToPick { set: value.Value }
-    /// The operator that `SelectSeq` applies, by its name, gave something else than a boolean.
-    NotAPredicate { operator: str, used: str }
+    /// The operator `used` that one such as `SelectSeq` applies gave something else than a boolean. `wanted` is
+    /// `operator` or `function`, as TLC calls it, and `operand` can be wrong as in TLC.
+    NotAPredicate { operator: str, operand: u32, wanted: str, used: str }
+    /// An operator of a library got something else than it takes, where the Java code does not check that.
+    Unchecked { operator: str, operand: u32, wanted: str, found: value.Value, crash: Crash }
+    /// `FoldBag` came to an `element` whose count is no positive number.
+    NotACount { element: value.Value, count: value.Value }
     /// `Assert(FALSE, out)`
     AssertionFailed { out: value.Value }
     /// `TLCGet(register)` before any `TLCSet`, or for a name that TLC does not know.
@@ -132,6 +150,16 @@ pub enum Error.Kind {
     CountTooBig { count: u64 }
     /// The output of `Print` or `PrintT` could not be written.
     NotPrinted { reason: str }
+    /// A file that an operator such as `JsonDeserialize` reads or writes, or a program that it starts.
+    FileFailed { operator: str, path: str, reason: str }
+    /// An operator such as `IOExec`, where nobody allowed the specification to start programs.
+    ProgramNotAllowed { operator: str }
+    /// An operator that TLC has in Java fails with a text of its own.
+    OperatorFailed { operator: str, text: str }
+    /// The same for a text that TLC throws as an `EvalException`.
+    OperatorRefused { operator: str, text: str }
+    /// The same where the Java code crashes.
+    Broken { operator: str, crash: Crash, text: str }
     SubsetOfNotEnumerable { set: value.Value }
     UnboundedChoose
     UnboundedQuantifier(syntax.Quantifier)
@@ -203,7 +231,7 @@ pub fn Error.undecided(e: Error, a: value.Arena) -> bool {
     match e.kind {
         .Arithmetic(_) | .NotComparable { .. } | .WrongOperand { .. } | .EmptySequence { .. } | .NotAnIndex { .. } => true
         .UnionOfOthers { .. } | .NoCardinality { .. } | .NotAPredicate { .. } | .AssertionFailed { .. } => true
-        .CountTooBig { .. } => true
+        .CountTooBig { .. } | .OperatorRefused { .. } | .NotACount { .. } | .Unchecked { crash: .Null, .. } | .Broken { crash: .Null, .. } => true
         .Value(inner) => value.is_undecided(a, inner)
         _ => false
     }
@@ -230,5 +258,5 @@ priv fn refuse(kind: Error.Kind, place: sema.Place) -> Error {
 
 /// An error that is about no expression.
 pub fn placeless(kind: Error.Kind) -> Error {
-    Error { kind: kind.clone(), place: .None, calls: [], omitted: 0, phase: .None, wrapped: false, text: .None }
+    Error { kind: kind.clone(), place: .None, calls: [], omitted: 0, phase: .None, wrapped: false, in_java: false, text: .None }
 }

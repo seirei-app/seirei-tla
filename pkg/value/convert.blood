@@ -76,6 +76,7 @@ pub fn is_finite(mut a: Arena, v: Value) -> bool needs { Predicates } fails { Er
         .Endless { .. } => false,
         .Lazy { form, .. } => match form {
             .Subset => is_finite(mut a, a.item(v, 0))?,
+            .SizedSubset { size: wanted } => wanted <= 0 || is_finite(mut a, a.item(v, 0))?,
             .Cup => is_finite(mut a, a.item(v, 0))? && is_finite(mut a, a.item(v, 1))?,
             .Functions => {
                 let has_finite_domain = is_finite(mut a, a.item(v, 0))?

@@ -1,0 +1,150 @@
+EA1	value	"\"ab\"\n"
+EA2	value	"\"ab\"\n"
+EA3	value	"5|\"ab\"\n"
+EA4	value	"\"ab\" 5 {1, 2}\n"
+EA5	error	assert	Format specifier '%25s'
+EA6	error	assert	Format specifier '%255$s'
+EA7	error	assert	Illegal format argument index = 0
+EA8	value	"      \"ab\"|\n"
+EA9	value	"\"ab\"      |\n"
+EA10	value	"\"a|\n"
+EA11	value	"        \"a|\n"
+EA12	value	"\"a        |\n"
+EA13	error	assert	%25-s
+EA14	error	assert	%25-.3s
+EA15	error	assert	Conversion = s, Flags = #
+EA16	error	assert	Conversion = s, Flags = +
+EA17	error	assert	Conversion = s, Flags =  
+EA18	error	assert	Conversion = s, Flags = 0
+EA19	error	assert	Conversion = s, Flags = ,
+EA20	error	assert	Conversion = s, Flags = (
+EA21	value	"\"AB\"\n"
+EA22	value	"\"AB\"\n"
+EA23	value	"true\n"
+EA24	value	"TRUE\n"
+EA25	value	"tr\n"
+EA26	value	"10ecbf\n"
+EA27	value	"10ECBF\n"
+EA28	error	assert	c != java.lang.String
+EA29	error	assert	d != java.lang.String
+EA30	error	assert	x != java.lang.String
+EA31	error	assert	o != java.lang.String
+EA32	error	assert	e != java.lang.String
+EA33	error	assert	f != java.lang.String
+EA34	error	assert	g != java.lang.String
+EA35	error	assert	a != java.lang.String
+EA36	error	assert	Y != java.lang.String
+EA37	error	assert	Conversion = 'T'
+EA38	error	assert	Conversion = 't'
+EA39	value	"\n\n"
+EA40	value	"%25\n"
+EA41	value	"    %25|\n"
+EA42	value	"%25    |\n"
+EA43	error	assert	%25-%25
+EA44	error	assert	5
+EA45	error	assert	5
+EA46	error	assert	Flags = '-'
+EA47	error	assert	5
+EA48	error	assert	Conversion = 'q'
+EA49	error	assert	Conversion = '%25'
+EA50	error	assert	Conversion = '%25'
+EA51	error	assert	Conversion = '1'
+EA52	value	"%25\n"
+EA53	value	"\n\n"
+EA54	error	assert	Format specifier '%25<s'
+EA55	value	"\"ab\"\"ab\"\n"
+EA56	value	"5 \"ab\" \"ab\" 5\n"
+EA57	error	assert	Flags = '-'
+EA58	error	assert	Conversion = s, Flags = 0
+EA59	value	"\"ab\" |\n"
+EA60	value	"\"ab\"|\n"
+EA61	error	assert	Conversion = s, Flags = 0
+EA62	error	assert	Conversion = '.'
+EA63	error	assert	Conversion = '.'
+EA64	error	assert	Conversion = '%25'
+EA65	error	assert	Conversion = s, Flags =  
+EA66	error	assert	Conversion = '1'
+EA67	error	assert	Conversion = '$'
+EA68	error	assert	Conversion = '-'
+EA69	error	assert	-2147483648
+EA70	error	assert	Format argument index: (not representable as int)
+EA71	error	assert	-2147483648
+EA72	error	assert	Format specifier '%252147483647$s'
+EA73	value	"\"\n"
+EA74	error	assert	Conversion = 'i'
+EA75	error	assert	Conversion = 'u'
+EA76	error	assert	Conversion = 'L'
+EA77	error	assert	c != java.lang.String
+EA78	error	assert	e != java.lang.String
+EA79	error	assert	x != java.lang.String
+EA80	error	assert	Conversion = 'D'
+EA81	error	assert	Conversion = 'p'
+EA82	error	assert	Conversion = 'é'
+EA84	error	assert	Conversion = '%25'
+EA85	error	assert	Conversion = 'é'
+EA86	value	"%25\"ab\"\n"
+EA87	value	"\"ab\"\\n\n"
+EA88	value	"\n"
+EA89	value	"abc\n"
+EA90	value	"\"ab\",5\n\n"
+EA91	error	assert	Conversion = s, Flags = 0
+EA92	error	assert	Flags = '0'
+EA93	error	assert	%25-0s
+EA94	error	assert	Conversion = s, Flags =  
+EA95	error	assert	Conversion = '1'
+EA96	error	assert	d != java.lang.String
+EA97	error	assert	d != java.lang.String
+EA98	error	assert	d != java.lang.String
+EA99	error	assert	2
+EA100	error	assert	d != java.lang.String
+EA101	error	assert	%25-d
+EA102	error	assert	d != java.lang.String
+EA103	error	assert	d != java.lang.String
+EA104	error	assert	d != java.lang.String
+EA105	error	assert	Conversion = d, Flags = #
+EA106	error	assert	x != java.lang.String
+EA107	error	assert	3
+EA108	error	assert	c != java.lang.String
+EA109	error	assert	%25-c
+EA110	error	assert	Conversion = c, Flags = #
+EA111	error	assert	e != java.lang.String
+EA112	error	assert	f != java.lang.String
+EA113	error	assert	Conversion = 't'
+EA114	error	assert	Conversion = 'tq'
+EA115	error	assert	Y != java.lang.String
+EA116	error	assert	2
+EA117	error	assert	Y != java.lang.String
+EA118	error	assert	%25-tY
+EA119	error	assert	Conversion = b, Flags = #
+EA120	error	assert	Conversion = h, Flags = #
+EA121	value	"      true|\n"
+EA122	value	"tru   |\n"
+EA123	value	"  10ecbf|\n"
+EA124	value	"10e|\n"
+EA125	error	assert	Format specifier '%25<S'
+EA126	error	assert	Conversion = b, Flags = 0
+EA127	error	assert	Conversion = b, Flags = +
+EA128	value	"|\n"
+EA129	value	"{|\n"
+EB1	error	eval	The argument of CSVWrite should be a sequence, but instead it is:%0A1
+EB2	error	eval	The argument of CSVWrite should be a sequence, but instead it is:%0A[a |-> 1]
+EB3	value	"1\n"
+EB4	error	eval	The argument of CSVWrite should be a sequence, but instead it is:%0A{1}
+EB5	value	"\"é\\\"\\n\" [a |-> 2, b |-> 1]\n"
+EB6	cast	CSVWrite
+EB7	cast	CSVWrite
+EB8	error	assert	files: Is a directory
+EB9	error	assert	files/no/x
+EB10	value	"58fa8b8\n"
+EB11	error	assert	Format specifier '%25s'
+EB12	value	"x\n"
+EB13	value	"Nat\n"
+EB14	value	"1..3\n"
+EB15	value	"\"a😀|\n"
+EB16	value	"  \"😀|\n"
+EB18	value	<<"{1, 3}\n", <<{1, 3}>>>>
+EB19	error	assert	Attempted to compare string "a" with non-string:%0A1
+EB20	error	assert	d != java.lang.String
+EB21	value	<<<<[a |-> 2, b |-> 1]>>, "[a |-> 2, b |-> 1]\n", <<[a |-> 2, b |-> 1]>>>>
+EC1	value	TRUE
+EC2	value	[exitValue |-> 0, stdout |-> "1;{1, 2}\n1;{1, 2}\n", stderr |-> ""]

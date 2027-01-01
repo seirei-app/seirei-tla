@@ -13,7 +13,7 @@ pub struct Options {
     pub goes_on: bool = false
     /// Where `RandomElement` starts.
     pub seed: i64 = 0
-    /// Which polynomial the fingerprints use, below `fpset.POLYNOMIALS`.
+    /// Which polynomial the fingerprints use, below `fingerprint.POLYNOMIALS`.
     pub polynomial: u64 = 0
     /// A folder for what does not fit in memory. The run creates it, fails if it is there already, and removes it at the
     /// end.
@@ -59,8 +59,8 @@ pub fn run(
     if unsupported(bound) is .Some(construct) {
         return refuse(UNSUPPORTED, "seirei-tla does not check $construct yet.")?
     }
-    let fingerprints = fpset.Fp64.new(options.polynomial) catch {
-        fpset.Fp64.OutOfRange { index } => return refuse(GENERAL, "There is no fingerprint polynomial $index.")?
+    let fingerprints = fingerprint.Fp64.new(options.polynomial) catch {
+        fingerprint.Fp64.OutOfRange { index } => return refuse(GENERAL, "There is no fingerprint polynomial $index.")?
     }
     bound.arena.seed_random(options.seed)
     let strings = bound.strings.clone()
@@ -92,7 +92,6 @@ priv fn unsupported(bound: model.Model) -> Option<str> {
     if bound.view is .Some(part) { return .Some("VIEW ${part.name}") }
     if bound.symmetry is .Some(part) { return .Some("SYMMETRY ${part.name}") }
     if bound.periodic is .Some(part) { return .Some("_PERIODIC ${part.name}") }
-    if !bound.possible.is_empty() { return .Some("_POSSIBLE ${bound.possible[0].name}") }
     .None
 }
 
@@ -105,7 +104,7 @@ priv fn run_in(
     mut bound: model.Model
     options: Options
     actions: [eval.Action]
-    fingerprints: fpset.Fp64
+    fingerprints: fingerprint.Fp64
 ) -> Summary needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
     let labels: Vec<str> = []
     for action in actions { labels.push(label_of(mut bound, action)) }
@@ -171,7 +170,7 @@ priv fn search(
     mut run: Run
     mut bound: model.Model
 ) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
-    run.look(0, 0)
+    look_nowhere(run)
     if (try model.check_assumptions(mut bound)) is .Err(error) {
         let code = error.kind.tlc_code() ?? GENERAL
         report_problem(code, assumption_text(error))?
@@ -181,7 +180,11 @@ priv fn search(
     Listener.report(.ComputingInitial)?
     match compute_initial(mut run, mut bound)? {
         .Done => {}
-        .Violated(code) => {
+        .Violated { code, at } => {
+            if at is .Some(found) {
+                let steps = [Step { found, action: .None }]
+                Board.show(.Some(counterexample_of(run, mut bound, steps, [plain_fields(bound, found)], true)))
+            }
             let _ = check_postconditions(mut run, mut bound)?
             return code
         }

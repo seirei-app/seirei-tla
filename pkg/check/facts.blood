@@ -20,25 +20,82 @@ priv struct Tally {
     priv distinct: u64
     priv queued: u64
     priv depth: u64
-    /// The levels of the two states that an expression looks at. An initial state has level 1.
-    priv level: u64
-    priv next_level: u64
 }
 
-priv const EMPTY_TALLY: Tally = Tally { initial: 0, followers: 0, distinct: 0, queued: 0, depth: 1, level: 0, next_level: 0 }
+/// The two states that an expression looks at.
+@derive(Copy)
+priv struct Sight {
+    /// Their levels. An initial state has level 1.
+    priv level: u64
+    priv next_level: u64
+    /// The states before each of them, as `Board.keep` numbers them. An initial state has none.
+    priv before: Option<u32>
+    priv before_next: Option<u32>
+    /// The next one is known already. Only `PickSuccessor` needs it.
+    priv knows_next: bool
+}
+
+priv const EMPTY_TALLY: Tally = Tally { initial: 0, followers: 0, distinct: 0, queued: 0, depth: 1 }
+
+/// No state, as for an assumption.
+priv const NO_SIGHT: Sight = Sight { level: 0, next_level: 0, before: Option.None, before_next: Option.None, knows_next: false }
 
 fn Tally.generated(t: Tally) -> u64 { t.initial + t.followers }
 
-/// Takes the tally from `Run`, its owner, to the evaluations.
+/// Takes what `Run` knows, its owner, to the evaluations.
 shareable service Board {
-    fn post(tally: Tally);
+    fn post(tally: Tally, sight: Sight);
     fn read() -> Tally;
+    fn sight() -> Sight;
+    /// Keeps a state for `TLCExt!Trace`, as `write_state` has it, with the number of the state before it, and gives its
+    /// own number. The states of the trace have those of `store.Position.number`.
+    fn keep(state: Vec<u8>, before: Option<u32>) -> u32;
+    fn before(number: u32) -> Option<u32>;
+    fn state(number: u32) -> Vec<u8>;
+    /// The graph for `CounterExample`, which may only be there until the arena is rewound.
+    fn show(counterexample: Option<value.Value>);
+    fn shown() -> Option<value.Value>;
+}
+
+/// A state of the trace, and the number of the one before it.
+priv struct Kept {
+    priv state: Vec<u8>
+    priv before: Option<u32>
+}
+
+priv fn nothing_posted() -> (Tally, Sight) { (EMPTY_TALLY, NO_SIGHT) }
+
+priv fn nothing_kept() -> Vec<Kept> { [] }
+
+/// The numbers of the states from an initial one up to `last`.
+priv fn numbers_to(last: Option<u32>) -> Vec<u32> needs { Board } {
+    let numbers: Vec<u32> = []
+    let at = last
+    while at is .Some(number) {
+        numbers.push(number)
+        at = Board.before(number)
+    }
+    numbers.reverse()
+    numbers
 }
 
 layer Board.Live: Board {
-    let posted: std.sync.Mutex<Tally> = std.sync.Mutex.new(EMPTY_TALLY)
-    fn post(tally: Tally) { posted.with { mut last => last = tally } }
-    fn read() -> Tally { posted.with { mut last => last } }
+    let posted: std.sync.Mutex<(Tally, Sight)> = std.sync.Mutex.new(nothing_posted())
+    let kept: std.sync.Mutex<Vec<Kept>> = std.sync.Mutex.new(nothing_kept())
+    let graph: std.sync.Mutex<Option<value.Value>> = std.sync.Mutex.new(.None)
+    fn post(tally: Tally, sight: Sight) { posted.with { mut last => last = (tally, sight) } }
+    fn read() -> Tally { posted.with { mut last => last.0 } }
+    fn sight() -> Sight { posted.with { mut last => last.1 } }
+    fn keep(state: Vec<u8>, before: Option<u32>) -> u32 {
+        kept.with { mut all =>
+            all.push(Kept { state: state.clone(), before })
+            (all.len() - 1).to_u32()
+        }
+    }
+    fn before(number: u32) -> Option<u32> { kept.with { mut all => all[number.to_u64()].before } }
+    fn state(number: u32) -> Vec<u8> { kept.with { mut all => all[number.to_u64()].state.clone() } }
+    fn show(counterexample: Option<value.Value>) { graph.with { mut last => last = counterexample } }
+    fn shown() -> Option<value.Value> { graph.with { mut last => last } }
 }
 
 /// What `TLCGet` tells about the model, which never changes.
@@ -67,8 +124,31 @@ layer Facts(move about: About, move strings: value.Strings): eval.World needs { 
     fn is_stopped() -> bool { eval.World.is_stopped() }
     fn has_registers() -> bool { eval.World.has_registers() }
     fn fact(mut a: value.Arena, name: str, at: eval.Viewpoint) -> eval.Fact {
-        fact_of(mut a, about, strings, Board.read(), name, at)
+        fact_of(mut a, about, strings, Board.read(), Board.sight(), name, at)
     }
+    fn read_file(path: str) -> Vec<u8> fails { std.sys.IoError } { eval.World.read_file(path)? }
+    fn has_file(path: str) -> bool fails { std.sys.IoError } { eval.World.has_file(path)? }
+    fn write_file(path: str, bytes: Vec<u8>, how: eval.Writing) fails { std.sys.IoError } { eval.World.write_file(path, bytes, how)? }
+    fn environment() -> Option<Vec<(str, str)>> { eval.World.environment() }
+    fn run_program(command: Vec<str>, variables: Vec<(str, str)>) -> Option<eval.Ended> fails { std.sys.IoError } {
+        eval.World.run_program(command, variables)?
+    }
+    fn behavior(mut a: value.Arena, at: eval.Viewpoint) -> Option<Vec<value.Value>> {
+        let sight = Board.sight()
+        let last = match at {
+            .Nowhere | .Blank => return .Some([])
+            .Current => sight.before
+            .Next => sight.before_next
+        }
+        let states: Vec<value.Value> = []
+        for number in numbers_to(last) {
+            let items = store.decode_written(mut a, strings, Board.state(number)) { text => eval.World.number(text) } catch { std.Malformed { .. } => return .None }
+            states.push(a.tuple(items))
+        }
+        .Some(states)
+    }
+    fn counterexample(mut a: value.Arena) -> Option<value.Value> { Board.shown() }
+    fn knows_next_state() -> bool { Board.sight().knows_next }
 }
 
 /// The names in the records, in the order in which TLC first uses them. Records are printed in this order.
@@ -84,6 +164,7 @@ priv fn fact_of(
     about: About
     strings: value.Strings
     tally: Tally
+    sight: Sight
     name: str
     at: eval.Viewpoint
 ) -> eval.Fact needs { eval.World } {
@@ -92,8 +173,8 @@ priv fn fact_of(
         "level" => match at {
             .Nowhere => 0
             .Blank => 1
-            .Current => tally.level
-            .Next => tally.next_level
+            .Current => sight.level
+            .Next => sight.next_level
         }
         "generated" => tally.generated()
         "distinct" => tally.distinct

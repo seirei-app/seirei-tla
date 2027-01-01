@@ -1,0 +1,202 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/VectorClocks.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13.
+// Copyright (c) 2023 Microsoft Research. All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+priv const CAUSAL_ORDER: str = "CausalOrder"
+
+/// What `CausalOrder` applies, by its place in `Course.applied`.
+priv const CLOCK: u64 = 0
+
+priv const NODE: u64 = 1
+
+priv const DOMAIN: u64 = 2
+
+/// How many values `Course.results` holds for each event: its node, its clock and the domain of that.
+priv const PARTS: u64 = 3
+
+/// An entry of the log of `CausalOrder(log, clock(_), node(_), domain(_))`.
+priv struct Event {
+    priv entry: value.Value
+    priv clock: value.Value
+    /// What the clock says for the node of the event.
+    priv time: Option<value.Value>
+    priv domain: Vec<value.Value>
+    /// The events that have to come after this one, each once.
+    priv later: Vec<u64>
+    /// How many events have to come before it and are not in the result yet.
+    priv waiting: u64
+}
+
+priv fn start_causal_order(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut course: Course
+) -> Turn needs { value.Predicates } fails { value.Error } {
+    a.enter(STANDARD_COST)?
+    defer a.leave(STANDARD_COST)
+    let log = course.operands[0]
+    let .Tuple { len } = a.view(log) else {
+        fail out_of_order(mut m, .Cast, "The first argument of CausalOrder should be a tuple, but instead it is:\n${wrapped(mut a, log, p.strings)?}")
+    }
+    course.items = [a.item(log, i) for i in 0..len]
+    next_part(course)
+}
+
+/// Asks for the next part of the event that is under way. A log without events stays as it is.
+priv fn next_part(course: Course) -> Turn {
+    let event = course.results.len() / PARTS
+    if event == course.items.len() { return .Done(course.operands[0]) }
+    match course.results.len() % PARTS {
+        0 => .Apply { which: NODE, values: [course.items[event]] }
+        1 => .Apply { which: CLOCK, values: [course.items[event]] }
+        _ => .Apply { which: DOMAIN, values: [course.results[course.results.len() - 1]] }
+    }
+}
+
+priv fn resume_causal_order(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    mut course: Course
+    result: value.Value
+) -> Turn needs { value.Predicates } fails { value.Error } {
+    a.enter(STANDARD_COST)?
+    defer a.leave(STANDARD_COST)
+    let part = course.results.len() % PARTS
+    if part == 1 {
+        let _ = value.select(mut a, result, course.results[course.results.len() - 1])?
+    }
+    course.results.push(if part == 2 { value.as_explicit_set(mut a, result)? ?? result } else { result })
+    if part < 2 || course.results.len() < PARTS * course.items.len() { return next_part(course) }
+    .Done(causal_order(mut a, mut m, course)?)
+}
+
+priv fn out_of_order(mut m: Machine, crash: Crash, text: str) -> value.Error {
+    m.refuse(.Broken { operator: CAUSAL_ORDER, crash, text: text.clone() })
+}
+
+/// Sorts the events of each node by their time, and then merges the nodes.
+///
+/// TLC visits the nodes in the order of a Java hash table, which depends on a polynomial that each run picks at
+/// random. Here they come in the order in which the log names them first.
+priv fn causal_order(
+    mut a: value.Arena
+    mut m: Machine
+    course: Course
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let events: Vec<Event> = []
+    let nodes: Map<value.Value, u64> = Map.new()
+    // The events of each node, sorted by time.
+    let logs: Vec<Vec<u64>> = []
+    for i in 0..course.items.len() {
+        let node = course.results[PARTS * i]
+        let clock = course.results[PARTS * i + 1]
+        let domain = course.results[PARTS * i + 2]
+        if !a.is_explicit_set(domain) { fail out_of_order(mut m, .Null, "The domain of a clock is no finite set.") }
+        let time = value.select(mut a, clock, node)?
+        let hosts = value.sorted_elements(mut a, domain)? ?? []
+        events.push(Event { entry: course.items[i], clock, time, domain: hosts, later: [], waiting: 0 })
+        let key = value.normalize_open(mut a, node)?
+        if !nodes.contains(key) {
+            nodes.insert(key, logs.len())
+            logs.push([])
+        }
+        let log = nodes.lookup(key) ?? 0
+        let at = place_in_log(mut a, mut m, events, logs[log], time)?
+        logs[log].insert_copy(at, i) ?? ()
+    }
+    for host in 0..logs.len() { link_events(mut a, mut m, mut events, nodes, logs, host)? }
+    merge_logs(mut a, mut m, mut events, logs)?
+}
+
+/// Where an event with this time goes in the sorted `log`: after all that are not later.
+priv fn place_in_log(
+    mut a: value.Arena
+    mut m: Machine
+    events: [Event]
+    log: [u64]
+    time: Option<value.Value>
+) -> u64 needs { value.Predicates } fails { value.Error } {
+    let low: u64 = 0
+    let high = log.len()
+    // Most logs are sorted already.
+    let middle = if high == 0 { 0 } else { high - 1 }
+    while low < high {
+        let (.Some(new), .Some(other)) = (time, events[log[middle]].time) else {
+            fail out_of_order(mut m, .Null, "The clock of an event has no value for the node of the event.")
+        }
+        if value.compare_open(mut a, new, other)? == .Less { high = middle } else { low = middle + 1 }
+        middle = (low + high) / 2
+    }
+    low
+}
+
+/// Finds the events of other nodes that the events of the node `host` depend on.
+priv fn link_events(
+    mut a: value.Arena
+    mut m: Machine
+    mut events: Vec<Event>
+    nodes: Map<value.Value, u64>
+    logs: [Vec<u64>]
+    host: u64
+) needs { value.Predicates } fails { value.Error } {
+    // The time of each node that is known so far.
+    let known: Vec<Option<value.Value>> = Vec.filled(logs.len(), .Some(a.int(0)))
+    for event in logs[host] {
+        known[host] = events[event].time
+        for other in events[event].domain.clone() {
+            let time = value.select(mut a, events[event].clock, other)?
+            let .Some(from) = nodes.lookup(value.normalize_open(mut a, other)?) else {
+                fail out_of_order(mut m, .Null, "A clock knows a node that has no event in the log.")
+            }
+            let (.Some(before), .Some(now)) = (known[from], time) else {
+                fail out_of_order(mut m, .Null, "A clock has no value for a node of its domain.")
+            }
+            if value.compare_open(mut a, before, now)? != .Less { continue }
+            known[from] = .Some(now)
+            let .Some(number) = integer(a, now) else {
+                fail out_of_order(mut m, .Cast, "The time in a clock should be an integer.")
+            }
+            if number < 1 || number.to_u64() > logs[from].len() {
+                let text = "A clock shows the time $number of a node, but the log has ${logs[from].len()} events of that node."
+                fail out_of_order(mut m, .Other, text)
+            }
+            let cause = logs[from][number.to_u64() - 1]
+            if !events[cause].later.contains(event) {
+                events[cause].later.push(event)
+                events[event].waiting += 1
+            }
+        }
+    }
+}
+
+/// Takes the first event of each node in turn, unless it waits for another one.
+priv fn merge_logs(
+    mut a: value.Arena
+    mut m: Machine
+    mut events: Vec<Event>
+    logs: [Vec<u64>]
+) -> value.Value fails { value.Error } {
+    let taken: Vec<u64> = Vec.filled(logs.len(), 0)
+    let result: Vec<value.Value> = []
+    while result.len() < events.len() {
+        let before = result.len()
+        for host in 0..logs.len() {
+            if taken[host] == logs[host].len() { continue }
+            let event = logs[host][taken[host]]
+            if events[event].waiting > 0 { continue }
+            taken[host] += 1
+            result.push(events[event].entry)
+            for other in events[event].later.clone() { events[other].waiting -= 1 }
+        }
+        if result.len() == before {
+            let text = "CausalOrder found no order: some events of the log depend on each other."
+            fail m.refuse(.OperatorFailed { operator: CAUSAL_ORDER, text })
+        }
+    }
+    a.tuple(result)
+}

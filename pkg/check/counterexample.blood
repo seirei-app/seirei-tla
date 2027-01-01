@@ -1,0 +1,35 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/CounterExample.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the graph without a loop only.
+// Copyright (c) 2022 Microsoft Research. All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// The graph that `TLCExt!CounterExample` stands for in a postcondition. A state is a pair of its number and the record
+/// that is shown for it. `shown` has the fields of each step. An action is a triple of the state before it, the record
+/// of the action and the state after it.
+///
+/// The violations that come after the first one have the field `console`, which keeps some modules from writing them.
+priv fn counterexample_of(
+    run: Run
+    mut bound: model.Model
+    steps: [Step]
+    shown: [Fields]
+    is_first: bool
+) -> value.Value needs { eval.World } {
+    let states: Vec<value.Value> = []
+    let actions: Vec<value.Value> = []
+    for i in 0..steps.len() {
+        // A variable without a value never gets here, because such a state is no end of a behavior for TLC.
+        let fields: Vec<(str, value.Value)> = [(name.clone(), held ?? bound.arena.bool(false)) for (name, held) in shown[i].items]
+        let number = bound.arena.int(steps[i].found.level.to_i32())
+        let state = record(mut bound.arena, bound.strings, fields)
+        states.push(bound.arena.tuple([number, state]))
+        if i == 0 { continue }
+        let taken = if steps[i].action is .Some(at) { described_action(bound, run.actions[at.to_u64()]) } else { unknown_action() }
+        let action = described_value(mut bound.arena, bound.strings, taken)
+        actions.push(bound.arena.tuple([states[i - 1], action, states[i]]))
+    }
+    let fields: Vec<(str, value.Value)> = [("action", bound.arena.set(actions)), ("state", bound.arena.set(states))]
+    if !is_first { fields.push(("console", bound.arena.bool(false))) }
+    record(mut bound.arena, bound.strings, fields)
+}

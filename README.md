@@ -8,7 +8,7 @@ It checks the safety of a model. It explores the states breadth-first with one w
 blood run --release seirei_tla.main -- check -I path/to/library --config path/to/Model.cfg path/to/Spec.tla
 ```
 
-It gives the counts, the behavior and the exit status of TLC: 0 if nothing is wrong, 10 for an assumption or a postcondition, 11 for a deadlock, 12 for an invariant, 13 for an action property, and 14 for an `Assert` in the next-state relation. [`pkg/check`](pkg/check/README.md) has the other statuses and every difference. A model with a temporal property, `SYMMETRY`, `VIEW`, `_PERIODIC` or `_POSSIBLE` is refused with 255 and a message that names the construct.
+It gives the counts, the behavior and the exit status of TLC: 0 if nothing is wrong, 10 for an assumption or a postcondition, 11 for a deadlock, 12 for an invariant, 13 for an action property, and 14 for an `Assert` in the next-state relation. [`pkg/check`](pkg/check/README.md) has the other statuses and every difference. A model with a temporal property, `SYMMETRY`, `VIEW` or `_PERIODIC` is refused with 255 and a message that names the construct.
 
 | Option | Effect |
 |---|---|
@@ -19,6 +19,7 @@ It gives the counts, the behavior and the exit status of TLC: 0 if nothing is wr
 | `--difftrace` | Shows only what changed in each state of a behavior |
 | `--verify-trace` | Evaluates the specification on each behavior that was found, and fails with 255 if it does not allow one |
 | `--seed N`, `--fp N` | Where `RandomElement` starts, and the polynomial for the fingerprints. Both are 0 if you do not give them. |
+| `--allow-programs` | Lets the specification start programs, with `IOExec` and the operators like it. Without it they fail. Only use it for a specification that you trust. |
 | `--metadir FOLDER` | Where states go that do not fit in memory |
 | `--tool` | Writes the messages of TLC's `-tool` mode, for programs that read those |
 
@@ -28,6 +29,8 @@ It gives the counts, the behavior and the exit status of TLC: 0 if nothing is wr
 blood build seirei_tla.main -o seirei-tla
 blood run oracle.main -- compare -- ./seirei-tla check
 ```
+
+The community modules, the library of TLAPS and `Apalache` come with the program, so a specification that extends `SequencesExt` or `TLAPS` needs no other file. [The library](docs/library.md) lists every operator. A specification can read and write files with `Json`, `CSV`, `CBOR` and `IOUtils`.
 
 Four other commands work on a specification. The first one only reads it:
 
@@ -69,6 +72,7 @@ Without `--config` it takes the `.cfg` file next to the module. It gives the con
 
 - [Design principles](docs/design-principles.md) explains how we work: checks over prose, correctness before speed, and evidence in every code PR.
 - [Project goals](docs/project-goals.md) lists the scope, the constraints, and how we test against TLC.
+- [Library modules](docs/library.md) lists the operators of every module that comes with the program.
 - [Empirical research](docs/empirical-research.md) defines the benchmark log format and the baseline plan, and holds the log.
 
 ## Local gate

@@ -17,6 +17,49 @@ pub shareable service World {
     /// The answer of `TLCGet(name)` for a name that TLC itself knows, such as `"level"` or `"distinct"`. `at` tells
     /// which state the expression looks at, and that decides the level.
     fn fact(mut a: value.Arena, name: str, at: Viewpoint) -> Fact;
+
+    // The rest is for the modules beyond the standard ones, such as `Json` and `IOUtils`. A layer that does not know
+    // an operation refuses it, and the evaluation fails.
+
+    /// The content of a file.
+    fn read_file(path: str) -> Vec<u8> fails { std.sys.IoError } { fail std.sys.io(.Denied, path) }
+    fn has_file(path: str) -> bool fails { std.sys.IoError } { fail std.sys.io(.Denied, path) }
+    fn write_file(path: str, bytes: Vec<u8>, how: Writing) fails { std.sys.IoError } { fail std.sys.io(.Denied, path) }
+    /// The names and values of the environment variables.
+    fn environment() -> Option<Vec<(str, str)>> { .None }
+    /// Runs the program `command[0]` with the other entries as its arguments, and waits for its end. `variables` are
+    /// added to the environment. It is `.None` where a specification may not start programs, see `World.Programs`.
+    fn run_program(command: Vec<str>, variables: Vec<(str, str)>) -> Option<Ended> fails { std.sys.IoError } { .None }
+    /// The states from an initial one to the one before the state that the expression looks at, as `search` gives them.
+    /// It is `.None` where no search knows them.
+    fn behavior(mut a: value.Arena, at: Viewpoint) -> Option<Vec<value.Value>> { .None }
+    /// The graph of the last violation for `CounterExample`, a record with the fields `action` and `state` in this order.
+    /// It is `.None` if there is no violation.
+    fn counterexample(mut a: value.Arena) -> Option<value.Value> { .None }
+    /// Whether the search has the next state that the expression looks at already, for `PickSuccessor`.
+    fn knows_next_state() -> bool { false }
+}
+
+/// How `World.write_file` treats a file that is there already, and one that is not.
+@derive(Copy, Eq, Show)
+pub struct Writing {
+    /// Makes a file that is missing. Without it that is an error.
+    pub creates: bool = true
+    /// A file that is there already is an error.
+    pub only_new: bool = false
+    /// Writes after what is there.
+    pub appends: bool = false
+    /// Removes what is there. Without this and `appends`, the new bytes replace as many of the old ones.
+    pub truncates: bool = true
+    /// Makes the folders above it.
+    pub makes_folders: bool = false
+}
+
+/// How a program ended.
+pub struct Ended {
+    pub status: i32
+    pub output: Vec<u8>
+    pub errors: Vec<u8>
 }
 
 /// The state that an expression looks at.
@@ -44,7 +87,8 @@ pub enum Fact {
     Unsupported
 }
 
-/// Prints to the standard output. It knows the facts that hold before a search for states.
+/// Prints to the standard output. It knows the facts that hold before a search for states. `World.Files` and
+/// `World.Programs` add the rest of what is outside.
 pub layer World.Live: World needs { std.sys.Clock, std.sys.Stdio } {
     let numbers: std.sync.Mutex<Map<str, ()>> = std.sync.Mutex.new(no_texts())
     let stopped: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
@@ -65,6 +109,110 @@ pub layer World.Live: World needs { std.sys.Clock, std.sys.Stdio } {
     }
 }
 
+/// Lets a specification read and write files, and see the environment variables `variables`.
+pub layer World.Files(move variables: Vec<(str, str)>): World needs { World, std.sys.Fs } {
+    fn print(text: str) fails { std.sys.IoError } { World.print(text)? }
+    fn seconds() -> i64 { World.seconds() }
+    fn number(text: str) -> u32 { World.number(text) }
+    fn stop() { World.stop() }
+    fn is_stopped() -> bool { World.is_stopped() }
+    fn has_registers() -> bool { World.has_registers() }
+    fn fact(mut a: value.Arena, name: str, at: Viewpoint) -> Fact { World.fact(mut a, name, at) }
+    fn read_file(path: str) -> Vec<u8> fails { std.sys.IoError } { std.sys.Fs.read(path)? }
+    fn has_file(path: str) -> bool fails { std.sys.IoError } { std.sys.Fs.exists(path)? }
+    fn write_file(path: str, bytes: Vec<u8>, how: Writing) fails { std.sys.IoError } { write_as(path, bytes, how)? }
+    fn environment() -> Option<Vec<(str, str)>> { .Some(variables.clone()) }
+    fn run_program(command: Vec<str>, added: Vec<(str, str)>) -> Option<Ended> fails { std.sys.IoError } {
+        World.run_program(command, added)?
+    }
+    fn behavior(mut a: value.Arena, at: Viewpoint) -> Option<Vec<value.Value>> { World.behavior(mut a, at) }
+    fn counterexample(mut a: value.Arena) -> Option<value.Value> { World.counterexample(mut a) }
+    fn knows_next_state() -> bool { World.knows_next_state() }
+}
+
+/// If this fails, opening the file fails too and tells why.
+priv fn make_folder_of(path: str) needs { std.sys.Fs } {
+    if (try std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")) is .Err(_) { return }
+}
+
+priv fn write_as(path: str, bytes: [u8], how: Writing) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if how.makes_folders { make_folder_of(path) }
+    if !how.creates && !how.only_new && !std.sys.Fs.exists(path)? { fail std.sys.io(.NotFound, path) }
+    let opening: std.sys.OpenHow = if how.only_new {
+        .CreateNew
+    } else if how.appends {
+        .Append
+    } else if how.truncates {
+        .Truncate
+    } else {
+        .ReadWriteCreate
+    }
+    let file = std.sys.Fs.open(path, opening)?
+    let written = try std.sys.Fs.write_all(file, bytes)
+    std.sys.Fs.close(move file)?
+    written?
+}
+
+/// Lets a specification start programs if `allowed`, with `IOExec` and the operators like it. Only a person who runs it
+/// can allow that, so no other layer does.
+/// They get the environment variables `variables`.
+pub layer World.Programs(move variables: Vec<(str, str)>, allowed: bool): World needs { World, std.sys.Process } {
+    fn print(text: str) fails { std.sys.IoError } { World.print(text)? }
+    fn seconds() -> i64 { World.seconds() }
+    fn number(text: str) -> u32 { World.number(text) }
+    fn stop() { World.stop() }
+    fn is_stopped() -> bool { World.is_stopped() }
+    fn has_registers() -> bool { World.has_registers() }
+    fn fact(mut a: value.Arena, name: str, at: Viewpoint) -> Fact { World.fact(mut a, name, at) }
+    fn read_file(path: str) -> Vec<u8> fails { std.sys.IoError } { World.read_file(path)? }
+    fn has_file(path: str) -> bool fails { std.sys.IoError } { World.has_file(path)? }
+    fn write_file(path: str, bytes: Vec<u8>, how: Writing) fails { std.sys.IoError } { World.write_file(path, bytes, how)? }
+    fn environment() -> Option<Vec<(str, str)>> { World.environment() }
+    fn run_program(command: Vec<str>, added: Vec<(str, str)>) -> Option<Ended> fails { std.sys.IoError } {
+        if !allowed { return .None }
+        .Some(run_to_end(command, variables, added)?)
+    }
+    fn behavior(mut a: value.Arena, at: Viewpoint) -> Option<Vec<value.Value>> { World.behavior(mut a, at) }
+    fn counterexample(mut a: value.Arena) -> Option<value.Value> { World.counterexample(mut a) }
+    fn knows_next_state() -> bool { World.knows_next_state() }
+}
+
+/// A specification can print more than this only to a file.
+priv const MOST_OUTPUT: u64 = 1073741824
+
+priv fn run_to_end(
+    command: [str]
+    variables: [(str, str)]
+    added: [(str, str)]
+) -> Ended needs { std.sys.Process } fails { std.sys.IoError } {
+    if command.is_empty() { fail std.sys.io(.Invalid, "") }
+    let given = std.sys.command(command[0])
+    given.args = command[1..command.len()].to_vec()
+    let entries: Vec<str> = []
+    for (name, held) in variables {
+        if !std.slice.any(added, { one => one.0 == name }) { entries.push("$name=$held") }
+    }
+    for (name, held) in added { entries.push("$name=$held") }
+    given.env = .Some(entries)
+    if !std.sys.allows_native_spawn() {
+        // Another layer took the place of the system, as in a test. It sees only calls of the service.
+        let result = std.sys.Process.run_status(given)?
+        return Ended { status: status_of(result.status), output: std.bytes.of_str(result.stdout), errors: std.bytes.of_str(result.stderr) }
+    }
+    let result = std.sys.run_bytes(given, MOST_OUTPUT)?
+    if result.truncated { fail std.sys.io(.Invalid, command[0]) }
+    Ended { status: status_of(result.status), output: result.stdout, errors: result.stderr }
+}
+
+priv fn status_of(ended: std.sys.Exit) -> i32 {
+    match ended {
+        .Code { code } => code.to_i32()
+        // What a shell shows, and Java too.
+        .Signal { number } => 128 + number.to_i32()
+        .Unknown => -1
+    }
+}
+
 /// The world while `prepare` runs. TLC has nothing to stop then, so `TLCSet("exit", TRUE)` only has its value.
 /// `with_registers` is false for a search, where TLC has no registers before its workers start.
 layer World.Startup(with_registers: bool): World needs { World } {
@@ -80,6 +228,13 @@ layer World.Startup(with_registers: bool): World needs { World } {
             "level" | "action" | "duration" | "revision" => World.fact(mut a, name, at)
             _ => .Undefined
         }
+    }
+    fn read_file(path: str) -> Vec<u8> fails { std.sys.IoError } { World.read_file(path)? }
+    fn has_file(path: str) -> bool fails { std.sys.IoError } { World.has_file(path)? }
+    fn write_file(path: str, bytes: Vec<u8>, how: Writing) fails { std.sys.IoError } { World.write_file(path, bytes, how)? }
+    fn environment() -> Option<Vec<(str, str)>> { World.environment() }
+    fn run_program(command: Vec<str>, variables: Vec<(str, str)>) -> Option<Ended> fails { std.sys.IoError } {
+        World.run_program(command, variables)?
     }
 }
 

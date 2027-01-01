@@ -1,0 +1,324 @@
+// Values as text and as bytes, files that nobody can trust, and programs that a specification may not start.
+namespace eval
+
+const TRANSFER_MODULES: str = "EXTENDS Integers, Sequences, FiniteSets, TLC, Json, CBOR, IOUtils"
+
+fn answers_in_world_of(extended: str, definitions: str, names: [str]) -> Vec<str> needs { World } fails { Refused } {
+    let lab = lab([("M", "$extended\n$definitions")])?
+    let answers: Vec<str> = []
+    for name in names { answers.push(lab.answer_in_world(name)?) }
+    answers
+}
+
+/// A value of every kind, its JSON text, and what comes back from that text. TLC gave the texts in
+/// `library/JsonWrite.answers` and the values in `library/JsonRead.answers`.
+const KINDS: [(str, str, str); 27] = [
+    ("TRUE", "true", "TRUE"), ("-5", "-5", "-5"), ("2147483647", "2147483647", "2147483647")
+    ("\"a\"", "\"a\"", "\"a\""), ("\"\"", "\"\"", "\"\"")
+    // A model value comes back as a string.
+    ("m", "\"m\"", "\"m\"")
+    ("<<1, \"a\">>", "[1,\"a\"]", "<<1, \"a\">>"), ("<<>>", "[]", "<<>>")
+    ("[b |-> 1, a |-> TRUE]", "{\"b\":1,\"a\":true}", "[b |-> 1, a |-> TRUE]")
+    // A function on strings comes back as a record, and one on other values too, with the printed arguments as names.
+    ("\"b\" :> 1 @@ \"a\" :> 2", "{\"b\":1,\"a\":2}", "[b |-> 1, a |-> 2]")
+    ("[i \\in {7} |-> i]", "{\"7\":7}", "[7 |-> 7]")
+    ("[i \\in {<<1, 2>>} |-> i]", "{\"<<1, 2>>\":[1,2]}", "[<<1, 2>> |-> <<1, 2>>]")
+    ("[i \\in {m} |-> i]", "{\"m\":\"m\"}", "[m |-> \"m\"]")
+    ("[i \\in 1..2 |-> i]", "[1,2]", "<<1, 2>>"), ("2 :> 5 @@ 1 :> 4", "[4,5]", "<<4, 5>>"), ("[i \\in {} |-> i]", "[]", "<<>>")
+    // A set comes back as a tuple with its elements in order.
+    ("{3, 1, 2, 1}", "[1,2,3]", "<<1, 2, 3>>"), ("{}", "[]", "<<>>"), ("1..3", "[1,2,3]", "<<1, 2, 3>>"), ("1..0", "[]", "<<>>")
+    ("SUBSET {1}", "[[],[1]]", "<<<<>>, <<1>>>>"), ("{1} \\X {2}", "[[1,2]]", "<<<<1, 2>>>>")
+    ("[{1} -> {2, 3}]", "[[2],[3]]", "<<<<2>>, <<3>>>>"), ("[a : {1}]", "[{\"a\":1}]", "<<[a |-> 1]>>")
+    ("{x \\in 1..5 : x > 3}", "[4,5]", "<<4, 5>>"), ("UNION {{1}, {2}}", "[1,2]", "<<1, 2>>")
+    ("<<[a |-> {<<m>>, <<>>}], [i \\in 0..1 |-> {}]>>", "[{\"a\":[[],[\"m\"]]},{\"0\":[],\"1\":[]}]", "<<[a |-> <<<<>>, <<\"m\">>>>], [0 |-> <<>>, 1 |-> <<>>]>>")
+]
+
+test "JSON keeps every kind of value as far as TLC does" {
+    let body = "There(file, v) == JsonSerialize(file, <<v>>)\nBack(file) == JsonDeserialize(file)[1]"
+    for i in 0..KINDS.len() {
+        let (expression, text, _) = KINDS[i]
+        body.push("\nT$i == ToJson($expression)\nR$i == IF There(\"$i\", $expression) THEN Back(\"$i\") ELSE 0")
+    }
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+        let lab = lab_with_models(TRANSFER_MODULES, body, ["m"])?
+        provide { World.Live, World.Files([]) } {
+            for i in 0..KINDS.len() {
+                let (expression, text, back) = KINDS[i]
+                let quoted = "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+                let (written, found) = (lab.answer_in_world("T$i")?, lab.answer_in_world("R$i")?)
+                if written != quoted || found != back { dbg("$expression: $written and $found") }
+                assert written == quoted
+                assert found == back
+            }
+        }
+    }
+}
+
+test "JSON refuses what TLC refuses" {
+    let refused: [(str, str); 7] = [
+        ("ToJson(Nat)", "UserValue"), ("ToJson(<<{Int}>>)", "UserValue"), ("ToJson(STRING)", "UserValue"), ("ToJson(Seq({1}))", "UserValue")
+        ("ToJsonArray([a |-> 1])", "RecordValue"), ("ToJsonObject({1})", "SetEnumValue"), ("ToJsonArray(1)", "IntValue")
+    ]
+    for (expression, class) in refused {
+        let found = answer("LOCAL INSTANCE Json\nLOCAL INSTANCE Sequences", expression)?
+        assert found == "! Cannot convert value: unsupported value type tlc2.value.impl.$class"
+    }
+}
+
+// The string numbers are zeros here, and everything else has to be the same byte.
+test "the bytes of IOSerialize are those of TLC, and the file that TLC has read is what it writes now" {
+    provide { std.sys.Host } {
+        let theirs = std.sys.Fs.read(checkout.file("pkg/eval/library/files/tlc.bin")?)?
+        let ours = std.sys.Fs.read(checkout.file("pkg/eval/library/files/seirei.bin")?)?
+        assert ours.len() == theirs.len()
+        for i in 0..ours.len() {
+            if ours[i] == theirs[i] { continue }
+            // `03`, the number in four bytes, and then the place among the variables, which is -1.
+            let is_number = false
+            for back in 1..5 { is_number = is_number || (i >= back && ours[i - back] == 3 && ours[i - back + 5] == 0xFF) }
+            assert is_number && ours[i] == 0
+        }
+        let body = "E == IODeserialize(\"tlc.bin\", FALSE) = IODeserialize(\"seirei.bin\", FALSE)\nF == IOSerialize(IODeserialize(\"seirei.bin\", FALSE), \"new\", FALSE)"
+        provide { std.sys.MemFs } {
+            std.sys.Fs.write("tlc.bin", theirs)?
+            std.sys.Fs.write("seirei.bin", ours)?
+            // The configuration of the writer gives `k1` the number 0, and `m` the number 1.
+            let lab = lab_with_models("EXTENDS Integers, IOUtils", body, ["k1", "m"])?
+            provide { World.Live, World.Files([]) } {
+                assert lab.answer_in_world("E")? == "TRUE"
+                assert lab.answer_in_world("F")? == "TRUE"
+            }
+        }
+    }
+}
+
+/// The module with `body` and the constants `models`, which are model values. They are declared in the other order than
+/// the configuration has them, which must not matter.
+fn lab_with_models(extended: str, body: str, models: [str]) -> Lab fails { Refused } {
+    provide { std.sys.MemFs } {
+        let names = [models[models.len() - 1 - i].clone() for i in 0..models.len()]
+        let written = try write_modules([("M", "$extended\nCONSTANTS ${std.text.join(names, ", ")}\n$body")])
+        assert written is .Ok(_)
+        let spec = sema.load("/spec/M.tla", []) catch { e => fail Refused { message: "sema: $e" } }
+        let strings = value.Strings.new()
+        intern_names(spec, models, mut strings)
+        let arena = value.Arena.new()
+        let given: Vec<(sema.Symbol, Meaning)> = []
+        for name in names {
+            let .Some(constant) = spec.find(spec.root, name) else { fail Refused { message: "no constant" } }
+            given.push((constant, .Value(arena.model(strings.intern(name), strings))))
+        }
+        let program = compile(spec, given, mut arena, strings) catch { e => fail Refused { message: "compile: ${kind_name(e.kind)}" } }
+        Lab { spec, program, arena, strings }
+    }
+}
+
+// TLC goes by the name of the module, so this one stands for the bundled one, whose operators are local.
+const TRACE_MODULE: str = "_TLCTraceSerialize(v, file) == TRUE\n_TLCTraceDeserialize(file) == TRUE"
+
+test "a trace file of TLC can be read, and one written here has the same content" {
+    provide { std.sys.Host } {
+        let theirs = std.sys.Fs.read(checkout.file("pkg/eval/library/files/trace.gz")?)?
+        let value_text = std.sys.Fs.read_text(checkout.file("pkg/eval/library/files/trace.txt")?)?
+        let lab = lab([("M", "EXTENDS Integers, _TLCTrace\nRead == _TLCTraceDeserialize(\"trace.gz\")\nWrite == _TLCTraceSerialize(Read, \"new.gz\")\nAgain == _TLCTraceDeserialize(\"new.gz\") = Read\nNone == _TLCTraceDeserialize(\"none\")"), ("_TLCTrace", TRACE_MODULE)])?
+        provide { std.sys.MemFs, World.Live } {
+            std.sys.Fs.write("trace.gz", theirs)?
+            provide { World.Files([]) } {
+                assert lab.answer_in_world("Read")? == value_text.trim()
+                assert lab.answer_in_world("Write")? == "TRUE"
+                assert lab.answer_in_world("Again")? == "TRUE"
+                assert lab.answer_in_world("None")? == "[]"
+            }
+            let sizes: Vec<u64> = []
+            for name in ["trace.gz", "new.gz"] {
+                let decoder = std.compress.gzip.Decoder.new()
+                let out: Vec<u8> = []
+                let _ = decoder.push_bounded(std.sys.Fs.read(name)?, 0, mut out)?
+                let _ = decoder.finish(mut out)?
+                sizes.push(out.len())
+            }
+            assert sizes[0] == sizes[1]
+        }
+    }
+}
+
+/// Files that lie about their length, refer to what is not there, or nest without end.
+fn hostile_files() -> Vec<Vec<u8>> {
+    let files: Vec<Vec<u8>> = [
+        [], [5], [5, 0x7F, 0xFF, 0xFF, 0xFF], [5, 0x80, 0, 0, 0], [4, 0x7F, 0xFF, 0xFF, 0xFF], [4, 0x80, 0, 0, 0, 1]
+        [7, 0x80, 0, 0, 0], [7, 0x7F, 0xFF], [9, 0x7F, 0xFF, 1], [9, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0, 1], [9, 0, 1, 0, 0x7F, 0xFF, 0xFF, 0xFF, 0x80, 0, 0, 0]
+        [3, 0, 0, 0, 0, 0, 0, 0, 0, 0x7F, 0xFF, 0xFF, 0xFF], [3, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF], [26, 0, 0], [26, 0xFF, 0xFF, 0, 0]
+        // A tuple that holds itself.
+        [7, 0, 1, 26, 0, 0], [21, 0, 5], [21, 0xFF, 0xFF], [23, 0, 0, 0, 1], [0xFF]
+        [0x9A, 0x7F, 0xFF, 0xFF, 0xFF], [0xBB, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], [0x9B, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
+        [0x84, 0x83, 0, 0, 0], [0x1F, 0x8B], [0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3, 0xFF]
+    ]
+    let deep: Vec<u8> = []
+    let arrays: Vec<u8> = []
+    let text: Vec<u8> = []
+    for _ in 0..200000 {
+        deep.push(7)
+        deep.push(0)
+        deep.push(1)
+        arrays.push(0x81)
+        text.push('[')
+    }
+    files.push(deep)
+    files.push(arrays)
+    files.push(text)
+    files
+}
+
+const READERS: [str; 5] = [
+    "IODeserialize(\"f\", FALSE)", "IODeserialize(\"f\", TRUE)", "CBORDeserialize(\"f\")", "JsonDeserialize(\"f\")", "ndJsonDeserialize(\"f\")"
+]
+
+@timeout(ms: 120000)
+test "a broken file is an error and never a crash" {
+    let body = TRANSFER_MODULES.clone()
+    for i in 0..READERS.len() { body.push("\nE$i == ${READERS[i]}") }
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+        let lab = lab([("M", body)])?
+        provide { World.Live, World.Files([]) } {
+            for bytes in hostile_files() {
+                std.sys.Fs.write("f", bytes)?
+                for i in 0..READERS.len() {
+                    let found = lab.answer_in_world("E$i")?
+                    // Nearly everything is a text without quotes to the JSON readers, and one byte can be a number of CBOR.
+                    if !found.starts_with("! ") { assert i >= 3 || (i == 2 && bytes.len() == 1) }
+                }
+            }
+        }
+    }
+}
+
+@timeout(ms: 120000)
+test "changed and cut files end with a value or an error" {
+    provide { std.sys.Host } {
+        let whole = std.sys.Fs.read(checkout.file("pkg/eval/library/files/seirei.bin")?)?
+        let body = "$TRANSFER_MODULES\nE0 == IODeserialize(\"f\", FALSE)\nE1 == CBORDeserialize(\"f\")"
+        let lab = lab([("M", body)])?
+        let random = std.rand.seeded(27)
+        provide { std.sys.MemFs, World.Live, World.Files([]) } {
+            for round in 0..1500 {
+                let bytes = whole.clone()
+                for _ in 0..random.below(4) + 1 { bytes[random.below(bytes.len())] = random.below(256).to_u8() }
+                if round % 3 == 0 { bytes.truncate(random.below(bytes.len())) }
+                std.sys.Fs.write("f", bytes)?
+                for name in ["E0", "E1"] { assert !lab.answer_in_world(name)?.is_empty() }
+            }
+        }
+    }
+}
+
+test "a function on an empty interval at the end of the integers can be written" {
+    let definitions = "E == IOSerialize([i \\in (-2147483647 - 1)..(-2147483647 - 1 - 0) |-> i], \"e\", FALSE) /\\ IODeserialize(\"e\", FALSE)[-2147483647 - 1] < 0\nF == IOSerialize([i \\in -2147483647..(-2147483647 - 1) |-> i], \"e\", FALSE) /\\ IODeserialize(\"e\", FALSE) = <<>>"
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+        provide { World.Live, World.Files([]) } {
+            assert answers_in_world_of(TRANSFER_MODULES, definitions, ["E", "F"])? == ["TRUE", "TRUE"]
+        }
+    }
+}
+
+test "deep values can be written and read up to a limit" {
+    let definitions = "RECURSIVE Deep(_)\nDeep(n) == IF n = 0 THEN 0 ELSE <<Deep(n - 1)>>\nIO(n) == IOSerialize(Deep(n), \"d\", FALSE) /\\ IODeserialize(\"d\", FALSE) = Deep(n)\nCB(n) == FromCBOR(ToCBOR(Deep(n))) = Deep(n)\nA == IO(200)\nB == CB(200)\nC == ToJson(Deep(200)) # \"\"\nD == IO(100000)\nE == CB(100000)\nF == ToJson(Deep(100000)) # \"\""
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+        provide { World.Live, World.Files([]) } {
+            let found = answers_in_world_of(TRANSFER_MODULES, definitions, ["A", "B", "C", "D", "E", "F"])?
+            assert found[0..3] == ["TRUE", "TRUE", "TRUE"]
+            for text in found[3..6] { assert text.contains("nest too deeply") }
+        }
+    }
+}
+
+/// Counts what a specification starts. Everything else is as in `std.sys.Process.Test`.
+shareable service Starts {
+    fn started() -> Vec<str>;
+}
+
+layer Recorder: std.sys.Process, Starts {
+    let commands: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        commands.with { mut all => all.push("${cmd.program} ${std.text.join(cmd.args, " ")}") }
+        std.sys.Output { status: .Code { code: 0 }, stdout: "out", stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { fail std.sys.io(.NotFound, "") }
+    fn pid() -> u32 { 1 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { fail std.os.Errno { code: std.os.ESRCH } }
+    fn ignore_sigpipe() {}
+    fn exit(code: u8) {}
+    fn started() -> Vec<str> { commands.with { mut all => all.clone() } }
+}
+
+const STARTERS: [(str, str); 4] = [
+    ("IOExec", "IOExec(<<\"prog\", \"x\">>)"), ("IOEnvExec", "IOEnvExec([A |-> 1], <<\"prog\", \"x\">>)")
+    ("IOExecTemplate", "IOExecTemplate(<<\"prog\", \"%s\">>, <<\"x\">>)")
+    ("IOEnvExecTemplate", "IOEnvExecTemplate([A |-> 1], <<\"prog\", \"%s\">>, <<\"x\">>)")
+]
+
+/// Every way to reach `start`: as a definition that `prepare` could evaluate, in an instance, as an argument, as an
+/// operator argument, in an action and in `ENABLED`.
+fn ways_to(start: str) -> Lab fails { Refused } {
+    let body = "EXTENDS Integers, TLC, IOUtils\nVARIABLE x\nUsed == $start\nI == INSTANCE Inner WITH c <- $start\nHere == INSTANCE Inner WITH c <- 1\nApply(Op(_), v) == Op(v)\nDirect == $start.stdout\nDefined == Used.stdout\nInstance == Here!Run.stdout\nReplaced == I!Get.stdout\nLambda == Apply(LAMBDA v : $start, 1).stdout\nOnce == TLCEval($start).stdout\nLazy == [i \\in 1..1 |-> $start][1].stdout\nStep == x' = $start.stdout\nCan == ENABLED Step"
+    lab([("M", body), ("Inner", "EXTENDS IOUtils\nCONSTANT c\nGet == c\nRun == $start")])?
+}
+
+const WAYS: [str; 8] = ["Direct", "Defined", "Instance", "Replaced", "Lambda", "Once", "Lazy", "Can"]
+
+/// Whether each way to reach `start` fails because programs are not allowed.
+fn refuses_all(start: str, operator: str) -> bool needs { World } fails { Refused, Error } {
+    let lab = ways_to(start)?
+    prepare(lab.program, mut lab.arena, lab.strings)
+    prepare_search(lab.program, mut lab.arena, lab.strings)
+    let state = lab.arena.tuple([lab.arena.int(0)])
+    for way in WAYS {
+        let failed = try evaluate(lab.program, mut lab.arena, root_named(lab, way)?, .Some(state))
+        let .Err(Error { kind: .ProgramNotAllowed { operator: named }, .. }) = failed else { return false }
+        if named != operator { return false }
+    }
+    let split = actions(lab.program, mut lab.arena, root_named(lab, "Step")?)?
+    let steps = next_states(lab.program, mut lab.arena, split[0], state)
+    (try steps.next(lab.program, mut lab.arena)) is .Err(Error { kind: .ProgramNotAllowed { .. }, .. })
+}
+
+test "a specification starts no program unless it is allowed to" {
+    for (operator, start) in STARTERS {
+        provide { Recorder, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+            // Without the layer, with it, and with the one for files on either side.
+            provide { World.Live } { assert refuses_all(start, operator)? }
+            provide { World.Live, World.Files([]) } { assert refuses_all(start, operator)? }
+            provide { World.Live, World.Programs([], false) } { assert refuses_all(start, operator)? }
+            provide { World.Live, World.Files([]), World.Programs([], false) } { assert refuses_all(start, operator)? }
+            provide { World.Live, World.Programs([], false), World.Files([]) } { assert refuses_all(start, operator)? }
+            assert Starts.started().is_empty()
+            // The recorder does see a program that is allowed, so the lines above prove something.
+            provide { World.Live, World.Files([]), World.Programs([], true) } {
+                let lab = ways_to(start)?
+                assert lab.answer_in_world("Direct")? == "\"out\""
+            }
+            assert Starts.started() == ["prog x"]
+        }
+    }
+}
+
+test "a refused program leaves no trace on the system, and an allowed one does" {
+    provide { std.sys.Host } {
+        let folder = std.test.TempDir.with_prefix("seirei-programs")?
+        defer folder.close_quiet()
+        let mark = "${folder.path()}/mark"
+        let lab = lab([("M", "EXTENDS IOUtils\nE == IOExec(<<\"/bin/sh\", \"-c\", \"echo ran > $mark\">>).exitValue")])?
+        provide { World.Live, World.Files([]), World.Programs([], false) } {
+            assert lab.answer_in_world("E")?.contains("--allow-programs")
+        }
+        assert !std.sys.Fs.exists(mark)?
+        provide { World.Live, World.Files([]), World.Programs([], true) } { assert lab.answer_in_world("E")? == "0" }
+        assert std.sys.Fs.read_text(mark)? == "ran\n"
+    }
+}
+
+test "ToJson has no effect, so a model that uses it counts as one without effects" {
+    let plain = lab([("M", "EXTENDS Json, CBOR, Integers\nE == ToJson(ToCBOR(1))")])?
+    assert !plain.program.has_effects
+    let writes = lab([("M", "EXTENDS Json, Integers\nE == JsonSerialize(\"f\", <<1>>)")])?
+    assert writes.program.has_effects
+}

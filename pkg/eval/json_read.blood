@@ -1,0 +1,410 @@
+// Reads JSON as leniently as TLC does. TLC leaves this to a library. The rules and messages here come from what TLC
+// answers, see `library/JsonRead.tla`. Beyond JSON it takes names and strings without quotes or in single quotes,
+// comments, `;` for `,`, and `=` or `=>` for `:`.
+namespace eval
+
+priv struct JsonFault { priv text: str }
+
+priv enum JsonNode {
+    Null
+    Bool(bool)
+    /// As written. It follows the grammar of JSON.
+    Number(str)
+    Text(Vec<u16>)
+    /// Indices into `JsonTree.nodes`.
+    Array(Vec<u64>)
+    Object(Vec<(Vec<u16>, u64)>)
+}
+
+priv struct JsonTree {
+    priv nodes: Vec<JsonNode>
+    priv root: u64
+}
+
+/// How many arrays and objects may be inside of each other.
+priv const NESTING_LIMIT: u64 = 255
+
+/// A number of this length or more is a string, because it does not fit into the buffer of the library.
+priv const LONGEST_NUMBER: u64 = 1024
+
+/// An array or an object that is not read to its end.
+priv struct JsonOpen {
+    priv is_array: bool
+    priv items: Vec<u64>
+    /// The place of each name in `entries`. A name that comes again keeps its place and gets the new value.
+    priv names: Map<str, u64>
+    priv entries: Vec<(Vec<u16>, u64)>
+    /// The name before the value that comes next. Messages show it until the next name.
+    priv name: Option<Vec<u16>>
+}
+
+priv struct JsonReader {
+    priv units: Vec<u16>
+    priv at: u64
+    /// Counted from 1.
+    priv line: u64
+    /// Where the line starts.
+    priv line_start: u64
+    priv open: Vec<JsonOpen>
+    priv nodes: Vec<JsonNode>
+}
+
+priv fn read_json(text: str) -> JsonTree fails { JsonFault } {
+    let r = JsonReader { units: std.utf16.utf8_to_utf16(text), at: 0, line: 1, line_start: 0, open: [], nodes: [] }
+    // A byte order mark.
+    if r.peek() == .Some(0xFEFF) {
+        r.at = 1
+        r.line_start = 1
+    }
+    let has_value = r.next_or_end()?.is_some()
+    if has_value {
+        r.at -= 1
+        r.skip_guard()
+        has_value = r.next_or_end()?.is_some()
+    }
+    if !has_value {
+        // A text without a value is `null`.
+        r.nodes.push(.Null)
+        return JsonTree { nodes: std.mem.take(mut r.nodes), root: 0 }
+    }
+    r.at -= 1
+    let root = r.document()?
+    // What comes after `null` does not matter.
+    if !(r.nodes[root] is .Null) && r.after_document() {
+        fail r.malformed("Use JsonReader.setStrictness(Strictness.LENIENT) to accept malformed JSON")
+    }
+    JsonTree { nodes: std.mem.take(mut r.nodes), root }
+}
+
+/// The only value of the text, with all that is inside of it.
+fn JsonReader.document(mut r: JsonReader) -> u64 fails { JsonFault } {
+    let done = r.value_or_open()?
+    while true {
+        if done is .None {
+            // The innermost container has room for a value, or ends.
+            let last = r.open.len() - 1
+            done = if r.open[last].is_array { r.array_step()? } else { r.object_step()? }
+            continue
+        }
+        let .Some(node) = done else { continue }
+        if r.open.is_empty() { return node }
+        r.add_to_open(node)
+        done = .None
+    }
+    0
+}
+
+fn JsonReader.add_to_open(mut r: JsonReader, node: u64) {
+    let last = r.open.len() - 1
+    if r.open[last].is_array {
+        r.open[last].items.push(node)
+        return
+    }
+    let name = r.open[last].name.clone() ?? []
+    let key = std.text.from_utf8_lossy(std.utf16.utf16_to_wtf8(name))
+    let count = r.open[last].entries.len()
+    let place = r.open[last].names.ensure(unit_key(name, key), count)
+    if place == count { r.open[last].entries.push((name, node)) } else { r.open[last].entries[place] = (name, node) }
+}
+
+/// Two names with other halves of surrogate pairs have the same `text`, so those count with their numbers.
+priv fn unit_key(units: [u16], text: str) -> str {
+    let strict: Option<str> = try std.utf16.utf16_to_utf8_strict(units)
+    if strict.is_some() { text.clone() } else { "\0${std.text.join(["$unit" for unit in units], " ")}" }
+}
+
+/// Goes on with an array: its next value, or its end.
+fn JsonReader.array_step(mut r: JsonReader) -> Option<u64> fails { JsonFault } {
+    let last = r.open.len() - 1
+    let is_first = r.open[last].items.is_empty()
+    if !is_first {
+        match r.next()? {
+            ']' => return .Some(r.close())
+            ',' | ';' => {}
+            _ => fail r.malformed("Unterminated array")
+        }
+    }
+    let unit = r.next()?
+    if unit == ']' && is_first { return .Some(r.close()) }
+    r.at -= 1
+    // Nothing where a value should be is `null`.
+    if unit == ']' || unit == ',' || unit == ';' { return .Some(r.add(.Null)) }
+    r.value_or_open()?
+}
+
+/// Goes on with an object: its next name and value, or its end.
+fn JsonReader.object_step(mut r: JsonReader) -> Option<u64> fails { JsonFault } {
+    let last = r.open.len() - 1
+    let is_first = r.open[last].entries.is_empty()
+    if !is_first {
+        match r.next()? {
+            '}' => return .Some(r.close())
+            ',' | ';' => {}
+            _ => fail r.malformed("Unterminated object")
+        }
+    }
+    let unit = r.next()?
+    let name: Vec<u16> = []
+    if unit == '"' || unit == '\'' {
+        name = r.quoted(unit)?
+    } else if unit == '}' {
+        if is_first { return .Some(r.close()) }
+        fail r.malformed("Expected name")
+    } else {
+        r.at -= 1
+        if !is_plain(unit) { fail r.malformed("Expected name") }
+        name = r.plain()
+    }
+    r.open[last].name = .Some(name)
+    match r.next()? {
+        ':' => {}
+        '=' => if r.peek() == .Some('>') { r.at += 1 }
+        _ => fail r.malformed("Expected ':'")
+    }
+    r.value_or_open()?
+}
+
+/// Ends the innermost container.
+fn JsonReader.close(mut r: JsonReader) -> u64 {
+    let .Some(done) = r.open.try_pop() else { return 0 }
+    r.add(if done.is_array { .Array(done.items.clone()) } else { .Object(done.entries.clone()) })
+}
+
+fn JsonReader.add(mut r: JsonReader, move node: JsonNode) -> u64 {
+    r.nodes.push(move node)
+    r.nodes.len() - 1
+}
+
+/// Reads a value that is no container, or opens a container and gives none.
+fn JsonReader.value_or_open(mut r: JsonReader) -> Option<u64> fails { JsonFault } {
+    let unit = r.next()?
+    match unit {
+        '[' | '{' => {
+            if r.open.len() >= NESTING_LIMIT { fail r.fault("Nesting limit $NESTING_LIMIT reached", "") }
+            r.open.push(JsonOpen { is_array: unit == '[', items: [], names: Map.new(), entries: [], name: .None })
+            return .None
+        }
+        '"' | '\'' => {
+            let text = r.quoted(unit)?
+            return .Some(r.add(.Text(text)))
+        }
+        ']' | ',' | ';' => fail r.malformed("Unexpected value")
+        _ => {}
+    }
+    r.at -= 1
+    if !is_plain(unit) { fail r.malformed("Expected value") }
+    let units = r.plain()
+    if units.len() <= 5 {
+        match std.text.ascii_lower_str(std.utf16.utf16_to_utf8_lossy(units)) {
+            "null" => return .Some(r.add(.Null))
+            "true" => return .Some(r.add(.Bool(true)))
+            "false" => return .Some(r.add(.Bool(false)))
+            _ => {}
+        }
+    }
+    if units.len() < LONGEST_NUMBER && is_json_number(units) {
+        return .Some(r.add(.Number(std.utf16.utf16_to_utf8_lossy(units))))
+    }
+    .Some(r.add(.Text(units)))
+}
+
+fn JsonReader.peek(r: JsonReader) -> Option<u16> { if r.at < r.units.len() { .Some(r.units[r.at]) } else { .None } }
+
+/// The next unit after spaces and comments, which it takes.
+fn JsonReader.next(mut r: JsonReader) -> u16 fails { JsonFault } {
+    r.next_or_end()? ?? fail JsonFault { text: "java.io.EOFException: End of input${r.location()}" }
+}
+
+fn JsonReader.next_or_end(mut r: JsonReader) -> Option<u16> fails { JsonFault } {
+    while r.peek() is .Some(unit) {
+        r.at += 1
+        if unit == '\n' {
+            r.start_line()
+        } else if unit == '#' || (unit == '/' && r.peek() == .Some('/')) {
+            r.skip_line()
+        } else if unit == '/' && r.peek() == .Some('*') {
+            r.at += 1
+            r.skip_comment()?
+        } else if unit != ' ' && unit != '\r' && unit != '\t' {
+            return .Some(unit)
+        }
+    }
+    .None
+}
+
+fn JsonReader.start_line(mut r: JsonReader) {
+    r.line += 1
+    r.line_start = r.at
+}
+
+fn JsonReader.skip_line(mut r: JsonReader) {
+    while r.peek() is .Some(unit) {
+        r.at += 1
+        if unit == '\n' { return r.start_line() }
+        if unit == '\r' { return }
+    }
+}
+
+fn JsonReader.skip_comment(mut r: JsonReader) fails { JsonFault } {
+    while r.at + 2 <= r.units.len() {
+        if r.units[r.at] == '*' && r.units[r.at + 1] == '/' {
+            r.at += 2
+            return
+        }
+        r.at += 1
+        if r.units[r.at - 1] == '\n' { r.start_line() }
+    }
+    fail r.malformed("Unterminated comment")
+}
+
+/// Skips the line with which some servers keep a browser from running JSON as a script.
+fn JsonReader.skip_guard(mut r: JsonReader) {
+    let guard: [u16; 5] = [')', ']', '}', '\'', '\n']
+    if r.at + 5 > r.units.len() { return }
+    for i in 0..5 {
+        if r.units[r.at + i] != guard[i] { return }
+    }
+    r.at += 5
+}
+
+/// Whether something follows the value. Here a comment counts too.
+fn JsonReader.after_document(mut r: JsonReader) -> bool {
+    while r.peek() is .Some(unit) {
+        r.at += 1
+        if unit == '\n' {
+            r.start_line()
+        } else if unit != ' ' && unit != '\r' && unit != '\t' {
+            return true
+        }
+    }
+    false
+}
+
+/// The units up to one that ends a text without quotes.
+fn JsonReader.plain(mut r: JsonReader) -> Vec<u16> {
+    let start = r.at
+    while r.peek() is .Some(unit) && is_plain(unit) { r.at += 1 }
+    r.units[start..r.at].to_vec()
+}
+
+priv fn is_plain(unit: u16) -> bool {
+    match unit {
+        '/' | '\\' | ';' | '#' | '=' | '{' | '}' | '[' | ']' | ':' | ',' | ' ' | '\t' | '\r' | '\n' | 12 => false
+        _ => true
+    }
+}
+
+/// The text up to `quote`, whose first one is taken already.
+fn JsonReader.quoted(mut r: JsonReader, quote: u16) -> Vec<u16> fails { JsonFault } {
+    let text: Vec<u16> = []
+    while r.peek() is .Some(unit) {
+        r.at += 1
+        if unit == quote { return text }
+        if unit == '\\' {
+            text.push(r.escape()?)
+            continue
+        }
+        if unit == '\n' { r.start_line() }
+        text.push(unit)
+    }
+    fail r.malformed("Unterminated string")
+}
+
+/// The unit that the escape after a `\` stands for.
+fn JsonReader.escape(mut r: JsonReader) -> u16 fails { JsonFault } {
+    let .Some(unit) = r.peek() else { fail r.malformed("Unterminated escape sequence") }
+    r.at += 1
+    match unit {
+        't' => '\t'
+        'n' => '\n'
+        'r' => '\r'
+        'b' => 8
+        'f' => 12
+        '\n' => {
+            r.start_line()
+            unit
+        }
+        '\'' | '"' | '\\' | '/' => unit
+        'u' => {
+            if r.at + 4 > r.units.len() { fail r.malformed("Unterminated escape sequence") }
+            let code: u16 = 0
+            for i in 0..4 {
+                let digit = hex_digit(r.units[r.at + i]) ?? {
+                    let digits = std.utf16.utf16_to_utf8_lossy(r.units[r.at..r.at + 4])
+                    fail r.malformed("Malformed Unicode escape \\u$digits")
+                }
+                code = code * 16 + digit
+            }
+            r.at += 4
+            code
+        }
+        _ => fail r.malformed("Invalid escape sequence")
+    }
+}
+
+priv fn hex_digit(unit: u16) -> Option<u16> {
+    if unit >= '0' && unit <= '9' { return .Some(unit - 48) }
+    if unit >= 'a' && unit <= 'f' { return .Some(unit - 87) }
+    if unit >= 'A' && unit <= 'F' { return .Some(unit - 55) }
+    .None
+}
+
+fn JsonReader.malformed(r: JsonReader, reason: str) -> JsonFault {
+    r.fault(reason, "\nSee https://github.com/google/gson/blob/main/Troubleshooting.md#malformed-json")
+}
+
+fn JsonReader.fault(r: JsonReader, reason: str, advice: str) -> JsonFault {
+    JsonFault { text: "com.google.gson.stream.MalformedJsonException: $reason${r.location()}$advice" }
+}
+
+/// ` at line 1 column 5 path $[1].a`
+fn JsonReader.location(r: JsonReader) -> str {
+    let path = "$$"
+    for container in r.open {
+        if container.is_array {
+            path.push("[${container.items.len()}]")
+        } else {
+            path.push(".")
+            if container.name is .Some(name) { path.push(std.utf16.utf16_to_utf8_lossy(name)) }
+        }
+    }
+    " at line ${r.line} column ${r.at - r.line_start + 1} path $path"
+}
+
+/// `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`
+priv fn is_json_number(units: [u16]) -> bool {
+    let at: u64 = if units.len() > 0 && units[0] == '-' { 1 } else { 0 }
+    let whole = digits_from(units, at)
+    if whole == 0 || (whole > 1 && units[at] == '0') { return false }
+    at += whole
+    if at < units.len() && units[at] == '.' {
+        let fraction = digits_from(units, at + 1)
+        if fraction == 0 { return false }
+        at += 1 + fraction
+    }
+    if at < units.len() && (units[at] == 'e' || units[at] == 'E') {
+        at += 1
+        if at < units.len() && (units[at] == '+' || units[at] == '-') { at += 1 }
+        let exponent = digits_from(units, at)
+        if exponent == 0 { return false }
+        at += exponent
+    }
+    at == units.len()
+}
+
+priv fn digits_from(units: [u16], at: u64) -> u64 {
+    let count: u64 = 0
+    while at + count < units.len() && units[at + count] >= '0' && units[at + count] <= '9' { count += 1 }
+    count
+}
+
+/// The number as a 32-bit integer. As in TLC, one with a point or an exponent is none, whatever its value is.
+priv fn json_integer(digits: str) -> i32 fails { JsonFault } {
+    let number = std.num.parse_i64(digits) catch {
+        _ => fail JsonFault { text: "Cannot convert value: expected a 32-bit integer JSON number, but found $digits" }
+    }
+    if number < std.i32.MIN.to_i64() || number > std.i32.MAX.to_i64() {
+        fail JsonFault { text: "Cannot convert value: expected a 32-bit integer JSON number, but found $digits" }
+    }
+    number.to_i32()
+}

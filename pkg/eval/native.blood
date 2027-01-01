@@ -23,8 +23,16 @@ priv enum Native {
     Primitive(Primitive)
     /// Its last or first parameter is an operator.
     Repeated(Repeated)
-    /// It runs Java code that this package does not have yet.
+    /// It applies the operators that it gets to values of its own choice. See `applying.blood`.
+    Applying(Applying)
+    /// Java code answers for some operands, and the text of the definition for all others.
+    Attempt(Library)
+    /// It decides itself which of its operands it evaluates, and where. See `special.blood`.
+    Special(Special)
+    /// It is refused: this package does not have the Java code, or the definition does not fit it.
     Missing
+    /// The same for a method with the annotation `TLAPlusOperator`.
+    Unwritten
 }
 
 /// The operators of `Sequences`, `FiniteSets`, `Bags` and `TLC` that take values and that TLC has in Java.
@@ -41,54 +49,107 @@ priv enum Standard {
 @derive(Copy, Eq)
 priv enum Repeated { SelectSeq, SortSeq, BagOfAll }
 
-priv const STANDARD: [(str, str, Standard); 31] = [
-    ("Sequences", "Seq", .Seq), ("Sequences", "Len", .Len), ("Sequences", "\\o", .Concat)
-    ("Sequences", "Append", .Append), ("Sequences", "Head", .Head), ("Sequences", "Tail", .Tail)
-    ("Sequences", "SubSeq", .SubSeq)
-    ("FiniteSets", "IsFiniteSet", .IsFiniteSet), ("FiniteSets", "Cardinality", .Cardinality)
-    ("Bags", "IsABag", .IsABag), ("Bags", "BagCardinality", .BagCardinality), ("Bags", "BagIn", .BagIn)
-    ("Bags", "CopiesIn", .CopiesIn), ("Bags", "\\oplus", .BagCup), ("Bags", "\\ominus", .BagDiff)
-    ("Bags", "BagUnion", .BagUnion), ("Bags", "\\sqsubseteq", .SubBagEq), ("Bags", "BagToSet", .BagToSet)
-    ("Bags", "SetToBag", .SetToBag)
-    ("TLC", "Print", .Print), ("TLC", "PrintT", .PrintT), ("TLC", "ToString", .ToString), ("TLC", "Assert", .Assert)
-    ("TLC", "JavaTime", .JavaTime), ("TLC", ":>", .MakeFunction), ("TLC", "@@", .Combine)
-    ("TLC", "Permutations", .Permutations), ("TLC", "RandomElement", .RandomElement)
-    ("TLC", "TLCEval", .TlcEval), ("TLC", "TLCGet", .TlcGet), ("TLC", "TLCSet", .TlcSet)
+priv const STANDARD: [(str, str, str, Standard); 31] = [
+    ("Sequences", "Seq", "0", .Seq), ("Sequences", "Len", "0", .Len), ("Sequences", "\\o", "00", .Concat)
+    ("Sequences", "Append", "00", .Append), ("Sequences", "Head", "0", .Head), ("Sequences", "Tail", "0", .Tail)
+    ("Sequences", "SubSeq", "000", .SubSeq)
+    ("FiniteSets", "IsFiniteSet", "0", .IsFiniteSet), ("FiniteSets", "Cardinality", "0", .Cardinality)
+    ("Bags", "IsABag", "0", .IsABag), ("Bags", "BagCardinality", "0", .BagCardinality), ("Bags", "BagIn", "00", .BagIn)
+    ("Bags", "CopiesIn", "00", .CopiesIn), ("Bags", "\\oplus", "00", .BagCup), ("Bags", "\\ominus", "00", .BagDiff)
+    ("Bags", "BagUnion", "0", .BagUnion), ("Bags", "\\sqsubseteq", "00", .SubBagEq), ("Bags", "BagToSet", "0", .BagToSet)
+    ("Bags", "SetToBag", "0", .SetToBag)
+    ("TLC", "Print", "00", .Print), ("TLC", "PrintT", "0", .PrintT), ("TLC", "ToString", "0", .ToString), ("TLC", "Assert", "00", .Assert)
+    ("TLC", "JavaTime", "", .JavaTime), ("TLC", ":>", "00", .MakeFunction), ("TLC", "@@", "00", .Combine)
+    ("TLC", "Permutations", "0", .Permutations), ("TLC", "RandomElement", "0", .RandomElement)
+    ("TLC", "TLCEval", "0", .TlcEval), ("TLC", "TLCGet", "0", .TlcGet), ("TLC", "TLCSet", "00", .TlcSet)
 ]
 
-/// The definitions that TLC replaces with Java code and that are missing here: a module, and names between
-/// spaces. `Sequences` itself does not define the ones listed for it, only a module of the user with that name can.
-priv const MISSING: [(str, str); 9] = [
-    ("Sequences", " Cons SelectInSeq Insert ")
-    ("TLCExt", " AssertError PickSuccessor ToTrace CounterExample Trace TLCDefer TLCNoOp TLCModelValue TLCCache TLCFP TLCEvalDefinition TLCGetOrDefault ")
-    ("Json", " ToJson ToJsonArray ToJsonObject ndJsonDeserialize JsonDeserialize ndJsonSerialize JsonSerialize ")
-    ("Randomization", " RandomSubset RandomSetOfSubsets RandomSubsetSet ")
-    ("_TLCTrace", " _TLCTraceSerialize _TLCTraceDeserialize _TLCState ")
-    ("_JsonTrace", " _TLCState ")
-    ("_Possible", " _Counts ")
-    ("IOUtils", " Serialize ")
-    ("TransitiveClosure", " Warshall ")
-]
+/// The operators of the modules beyond the standard ones that take values and that TLC has in Java. Each group has a
+/// file with its table and its code.
+@derive(Copy, Eq)
+priv enum Library {
+    Collection(Collection)
+    Graph(GraphOperator)
+    Transfer(Transfer)
+    Checking(Checking)
+}
 
 /// What TLC has for the definition `name` of `module`. TLC goes by these names, also when the module is a
-/// file of the user.
-priv fn native(module: str, name: str, has_integers: bool) -> Option<Native> {
-    if module == "Naturals" || module == "Integers" { return number_operator(name, has_integers) }
-    for (owner, known, operator) in STANDARD {
-        if owner == module && known == name { return .Some(.Primitive(.Standard(operator))) }
+/// file of the user. `shape` has a digit for each parameter of the definition: 0 for a value, and for an operator the
+/// number of its own parameters.
+///
+/// Where the Java method has another number of parameters, TLC takes the text if the method has the annotation
+/// `TLAPlusOperator`. Any other method fails when something applies it, and so does one that gets an operator for a
+/// value or the other way around. All of these are missing here.
+priv fn native(module: str, name: str, shape: str, has_integers: bool) -> Option<Native> {
+    let .Some((wanted, found)) = listed(module, name, has_integers) else { return .None }
+    if shape == wanted { return .Some(found) }
+    if shape.len() != wanted.len() && found.is_annotated() { .None } else { .Some(.Missing) }
+}
+
+/// The shape and the code of the operator with this name.
+priv fn listed(module: str, name: str, has_integers: bool) -> Option<(str, Native)> {
+    if module == "Naturals" || module == "Integers" {
+        let .Some(found) = number_operator(name, has_integers) else { return .None }
+        let shape = match name {
+            "Nat" | "Int" => ""
+            "-." => "0"
+            _ => "00"
+        }
+        return .Some((shape, found))
+    }
+    for (owner, known, shape, operator) in STANDARD {
+        if owner == module && known == name { return .Some((shape.clone(), .Primitive(.Standard(operator)))) }
     }
     match (module, name) {
-        ("Sequences", "SelectSeq") => return .Some(.Repeated(.SelectSeq))
-        ("TLC", "SortSeq") => return .Some(.Repeated(.SortSeq))
-        ("TLC", "Any") => return .Some(.Any)
-        ("Bags", "BagOfAll") => return .Some(.Repeated(.BagOfAll))
-        ("Bags", "EmptyBag") => return .Some(.EmptyBag)
+        ("Sequences", "SelectSeq") => return .Some(("01", .Repeated(.SelectSeq)))
+        ("TLC", "SortSeq") => return .Some(("02", .Repeated(.SortSeq)))
+        ("TLC", "Any") => return .Some(("", .Any))
+        ("Bags", "BagOfAll") => return .Some(("10", .Repeated(.BagOfAll)))
+        ("Bags", "EmptyBag") => return .Some(("", .EmptyBag))
+        ("SVG", "NodesOfDirectedMultiGraph") => return .Some(("000", .Unwritten))
+        ("Sequences", "Cons" | "SelectInSeq" | "Insert") => return .Some(("", .Missing))
         _ => {}
     }
-    for (owner, names) in MISSING {
-        if owner == module && names.contains(" $name ") { return .Some(.Missing) }
+    library(module, name)
+}
+
+/// An operator of a module beyond the standard ones.
+priv fn library(module: str, name: str) -> Option<(str, Native)> {
+    for (owner, known, shape, operator) in COLLECTIONS {
+        if owner == module && known == name { return .Some((shape.clone(), .Primitive(.Library(.Collection(operator))))) }
+    }
+    for (owner, known, shape, operator) in GRAPHS {
+        if owner == module && known == name { return .Some((shape.clone(), .Primitive(.Library(.Graph(operator))))) }
+    }
+    for (owner, known, shape, operator) in TRANSFERS {
+        if owner == module && known == name { return .Some((shape.clone(), .Primitive(.Library(.Transfer(operator))))) }
+    }
+    for (owner, known, shape, operator) in CHECKINGS {
+        if owner == module && known == name { return .Some((shape.clone(), .Primitive(.Library(.Checking(operator))))) }
+    }
+    for (owner, known, shape, operator) in ATTEMPTED {
+        if owner == module && known == name { return .Some((shape.clone(), .Attempt(operator))) }
+    }
+    for (owner, known, shape, operator) in APPLYING {
+        if owner == module && known == name { return .Some((shape.clone(), .Applying(operator))) }
+    }
+    for (owner, known, shape, operator) in SPECIALS {
+        if owner == module && known == name { return .Some((shape.clone(), .Special(operator))) }
     }
     .None
+}
+
+/// Whether the Java method has the annotation `TLAPlusOperator`. The other ones are those of TLC's own modules, and
+/// those that evaluate their operands themselves.
+fn Native.is_annotated(found: Native) -> bool {
+    match found {
+        .Applying(_) | .Unwritten | .Primitive(.Standard(.TlcSet)) => true
+        .Primitive(.Library(.Graph(.Warshall))) => false
+        .Primitive(.Library(.Checking(operator))) => operator is .NoOp | .Fingerprint | .ModelValue | .GetOrDefault | .ToTrace | .Counts
+        .Primitive(.Library(_)) => true
+        _ => false
+    }
 }
 
 priv fn number_operator(name: str, has_integers: bool) -> Option<Native> {
@@ -117,9 +178,38 @@ fn Standard.has_effect(standard: Standard) -> bool {
     standard is .Print | .PrintT | .JavaTime | .RandomElement | .TlcGet | .TlcSet
 }
 
+/// The same for an operator of `library`.
+fn Library.has_effect(library: Library) -> bool {
+    match library {
+        .Collection(_) | .Graph(_) => false
+        .Transfer(operator) => operator.has_effect()
+        .Checking(operator) => operator.has_effect()
+    }
+}
+
+/// Whether it has an effect, or another value later, which decides how often it is evaluated.
+fn Native.has_effect(found: Native) -> bool {
+    match found {
+        .Primitive(.Standard(standard)) => standard.has_effect()
+        .Primitive(.Library(library)) | .Attempt(library) => library.has_effect()
+        .Special(special) => special.has_effect()
+        _ => false
+    }
+}
+
+/// The lowest level that TLC gives the operator, whatever its text says. Only a constant is evaluated before the search.
+fn lowest_level(name: str) -> sema.Level {
+    match name {
+        "TLCGet" | "CounterExample" | "Trace" | "_TLCState" | "_Counts" => .State
+        "IOExec" | "IOEnvExec" | "IOExecTemplate" | "IOEnvExecTemplate" => .State
+        "PickSuccessor" => .Action
+        _ => .Constant
+    }
+}
+
 /// The name of the operator in TLA+.
 fn Standard.symbol(standard: Standard) -> str {
-    for (_, name, operator) in STANDARD {
+    for (_, name, _, operator) in STANDARD {
         if operator == standard { return name.clone() }
     }
     ""

@@ -1,0 +1,251 @@
+// Generates docs/library.md, and holds every operator of the bundled modules to a value that TLC 1.8.0 gave.
+namespace eval
+
+/// Where TLC has no value for an operator, or none that can be recorded: a module, an operator and the reason. `*` stands
+/// for every operator of the module. An entry for an operator that has a recorded value fails the test.
+const WITHOUT_VALUE: [(str, str, str); 26] = [
+    ("Reals", "/", "TLC chooses from `Real`, which cannot be enumerated.")
+    ("Reals", "Infinity", "TLC refuses an unbounded `CHOOSE`.")
+    ("RealTime", "RTBound", "It is a temporal formula.")
+    ("RealTime", "RTnow", "It is a temporal formula.")
+    ("Toolbox", "_TETrace", "TLC chooses from a set that cannot be enumerated.")
+    ("Toolbox", "_TEPosition", "It needs `_TETrace`.")
+    ("NaturalsInduction", "NatInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("NaturalsInduction", "FiniteNatInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("NaturalsInduction_proofs", "NatInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("NaturalsInduction_proofs", "FiniteNatInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("WellFoundedInduction", "WFDefOn", "TLC refuses an unbounded `\\A`.")
+    ("WellFoundedInduction", "OpDefinesFcn", "TLC refuses an unbounded `CHOOSE`.")
+    ("WellFoundedInduction", "WFInductiveUnique", "TLC refuses an unbounded `\\A`.")
+    ("WellFoundedInduction_proofs", "WFDefOn", "TLC refuses an unbounded `\\A`.")
+    ("WellFoundedInduction_proofs", "OpDefinesFcn", "TLC refuses an unbounded `CHOOSE`.")
+    ("WellFoundedInduction_proofs", "WFInductiveUnique", "TLC refuses an unbounded `\\A`.")
+    ("DifferentialEquations", "Integrate", "TLC refuses an unbounded `CHOOSE`.")
+    ("SVG", "NodesOfDirectedMultiGraph", "It is refused here. TLC uses the layout algorithms of a Java library.")
+    ("SequencesExtTheorems", "StrictPrefixesDetermineDef", "TLC refuses an unbounded quantifier.")
+    ("SequencesExtTheorems", "StrictSuffixesDetermineDef", "TLC refuses an unbounded quantifier.")
+    ("SequencesExtTheorems", "TailInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("SequencesExtTheorems", "FrontInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("SequencesExtTheorems_proofs", "StrictPrefixesDetermineDef", "TLC refuses an unbounded quantifier.")
+    ("SequencesExtTheorems_proofs", "StrictSuffixesDetermineDef", "TLC refuses an unbounded quantifier.")
+    ("SequencesExtTheorems_proofs", "TailInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+    ("SequencesExtTheorems_proofs", "FrontInductiveDefHypothesis", "TLC refuses an unbounded `CHOOSE`.")
+]
+
+/// SANY 1.8.0 refuses these modules too: they define an operator of `Bags` again.
+const REFUSED_MODULES: [str; 2] = ["BagsTheorems", "BagsTheorems_proofs"]
+
+struct Listed {
+    name: str
+    parameters: u32
+    is_local: bool
+    implementation: str
+}
+
+/// The operators that the text of `module` defines itself.
+fn operators_of(module: str) -> Vec<Listed> fails { Refused } {
+    provide { std.sys.MemFs } {
+        let written = try write_modules([("All", "EXTENDS $module")])
+        assert written is .Ok(_)
+        let spec = sema.load("/spec/All.tla", []) catch { e => fail Refused { message: "$e" } }
+        let found: Vec<Listed> = []
+        let seen: Set<str> = Set.new()
+        for definition in spec.definitions {
+            if definition.kind != .Operator || definition.origin.is_some() { continue }
+            if spec.modules[definition.module.index.to_u64()].name != module { continue }
+            let name = spec.text(definition.name)
+            // A definition of a `LET` is in no module.
+            if !is_at_top(spec, definition) || !seen.insert(name.clone()) { continue }
+            let implementation = match native_of(spec, definition, true) {
+                .Some(.Missing | .Unwritten) => "refused"
+                .Some(.Attempt(_)) => "native for some operands, else pure TLA+"
+                .Some(_) => "native"
+                .None => "pure TLA+"
+            }
+            found.push(Listed { name, parameters: definition.parameters.count, is_local: definition.local, implementation })
+        }
+        found
+    }
+}
+
+fn is_at_top(spec: sema.Spec, definition: sema.Definition) -> bool {
+    for id in spec.modules[definition.module.index.to_u64()].definitions {
+        if spec.definitions[id.index.to_u64()].place == definition.place { return true }
+    }
+    false
+}
+
+/// `Module!Operator` for each operator that a recorded case with a value names.
+fn recorded_values(folders: [str]) -> Set<str>
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, sema.Error, config.Error }
+{
+    let values: Set<str> = Set.new()
+    let failures: Set<str> = Set.new()
+    for folder in folders {
+        for entry in std.sys.Fs.list(folder)? {
+            if entry.name.ends_with(".answers") {
+                let module = entry.name[0..entry.name.len() - 8].clone()
+                let found: Set<str> = Set.new()
+                add_covered(folder, module, mut found, mut failures)?
+                let settings = config.parse(std.sys.Fs.read("$folder/$module.cfg")?)?
+                for name in found.items() {
+                    // The value of a name that the configuration replaces is not that of the operator.
+                    if !std.slice.any(settings.constants, { one => name.ends_with("!${one.name.text}") }) { values.insert(name.clone()) }
+                }
+            }
+        }
+    }
+    values
+}
+
+/// Adds the operators whose value a recorded model of the checker shows, for those that need a search. Its answer shows
+/// two kinds of values, if no evaluation failed:
+///
+/// - What `PrintT` or `Print` got, in an assumption or a formula of the configuration. The operators that it reaches
+///   through other definitions count too.
+/// - Whether a formula of the configuration holds. So an operator counts if a conjunct of one is a use of it.
+fn add_shown(folder: str, mut values: Set<str>)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, sema.Error, config.Error }
+{
+    for entry in std.sys.Fs.list(folder)? {
+        if !entry.name.ends_with(".cfg") { continue }
+        let name = entry.name[0..entry.name.len() - 4].clone()
+        let settings = std.sys.Fs.read_text(std.path.join(folder, entry.name))?
+        let module = name.clone()
+        for line in settings.lines() { if line.starts_with("\\* MODULE ") { module = line["\\* MODULE ".len()..].trim() } }
+        let text = std.sys.Fs.read_text(std.path.join(folder, "$module.tla"))?
+        // The models for the evaluation and the search itself use only the standard modules.
+        if !std.slice.any(SHOWN_MODULES, { one => text.contains(one) }) { continue }
+        let answer = std.sys.Fs.read_text(std.path.join(folder, "$name.out"))?
+        if std.slice.any(FAILURES, { code => answer.contains("@!@!@STARTMSG $code:") }) { continue }
+        add_values_of_model(std.path.join(folder, "$module.tla"), config.parse(std.bytes.of_str(settings))?, mut values)?
+    }
+}
+
+/// A model of the checker counts if its text names one of these.
+const SHOWN_MODULES: [str; 5] = ["TLCExt", "_Possible", "Randomization", "_TLCTrace", "Export"]
+
+/// The codes of the messages about an evaluation that failed.
+const FAILURES: [str; 7] = ["1000", "2102", "2103", "2105", "2111", "2113", "2405"]
+
+fn add_values_of_model(path: str, settings: config.Config, mut values: Set<str>) needs { std.sys.Fs } fails { sema.Error } {
+    let spec = sema.load(path, [])?
+    let roots: Vec<sema.Place> = []
+    for assumption in spec.assumptions { roots.push(spec.places[assumption.body.index.to_u64()]) }
+    let names: Vec<config.Name> = settings.postconditions.clone()
+    names.append_move(settings.invariants.clone())
+    names.append_move(settings.constraints.clone())
+    names.append_move(settings.action_constraints.clone())
+    for name in names {
+        let .Some(.Definition(id)) = spec.find(spec.root, name.text) else { continue }
+        let .Expr(body) = spec.definitions[id.index.to_u64()].body else { continue }
+        roots.push(spec.places[body.index.to_u64()])
+        let parts: Vec<sema.Expr.Id> = [body]
+        while parts.try_pop() is .Some(part) {
+            match spec.exprs[part.index.to_u64()] {
+                .Conjunction(items) => { for item in spec.expr_lists.items(items) { parts.push(item) } }
+                .Apply { operator: .Definition(used), .. } => { let _ = values.insert(full_name(spec, used)) }
+                _ => {}
+            }
+        }
+    }
+    let reached = places_reached(spec, roots)
+    for i in 0..spec.exprs.len() {
+        let .Apply { operator: .Definition(used), arguments } = spec.exprs[i] else { continue }
+        let name = full_name(spec, used)
+        if name != "TLC!PrintT" && name != "TLC!Print" || !is_inside(spec.places[i], reached) { continue }
+        for argument in spec.arguments.items(arguments) {
+            let .Expr(id) = argument else { continue }
+            for place in places_reached(spec, [spec.places[id.index.to_u64()]]) {
+                for reference in spec.references {
+                    let .Symbol(.Definition(shown)) = reference.target else { continue }
+                    if is_inside(reference.place, [place]) { let _ = values.insert(full_name(spec, shown)) }
+                }
+            }
+        }
+    }
+}
+
+/// `places`, and the bodies of the definitions that they use, and so on.
+fn places_reached(spec: sema.Spec, places: [sema.Place]) -> Vec<sema.Place> {
+    let found = places.to_vec()
+    let seen: Set<u32> = Set.new()
+    let at: u64 = 0
+    while at < found.len() {
+        for reference in spec.references {
+            let .Symbol(.Definition(id)) = reference.target else { continue }
+            if !is_inside(reference.place, [found[at]]) { continue }
+            let definition = original(spec, spec.definitions[id.index.to_u64()])
+            let .Expr(body) = definition.body else { continue }
+            if seen.insert(body.index) { found.push(spec.places[body.index.to_u64()]) }
+        }
+        at += 1
+    }
+    found
+}
+
+fn is_inside(place: sema.Place, around: [sema.Place]) -> bool {
+    std.slice.any(around, { one => one.file == place.file && one.start <= place.start && one.end >= place.end })
+}
+
+fn excuse(module: str, name: str) -> Option<str> {
+    for (owner, operator, reason) in WITHOUT_VALUE {
+        if owner == module && (operator == name || operator == "*") { return .Some(reason.clone()) }
+    }
+    .None
+}
+
+/// A cell of a Markdown table.
+fn cell(text: str) -> str { text.replace("\\", "\\\\").replace("|", "\\|") }
+
+const HEADER: str = "# Library modules\n\nGenerated by `library_table_tests.blood` in `pkg/eval`. Do not edit. To write it again, run this in `pkg/eval`:\n\n```sh\nSEIREI_WRITE_TABLE=1 blood test library_table_tests.blood\n```\n\nThese modules need no file. \"Native\" operators are code of `pkg/eval`, where TLC 1.8.0 has Java code. \"Pure TLA+\" operators are evaluated from the text of the module, as in TLC. \"Refused\" operators fail with an error that names them. \"Recorded\" means that the tests compare a value with one that TLC gave.\n"
+
+@timeout(ms: 600000)
+test "the table of the library is up to date, and every operator in it has a value from TLC" {
+    provide { std.sys.Host } {
+        let recorded = recorded_values([checkout.file("pkg/eval/corpus")?, checkout.file("pkg/eval/library")?])?
+        add_shown(checkout.file("pkg/check/corpus")?, mut recorded)?
+        add_shown(checkout.file("pkg/check/corpus/own")?, mut recorded)?
+        let text = HEADER.clone()
+        let wrong: Vec<str> = []
+        for (title, folder) in [
+            ("Modules of TLC", ""), ("CommunityModules", "community"), ("TLAPS library", "tlaps"), ("Apalache", "apalache")
+        ] {
+            text.push("\n## $title\n")
+            for (module, origin) in sema.bundled_modules() {
+                if origin != folder { continue }
+                text.push("\n### `$module`\n\n")
+                if std.slice.any(REFUSED_MODULES, { one => one == module }) {
+                    text.push("Refused, as by SANY 1.8.0: it defines `CopiesIn`, which `Bags` has too.\n")
+                    continue
+                }
+                let operators = operators_of(module)?
+                if operators.is_empty() {
+                    text.push("No operators, only theorems or declarations.\n")
+                    continue
+                }
+                text.push("| Operator | Parameters | Implementation | Value test |\n|---|---|---|---|\n")
+                for one in operators {
+                    let key = "$module!${one.name}"
+                    let reason = excuse(module, one.name)
+                    let is_recorded = recorded.contains(key)
+                    let tested = if is_recorded { "Recorded" } else { reason ?? "MISSING" }
+                    if is_recorded && reason.is_some() { wrong.push("$key has a value and an excuse") }
+                    if !is_recorded && reason.is_none() && !one.is_local { wrong.push("$key has no value") }
+                    if !is_recorded && reason.is_none() && one.is_local { tested = "Through the operators that use it" }
+                    let shown = if one.is_local { "`${cell(one.name)}` (local)" } else { "`${cell(one.name)}`" }
+                    text.push("| $shown | ${one.parameters} | ${one.implementation} | $tested |\n")
+                }
+            }
+        }
+        let path = checkout.file("docs/library.md")?
+        if std.sys.Env.var("SEIREI_WRITE_TABLE").is_some() { std.sys.write_text(path, text)? }
+        let is_current = (std.sys.Fs.read_text(path) ?? "") == text
+        for entry in wrong { std.sys.Stdio.eprintln(entry) }
+        std.sys.Stdio.eprintln("${wrong.len()} operators without a proper value test, table up to date: $is_current")
+        assert is_current
+        assert wrong.is_empty()
+    }
+}

@@ -103,6 +103,8 @@ priv enum Node {
 pub enum LazyForm {
     /// `SUBSET S`: S.
     Subset,
+    /// `kSubset(size, S)`, the subsets of S with `size` elements: S.
+    SizedSubset { size: i32 },
     /// `[S -> T]`: S and T.
     Functions,
     /// `[a : S, b : T]`: a set for each field name.

@@ -50,11 +50,14 @@ pub const POSTCONDITION_FALSE: u32 = 2404
 
 pub const POSTCONDITION_FAILED: u32 = 2405
 
+/// A predicate of `_POSSIBLE` held in no state and no step.
+pub const POSSIBLE_UNWITNESSED: u32 = 2780
+
 /// The exit status of a run that ends with this code.
 pub fn exit_status(code: u32) -> u8 {
     match code {
         NO_ERROR => 0
-        ASSUMPTION_FALSE | ASSUMPTION_FAILED | POSTCONDITION_FALSE | POSTCONDITION_FAILED => 10
+        ASSUMPTION_FALSE | ASSUMPTION_FAILED | POSTCONDITION_FALSE | POSTCONDITION_FAILED | POSSIBLE_UNWITNESSED => 10
         DEADLOCK => 11
         INVARIANT_VIOLATED_INITIALLY | INVARIANT_VIOLATED => 12
         PROPERTY_VIOLATED_INITIALLY | ACTION_PROPERTY_VIOLATED | ACTION_PROPERTY_FAILED => 13
@@ -75,11 +78,15 @@ priv fn module_code(error: eval.Error) -> u32 {
         .WrongOperand { wording: .Form, .. } => 2182
         .NotComparable { .. } => 2266
         .NotAPredicate { .. } => 2169
+        .NotACount { .. } => 2176
+        .Unchecked { .. } | .Broken { .. } => 2154
         .UnionOfOthers { .. } => 2177
         .Arithmetic(.DivisionByZero) => 2179
         .Arithmetic(.ZeroToTheZero) => 2180
         .Arithmetic(.NotPositive { .. } | .NegativeExponent { .. }) => 2169
-        .Arithmetic(_) | .CountTooBig { .. } => 2178
+        .Arithmetic(_) | .CountTooBig { .. } | .OperatorRefused { operator: "choose", .. } => 2178
+        .OperatorRefused { operator: "TransitiveClosure", .. } => 2157
+        .OperatorRefused { .. } => GENERAL
         .NoCardinality { .. } => 2181
         .NotAnIndex { .. } => 2183
         .EmptySequence { .. } => 2184

@@ -1,0 +1,35 @@
+E1	value	TRUE
+E2	value	FALSE
+E3	value	TRUE
+E4	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+E10	value	{}
+E11	value	1
+E12	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 53, col 5 to line 53, col 28 of module Apalache
+E13	value	5
+E20	value	<<"a", "b">>
+E21	value	<<>>
+E22	value	<<4, 4>>
+E23	error	assert	Argument mismatch in operator application.%0Aline 65, col 27 to line 65, col 29 of module Apalache
+E30	value	<<1, 4, 9>>
+E31	value	<<>>
+E32	value	<<>>
+E33	value	3
+E40	value	<<2, 4, 6>>
+E41	value	<<>>
+E42	error	assert	In applying the function%0A<<1, 2>>,%0Athe first argument is:%0A3%0Awhich is not in its domain.%0A
+E43	value	<<4, 5>>
+E44	error	eval	The third argument of SubSeq must be in the domain of its first argument:%0A<<1>>%0A, but instead it is%0A3
+E50	value	TRUE
+E51	value	{{}, {1}, {2}, {1, 2}}
+E52	value	TRUE
+E60	value	10
+E61	value	<<1, 2, 3>>
+E62	value	7
+E63	error	assert	Attempted to check equality of integer 1 with non-integer:%0A{}
+E70	value	6
+E71	value	<<<<0, 1>>, 2>>
+E72	value	0
+E73	error	assert	Attempted to check equality of integer 5 with non-integer:%0A<<>>
+E80	value	19
+E81	value	5
+E82	value	5

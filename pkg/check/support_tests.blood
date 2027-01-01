@@ -30,7 +30,9 @@ layer Noted: Listener needs { Notes } {
 
 fn one_line(text: str) -> str { text.trim().replace("\n", " | ") }
 
+/// What a model writes stays in memory.
 layer Quiet: eval.World needs { Notes } {
+    let files: std.sync.Mutex<Map<str, Vec<u8>>> = std.sync.Mutex.new(no_files())
     let numbers: std.sync.Mutex<Map<str, ()>> = std.sync.Mutex.new(no_texts())
     let stopped: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
     fn print(text: str) fails { std.sys.IoError } { Notes.add(text) }
@@ -42,7 +44,16 @@ layer Quiet: eval.World needs { Notes } {
     fn fact(mut a: value.Arena, name: str, at: eval.Viewpoint) -> eval.Fact {
         if name == "level" && at == .Blank { .Known(a.int(1)) } else { .Unsupported }
     }
+    fn read_file(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        files.with { mut all => all.lookup(path) } ?? fail std.sys.io(.NotFound, path)
+    }
+    fn has_file(path: str) -> bool fails { std.sys.IoError } { files.with { mut all => all.contains(path) } }
+    fn write_file(path: str, bytes: Vec<u8>, how: eval.Writing) fails { std.sys.IoError } {
+        files.with { mut all => all.insert(path.clone(), bytes.clone()) }
+    }
 }
+
+fn no_files() -> Map<str, Vec<u8>> { Map.new() }
 
 fn no_texts() -> Map<str, ()> { Map.new() }
 
@@ -57,11 +68,15 @@ const DEFAULT: Options = Options { folder: "/run/states", seed: 1 }
 
 /// Checks a module `M` with this body, which extends the usual modules. `settings` is the configuration without `INIT`
 /// and `NEXT`, which it gets if the body defines `Init`.
-fn run_model(body: str, settings: str, options: Options) -> Ran fails { Broken } {
+fn run_model(body: str, settings: str, options: Options) -> Ran fails { Broken } { run_modules(body, settings, options, [])? }
+
+/// The same with more files next to `M.tla`.
+fn run_modules(body: str, settings: str, options: Options, files: [(str, str)]) -> Ran fails { Broken } {
     let text = if body.contains("Init ==") && !settings.contains("INIT") && !settings.contains("SPECIFICATION") { "INIT Init\nNEXT Next\n$settings" } else { settings.clone() }
     provide { std.sys.MemFs, Notes.Live, Noted, Quiet } {
         let summary = try {
             std.sys.Fs.make_dir_all("/spec")?
+            for (name, module) in files { std.sys.write_text("/spec/$name", module)? }
             std.sys.write_text("/spec/M.tla", "---- MODULE M ----\nEXTENDS Integers, Sequences, TLC\n$body\n====\n")?
             let spec = sema.load("/spec/M.tla", []) catch { e => fail Broken { reason: "sema: $e" } }
             let parsed = config.parse(std.bytes.of_str(text)) catch { e => fail Broken { reason: "config: $e" } }

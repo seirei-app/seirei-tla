@@ -44,10 +44,13 @@ pub fn print(mut a: Arena, v: Value, strings: Strings) -> str fails { Error } {
 }
 
 /// Sets of functions, records and tuples print as their elements below this
-/// size, and `SUBSET S` if S has fewer elements than the next one.
+/// size, `SUBSET S` if S has fewer elements than the next one, and
+/// `kSubset(k, S)` below the size after that.
 priv const PRINTED_ELEMENTS: u64 = 2000
 
 priv const PRINTED_BASE: u32 = 7
+
+priv const PRINTED_SUBSETS: u32 = 64
 
 /// `print` for any value.
 pub fn print_open(mut a: Arena, v: Value, strings: Strings) -> str needs { Predicates } fails { Error } {
@@ -171,9 +174,9 @@ priv fn write_lazy(
     defer a.leave(WRITE_LAZY_COST)
     match form {
         .Union => return write_listed(mut a, v, strings, strict, mut out)?,
-        .Subset | .Functions | .Records | .Product => {
+        .Subset | .SizedSubset { .. } | .Functions | .Records | .Product => {
             let few = if strict { has_few_elements(mut a, v, form)? } else { has_few_elements(mut a, v, form) ?? false }
-            if few && form == .Subset {
+            if few && form is .Subset | .SizedSubset { .. } {
                 return write_listed(mut a, v, strings, strict, mut out)?
             }
             // Only listing the elements may fail here, not printing them.
@@ -216,6 +219,9 @@ priv fn has_few_elements(
 ) -> bool needs { Predicates } fails { Error } {
     if form == .Subset {
         return size(mut a, a.item(v, 0))? < PRINTED_BASE
+    }
+    if form is .SizedSubset { .. } {
+        return size(mut a, v)? < PRINTED_SUBSETS
     }
     let count: u64 = 1
     if form == .Functions {
@@ -261,6 +267,11 @@ priv fn write_form(
             let base = a.item(v, 0)
             let grouped = node_at(a, base) is .Interval { .. } | .Lazy { form: .Cup | .Cap | .Diff, .. }
             write_operand(mut a, base, grouped, strings, strict, mut out)?
+        }
+        .SizedSubset { size: wanted } => {
+            out.push("{s \\in SUBSET (")
+            write(mut a, a.item(v, 0), strings, strict, mut out)?
+            out.push(") : Cardinality(s) = $wanted}")
         }
         .Functions => {
             out.push("[")

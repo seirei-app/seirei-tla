@@ -88,6 +88,10 @@ pub enum Error {
     NoFiniteness { value: Value },
     /// A set with more than 2147483647 elements.
     SizeOverflow { set: Value },
+    /// `kSubset(size, S)` has more elements than can be counted, where S has `base`.
+    SubsetsNotCounted { size: i32, base: u32 },
+    /// `kSubset(k, S)` has too many elements to go through.
+    TooManySubsets,
     /// More elements to list than allowed. See `Arena.with_max_set_size`.
     SetTooLarge { limit: u32 },
     /// A field name occurs twice in a set of records.
@@ -264,6 +268,8 @@ priv fn describe(mut a: Arena, e: Error, strings: Strings) -> str needs { Predic
             let gap = if a.view(set) is .Lazy { form: .Product, .. } { " " } else { ":\n" }
             "Overflow when computing the number of elements in$gap${shown_as_is(mut a, set, strings)?}"
         }
+        .SubsetsNotCounted { size: wanted, base } => "k=$wanted and n=$base",
+        .TooManySubsets => "Subset too large.",
         .SetTooLarge { limit } => "Attempted to construct a set with too many elements (>$limit).",
         .RepeatedSetField { name } => {
             "Field name ${a.text(name, strings)} occurs multiple times in set of records."
@@ -357,7 +363,7 @@ priv fn describe_non_element(
         .Interval { .. } => ("value:", "is in the integer interval ", ""),
         .Endless { .. } => ("value:", "is an element of ", "."),
         .Record { .. } => ("element:", "is in the record:\n", ""),
-        .Lazy { form: .Subset, .. } => ("the non-enumerable value", "is element of\n", ""),
+        .Lazy { form: .Subset | .SizedSubset { .. }, .. } => ("the non-enumerable value", "is element of\n", ""),
         .Lazy { form: .Functions, .. } => {
             (" ", "which is not a TLC function value, is in the set of functions:\n", "")
         }
@@ -403,7 +409,7 @@ priv fn describe_part(
     let both = form == .Cup || form == .Cap
     let shown = shown_as_is(mut a, a.item(set, if both { 0 } else { part }), strings)?
     match form {
-        .Subset => {
+        .Subset | .SizedSubset { .. } => {
             "Attempted to compute the value of an expression of form\nSUBSET S, but S is a non-enumerable value:\n$shown"
         }
         .Functions => {

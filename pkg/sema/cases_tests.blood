@@ -190,8 +190,8 @@ fn range_text(error: Error, module: str) -> str needs { std.sys.Fs } {
 
 /// The path of a bundled module names no file.
 fn source_of(path: str) -> Vec<u8> needs { std.sys.Fs } {
-    for (name, text) in BUNDLED {
-        if path == "modules/$name.tla" { return std.bytes.of_str(text) }
+    for (known, text) in BUNDLED {
+        if path == "modules/$known" { return std.bytes.of_str(text) }
     }
     std.sys.Fs.read(path) ?? []
 }

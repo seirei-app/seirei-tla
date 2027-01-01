@@ -1,3 +1,7 @@
+import java.lang.reflect.Method;
+
+import tlc2.overrides.Evaluation;
+import tlc2.overrides.TLAPlusOperator;
 import tlc2.tool.EvalException;
 import tlc2.tool.FingerprintException;
 import tlc2.tool.impl.TLARegistry;
@@ -20,8 +24,10 @@ record Failure(String kind, String text) {
     String message = String.valueOf(root.getMessage());
     if (root instanceof StackOverflowError) return new Failure("overflow", "");
     // TLC refuses to build a set of more than 1,000,000 elements. To a caller this is like `Assert.fail`.
+    // So is the refusal to count or list a `kSubset` that is too large.
     boolean isKnown = root instanceof EvalException || root instanceof TLCRuntimeException
-        || root instanceof WrongInvocationException;
+        || root instanceof WrongInvocationException || root instanceof IllegalArgumentException
+            && message.matches("Subset too large\\.|k=-?\\d+ and n=\\d+");
     String method = null;
     while (message.startsWith(WRAPPER)) {
       int end = message.indexOf(WRAPPER_END);
@@ -34,7 +40,7 @@ record Failure(String kind, String text) {
       if (message.startsWith("Cannot cast ") || message.matches("(?s)class \\S+ cannot be cast to class .*")) {
         return new Failure("cast", operator(method));
       }
-      if (message.matches("(?s)(Cannot (invoke|read|load) |Index -?\\d+ out of bounds).*")) {
+      if (message.matches("(?s)(Cannot (invoke|read|load) |Index -?\\d+ out of bounds|Index: -?\\d+, Size: |/ by zero).*")) {
         return new Failure("crash", operator(method));
       }
     }
@@ -46,9 +52,23 @@ record Failure(String kind, String text) {
     return new Failure(root instanceof EvalException && !isWrapped ? "eval" : "assert", Record.escape(message));
   }
 
-  /** `+` for `public static ... tlc2.module.Integers.Plus(...)`. */
+  /** `+` for `public static ... tlc2.module.Integers.Plus(...)`, and the name in the annotation of a method with one. */
   private static String operator(String method) {
     String path = method.substring(0, method.indexOf('('));
-    return TLARegistry.mapName(path.substring(path.lastIndexOf('.') + 1));
+    path = path.substring(path.lastIndexOf(' ') + 1);
+    int dot = path.lastIndexOf('.');
+    String name = path.substring(dot + 1);
+    try {
+      for (Method candidate : Class.forName(path.substring(0, dot)).getDeclaredMethods()) {
+        if (!candidate.getName().equals(name)) continue;
+        TLAPlusOperator operator = candidate.getAnnotation(TLAPlusOperator.class);
+        if (operator != null) return operator.identifier();
+        Evaluation evaluation = candidate.getAnnotation(Evaluation.class);
+        if (evaluation != null) return evaluation.definition();
+      }
+    } catch (ClassNotFoundException e) {
+      throw new IllegalStateException(e);
+    }
+    return TLARegistry.mapName(name);
   }
 }

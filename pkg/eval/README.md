@@ -69,8 +69,19 @@ An evaluation reaches outside through the service `World`. All workers share one
 | `stop`, `is_stopped` | `TLCSet("exit", TRUE)`. Whoever evaluates has to ask. In `prepare` it stops nothing, as in TLC. |
 | `has_registers` | Whether `TLCSet` has registers to store in. Only `prepare_search` and `actions` go without. |
 | `fact` | `TLCGet("level")`, `TLCGet("distinct")` and the other names that TLC knows itself. Most are about a search for states, and [`check`](../check/README.md) has a layer that knows them. `World.Live` knows the duration, and the level where there is no state. A state carries what it is for `TLCGet`, a `Viewpoint`, into a `'`, an `ENABLED` and every value that captures it. |
+| `read_file`, `has_file`, `write_file` | The operators that use files, such as `JsonDeserialize` and `CSVWrite` |
+| `environment` | `IOEnv` |
+| `run_program` | `IOExec` and the operators like it |
+| `behavior`, `counterexample`, `knows_next_state` | `Trace`, `CounterExample` and `PickSuccessor` of `TLCExt`. Without a search there is no behavior, and a `CounterExample` has no states. |
 
-`World.Live` prints to the standard output and reads the clock.
+`World.Live` prints to the standard output and reads the clock. It refuses everything from `read_file` on, and so does every layer that says nothing about them. Two layers on top of it add the rest:
+
+```blood
+let variables = std.sys.Env.vars()
+provide { eval.World.Live, eval.World.Files(variables.clone()), eval.World.Programs(variables, allowed) } { .. }
+```
+
+`World.Files` reads and writes files. `World.Programs` starts programs, but only if `allowed` is true. A specification can come from anybody, so `seirei-tla` sets it only for the option `--allow-programs`. Without it these operators fail with `ProgramNotAllowed`. A layer that wraps another one has to pass all operations on.
 
 `fact` gets a `Viewpoint`: whether the expression looks at no state, at the current one, or at the next one inside of `'`. The state of an initial predicate does not count, because the predicate still makes it. The answer is a `Fact`. `Undefined` fails like a register that nothing was stored in, and `Unsupported` with the error of that name. While `prepare`, `prepare_search` and `actions` run, only `"level"`, `"action"`, `"duration"` and `"revision"` reach the world. The others are undefined, because TLC has no checker yet at that time.
 
@@ -81,6 +92,21 @@ What belongs to one worker is in its arena: the registers of `TLCSet` and the ra
 `Naturals`, `Integers`, `Sequences`, `FiniteSets`, `Bags` and `TLC` are native where TLC has Java code. `native.blood` lists the operators. TLC goes by the names of the module and the operator, also when the module is a file of the user. `SubBag`, `Reals`, `RealTime` and `Toolbox` are evaluated from their text. So `1 / 2` fails, because `Real` cannot be enumerated.
 
 `TLCEval(e)` keeps its value for good if `e` has the constant level and TLC has no name bound around it. Elsewhere it lists the elements of a set, or the values of a function, each time.
+
+## Library modules
+
+The bundled modules beyond the standard ones, such as `SequencesExt`, `Json` and `TLCExt`, have Java code in TLC for some operators. [The table of the library](../../docs/library.md) lists every operator as native, pure TLA+ or refused. TLC goes by the names of the module and the operator here too.
+
+`native.blood` finds the code for a name. The operators are in groups, and each file has a table with its names:
+
+| File | Operators |
+|---|---|
+| `collections.blood`, `graphs.blood`, `transfer.blood`, `checking.blood` | They take values. |
+| `applying.blood` | They apply the operators that they get, such as a fold. Each is a small state machine, so a fold does not take more of the stack for a longer sequence. |
+| `attempt.blood` | Java answers for some operands, and the text of the definition for the others. |
+| `special.blood` | They decide which of their operands are evaluated. |
+
+Each entry also has the shape of the parameters, so that an operator of the user with the same name does not get code that does not fit it. See [Modules of the user](library/README.md#modules-of-the-user). An operator that TLC has in Java must be in a table, also if it is refused: without an entry its text counts, and that of `CSVWrite` is only `TRUE`.
 
 ## When something is evaluated
 
@@ -106,10 +132,10 @@ Nothing is skipped. Each of these fails with `Error.Kind.Unsupported` when somet
 
 | Construct | Issue |
 |---|---|
-| Operators of other modules that TLC runs in Java, such as `TLCExt`, `Json` and `Randomization`. `MISSING` in `native.blood` lists them. | None yet |
+| Operators of other modules that TLC runs in Java, such as `NodesOfDirectedMultiGraph` of `SVG`. `listed` in `native.blood` names them. | None yet |
 | `TLCGet("revision")`, which describes a build of TLC, and every other name that `World.fact` does not support | None |
 | `TLCSet("pause", TRUE)`, and `TLCGet` and `TLCSet` of a Java property, such as `"-Dname"` | None |
-| `Tail` or `SubSeq` of a string where it cuts a character beyond `U+FFFF` in half | None |
+| `Tail`, `SubSeq`, `ReplaceAllSubSeqs` or `LongestCommonPrefix` of strings where it cuts a character beyond `U+FFFF` in half | None |
 
 The other operators of those modules are evaluated from their text. Temporal formulas fail with TLC's own message. [`model`](../model/README.md) binds a configuration file. A constant that gets no `Meaning` is `Undefined`.
 
@@ -151,7 +177,7 @@ Without `prepare`, a message can differ too. An argument outside of the domain o
 |---|---|---|
 | `MAX_FRAMES` | 400,000 | Expressions, calls and functions inside each other. A recursive operator such as `F(n) == IF n = 0 THEN 0 ELSE 1 + F(n - 1)` can go about 200,000 levels deep. |
 | `value.STACK_BUDGET` | 6 MiB | Lazy values whose evaluation leads to each other, values inside values, `ENABLED` and `\cdot` inside each other, and definitions inside each other that `actions` splits. A filtered set whose condition asks another one can go about 530 levels deep, and an `ENABLED` 370. |
-| `value.MAX_FUNCTION_SIZE` | 16,777,216 | Elements of the domain of a function that gets built, of an interval that `TLCEval` or `SetToBag` lists, and of `Permutations(S)` |
+| `value.MAX_FUNCTION_SIZE` | 16,777,216 | Elements of the domain of a function that gets built, of an interval that `TLCEval` or `SetToBag` lists, of `Permutations(S)`, and of `SimplePath(G)` |
 | `value.DEFAULT_MAX_SET_SIZE` | 1,000,000 | Elements of a set that gets listed, as in TLC |
 
 Beyond the first two an evaluation fails with `TooDeep`, in every build and on every thread. Only `actions` goes on, and takes what is too deep as one action. The evaluator and the search keep their own stacks, and do not call themselves for a part of a formula. Only a lazy value that asks for its elements, an `ENABLED` and a `\cdot` start another evaluation inside the first.
@@ -169,7 +195,11 @@ Beyond the first two an evaluation fails with `TooDeep`, in every build and on e
 | `delay_tests.blood` | What is evaluated, when, and how often |
 | `coverage_tests.blood` | Every operator of the nine standard modules has a value and an error in the corpus, or a reason why TLC has none |
 | `agreement_tests.blood` | The native operators against the text of the standard modules, on generated operands |
+| `collections_tests.blood` | Recursion without end through the operators on sequences, sets and functions, and answers where TLC has none |
+| `transfer_tests.blood` | Values of every kind as JSON, the bytes of `IOSerialize`, broken files, and that no specification starts a program unless it may |
 | `world_tests.blood` | Output, strings made by several workers, registers, and operators of the language as arguments |
+| `graph_differences_tests.blood` | Where the operators on graphs, numbers and drawings differ from TLC on purpose |
+| `shapes_tests.blood` | Operators of the user with the name of one in a table of `native.blood`, but other parameters |
 | `given_tests.blood` | What a configuration gives the names, and definitions that are added later |
 | `recursion_tests.blood` | Recursion without end and deep values, on the main thread and on a worker |
 | `fuzz_tests.blood` | Random expressions end with a value or a message |

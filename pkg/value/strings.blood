@@ -39,6 +39,10 @@ pub fn Strings.text(s: Strings, name: Name) -> view str {
     s.tokens.keys_view()[name.token.to_u64()]
 }
 
+/// The number of `name` in TLC's table of strings, which starts at 1. It is exact for the names before the first that
+/// only one of the two tables has. Those of the configuration come first of all.
+pub fn Name.number(name: Name) -> u32 { name.token + 1 }
+
 /// Names from here on are not in a `Strings`.
 priv const LATE_TOKENS: u32 = 1 << 31
 

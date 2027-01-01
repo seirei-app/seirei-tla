@@ -43,7 +43,7 @@ priv fn alias(
 ) -> Fields needs { Board, eval.World } fails { Failure } {
     let plain = plain_fields(bound, now)
     let .Some(part) = bound.alias else { return plain }
-    run.look(now.level, next.level)
+    look_at(run, now, .Some(next), false)
     let root = eval.Root.Definition(part.formula)
     let found = eval.evaluate_step(bound.program, mut bound.arena, root, now.state, next.state) catch {
         error => {

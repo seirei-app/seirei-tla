@@ -6,6 +6,8 @@ namespace value
 pub enum Register {
     Number { index: u32 },
     Named { name: Name },
+    /// What `TLCCache` keeps for the expression with the number `code`, by the fingerprint of its second operand.
+    Cached { code: u32, print: u64 },
 }
 
 pub fn Arena.set_register(mut a: Arena, register: Register, value: Value) { a.registers.insert(register, value.id) }
@@ -29,10 +31,35 @@ pub fn Arena.seed_random(mut a: Arena, seed: i64) { a.random = scrambled(seed) }
 pub fn Arena.random_below(mut a: Arena, count: u32) -> u32
 requires count > 0
 {
+    (a.random_fraction() * count.to_f64()).to_u32()
+}
+
+/// A random number from 0 up to 1, which it never is: `nextDouble` of the Java class `Random`.
+pub fn Arena.random_fraction(mut a: Arena) -> f64 {
     let high = a.random_bits(26)
     let low = a.random_bits(27)
-    let fraction = ((high << 27) + low).to_f64() / 9007199254740992.0
-    (fraction * count.to_f64()).to_u32()
+    ((high << 27) + low).to_f64() / 9007199254740992.0
+}
+
+/// 64 random bits as a signed number: `nextLong` of the Java class `Random`.
+pub fn Arena.random_long(mut a: Arena) -> i64 {
+    let high = a.random_bits(32).to_u32().to_i32().to_i64()
+    let low = a.random_bits(32).to_u32().to_i32().to_i64()
+    (high << 32).wrapping_add(low)
+}
+
+/// Another random number below `count`: `nextInt(count)` of the Java class `Random`, as its documentation defines it.
+pub fn Arena.random_index(mut a: Arena, count: u32) -> u32
+requires count > 0 && count <= std.i32.MAX.to_u32()
+{
+    if count.popcount() == 1 { return ((a.random_bits(31) * count.to_u64()) >> 31).to_u32() }
+    while true {
+        let bits = a.random_bits(31)
+        let found = bits % count.to_u64()
+        // The numbers in an incomplete last round would favor the small results.
+        if bits - found + (count.to_u64() - 1) <= std.i32.MAX.to_u64() { return found.to_u32() }
+    }
+    0
 }
 
 priv fn Arena.random_bits(mut a: Arena, count: u64) -> u64 {

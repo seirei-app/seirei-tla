@@ -145,9 +145,9 @@ test "each mistake in a formula has TLC's status" {
 }
 
 test "a symmetry set that nothing can evaluate yet gives a warning" {
-    let definitions = "S == INSTANCE TLCExt\nSym == {S!TLCModelValue(\"a\")}"
+    let definitions = "S == INSTANCE TLC\nSym == {S!TLCSet(\"pause\", TRUE)}"
     let model = bound_counter(definitions, "SPECIFICATION Spec SYMMETRY Sym")?
-    assert model.warnings == [.UncheckedSymmetry { name: "Sym", construct: "TLCExt!TLCModelValue" }]
+    assert model.warnings == [.UncheckedSymmetry { name: "Sym", construct: "TLCSet(\"pause\", ..)" }]
     assert model.symmetry is .Some(part) && part.name == "Sym"
 }
 

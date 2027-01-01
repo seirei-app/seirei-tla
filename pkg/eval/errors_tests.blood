@@ -30,7 +30,7 @@ fn kind_of(definitions: str, expression: str) -> str fails { Refused } {
             .UnionOfOthers { .. } => "UnionOfOthers"
             .NoCardinality { .. } => "NoCardinality"
             .NothingToPick { .. } => "NothingToPick"
-            .NotAPredicate { operator, used } => "NotAPredicate $operator $used"
+            .NotAPredicate { operator, used, .. } => "NotAPredicate $operator $used"
             .AssertionFailed { .. } => "AssertionFailed"
             .EmptyRegister { register } => "EmptyRegister $register"
             .SubsetOfNotEnumerable { .. } => "SubsetOfNotEnumerable"
@@ -100,8 +100,9 @@ test "each mistake with a standard operator has its own kind" {
 
 test "operators that TLC has in Java and that are missing here are refused by name" {
     let cases: Vec<(str, str, str)> = [
-        ("TLCExt", "TLCModelValue(\"m\")", "TLCExt!TLCModelValue"), ("Json", "ToJson(1)", "Json!ToJson"),
-        ("Randomization", "RandomSubset(1, {1})", "Randomization!RandomSubset"),
+        ("TLCExt, FiniteSets", "AssertError(\"Attempted to apply the operator overridden by the Java method\\n\", Cardinality({1, TRUE}))", "an AssertError with the signature of a Java method"),
+        ("TLCExt, TLC, SequencesExt", "FoldLeft(TLCCache, 1, <<1>>)", "TLCCache as an argument of an operator"),
+        ("TLCExt, TLC", "AssertError(\"x\", TLCSet(\"pause\", TRUE))", "TLCSet(\"pause\", ..)"),
         ("TLC", "TLCGet(\"distinct\")", "TLCGet(\"distinct\")"), ("TLC", "TLCGet(\"-Dx\")", "TLCGet(\"-Dx\")"),
         ("TLC", "TLCSet(\"-Dx\", 1)", "TLCSet(\"-Dx\", ..)"), ("TLC", "TLCSet(\"pause\", TRUE)", "TLCSet(\"pause\", ..)"),
         ("Sequences", "Tail(\"😀\")", "Tail of a string where it cuts a character in half"),

@@ -35,11 +35,12 @@ priv fn explore(
         let known = run.tally.distinct
         expand(mut run, mut bound, from)?
         if run.checks_deadlock && run.tally.followers == before {
+            let is_first = run.stop.is_none()
             if run.set_error(DEADLOCK, from, false) {
                 report_problem(DEADLOCK, "Deadlock reached.")?
                 print_trace_and_stop(mut run, mut bound, from, .None)?
             }
-            recheck_postconditions(mut run, mut bound, from, .None)?
+            recheck_postconditions(mut run, mut bound, from, .None, is_first)?
         }
         run.degrees.add(run.tally.distinct - known)
     }
@@ -55,10 +56,10 @@ priv fn expand(
     for i in 0..run.actions.len() {
         let search = eval.next_states(bound.program, mut bound.arena, run.actions[i], from.state)
         while true {
-            run.look(from.level, from.level + 1)
+            look_at(run, from, .None, false)
             let found = match try search.next(bound.program, mut bound.arena) {
                 .Ok(.None) => break
-                .Ok(.Some(state)) => Found { state, level: from.level + 1, print: 0, at: .None, complete: true }
+                .Ok(.Some(state)) => Found { state, level: from.level + 1, print: 0, at: .None, number: .None, before: from.number, complete: true }
                 .Err(error) => {
                     if !(error.kind is .Incomplete { .. }) {
                         let failure = failure_of(mut bound, error)
@@ -67,7 +68,7 @@ priv fn expand(
                     }
                     run.tally.followers += 1
                     let .Incomplete { state, .. } = error.kind else { return }
-                    let found = Found { state, level: from.level + 1, print: 0, at: .None, complete: false }
+                    let found = Found { state, level: from.level + 1, print: 0, at: .None, number: .None, before: from.number, complete: false }
                     let text = failure_of(mut bound, error).text
                     refuse_incomplete(mut run, mut bound, from, found, text)?
                     return
@@ -103,6 +104,7 @@ priv fn visit(
             run.tally.distinct += 1
             if !run.replaying { run.tally.depth = std.num.max(run.tally.depth, found.level) }
             found.at = .Some(run.states.record(from.at, print)?)
+            found.number = keep_state(mut bound, found)?
             found.print = print
         }
     }
@@ -152,11 +154,12 @@ priv fn check_step(
             print_checked(mut run, mut bound, from, found, kind, name)?
             return true
         }
+        let is_first = run.stop.is_none()
         if run.set_error(kind.violated(), from, false) {
             report_problem(kind.violated(), text)?
             print_trace_and_stop(mut run, mut bound, from, .Some(found))?
         }
-        if !run.replaying { recheck_postconditions(mut run, mut bound, from, .Some(found))? }
+        if !run.replaying { recheck_postconditions(mut run, mut bound, from, .Some(found), is_first)? }
         return false
     }
     true
@@ -309,7 +312,7 @@ priv fn states_of(
     let list: Vec<Reached> = []
     let search = eval.next_states(bound.program, mut bound.arena, action, from.state)
     while true {
-        run.look(from.level, from.level + 1)
+        look_at(run, from, .None, false)
         let (state, refusal) = match try search.next(bound.program, mut bound.arena) {
             .Ok(.None) => break
             .Ok(.Some(state)) => (state, "")
@@ -319,7 +322,7 @@ priv fn states_of(
                 (state, failure.text)
             }
         }
-        let found = Found { state, level: from.level + 1, print: 0, at: .None, complete: refusal == "" }
+        let found = Found { state, level: from.level + 1, print: 0, at: .None, number: .None, before: from.number, complete: refusal == "" }
         list.push(Reached { found, refusal })
     }
     list

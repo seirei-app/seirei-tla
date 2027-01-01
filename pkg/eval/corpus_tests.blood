@@ -3,7 +3,8 @@ namespace eval
 
 priv const LEAST_CASES: u64 = 300
 
-/// The world of `oracle/Record.java`: nothing is searched, and the level of the only state is 1.
+/// The world of `oracle/Record.java`: nothing is searched, and the level of the only state is 1. `World.Files` and
+/// `World.Programs` add the rest, with files in memory.
 layer World.Recording: World, World.Recorded {
     let output: std.sync.Mutex<str> = std.sync.Mutex.new("")
     let numbers: std.sync.Mutex<Map<str, ()>> = std.sync.Mutex.new(no_texts())
@@ -19,6 +20,9 @@ layer World.Recording: World, World.Recorded {
     fn take_output() -> str { output.with { mut all => std.mem.replace(mut all, "") } }
 }
 
+/// The environment that `oracle/tlc.sh` gives Java.
+const VARIABLES: [(str, str); 2] = [("SEIREI_TEST", "a b"), ("EMPTY", "")]
+
 shareable service World.Recorded {
     /// What was printed since the last call.
     fn take_output() -> str;
@@ -29,18 +33,62 @@ struct Replay {
     mistakes: Vec<str>
 }
 
+/// A module of a folder with recorded answers.
+struct Case {
+    module: str
+    spec: sema.Spec
+    settings: config.Config
+    answers: str
+}
+
 /// `SEIREI_EVAL_CORPUS` names another folder with recorded answers, as `oracle/compare.sh` makes them.
 @timeout(ms: 600000)
 test "every recorded expression has TLC's answer" {
     provide { std.sys.Host } {
         let other = std.sys.Env.var("SEIREI_EVAL_CORPUS")
         let folder = if other is .Some(path) { path.clone() } else { checkout.file("pkg/eval/corpus")? }
-        let replay = replay_folder(folder)?
+        let replay = Replay { cases: 0, mistakes: [] }
+        for case in recorded_cases(folder)? { provide { World.Recording } { replay_answers(case, mut replay) } }
         for mistake in replay.mistakes { std.sys.Stdio.eprintln(mistake) }
         std.sys.Stdio.eprintln("${replay.cases} cases, ${replay.mistakes.len()} mistakes")
         assert replay.mistakes.is_empty()
         assert replay.cases >= (if other is .Some(_) { 1 } else { LEAST_CASES })
     }
+}
+
+/// `SEIREI_EVAL_LIBRARY` names another folder with recorded answers. Each module has the folder `files` of its own, in
+/// memory. The programs that the cases start are real, and live in `/bin` of every system.
+@timeout(ms: 600000)
+test "every recorded expression of a library module has TLC's answer" {
+    provide { std.sys.Host } {
+        let folder = std.sys.Env.var("SEIREI_EVAL_LIBRARY") ?? checkout.file("pkg/eval/library")?
+        let files = given_files(folder)?
+        let replay = Replay { cases: 0, mistakes: [] }
+        for case in recorded_cases(folder)? {
+            provide { std.sys.MemFs } {
+                std.sys.Fs.make_dir_all("files")?
+                for (name, bytes) in files { std.sys.Fs.write("files/$name", bytes)? }
+                provide { World.Recording, World.Files(VARIABLES.to_vec()), World.Programs(VARIABLES.to_vec(), true) } {
+                    replay_answers(case, mut replay)
+                }
+            }
+        }
+        for mistake in replay.mistakes { std.sys.Stdio.eprintln(mistake) }
+        std.sys.Stdio.eprintln("${replay.cases} cases, ${replay.mistakes.len()} mistakes")
+        assert replay.mistakes.is_empty()
+        assert replay.cases > 0
+    }
+}
+
+/// The names and contents of what is in the folder `files` before TLC starts.
+fn given_files(folder: str) -> Vec<(str, Vec<u8>)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let given = std.path.join(folder, "files")
+    let files: Vec<(str, Vec<u8>)> = []
+    if !std.sys.Fs.exists(given)? { return files }
+    for entry in std.sys.Fs.list(given)? {
+        files.push((entry.name.clone(), std.sys.Fs.read(std.path.join(given, entry.name))?))
+    }
+    files
 }
 
 test "the replay reads every kind of answer and notices a wrong one" {
@@ -59,31 +107,31 @@ test "the replay reads every kind of answer and notices a wrong one" {
         std.sys.write_text("/corpus/Small.tla", module)?
         std.sys.write_text("/corpus/Small.cfg", settings)?
         std.sys.write_text("/corpus/Small.answers", std.text.join(answers, "\n"))?
-        let replay = replay_folder("/corpus")?
+        let replay = Replay { cases: 0, mistakes: [] }
+        for case in recorded_cases("/corpus")? { provide { World.Recording } { replay_answers(case, mut replay) } }
         assert replay.cases == 6
         assert replay.mistakes == ["Small!E6\n  TLC:  value\t3\n  here: value\t2"]
     }
 }
 
-fn replay_folder(folder: str) -> Replay
+fn recorded_cases(folder: str) -> Vec<Case>
     needs { std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, sema.Error, config.Error }
 {
-    let replay = Replay { cases: 0, mistakes: [] }
+    let cases: Vec<Case> = []
     for entry in std.sys.Fs.list(folder)? {
         if !entry.name.ends_with(".answers") { continue }
         let module = entry.name[0..entry.name.len() - 8].clone()
-        provide { World.Recording } { replay_module(folder, module, mut replay)? }
+        let spec = sema.load(std.path.join(folder, "$module.tla"), [])?
+        let settings = config.parse(std.sys.Fs.read(std.path.join(folder, "$module.cfg"))?)?
+        let answers = std.sys.Fs.read_text(std.path.join(folder, "$module.answers"))?
+        cases.push(Case { module, spec, settings, answers })
     }
-    replay
+    cases
 }
 
-fn replay_module(folder: str, module: str, mut replay: Replay)
-    needs { std.sys.Fs, World, World.Recorded }
-    fails { std.sys.IoError, std.Malformed, sema.Error, config.Error }
-{
-    let spec = sema.load(std.path.join(folder, "$module.tla"), [])?
-    let settings = config.parse(std.sys.Fs.read(std.path.join(folder, "$module.cfg"))?)?
+fn replay_answers(case: Case, mut replay: Replay) needs { World, World.Recorded } {
+    let Case { module, spec, settings, answers } = case
     let strings = value.Strings.new()
     intern_names(spec, configured_names(settings), mut strings)
     let arena = value.Arena.new()
@@ -94,14 +142,14 @@ fn replay_module(folder: str, module: str, mut replay: Replay)
         return
     }
     prepare(program, mut arena, strings)
-    let lab = Lab { spec, program, arena, strings }
+    let lab = Lab { spec: spec.clone(), program, arena, strings }
     let state = lab.initial_state() catch {
         Refused { message } => {
             replay.mistakes.push("$module has no state: $message")
             return
         }
     }
-    for line in std.sys.Fs.read_text(std.path.join(folder, "$module.answers"))?.lines() {
+    for line in answers.lines() {
         if line.is_empty() { continue }
         let tab = line.find("\t") ?? line.len()
         let name = line[0..tab].clone()
@@ -124,6 +172,12 @@ fn configured_constants(
             && spec.find(spec.root, definition.name.text) is .Some(.Constant(id))
         {
             constants.push((.Constant(id), .Value(build(mut a, mut strings, given))))
+        }
+        if definition.meaning is .Replacement(by)
+            && spec.find(spec.root, definition.name.text) is .Some(replaced)
+            && spec.find(spec.root, by.text) is .Some(.Definition(id))
+        {
+            constants.push((replaced, .Definition(id)))
         }
     }
     constants
@@ -201,11 +255,13 @@ fn Lab.failure(mut lab: Lab, e: Error) -> (str, str) needs { World } {
     match e.kind {
         .TooDeep => ("overflow", "")
         .NotAnInteger { operator, .. } => ("cast", operator.clone())
+        .Broken { operator, crash, .. } => (if crash == .Cast { "cast" } else { "crash" }, operator.clone())
         // A null pointer comes up for what is no function at all, and a class cast for a count that is no integer.
         .NotABag { operator, found, .. } => {
             let is_cast = lab.arena.is_applicable(found) || operator == "BagUnion"
             (if is_cast { "cast" } else { "crash" }, operator.clone())
         }
+        .Unchecked { operator, crash, .. } => (if crash == .Cast { "cast" } else { "crash" }, operator.clone())
         .NothingToPick { set } if !(lab.arena.view(set) is .Interval { .. }) => ("crash", "RandomElement")
         _ => {
             let class = if e.undecided(lab.arena) { "eval" } else { "assert" }

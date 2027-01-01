@@ -110,12 +110,14 @@ fn Writer.function(mut w: Writer, d: u64) -> str {
 
 /// Operators of the standard modules. `#` stands for an operand, `!` and `%` for new names, and `?` for a body that
 /// can use the name at `!`.
-const STANDARD_FORMS: [str; 36] = [
+const STANDARD_FORMS: [str; 44] = [
     "(# \\in Seq(#))", "Len(#)", "(# \\o #)", "Append(#, #)", "Head(#)", "Tail(#)", "SubSeq(#, #, #)", "SelectSeq(#, LAMBDA ! : ?)"
     "IsFiniteSet(#)", "Cardinality(#)", "IsABag(#)", "BagCardinality(#)", "BagIn(#, #)", "CopiesIn(#, #)", "(# (+) #)", "(# (-) #)"
     "BagUnion(#)", "BagUnion({#, #})", "(# \\sqsubseteq #)", "BagToSet(#)", "SetToBag(#)", "BagOfAll(LAMBDA ! : ?, #)", "Print(#, #)"
     "PrintT(#)", "ToString(#)", "Assert(#, #)", "(# :> #)", "(# @@ #)", "Permutations(#)", "SortSeq(#, LAMBDA !, % : ?)", "SortSeq(#, <)"
     "RandomElement(#)", "TLCEval(#)", "TLCGet(#)", "TLCSet(#, #)", "SelectSeq(#, ~)"
+    "AssertError(\"The second argument of \\\\div is 0.\", #)", "TLCCache(#, #)", "TLCFP(#)", "TLCGetOrDefault(#, #)"
+    "TLCGetAndSet(#, +, #, #)", "RandomSubset(2, #)", "RandomSetOfSubsets(2, 1, #)", "RandomSubset(#, #)"
 ]
 
 /// A standard operator. Every other operand is a sequence or a bag, so that more of them fit.
@@ -206,7 +208,7 @@ fn run_module(mut w: Writer, cases: u64) -> Count fails { Refused } {
     }
     provide { std.sys.MemFs } {
         let count = Count { loaded: 0, values: 0 }
-        let written = try write_modules([("M", "EXTENDS Integers, Sequences, FiniteSets, Bags, TLC\n$HELPERS\n${std.text.join(bodies, "\n")}")])
+        let written = try write_modules([("M", "EXTENDS Integers, Sequences, FiniteSets, Bags, TLC, TLCExt, Randomization\n$HELPERS\n${std.text.join(bodies, "\n")}")])
         assert written is .Ok(_)
         match try sema.load("/spec/M.tla", []) {
             .Ok(spec) => provide { World.Recording } { count_answers(move spec, cases, mut count)? }

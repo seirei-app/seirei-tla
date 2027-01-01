@@ -20,7 +20,10 @@ priv fn compile_apply(
 ) -> Code fails { Error } {
     match operator {
         .Builtin(builtin) => {
+            let level_around = c.level
             let operands = compile_operands(spec, mut c, mut a, strings, .None, arguments)?
+            // The action in an `ENABLED` does not count.
+            if builtin == .Enabled { c.level = level_around }
             builtin_code(mut c, mut a, builtin, operands)
         }
         .Constant(id) => {
@@ -31,7 +34,7 @@ priv fn compile_apply(
             .Refused(.Undefined(spec.constants[id.index.to_u64()].name))
         }
         .Variable(id) => {
-            vary(mut c)
+            vary(mut c, .State)
             let name = spec.variables[id.index.to_u64()].name
             if slot_of(c.program, id) is .Some(slot) { .Variable { slot, name } } else { .Refused(.Undefined(name)) }
         }
@@ -53,7 +56,7 @@ priv fn compile_call(
     id: sema.Definition.Id
     arguments: syntax.List<sema.Argument>
 ) -> Code fails { Error } {
-    if spec.levels_of(id).level != .Constant { c.is_above_constant = true }
+    c.raise(spec.levels_of(id).level)
     if hops_to(c, .Definition(id)) is .Some(hops) { return .Bound { hops } }
     if c.program.given.lookup(.Definition(id)) is .Some(given) {
         return compile_given(spec, mut c, mut a, strings, given, arguments)?
@@ -72,8 +75,18 @@ priv fn compile_use(
     may_remember: bool
 ) -> Code fails { Error } {
     use_global(mut c, id)
-    if native_of(spec, spec.definitions[id.index.to_u64()], c.has_integers) is .Some(native) {
+    let found = native_of(spec, spec.definitions[id.index.to_u64()], c.has_integers)
+    if found is .Some(.Primitive(.Library(.Checking(.Trace)))) { c.program.uses_trace = true }
+    if found is .Some(.Special(.PickSuccessor)) { c.program.picks_successors = true }
+    if found is .Some(.Attempt(library)) { return compile_attempt(spec, mut c, mut a, strings, id, library, arguments)? }
+    if found is .Some(native) {
         let kind = c.program.operators[operator_of(c.program, id).to_u64()].kind
+        if kind is .Refused(.NotAnExpression) {
+            if native is .Applying(operator) { return compile_applying(spec, mut c, mut a, strings, operator, arguments)? }
+            if native is .Special(operator) {
+                return compile_special(spec, mut c, mut a, strings, id, operator, arguments)?
+            }
+        }
         if native is .Repeated(operator) && kind is .Refused(.NotAnExpression) {
             return compile_repeated(spec, mut c, mut a, strings, operator, arguments)?
         }
@@ -85,6 +98,19 @@ priv fn compile_use(
             .Body(body) => code_at(c.program, body)
         }
     }
+    compile_plain_use(spec, mut c, mut a, strings, id, arguments, may_remember)?
+}
+
+/// A use of a definition that has its own text.
+priv fn compile_plain_use(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    id: sema.Definition.Id
+    arguments: syntax.List<sema.Argument>
+    may_remember: bool
+) -> Code fails { Error } {
     let list = compile_list(spec, mut c, mut a, strings, .Some(id), arguments)?
     let callee = callee_of(c, id)
     let has_only_uses = !std.slice.any(c.program.arguments.items(list), { argument => !(argument is .Use { .. }) })
@@ -92,6 +118,69 @@ priv fn compile_use(
         return .Definition { callee, uses: list, memo: c.program.memos.lookup(id.index) }
     }
     .Call { callee, arguments: list }
+}
+
+/// The operands are compiled twice: TLC evaluates them for the Java code, and again when the text takes over.
+priv fn compile_attempt(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    id: sema.Definition.Id
+    library: Library
+    arguments: syntax.List<sema.Argument>
+) -> Code fails { Error } {
+    let call = compile_plain_use(spec, mut c, mut a, strings, id, arguments, false)?
+    let otherwise = add_code(mut c, call, spec.definitions[id.index.to_u64()].place)
+    // The parameters of an `INSTANCE` would come first, and TLC takes those for the operands.
+    let source = original(spec, spec.definitions[id.index.to_u64()])
+    if arguments.count != source.parameters.count { return .Refused(.NotAnExpression) }
+    let operands = compile_operands(spec, mut c, mut a, strings, .Some(id), arguments)?
+    .Attempt { library, operands, otherwise }
+}
+
+priv fn compile_applying(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    operator: Applying
+    arguments: syntax.List<sema.Argument>
+) -> Code fails { Error } {
+    let operands: Vec<CodeId> = []
+    let applied: Vec<Argument> = []
+    for i in arguments.start..arguments.start + arguments.count {
+        match spec.arguments[i.to_u64()] {
+            .Expr(id) => operands.push(compile_expr(spec, mut c, mut a, strings, id)?)
+            given => applied.push(compile_argument(spec, mut c, mut a, strings, given)?)
+        }
+    }
+    .Applying {
+        operator, operands: add_all(mut c.program.code_lists, operands)
+        arguments: add_all(mut c.program.arguments, applied)
+    }
+}
+
+/// What `TLCCache` does depends on the level that SANY gives its first operand.
+priv fn compile_special(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    id: sema.Definition.Id
+    operator: Special
+    arguments: syntax.List<sema.Argument>
+) -> Code fails { Error } {
+    let level_around = std.mem.replace(mut c.level, .Constant)
+    let operands = compile_operands(spec, mut c, mut a, strings, .Some(id), arguments)?
+    let level = c.level
+    c.raise(level_around)
+    if operator == .EvalDefinition { c.program.add_reachable(spec) }
+    let chosen: Special = match operator {
+        .Cache(_) => .Cache(level)
+        _ => operator
+    }
+    .Special { operator: chosen, operands }
 }
 
 priv fn compile_repeated(
@@ -117,10 +206,10 @@ priv fn compile_evaluated(
     strings: value.Strings
     arguments: syntax.List<sema.Argument>
 ) -> Code fails { Error } {
-    let was_above = std.mem.replace(mut c.is_above_constant, false)
+    let level_around = std.mem.replace(mut c.level, .Constant)
     let operands = compile_operands(spec, mut c, mut a, strings, .None, arguments)?
-    let is_constant = !c.is_above_constant
-    c.is_above_constant = was_above || !is_constant
+    let is_constant = c.level == .Constant
+    c.raise(level_around)
     if !is_constant { return .Primitive { operator: .Standard(.TlcEval), operands, binds: NO_BINDS } }
     let .Expr(operand) = spec.arguments[arguments.start.to_u64()] else { return .Refused(.NotAnExpression) }
     if c.program.once.lookup(operand.index) is .Some(memo) { return .EvaluatedOnce { operands, memo } }
@@ -155,9 +244,9 @@ priv fn compile_operands(
 ) -> syntax.List<CodeId> fails { Error } {
     let codes: Vec<CodeId> = []
     for i in arguments.start..arguments.start + arguments.count {
-        let was_above = c.is_above_constant
+        let level_around = c.level
         if spec.arguments[i.to_u64()] is .Expr(id) { codes.push(compile_expr(spec, mut c, mut a, strings, id)?) }
-        if !counts(spec, callee, i - arguments.start) { c.is_above_constant = was_above }
+        if !counts(spec, callee, i - arguments.start) { c.level = level_around }
     }
     add_all(mut c.program.code_lists, codes)
 }
@@ -172,9 +261,9 @@ priv fn compile_list(
 ) -> syntax.List<Argument> fails { Error } {
     let list: Vec<Argument> = []
     for i in arguments.start..arguments.start + arguments.count {
-        let was_above = c.is_above_constant
+        let level_around = c.level
         list.push(compile_argument(spec, mut c, mut a, strings, spec.arguments[i.to_u64()])?)
-        if !counts(spec, callee, i - arguments.start) { c.is_above_constant = was_above }
+        if !counts(spec, callee, i - arguments.start) { c.level = level_around }
     }
     add_all(mut c.program.arguments, list)
 }
@@ -229,7 +318,7 @@ priv fn compile_argument(
         c.in_operator_argument = true
         let callee = given_operator(spec, mut c, symbol, given)
         for one in [symbol, if given is .Definition(id) { .Definition(id) } else { symbol }] {
-            if one is .Definition(id) && spec.levels_of(id).level != .Constant { c.is_above_constant = true }
+            if one is .Definition(id) { c.raise(spec.levels_of(id).level) }
         }
         c.in_operator_argument = is_nested
         return .Operator(callee)
@@ -259,8 +348,14 @@ priv fn compile_argument(
             let is_nested = c.in_operator_argument
             c.in_operator_argument = true
             use_global(mut c, id)
-            if spec.levels_of(id).level != .Constant { c.is_above_constant = true }
+            c.raise(spec.levels_of(id).level)
             c.in_operator_argument = is_nested
+            // Only a call of these says which operands they have.
+            let native = native_of(spec, spec.definitions[id.index.to_u64()], c.has_integers)
+            if native is .Some(.Special(_)) {
+                let name = add_text(mut c.program, "${spec.name(.Definition(id))} as an argument of an operator")
+                return .Operator(Callee { operator: add_operator(mut c, name, 0, .Refused(.Unsupported(name))), hops: .None })
+            }
             .Operator(callee_of(c, id))
         }
         .Operator(.Constant(id)) => missing_operator(mut c, spec.constants[id.index.to_u64()].name)
@@ -282,7 +377,7 @@ priv fn missing_operator(mut c: Compiler, name: sema.Text) -> Argument {
 }
 
 priv fn add_operator(mut c: Compiler, name: sema.Text, parameters: u32, kind: Implementation) -> u32 {
-    c.program.operators.push(Operator { name, parameters, instance: .None, definition: .None, is_bound: false, kind })
+    c.program.operators.push(Operator { name, parameters, instance: .None, definition: .None, is_bound: false, has_effect: false, attempt: .None, kind })
     (c.program.operators.len() - 1).to_u32()
 }
 
@@ -323,7 +418,8 @@ priv fn builtin_code(
         .Eventually => return refuse_temporal(mut c, "<>A")
         .PlusArrow => return refuse_temporal(mut c, "a -+-> formula")
     }
-    if operator is .Prime | .Enabled | .Unchanged | .Compose { vary(mut c) }
+    if operator == .Enabled { vary(mut c, .State) }
+    if operator is .Prime | .Unchanged | .Compose { vary(mut c, .Action) }
     .Primitive { operator, operands, binds: NO_BINDS }
 }
 

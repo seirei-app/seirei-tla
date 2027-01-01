@@ -1,0 +1,115 @@
+// Ported from tlaplus/CommunityModules: modules/tlc2/overrides/SequencesExt.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/EvaluatingValue.java
+// Release 202612160103, commit 1208ecff78e617762ca5d85d2bcdd75a06cc7a13, replaceFirstSubSeq and replaceAllSubSeq only.
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, eval only.
+// Copyright (c) 2019 Microsoft Research. All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// The operators that Java code replaces for some operands only. For the others the text of the definition counts.
+priv const ATTEMPTED: [(str, str, str, Library); 4] = [
+    ("SequencesExt", "ReplaceFirstSubSeq", "000", .Collection(.ReplaceFirstSubSeq))
+    ("SequencesExt", "ReplaceAllSubSeqs", "000", .Collection(.ReplaceAllSubSeqs))
+    ("IOUtils", "Serialize", "000", .Transfer(.Serialize)), ("IOUtils", "Deserialize", "00", .Transfer(.Deserialize))
+]
+
+/// The value for `values`, or none if the text has to give it.
+priv fn attempted_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    library: Library
+    values: [value.Value]
+) -> Option<value.Value> needs { value.Predicates, World } fails { value.Error } {
+    match library {
+        .Collection(.ReplaceFirstSubSeq) => replaced_text(p, mut a, mut m, "ReplaceFirstSubSeq", values)?
+        .Collection(.ReplaceAllSubSeqs) => replaced_text(p, mut a, mut m, "ReplaceAllSubSeqs", values)?
+        .Transfer(.Serialize) => serialize(p, mut a, mut m, values)?
+        .Transfer(.Deserialize) => deserialize(p, mut a, mut m, values)?
+        _ => .None
+    }
+}
+
+/// The third string with the first one in the place of the second one. An empty second string is found at the start,
+/// and for `ReplaceAllSubSeqs` before each UTF-16 unit.
+priv fn replaced_text(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    values: [value.Value]
+) -> Option<value.Value> needs { World } fails { value.Error } {
+    let .Some(new) = string_units(p, a, values[0]) else { return .None }
+    let .Some(old) = string_units(p, a, values[1]) else { return .None }
+    let .Some(text) = string_units(p, a, values[2]) else { return .None }
+    let only_first = operator == "ReplaceFirstSubSeq"
+    let units: Vec<u16> = []
+    let at: u64 = 0
+    let count: u64 = 0
+    if old.is_empty() && text.is_empty() { units = new.clone() }
+    while at < text.len() {
+        if (only_first && count > 0) || !starts_at(text, at, old) {
+            units.push(text[at])
+            at += 1
+            continue
+        }
+        count += 1
+        for unit in new { units.push(unit) }
+        at += old.len()
+        if old.is_empty() {
+            units.push(text[at])
+            at += 1
+        }
+    }
+    .Some(string_from(p, mut a, mut m, operator, units)?)
+}
+
+priv fn starts_at(text: [u16], at: u64, part: [u16]) -> bool {
+    if part.len() > text.len() - at { return false }
+    for i in 0..part.len() { if text[at + i] != part[i] { return false } }
+    true
+}
+
+/// What `task` attempts, and its operands. Either it names the operator, or it applies a parameter that stands for it.
+priv fn attempt_of(p: Program, a: value.Arena, task: Task) -> Option<(Library, syntax.List<CodeId>)> {
+    match code_at(p, task.code) {
+        .Attempt { library, operands: items, .. } => .Some((library, items))
+        .CallBound { hops, operands: items, .. } => {
+            let .Operator { code, .. } = a.binding(a.outer(task.env, hops)) else { return .None }
+            let .Some(library) = p.operators[code.to_u64()].attempt else { return .None }
+            .Some((library, items))
+        }
+        _ => .None
+    }
+}
+
+/// Evaluates operand `next`, or finishes `task` when all are there. TLC turns every error in here into one of another
+/// class, also those of the text. See `Error.wrapped`.
+priv fn attempt(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    next: u32
+) -> Focus needs { Log, value.Predicates, World } fails { value.Error } {
+    let .Some((library, items)) = attempt_of(p, a, task) else { fail m.refuse(.NotAnExpression) }
+    if next < items.count { return m.descend(.Attempt { task, next: next + 1 }, task, item_at(p, items, next))? }
+    m.place = place_at(p, task.code)
+    let values = m.take_operands(items.count)
+    a.enter(STANDARD_COST)?
+    defer a.leave(STANDARD_COST)
+    m.is_wrapping = true
+    let found = attempted_value(p, mut a, mut m, library, values)?
+    m.is_wrapping = false
+    if found is .Some(result) { return .Return(result) }
+    m.push(.Fallback)?
+    match code_at(p, task.code) {
+        .Attempt { otherwise, .. } => .Evaluate(Task { code: otherwise, ..task })
+        .CallBound { hops, arguments, .. } => {
+            let .Operator { code, env } = a.binding(a.outer(task.env, hops)) else { fail m.refuse(.NotAnExpression) }
+            call(p, mut a, mut m, task, code, env, arguments)?
+        }
+        _ => fail m.refuse(.NotAnExpression)
+    }
+}

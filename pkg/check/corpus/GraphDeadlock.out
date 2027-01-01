@@ -1,0 +1,85 @@
+@!@!@STARTMSG 2189:0 @!@!@
+Computing initial states...
+@!@!@ENDMSG 2189 @!@!@
+@!@!@STARTMSG 2190:0 @!@!@
+Finished computing initial states: 2 distinct states generated.
+@!@!@ENDMSG 2190 @!@!@
+@!@!@STARTMSG 2114:1 @!@!@
+Deadlock reached.
+@!@!@ENDMSG 2114 @!@!@
+@!@!@STARTMSG 2121:1 @!@!@
+The behavior up to this point is:
+@!@!@ENDMSG 2121 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+1: <Initial predicate>
+/\ x = 0
+/\ y = {1, 2}
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+2: <Next line 8, col 9 to line 8, col 54 of module Graph>
+/\ x = 1
+/\ y = {-1, 0}
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+3: <Next line 8, col 9 to line 8, col 54 of module Graph>
+/\ x = 2
+/\ y = {0, 1}
+
+@!@!@ENDMSG 2217 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+4: <Next line 8, col 9 to line 8, col 54 of module Graph>
+/\ x = 3
+/\ y = {1, 2}
+
+@!@!@ENDMSG 2217 @!@!@
+[ state |->
+      { <<1, [x |-> 0, y |-> {1, 2}]>>,
+        <<2, [x |-> 1, y |-> {-1, 0}]>>,
+        <<3, [x |-> 2, y |-> {0, 1}]>>,
+        <<4, [x |-> 3, y |-> {1, 2}]>> },
+  action |->
+      { << <<1, [x |-> 0, y |-> {1, 2}]>>,
+           [ name |-> "Next",
+             location |->
+                 [ beginLine |-> 8,
+                   beginColumn |-> 9,
+                   endLine |-> 8,
+                   endColumn |-> 54,
+                   module |-> "Graph" ] ],
+           <<2, [x |-> 1, y |-> {-1, 0}]>> >>,
+        << <<2, [x |-> 1, y |-> {-1, 0}]>>,
+           [ name |-> "Next",
+             location |->
+                 [ beginLine |-> 8,
+                   beginColumn |-> 9,
+                   endLine |-> 8,
+                   endColumn |-> 54,
+                   module |-> "Graph" ] ],
+           <<3, [x |-> 2, y |-> {0, 1}]>> >>,
+        << <<3, [x |-> 2, y |-> {0, 1}]>>,
+           [ name |-> "Next",
+             location |->
+                 [ beginLine |-> 8,
+                   beginColumn |-> 9,
+                   endLine |-> 8,
+                   endColumn |-> 54,
+                   module |-> "Graph" ] ],
+           <<4, [x |-> 3, y |-> {1, 2}]>> >> } ]
+<< [x |-> 0, y |-> {1, 2}],
+   [x |-> 1, y |-> {-1, 0}],
+   [x |-> 2, y |-> {0, 1}],
+   [x |-> 3, y |-> {1, 2}] >>
+{"state", "action"}
+FALSE
+@!@!@STARTMSG 2200:0 @!@!@
+Progress(4): 9 states generated, 9 distinct states found, 2 states left on queue.
+@!@!@ENDMSG 2200 @!@!@
+@!@!@STARTMSG 2199:0 @!@!@
+9 states generated, 9 distinct states found, 2 states left on queue.
+@!@!@ENDMSG 2199 @!@!@
+@!@!@STARTMSG 2194:0 @!@!@
+The depth of the complete state graph search is 4.
+@!@!@ENDMSG 2194 @!@!@
+status 11

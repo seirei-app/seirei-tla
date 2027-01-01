@@ -231,7 +231,7 @@ priv layer NotScope: value.Predicates {
     }
 }
 
-priv const LAZY_FORMS: u64 = 9
+priv const LAZY_FORMS: u64 = 10
 
 /// A lazy set of this form with parts that hold a few elements each.
 priv fn World.draw_lazy(
@@ -257,6 +257,7 @@ priv fn World.draw_lazy(
         5 => value.cup(mut w.arena, l, r)?,
         6 => value.cap(mut w.arena, l, r)?,
         7 => value.diff(mut w.arena, l, r)?,
+        8 => w.arena.sized_subset(t.pick(4).to_i32() - 1, parts[0]),
         _ => value.filter(mut w.arena, l, 0, parts[1])?,
     }
 }
@@ -279,6 +280,7 @@ priv fn note_kinds(a: value.Arena, v: value.Value, mut seen: Set<str>) {
         .Range { len, .. } => ("range", len),
         .Lazy { form, len } => (match form {
             .Subset => "subset",
+            .SizedSubset { .. } => "sized subset",
             .Functions => "functions",
             .Records => "records",
             .Product => "product",
@@ -339,7 +341,7 @@ test "every kind of value comes back equal and in normal form" (seed: u64) {
         assert written.contains(kind) && normal.contains(kind)
     }
     for kind in [
-        "record", "subset", "functions", "records", "product", "union", "cup", "cap", "diff", "filter",
+        "record", "subset", "sized subset", "functions", "records", "product", "union", "cup", "cap", "diff", "filter",
     ] {
         assert written.contains(kind)
     }
@@ -507,7 +509,7 @@ test "a lazy set has the bytes of the set that lists its elements" (seed: u64) {
 
 test "bytes and fingerprints are the same exactly for equal states" (seed: u64) {
     let t = std.tape.fresh(seed)
-    let fp = fpset.Fp64.new(0)?
+    let fp = fingerprint.Fp64.new(0)?
     let equals: u64 = 0
     let differs: u64 = 0
     provide { value.Predicates.None } {

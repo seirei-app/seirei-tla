@@ -50,6 +50,11 @@ pub fn member(
         .Endless { which } => is_in_endless(mut a, set, which, element)?,
         .Lazy { form, built, .. } => match form {
             .Subset => is_subset(mut a, set, element)?,
+            .SizedSubset { size: wanted } => {
+                !has_no_subset(mut a, set, wanted)?
+                    && size(mut a, element)? == wanted.to_u32()
+                    && is_subset(mut a, set, element)?
+            }
             .Functions => is_function_in(mut a, set, element)?,
             .Records => is_record_in(mut a, set, element)?,
             .Product => is_tuple_in(mut a, set, element)?,

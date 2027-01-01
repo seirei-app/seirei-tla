@@ -37,11 +37,19 @@ test "facts, registers and an early exit are those of TLC" { provide { std.sys.H
 
 test "values are written as in TLC after they were in the queue" { provide { std.sys.Host } { replay_groups(["Values"], 130)? } }
 
+test "counterexamples and the predicates of _POSSIBLE are those of TLC" { provide { std.sys.Host } { replay_groups(["Graph", "Possible"], 80)? } }
+
+test "the operators of TLCExt and Randomization work in a search as in TLC" { provide { std.sys.Host } { replay_groups(["Ext", "Random", "Pick"], 40)? } }
+
+test "modules of the user with the name of one of TLC get its Java code" { provide { std.sys.Host } { replay_groups(["own/"], 70)? } }
+
+test "the modules that export a counterexample write what TLC writes" { provide { std.sys.Host } { replay_groups(["Export"], 18)? } }
+
 test "every case of the corpus belongs to a test" {
     provide { std.sys.Host } {
         let groups = ["Counts", "Verdicts", "Several", "ErrorsInvariant", "ErrorsProperty", "ErrorsPost", "ErrorsAlias", "ErrorsInit"
             "ErrorsNext", "ErrorsImplied", "ErrorsConstraint", "ErrorsAction", "ErrorsStep", "States", "Traces", "Facts", "Registers"
-            "Exit", "Values", "Levels"]
+            "Exit", "Values", "Levels", "Graph", "Possible", "Ext", "Random", "Pick", "own/", "Export"]
         let lost = [name.clone() for name in case_names()? if !std.slice.any(groups, { group => name.starts_with(group) })]
         assert lost.is_empty()
     }
@@ -54,15 +62,16 @@ fn replay_groups(
 ) needs { std.sys.Fs, std.sys.Stdio } fails { Broken, checkout.Outside, std.sys.IoError, std.Malformed } {
     let mistakes: Vec<str> = []
     let runs: u64 = 0
+    let modules = modules_in("")?
+    let own = modules_in("own")?
     for name in case_names()? {
         if !std.slice.any(groups, { group => name.starts_with(group) }) { continue }
         let one = read_case(name)?
-        let module = read_corpus("${one.module}.tla")?
         for goes_on in [false, true] {
             runs += 1
             let suffix = if goes_on && std.sys.Fs.exists(corpus_file("$name.continue")?)? { "continue" } else { "out" }
             let wanted = recorded_answer(read_corpus("$name.$suffix")?)?
-            let difference = difference_of(one, goes_on, wanted, run_case(one, module, goes_on)?)
+            let difference = difference_of(one, goes_on, wanted, run_case(one, if name.starts_with("own/") { own } else { modules }, goes_on)?)
             if difference != "" { mistakes.push("$name, goes on: $goes_on, $difference") }
         }
     }
@@ -79,10 +88,21 @@ fn read_corpus(name: str) -> str needs { std.sys.Fs } fails { checkout.Outside, 
     std.sys.Fs.read_text(corpus_file(name)?)?
 }
 
+/// The modules in a folder of the corpus, with their names.
+fn modules_in(folder: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { checkout.Outside, std.sys.IoError, std.Malformed } {
+    let found: Vec<(str, str)> = []
+    for entry in std.sys.Fs.list(corpus_file(folder)?)? {
+        if entry.name.ends_with(".tla") { found.push((entry.name.clone(), read_corpus(std.path.join(folder, entry.name))?)) }
+    }
+    found
+}
+
 fn case_names() -> Vec<str> needs { std.sys.Fs } fails { checkout.Outside, std.sys.IoError } {
     let names: Vec<str> = []
-    for entry in std.sys.Fs.list(corpus_file("")?)? {
-        if entry.name.ends_with(".cfg") { names.push(entry.name[0..entry.name.len() - 4].clone()) }
+    for folder in ["", "own/"] {
+        for entry in std.sys.Fs.list(corpus_file(folder)?)? {
+            if entry.name.ends_with(".cfg") { names.push("$folder${entry.name[0..entry.name.len() - 4]}") }
+        }
     }
     names.sort()
     names
@@ -90,7 +110,8 @@ fn case_names() -> Vec<str> needs { std.sys.Fs } fails { checkout.Outside, std.s
 
 fn read_case(name: str) -> Case needs { std.sys.Fs } fails { checkout.Outside, std.sys.IoError, std.Malformed } {
     let settings = read_corpus("$name.cfg")?
-    let result = Case { name: name.clone(), module: name.clone(), options: [], settings: settings.clone() }
+    let module = if name.starts_with("own/") { name["own/".len()..].clone() } else { name.clone() }
+    let result = Case { name: name.clone(), module, options: [], settings: settings.clone() }
     for line in settings.split("\n") {
         if line.starts_with("\\* MODULE ") { result.module = line["\\* MODULE ".len()..].trim() }
         if line.starts_with("\\* OPTIONS ") { result.options = line["\\* OPTIONS ".len()..].trim().split(" ") }
@@ -98,13 +119,13 @@ fn read_case(name: str) -> Case needs { std.sys.Fs } fails { checkout.Outside, s
     result
 }
 
-fn run_case(one: Case, module: str, goes_on: bool) -> Answer fails { Broken } {
+fn run_case(one: Case, modules: [(str, str)], goes_on: bool) -> Answer fails { Broken } {
     let options = Options {
         check_deadlock: !one.options.contains("-deadlock"), only_changes: one.options.contains("-difftrace"), goes_on
         fingerprint_memory: 1048576, ..DEFAULT
     }
     provide { std.sys.MemFs, Notes.Live, NotedCodes, Quiet } {
-        let status = try { run_files(one.module, module, one.settings, options)? } catch {
+        let status = try { run_files(one.module, modules, one.settings, options)? } catch {
             Broken { reason } => fail Broken { reason: "${one.name}: $reason" }
             std.sys.IoError { path, .. } => fail Broken { reason: "${one.name}: file system: $path" }
         }
@@ -118,12 +139,12 @@ fn run_case(one: Case, module: str, goes_on: bool) -> Answer fails { Broken } {
 /// Does what the command does, and gives the exit status.
 fn run_files(
     name: str
-    module: str
+    modules: [(str, str)]
     settings: str
     options: Options
 ) -> u8 needs { eval.World, Listener, std.sys.Fs } fails { Broken, std.sys.IoError } {
     std.sys.Fs.make_dir_all("/spec")?
-    std.sys.write_text("/spec/$name.tla", module)?
+    for (file, text) in modules { std.sys.write_text("/spec/$file", text)? }
     let spec = sema.load("/spec/$name.tla", []) catch { e => fail Broken { reason: "sema: $e" } }
     let parsed = config.parse(std.bytes.of_str(settings)) catch { e => fail Broken { reason: "config: $e" } }
     let bound = model.bind(move spec, parsed) catch {
@@ -271,7 +292,7 @@ test "a planted difference of each kind is found" {
     provide { std.sys.Host } {
         let one = read_case("ErrorsInvariantComparison")?
         let wanted = recorded_answer(read_corpus("${one.name}.out")?)?
-        let found = run_case(one, read_corpus("${one.module}.tla")?, false)?
+        let found = run_case(one, [("${one.module}.tla", read_corpus("${one.module}.tla")?)], false)?
         assert difference_of(one, false, wanted, found) == ""
         assert difference_of(one, false, Answer { status: wanted.status + 1, notes: wanted.notes.clone() }, found) != ""
         for i in 0..wanted.notes.len() {

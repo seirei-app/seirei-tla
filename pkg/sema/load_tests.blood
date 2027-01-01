@@ -112,3 +112,28 @@ test "only an assumption that is written with `AXIOM` is an axiom" {
         assert [spec.assumptions[id.index.to_u64()].axiom for id in root.assumptions] == [true, false, false, true, true]
     }
 }
+
+/// The library modules that `tlaplus/Examples@edebd2a` extends or instantiates, apart from those with TLC.
+const IMPORTED_BY_EXAMPLES: [str; 23] = [
+    "Apalache", "BagsExt", "Bitwise", "CSV", "DyadicRationals", "FiniteSetTheorems", "FiniteSetsExt"
+    "FiniteSetsExtTheorems", "FunctionTheorems", "Functions", "GraphTheorems", "Graphs", "IOUtils", "NaturalsInduction"
+    "Relation", "SVG", "SequenceTheorems", "SequencesExt", "SequencesExtTheorems", "Statistics", "TLAPS"
+    "UndirectedGraphs", "VectorClocks"
+]
+
+@timeout(ms: 300000)
+test "every bundled module resolves with the bundle alone, and the Examples need no other" {
+    provide { std.sys.MemFs } {
+        let names = [module_name(path) for (path, _) in BUNDLED]
+        for name in IMPORTED_BY_EXAMPLES { assert names.contains(name) }
+        for name in names {
+            // `BagsTheorems` and its proofs define `CopiesIn`, which `Bags` has too. SANY refuses them as well.
+            if name.starts_with("BagsTheorems") {
+                assert refusal([("Root", "EXTENDS $name")])?.ends_with("`CopiesIn` is already defined or declared")
+                continue
+            }
+            let spec = resolve_modules([("Root", "EXTENDS $name")])?
+            for file in spec.files { assert file.bundled || file.name == "Root" }
+        }
+    }
+}

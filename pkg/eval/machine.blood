@@ -23,6 +23,7 @@ priv struct Machine {
     priv picks: Vec<Pick>
     priv builds: Vec<value.Build>
     priv jobs: Vec<Job>
+    priv courses: Vec<Course>
     priv heights: Vec<Heights>
     priv look: Look
     /// The states around those of `look`.
@@ -39,6 +40,8 @@ priv struct Machine {
     priv failure: Option<Error.Kind>
     /// See `Error.wrapped`.
     priv is_wrapping: bool
+    /// See `Error.in_java`.
+    priv is_in_java: bool
 }
 
 /// An expression to evaluate. `lazy` is `EvalControl.KeepLazy`: a function that gets applied at once is
@@ -105,6 +108,15 @@ priv enum Frame {
     /// The operand of a `Repeated`, and then the value of its operator.
     Repeated { task: Task }
     Application { task: Task }
+    /// An operand of an `Applying` before `next`, and then the value of an operator that it applies.
+    Gathered { task: Task, next: u32 }
+    Turn { task: Task }
+    /// An operand of an `Attempt` before `next`, and then the value that the text of the definition gives.
+    Attempt { task: Task, next: u32 }
+    /// The text that answers for an `Attempt`. TLC evaluates it inside of its Java code, which shows in an error.
+    Fallback
+    /// An operand of a `Special`, which `stage` tells apart.
+    Special { task: Task, operator: Special, stage: u32 }
     /// The operand of a `TLCEval` whose value `memo` remembers.
     Once { task: Task, memo: value.Env }
 }
@@ -135,9 +147,10 @@ priv struct Heights {
     priv builds: u64
     priv looks: u64
     priv jobs: u64
+    priv courses: u64
 }
 
-priv const NO_HEIGHTS: Heights = Heights { operands: 0, loops: 0, picks: 0, builds: 0, looks: 0, jobs: 0 }
+priv const NO_HEIGHTS: Heights = Heights { operands: 0, loops: 0, picks: 0, builds: 0, looks: 0, jobs: 0, courses: 0 }
 
 priv fn new_machine(now: State, next: State, frames_below: u32, place: sema.Place) -> Machine {
     Machine {
@@ -147,6 +160,7 @@ priv fn new_machine(now: State, next: State, frames_below: u32, place: sema.Plac
         picks: []
         builds: []
         jobs: []
+        courses: []
         heights: []
         look: Look { now, next, mode: .Plain, reads: NOTHING_READ }
         looks: []
@@ -156,6 +170,7 @@ priv fn new_machine(now: State, next: State, frames_below: u32, place: sema.Plac
         place
         failure: .None
         is_wrapping: false
+        is_in_java: false
     }
 }
 
@@ -235,19 +250,31 @@ priv fn recover(
         if frame is .Constant { task, operator, memo } {
             let heights = m.heights.try_pop() ?? NO_HEIGHTS
             if !is_final {
-                m.operands.truncate(heights.operands)
-                m.loops.truncate(heights.loops)
-                m.picks.truncate(heights.picks)
-                m.builds.truncate(heights.builds)
-                m.looks.truncate(heights.looks)
-                m.jobs.truncate(heights.jobs)
-                let _ = m.look_back()
+                m.return_to(heights)
                 a.give_up(memo)
                 return .Evaluate(task)
             }
             add_use(mut error, Use { used: target(p, operator), place: place_at(p, task.code) })
         }
-        if frame is .Once { .. } | .Operands { primitive: .Some(.Standard(.TlcEval | .TlcGet)), .. } { error.wrapped = true }
+        if frame is .Special { task, operator: .AssertError, .. } {
+            let heights = m.heights.try_pop() ?? NO_HEIGHTS
+            if !is_final && !is_refusal(error) {
+                m.return_to(heights)
+                // What it read before it failed is not known any more.
+                m.read(value.Reads { now: true, next: true })
+                m.place = place_at(p, task.code)
+                match try asserted_error(p, mut a, mut m, task, error) {
+                    .Ok(answer) => return .Return(a.bool(answer))
+                    .Err(next) => error = failure_of(mut m, next)
+                }
+            }
+        }
+        if frame is .Application { .. } | .Turn { .. } { error.in_java = true }
+        if frame is .Special { .. } | .Once { .. } | .Attempt { .. } | .Fallback
+            | .Operands { primitive: .Some(.Standard(.TlcEval | .TlcGet)), .. }
+        {
+            error.wrapped = true
+        }
         if frame is .Call { operator, place, .. } {
             add_use(mut error, Use { used: target(p, operator), place: place_at(p, place) })
         }
@@ -289,6 +316,7 @@ priv fn reported_failure(
 priv fn failure_of(mut m: Machine, e: value.Error) -> Error needs { Log } {
     let error = unwrapped_failure(mut m, e)
     if std.mem.replace(mut m.is_wrapping, false) { error.wrapped = true }
+    if std.mem.replace(mut m.is_in_java, false) { error.in_java = true }
     error
 }
 
@@ -315,6 +343,31 @@ priv fn target(p: Program, operator: u32) -> Use.Target {
 
 priv fn add_use(mut error: Error, entry: Use) {
     if error.calls.len() < MAX_CALLS { error.calls.push(entry) } else { error.omitted += 1 }
+}
+
+/// Notes how full the stacks are, after `look_at` or `look_here`.
+fn Machine.mark_heights(mut m: Machine) {
+    m.heights.push(Heights {
+        operands: m.operands.len()
+        loops: m.loops.len()
+        picks: m.picks.len()
+        builds: m.builds.len()
+        looks: m.looks.len()
+        jobs: m.jobs.len()
+        courses: m.courses.len()
+    })
+}
+
+/// Drops what came after `heights`, and returns to the states before the look that came right before them.
+fn Machine.return_to(mut m: Machine, heights: Heights) {
+    m.operands.truncate(heights.operands)
+    m.loops.truncate(heights.loops)
+    m.picks.truncate(heights.picks)
+    m.builds.truncate(heights.builds)
+    m.looks.truncate(heights.looks)
+    m.jobs.truncate(heights.jobs)
+    m.courses.truncate(heights.courses)
+    let _ = m.look_back()
 }
 
 /// The error for a failure of this package at `m.place`.
@@ -370,9 +423,18 @@ priv fn evaluate_code(
         }
         .CallBound { hops, arguments, .. } => {
             let .Operator { code, env } = a.binding(a.outer(task.env, hops)) else { fail m.refuse(.NotAnExpression) }
+            if p.operators[code.to_u64()].attempt.is_some() { return attempt(p, mut a, mut m, task, 0)? }
             call(p, mut a, mut m, task, code, env, arguments)?
         }
         .Repeated { operand, .. } => m.descend(.Repeated { task }, task, operand)?
+        .Applying { .. } => gather(p, mut a, mut m, task, 0)?
+        .Attempt { .. } => attempt(p, mut a, mut m, task, 0)?
+        .Special { operator, operands } => {
+            m.is_wrapping = true
+            let next = start_special(p, mut a, mut m, task, operator, operands)?
+            m.is_wrapping = false
+            next
+        }
         .EvaluatedOnce { operands, memo } => evaluate_once(p, mut a, mut m, task, operands, memo)?
         .Primitive { operator, operands, binds } => start_primitive(p, mut a, mut m, task, operator, operands, binds)?
         .Conjunction(items) => junction(p, mut a, mut m, task, items, 0, true)?
@@ -453,14 +515,7 @@ priv fn evaluate_definition(
             .Delayed { code, env: scope, .. } => {
                 m.push(.Constant { task, operator: callee.operator, memo: env })?
                 m.look_at(NOWHERE, NOWHERE, .Plain)
-                m.heights.push(Heights {
-                    operands: m.operands.len()
-                    loops: m.loops.len()
-                    picks: m.picks.len()
-                    builds: m.builds.len()
-                    looks: m.looks.len()
-                    jobs: m.jobs.len()
-                })
+                m.mark_heights()
                 return .Evaluate(Task { code: CodeId { index: code }, env: scope, lazy: false })
             }
             .Operator { .. } => {}
@@ -561,7 +616,7 @@ priv fn resume(
     mut m: Machine
     frame: Frame
     result: value.Value
-) -> Focus needs { value.Predicates, World } fails { value.Error } {
+) -> Focus needs { Log, value.Predicates, World } fails { value.Error } {
     match frame {
         .Operands { task, primitive, items, next } => {
             m.operands.push(result)
@@ -652,8 +707,42 @@ priv fn resume(
             m.builds[m.builds.len() - 1].push(result)
             next_item(p, mut a, mut m, task)?
         }
-        .Repeated { task } => start_job(p, mut a, mut m, task, result)?
-        .Application { task } => resume_job(p, mut a, mut m, task, result)?
+        .Repeated { task } => {
+            m.is_in_java = true
+            let next = start_job(p, mut a, mut m, task, result)?
+            m.is_in_java = false
+            next
+        }
+        .Application { task } => {
+            m.is_in_java = true
+            let next = resume_job(p, mut a, mut m, task, result)?
+            m.is_in_java = false
+            next
+        }
+        .Gathered { task, next } => {
+            m.operands.push(result)
+            m.is_in_java = true
+            let focus = gather(p, mut a, mut m, task, next)?
+            m.is_in_java = false
+            focus
+        }
+        .Turn { task } => {
+            m.is_in_java = true
+            let next = resume_course(p, mut a, mut m, task, result)?
+            m.is_in_java = false
+            next
+        }
+        .Attempt { task, next } => {
+            m.operands.push(result)
+            attempt(p, mut a, mut m, task, next)?
+        }
+        .Fallback => .Return(result)
+        .Special { task, operator, stage } => {
+            m.is_wrapping = true
+            let next = resume_special(p, mut a, mut m, task, operator, stage, result)?
+            m.is_wrapping = false
+            next
+        }
         .Once { task, memo } => {
             let _ = m.look_back()
             m.place = place_at(p, task.code)

@@ -1,0 +1,184 @@
+namespace eval
+
+/// The operators that apply the operators that they get to values of their own choice, such as a fold.
+@derive(Copy, Eq)
+priv enum Applying {
+    FoldSeq, FoldLeft, FoldRight, FoldLeftDomain, FoldRightDomain
+    SelectInSeq, SelectInSubSeq, SelectLastInSeq, SelectLastInSubSeq, RemoveFirstMatch
+    Quantify, FoldSet
+    FoldFunction, FoldFunctionOnSet
+    FoldBag
+    CausalOrder
+    DotDiGraph
+}
+
+/// The module and the name of each.
+priv const APPLYING: [(str, str, str, Applying); 17] = [
+    ("SequencesExt", "FoldSeq", "200", .FoldSeq), ("SequencesExt", "FoldLeft", "200", .FoldLeft)
+    ("SequencesExt", "FoldRight", "200", .FoldRight), ("SequencesExt", "FoldLeftDomain", "200", .FoldLeftDomain)
+    ("SequencesExt", "FoldRightDomain", "200", .FoldRightDomain)
+    ("SequencesExt", "SelectInSeq", "01", .SelectInSeq), ("SequencesExt", "SelectInSubSeq", "0001", .SelectInSubSeq)
+    ("SequencesExt", "SelectLastInSeq", "01", .SelectLastInSeq), ("SequencesExt", "SelectLastInSubSeq", "0001", .SelectLastInSubSeq)
+    ("SequencesExt", "RemoveFirstMatch", "01", .RemoveFirstMatch)
+    ("FiniteSetsExt", "Quantify", "01", .Quantify), ("FiniteSetsExt", "FoldSet", "200", .FoldSet)
+    ("Functions", "FoldFunction", "200", .FoldFunction), ("Functions", "FoldFunctionOnSet", "2000", .FoldFunctionOnSet)
+    ("BagsExt", "FoldBag", "200", .FoldBag)
+    ("VectorClocks", "CausalOrder", "0111", .CausalOrder), ("GraphViz", "DotDiGraph", "011", .DotDiGraph)
+]
+
+fn Applying.name(operator: Applying) -> str {
+    for (_, name, _, known) in APPLYING { if known == operator { return name.clone() } }
+    ""
+}
+
+/// An `Applying` that is under way.
+priv struct Course {
+    /// The operators that it applies, each with its scope, in the order of the parameters.
+    priv applied: Vec<(u32, value.Env)>
+    /// The values of the other parameters, in the same order.
+    priv operands: Vec<value.Value>
+    /// What it goes through, and how far it is. What these hold is up to each operator.
+    priv items: Vec<value.Value>
+    priv at: u64
+    priv results: Vec<value.Value>
+    /// The text that it has written so far.
+    priv text: str
+    /// The operator that has its turn, if the order is not enough to tell.
+    priv which: u64
+    /// A set that it goes through without listing it.
+    priv sources: Vec<value.Elements>
+}
+
+/// What a course does next.
+priv enum Turn {
+    /// Applies the operator `which` of `Course.applied` to the values.
+    Apply { which: u64, values: Vec<value.Value> }
+    /// Applies a function, which may not be built yet.
+    Select { function: value.Value, argument: value.Value }
+    Done(value.Value)
+}
+
+/// Evaluates the operands that are values, from `next` on, and then starts the course.
+priv fn gather(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    next: u32
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
+    let .Applying { operator, operands: items, arguments } = code_at(p, task.code) else { fail m.refuse(.NotAnExpression) }
+    if next < items.count { return m.descend(.Gathered { task, next: next + 1 }, task, item_at(p, items, next))? }
+    m.place = place_at(p, task.code)
+    let applied: Vec<(u32, value.Env)> = []
+    for argument in p.arguments.items(arguments) { applied.push(applied_by(p, a, mut m, task, argument)?) }
+    let course = Course { applied, operands: m.take_operands(items.count), items: [], at: 0, results: [], text: "", which: 0, sources: [] }
+    let turn = first_turn(p, mut a, mut m, operator, mut course)?
+    m.courses.push(move course)
+    take_turn(p, mut a, mut m, task, turn)?
+}
+
+/// The operator that `argument` stands for, and the scope of that one.
+priv fn applied_by(
+    p: Program
+    a: value.Arena
+    mut m: Machine
+    task: Task
+    argument: Argument
+) -> (u32, value.Env) fails { value.Error } {
+    match argument {
+        .Operator(callee) => (callee.operator, callee_scope(p, a, task.env, callee))
+        .Same { hops } => {
+            let .Operator { code, env } = a.binding(a.outer(task.env, hops)) else { fail m.refuse(.NotAnExpression) }
+            (code, env)
+        }
+        _ => fail m.refuse(.NotAnExpression)
+    }
+}
+
+priv fn take_turn(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    turn: Turn
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
+    let last = m.courses.len() - 1
+    match turn {
+        .Done(result) => {
+            m.courses.truncate(last)
+            .Return(result)
+        }
+        .Apply { which, values } => {
+            let (operator, env) = m.courses[last].applied[which]
+            m.push(.Turn { task })?
+            apply_to_values(p, mut a, mut m, task, operator, env, values)?
+        }
+        .Select { function, argument } => {
+            m.push(.Turn { task })?
+            apply_function(p, mut a, mut m, Task { lazy: false, ..task }, function, argument)?
+        }
+    }
+}
+
+/// Goes on with the last course, whose operator gave `result`.
+priv fn resume_course(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    result: value.Value
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
+    m.place = place_at(p, task.code)
+    let .Applying { operator, .. } = code_at(p, task.code) else { fail m.refuse(.NotAnExpression) }
+    let .Some(course) = m.courses.try_pop() else { fail m.refuse(.NotAnExpression) }
+    let turn = next_turn(p, mut a, mut m, operator, mut course, result)?
+    m.courses.push(move course)
+    take_turn(p, mut a, mut m, task, turn)?
+}
+
+/// Checks the operands, fills in the rest of the course, and says what comes first.
+priv fn first_turn(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: Applying
+    mut course: Course
+) -> Turn needs { value.Predicates, World } fails { value.Error } {
+    a.enter(STANDARD_COST)?
+    defer a.leave(STANDARD_COST)
+    match operator {
+        .FoldLeft | .FoldRight | .FoldLeftDomain | .FoldRightDomain => {
+            start_sequence_fold(mut a, mut m, operator, mut course)?
+        }
+        .SelectInSeq | .SelectInSubSeq | .SelectLastInSeq | .SelectLastInSubSeq | .RemoveFirstMatch | .Quantify => {
+            start_selection(mut a, mut m, operator, mut course)?
+        }
+        .CausalOrder => start_causal_order(p, mut a, mut m, mut course)?
+        .DotDiGraph => start_dot(p, mut a, mut m, mut course)?
+        .FoldSeq | .FoldSet | .FoldFunction | .FoldFunctionOnSet => start_set_fold(mut a, mut m, operator, mut course)?
+        .FoldBag => start_bag_fold(mut a, mut m, mut course)?
+    }
+}
+
+/// Uses the value that the last application gave, and says what comes next.
+priv fn next_turn(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: Applying
+    mut course: Course
+    result: value.Value
+) -> Turn needs { value.Predicates, World } fails { value.Error } {
+    a.enter(STANDARD_COST)?
+    defer a.leave(STANDARD_COST)
+    match operator {
+        .FoldLeft | .FoldRight | .FoldLeftDomain | .FoldRightDomain => fold_item(operator, mut course, result)
+        .SelectInSeq | .SelectInSubSeq | .SelectLastInSeq | .SelectLastInSubSeq | .RemoveFirstMatch | .Quantify => {
+            resume_selection(p, mut a, mut m, operator, mut course, result)?
+        }
+        .FoldSeq | .FoldSet | .FoldFunction | .FoldFunctionOnSet => resume_set_fold(mut a, operator, mut course, result)?
+        .FoldBag => fold_copy(mut a, mut m, mut course, false, result)?
+        .CausalOrder => resume_causal_order(p, mut a, mut m, mut course, result)?
+        .DotDiGraph => resume_dot(p, mut a, mut m, mut course, result)?
+    }
+}

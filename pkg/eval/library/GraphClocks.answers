@@ -1,0 +1,35 @@
+E1	value	<<[node |-> "a", vc |-> [a |-> 1, b |-> 0]], [node |-> "b", vc |-> [a |-> 1, b |-> 1]], [node |-> "b", vc |-> [a |-> 1, b |-> 2]], [node |-> "a", vc |-> [a |-> 2, b |-> 2]]>>
+E2	value	<<[node |-> "a", vc |-> [a |-> 1, b |-> 0]], [node |-> "b", vc |-> [a |-> 1, b |-> 1]], [node |-> "b", vc |-> [a |-> 1, b |-> 2]], [node |-> "a", vc |-> [a |-> 2, b |-> 2]]>>
+E3	value	<<[node |-> "a", vc |-> [a |-> 1, b |-> 0]], [node |-> "b", vc |-> [a |-> 1, b |-> 1]], [node |-> "b", vc |-> [a |-> 1, b |-> 2]], [node |-> "a", vc |-> [a |-> 2, b |-> 2]]>>
+E4	value	<<>>
+E5	crash	CausalOrder
+E6	value	[node |-> 3, vc |-> <<1, 1, 1>>]
+E7	value	{[node |-> 1, vc |-> <<1, 0, 0>>], [node |-> 2, vc |-> <<0, 1, 0>>]}
+E8	value	TRUE
+E9	value	<<[node |-> 3, vc |-> <<1, 1, 1>>], [node |-> 3, vc |-> <<1, 1, 2>>], [node |-> 1, vc |-> <<2, 1, 2>>]>>
+E10	value	TRUE
+E11	value	FALSE
+E12	value	TRUE
+E13	value	<<[node |-> "a", vc |-> [a |-> 1]], [node |-> "b", vc |-> [a |-> 1, b |-> 1]]>>
+E14	value	TRUE
+E15	value	<<[node |-> 1, vc |-> <<1>>, id |-> 1], [node |-> 1, vc |-> <<1>>, id |-> 2]>>
+E16	value	<<[node |-> "a", vc |-> [a |-> 1, b |-> 0]], [node |-> "b", vc |-> [a |-> 1, b |-> 1]], [node |-> "b", vc |-> [a |-> 1, b |-> 2]], [node |-> "a", vc |-> [a |-> 2, b |-> 2]]>>
+E17	value	<<[node |-> "a", vc |-> [a |-> 1, b |-> 0]], [node |-> "a", vc |-> [a |-> 2, b |-> 2]]>>
+E18	value	TRUE
+E19	value	<<<<1, 1>>, <<2, 1>>>>
+E20	value	<<[node |-> "a", vc |-> [a |-> 1, b |-> 0]], [node |-> "b", vc |-> [a |-> 1, b |-> 1]]>>
+E30	cast	CausalOrder
+E31	cast	CausalOrder
+E32	cast	CausalOrder
+E33	error	assert	Attempted to select nonexistent field "vc" from the record%0A[node |-> "a"]%0Aline 5, col 13 to line 5, col 16 of module GraphClocks
+E34	error	assert	Attempted to apply EXCEPT construct to the value 1.
+E35	error	assert	Attempted to access record by a non-string argument: 1
+E36	crash	CausalOrder
+E37	crash	CausalOrder
+E38	crash	CausalOrder
+E39	crash	CausalOrder
+E40	value	<<[node |-> "a", vc |-> [a |-> "x"]]>>
+E41	error	assert	Attempted to compare integer 1 with non-integer:%0A"x"
+E42	crash	CausalOrder
+E43	crash	CausalOrder
+E44	error	assert	Attempted to compare integer 0 with non-integer:%0A"x"

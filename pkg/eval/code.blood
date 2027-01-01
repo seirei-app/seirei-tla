@@ -16,6 +16,9 @@ pub struct Program {
     /// Something prints, or reads or changes what is not part of a state, such as a register. Then it shows how often
     /// an expression is evaluated, see `known_value`.
     priv has_effects: bool
+    /// Something uses `TLCExt!Trace` or `PickSuccessor`. See `needs_behavior` and `needs_known_states`.
+    priv uses_trace: bool
+    priv picks_successors: bool
     /// The place of the path that selected the expression with this code. See `sema.Spec.selected_parts`.
     priv selected: Map<u32, sema.Place>
     /// The definitions that only seem to be constant, because what varies is in an operator argument. An action
@@ -38,12 +41,18 @@ pub struct Program {
     priv startup: Vec<Startup>
     /// The strings when `compile` ran. They do not change anymore.
     priv strings: value.Strings
+    /// Those of TLC with its first polynomial, for `tlc_fingerprint`.
+    priv fingerprints: fingerprint.Fp64
     /// A scope with a name that nothing refers to. See `global_scope`.
     priv occupied: value.Env
     /// Where the operand of each `TLCEval` is remembered. The copies of an `INSTANCE` share one.
     priv once: Map<u32, value.Env>
     /// Where the value of a constant definition is remembered.
     priv memos: Map<u32, value.Env>
+    /// The operators of the definitions that the root module sees, by name. It is empty without a `TLCEvalDefinition`.
+    priv reachable: Map<str, u32>
+    /// `Op(a, b)` for each of them.
+    priv signatures: Map<u32, str>
     priv given: Map<sema.Symbol, Given>
     priv tables: Vec<Vec<Row>>
     /// The definitions that are not in a `LET`, as far as something outside of the proofs leads to them.
@@ -146,6 +155,11 @@ priv enum Code {
     Primitive { operator: Primitive, operands: syntax.List<CodeId>, binds: syntax.List<Bind> }
     /// An operator that applies `argument` to the elements of `operand`.
     Repeated { operator: Repeated, operand: CodeId, argument: Argument }
+    /// An operator of `applying.blood`, with its operands that are values and those that are operators.
+    Applying { operator: Applying, operands: syntax.List<CodeId>, arguments: syntax.List<Argument> }
+    /// Java code may have a value for the operands. If not, `otherwise` calls the definition.
+    Attempt { library: Library, operands: syntax.List<CodeId>, otherwise: CodeId }
+    Special { operator: Special, operands: syntax.List<CodeId> }
     /// `TLCEval(e)` for an `e` of the constant level. Where no name is bound, `memo` remembers its value for good.
     EvaluatedOnce { operands: syntax.List<CodeId>, memo: value.Env }
     Conjunction(syntax.List<CodeId>)
@@ -202,6 +216,10 @@ priv struct Operator {
     priv definition: Option<sema.Definition.Id>
     /// See `Addition.is_bound`.
     priv is_bound: bool
+    /// It is one that TLC has in Java, and evaluating it a second time shows, or gives something else.
+    priv has_effect: bool
+    /// The Java code that a call tries before `kind`, which is the text of the definition then.
+    priv attempt: Option<Library>
     priv kind: Implementation
 }
 
@@ -316,6 +334,7 @@ priv enum Primitive {
     GreaterEq { symbol_is_greater: bool }
     Range
     Standard(Standard)
+    Library(Library)
     /// An operator that the configuration lists, by its index in `Program.tables`.
     Table(u32)
 }
