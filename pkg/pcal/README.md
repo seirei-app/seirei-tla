@@ -1,6 +1,23 @@
 # pcal
 
-Parses PlusCal algorithms. The p-syntax and the c-syntax give the same tree.
+Translates PlusCal algorithms to TLA+. The result is the one of `pcal.trans`, byte for byte, with the same checksums.
+
+```blood
+let report = pcal.translate_file("Queue.tla", pcal.parse_flags(["-termination"])?)?
+for warning in report.warnings { dbg(warning.text) }
+```
+
+`translate_file` puts the translation into the module, keeps the module from before as `.old`, and writes a `.cfg` file. The module is the last file that it writes, and it changes in one step. After an error, the module is as it was. A `.cfg` file without write permission stays as it is, and the report says so.
+
+- `translate_source` does the same for text and writes nothing.
+- `update_config` gives the text of the `.cfg` file. It keeps every line from `\* Add statements after this line.` on, and it adds no `SPECIFICATION Spec` when you have your own.
+- `divergence` tells whether the algorithm or its translation has changed since the last translation, and `Divergence.warning` has the text for it. To turn off a check, write `\in STRING` in place of `= "..."` in the `BEGIN TRANSLATION` line. An algorithm that needs `-label` on the command line always counts as changed, as it does for TLC.
+
+A translation that you changed by hand is replaced, with a warning. A second translation changes nothing.
+
+## The tree
+
+`parse` gives only the tree of the algorithm. The p-syntax and the c-syntax give the same one.
 
 ```blood
 if pcal.parse(source)? is .Some(algorithm) {
@@ -20,7 +37,7 @@ if pcal.parse(source)? is .Some(algorithm) {
 
 A file that it refuses fails with one `pcal.Error`. `"$error"` gives a message such as `5:2: this statement needs a label, because it is the first one of its body`. When labels are missing, the message has one line for each of them. A column counts tabs as the translator does, so a tab goes to the next multiple of 8.
 
-`parse` does not check that a label is unique, that the target of a `goto` or `call` exists, that a variable is declared, or that a step assigns to a variable only once.
+`parse` does not check that a label is unique, that the target of a `goto` or `call` exists, that a variable is declared, or that a step assigns to a variable only once. The translation does.
 
 ## Options
 
@@ -78,6 +95,22 @@ A wrong option in a file gives a warning. Like the translator, `parse` keeps the
 | `spec` and `myspec` in a file | See above |
 | Statements nested more than 500 deep | The tree is recursive, and a deeper one could use up the stack |
 
+## What it translates
+
+A translation refuses what the whole translator refuses, such as two assignments to one variable in a step. It also refuses these algorithms, for which the translator writes something of no use and reports success:
+
+| Source | What the translator writes |
+|---|---|
+| An algorithm, a process or a procedure without statements, or a `while TRUE` around nothing but calls of empty macros | A definition without a formula, or a process that starts at the label `null` |
+| `if x then else skip; end if`, with an empty `then` and an `else` that changes nothing | An `IF` without a `THEN` |
+| `call p(); return` in the procedure `p`, when `p` has no parameters | An empty item in a conjunction |
+| An algorithm that goes on after the `*)` that ends its comment, on its first translation | A translation in the middle of the algorithm |
+| A `.cfg` file that is not UTF-8 | The new module, and then it fails |
+
+Two kinds of algorithms work here and crash the translator. One has a process with `=` that assigns to two parts of a procedure variable in one statement. The other has statements nested more than about 30 deep.
+
+The files differ from those of the translator in their order and their permissions, and not in their text. We write the module last, keep its mode, and follow a symbolic link.
+
 ## Checks
 
 Run these in `pkg/pcal` with BLOOD v0.0.29.
@@ -105,4 +138,14 @@ oracle/compare.sh path/to/Examples path/to/tlaplus path/to/tla2tools.jar
 
 Each number after the jar picks 1200 other random algorithms, so `0 100000 200000` runs three ranges. `BLOOD` and `JAVA` name the two programs when the right ones are not on your `PATH`. The script checks the commits and the jar before it starts.
 
-The two sides refuse some files for different reasons, because such a file breaks more than one rule. The comparison counts and lists them. It fails when they are 2% of the random files or more.
+Three more scripts check the translation. The first two take the same arguments as `compare.sh`, and `translate.sh` takes only one number.
+
+- `oracle/translate.sh` compares every line and both checksums for the same models with 12 sets of flags each, and for 1200 random algorithms in both syntaxes.
+- `oracle/files.sh` compares every byte of the `.tla`, `.cfg` and `.old` files, and the result of `divergence`.
+- `oracle/states.sh` runs TLC on both translations of every algorithm in the Examples. The verdict, the number of states and the depth have to be equal. It takes the checkout of the Examples and the cache of `apps/oracle`, and then how many models run at once. It needs about 8 GB of memory for six.
+
+```sh
+oracle/states.sh path/to/Examples ~/.cache/seirei-tla/oracle 6
+```
+
+In `compare.sh`, the two sides refuse some files for different reasons, because such a file breaks more than one rule. The comparison counts and lists them. It fails when they are 2% of the random files or more.
