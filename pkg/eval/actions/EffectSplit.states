@@ -1,0 +1,74 @@
+printed	-	-	{}%0A{1}%0A"first"  1%0A"second"  2%0A"before"  1%0A
+variables	x
+action	1	Set		line 16, col 12 to line 16, col 21 of module EffectSplit
+action	2	Set		line 17, col 12 to line 17, col 21 of module EffectSplit
+action	3	Next		line 18, col 12 to line 18, col 48 of module EffectSplit
+action	4	Set	({})	line 10, col 11 to line 10, col 25 of module EffectSplit
+action	5	Set	({1})	line 10, col 11 to line 10, col 25 of module EffectSplit
+action	6	Set		line 15, col 11 to line 15, col 24 of module EffectSplit
+action	7	Both		line 21, col 12 to line 21, col 35 of module EffectSplit
+action	8	Both	(1,2)	line 11, col 15 to line 11, col 36 of module EffectSplit
+action	9	Both		line 23, col 12 to line 23, col 37 of module EffectSplit
+action	10	Both		line 24, col 12 to line 24, col 45 of module EffectSplit
+action	11	Ignored		line 25, col 12 to line 25, col 29 of module EffectSplit
+action	12	Set		line 26, col 12 to line 26, col 27 of module EffectSplit
+action	13	Apply	(<Operator LAMBDA>,5)	line 12, col 19 to line 12, col 41 of module EffectSplit
+action	14	Apart	(<Operator LAMBDA>)	line 13, col 16 to line 13, col 38 of module EffectSplit
+action	15	Set		line 29, col 30 to line 29, col 35 of module EffectSplit
+action	16	Set		line 30, col 30 to line 30, col 39 of module EffectSplit
+action	17	PrintT		line 31, col 12 to line 31, col 26 of module EffectSplit
+action	18	T!PrintT		line 32, col 12 to line 32, col 28 of module EffectSplit
+action	19	<		line 33, col 12 to line 33, col 16 of module EffectSplit
+action	20	T!TLCSet		line 34, col 12 to line 34, col 25 of module EffectSplit
+action	21	TLCEval		line 35, col 12 to line 35, col 24 of module EffectSplit
+action	22	TLCGet		line 36, col 12 to line 36, col 20 of module EffectSplit
+action	23	Nat		line 37, col 12 to line 37, col 14 of module EffectSplit
+action	24	SortSeq		line 38, col 12 to line 38, col 28 of module EffectSplit
+state	1	0
+init	1
+state	2	1
+next	1	1	2
+state	3	2
+next	1	2	3
+state	4	3
+next	1	3	4
+state	5	14
+next	1	3	5
+state	6	{}
+next	1	4	6
+state	7	{1}
+next	1	5	7
+state	8	4
+next	1	6	8
+printed	1	7	"one"  1%0A
+state	9	<<1, 0>>
+next	1	7	9
+state	10	<<1, 2>>
+next	1	8	10
+printed	1	9	"never"  2%0A
+state	11	<<0, 2>>
+next	1	9	11
+printed	1	10	"before"  1%0A
+error	1	10	eval	The second argument of \div is 0.
+next	1	11	8
+printed	1	12	0  1%0A
+next	1	12	2
+printed	1	13	5%0A
+state	12	5
+next	1	13	12
+printed	1	14	1%0A
+state	13	7
+next	1	14	13
+next	1	15	12
+state	14	13
+next	1	16	14
+printed	1	17	"alone"%0A
+incomplete	1	17	Successor state is not completely specified by action PrintT of the next-state relation. The following variable is not defined: x.%0A
+printed	1	18	"other"%0A
+incomplete	1	18	Successor state is not completely specified by action T!PrintT of the next-state relation. The following variable is not defined: x.%0A
+incomplete	1	20	Successor state is not completely specified by action T!TLCSet of the next-state relation. The following variable is not defined: x.%0A
+incomplete	1	21	Successor state is not completely specified by action TLCEval of the next-state relation. The following variable is not defined: x.%0A
+error	1	22	assert	In computing next states, TLC expected a boolean expression,%0Abut instead found 7.%0Aline 36, col 12 to line 36, col 20 of module EffectSplit
+error	1	23	assert	In computing next states, TLC expected a boolean expression,%0Abut instead found Nat.%0Aline 37, col 12 to line 37, col 14 of module EffectSplit
+error	1	24	assert	In computing next states, TLC expected a boolean expression,%0Abut instead found <<1>>.%0Aline 38, col 12 to line 38, col 28 of module EffectSplit
+status	255

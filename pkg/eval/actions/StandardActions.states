@@ -1,0 +1,107 @@
+variables	n	q
+action	1	Push	(1)	line 7, col 12 to line 7, col 58 of module StandardActions
+action	2	Push	(2)	line 7, col 12 to line 7, col 58 of module StandardActions
+action	3	Pop		line 8, col 8 to line 8, col 47 of module StandardActions
+action	4	Choose2		line 9, col 12 to line 9, col 39 of module StandardActions
+action	5	Picks		line 10, col 10 to line 10, col 139 of module StandardActions
+action	6	Selects	(3)	line 11, col 15 to line 11, col 82 of module StandardActions
+action	7	Sorts		line 12, col 10 to line 12, col 98 of module StandardActions
+action	8	Counts		line 13, col 11 to line 13, col 117 of module StandardActions
+action	9	Unset		line 14, col 10 to line 14, col 67 of module StandardActions
+action	10	NoBoolean		line 15, col 14 to line 15, col 59 of module StandardActions
+action	11	Passes		line 17, col 11 to line 17, col 58 of module StandardActions
+action	12	Asks		line 18, col 9 to line 18, col 98 of module StandardActions
+action	13	I!Step		line 5, col 1 to line 5, col 63 of module StandardActions
+action	14	InstanceAsks		line 20, col 17 to line 20, col 46 of module StandardActions
+action	15	Pairs		line 21, col 10 to line 21, col 77 of module StandardActions
+action	16	Changes		line 22, col 12 to line 22, col 54 of module StandardActions
+action	17	Wrong		line 23, col 10 to line 23, col 30 of module StandardActions
+state	1	0	<<>>
+init	1
+state	2	1	<<1>>
+next	1	1	2
+state	3	1	<<2>>
+next	1	2	3
+error	1	4	assert	In computing next states, the right side of \IN is not enumerable.%0Aline 9, col 12 to line 9, col 29 of module StandardActions
+state	4	3	<<3, 1>>
+next	1	5	4
+state	5	4	<<1, 2, 3>>
+next	1	5	5
+state	6	2	<<1>>
+next	1	6	6
+state	7	0	<<1, 2, 3>>
+next	1	7	7
+state	8	1	<<3, 2, 1>>
+next	1	7	8
+state	9	1	<<1, 2>>
+next	1	8	9
+state	10	2	<<2, 2>>
+next	1	8	10
+error	1	9	assert	In evaluation, the identifier q is either undefined or not an operator.%0Aline 14, col 51 to line 14, col 51 of module StandardActions
+error	1	10	eval	The second argument of SelectSeq should be a boolean-valued operator, but instead it is:%0A<Operator LAMBDA>
+state	11	1	<<0>>
+next	1	11	11
+next	1	12	1
+state	12	3	<<1, 2, 3>>
+next	1	13	12
+state	13	9	<<>>
+next	1	14	13
+state	14	17	<<<<2, 0>>, "0">>
+next	1	15	14
+state	15	0	<<7>>
+next	1	16	15
+error	1	16	assert	In evaluation, the identifier q is either undefined or not an operator.%0Aline 22, col 48 to line 22, col 48 of module StandardActions
+error	1	17	eval	The argument of Len should be a sequence, but instead it is:%0A5
+state	16	2	<<1, 1>>
+next	2	1	16
+state	17	2	<<1, 2>>
+next	2	2	17
+state	18	1	<<>>
+next	2	3	18
+error	2	4	assert	In computing next states, the right side of \IN is not enumerable.%0Aline 9, col 12 to line 9, col 29 of module StandardActions
+state	19	2	<<3, 1>>
+next	2	5	19
+next	2	5	12
+next	2	6	6
+next	2	7	7
+next	2	7	8
+next	2	8	9
+next	2	8	10
+error	2	9	assert	In evaluation, the identifier q is either undefined or not an operator.%0Aline 14, col 51 to line 14, col 51 of module StandardActions
+error	2	10	eval	The second argument of SelectSeq should be a boolean-valued operator, but instead it is:%0A<Operator LAMBDA>
+next	2	12	2
+state	20	2	<<2, 3>>
+next	2	13	20
+state	21	9	<<1>>
+next	2	14	21
+state	22	17	<<<<2, 1>>, "1">>
+next	2	15	22
+state	23	1	<<1, 7>>
+next	2	16	23
+error	2	16	assert	In evaluation, the identifier q is either undefined or not an operator.%0Aline 22, col 48 to line 22, col 48 of module StandardActions
+error	2	17	eval	The argument of Len should be a sequence, but instead it is:%0A5
+state	24	2	<<2, 1>>
+next	3	1	24
+next	3	2	10
+state	25	2	<<>>
+next	3	3	25
+error	3	4	assert	In computing next states, the right side of \IN is not enumerable.%0Aline 9, col 12 to line 9, col 29 of module StandardActions
+next	3	5	19
+next	3	5	12
+next	3	6	6
+next	3	7	7
+next	3	7	8
+next	3	8	9
+next	3	8	10
+error	3	9	assert	In evaluation, the identifier q is either undefined or not an operator.%0Aline 14, col 51 to line 14, col 51 of module StandardActions
+error	3	10	eval	The second argument of SelectSeq should be a boolean-valued operator, but instead it is:%0A<Operator LAMBDA>
+next	3	12	3
+next	3	13	20
+state	26	9	<<2>>
+next	3	14	26
+next	3	15	22
+state	27	1	<<2, 7>>
+next	3	16	27
+error	3	16	assert	In evaluation, the identifier q is either undefined or not an operator.%0Aline 22, col 48 to line 22, col 48 of module StandardActions
+error	3	17	eval	The argument of Len should be a sequence, but instead it is:%0A5
+status	75

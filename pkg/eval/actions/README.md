@@ -18,7 +18,9 @@ A module is part of the corpus when it has a `.cfg`, which has `INIT`, `NEXT` an
 | `Split*` | How TLC splits `Next` into actions, and their names, parameters and places |
 | `Enabled*` | `ENABLED`. The next state shows its value. |
 | `Cdot*` | `\cdot` |
-| `Random` | Written by `oracle/RandomActions.java` |
+| `Effect*` | How often and in which order TLC evaluates something that prints, stores in a register or fails an assertion |
+| `StandardActions` | Operators of the standard modules in actions |
+| `Random*` | Written by `oracle/RandomActions.java` |
 
 ## Records
 

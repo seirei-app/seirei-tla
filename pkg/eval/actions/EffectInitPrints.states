@@ -1,0 +1,13 @@
+variables	x	y
+action	1	Next		line 6, col 9 to line 6, col 26 of module EffectInitPrints
+printed	-	-	<<"x", 1>>%0A5%0A
+state	1	1	5
+init	1
+printed	-	-	6%0A
+state	2	1	6
+init	2
+printed	-	-	<<"x", 2>>%0A5%0A
+state	3	2	5
+init	3
+error	-	-	eval	The first argument of Assert evaluated to FALSE; the second argument was:%0A<<2, 6>>
+status	75
