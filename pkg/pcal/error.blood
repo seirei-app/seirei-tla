@@ -58,6 +58,27 @@ pub enum Error.Kind {
     /// An option in the file that starts another translator. Every other mistake in the options gives a
     /// `Warning`.
     UnsupportedOption { option: str, reason: str }
+    /// Two declarations of a name in one scope, or a local variable with the name of a global one.
+    /// `construct` is what the second one declares, such as `label`.
+    RepeatedName { construct: str, name: str }
+    /// `pc`, or `stack` in an algorithm with procedures.
+    ReservedVariable(str)
+    /// A `goto` to a label that its process or procedure does not have.
+    UnknownLabel(str)
+    UnknownProcedure(str)
+    WrongCallArguments { procedure: str, expected: u64, found: u64 }
+    /// A `call` or `return` that the translator cannot connect with a procedure, because the procedure
+    /// has the name of a global variable and gets another one.
+    RenamedProcedure(str)
+    /// `call p(); return` in a macro.
+    CallReturnInMacro
+    UndeclaredVariable(str)
+    AssignedTwiceInStep(str)
+    /// The translation would have no variable, not even `pc`.
+    NoVariables
+    /// The algorithm declares `defaultInitValue` and has a variable without an initial value. Holds the
+    /// construct with that name.
+    DefaultValueTaken(str)
 }
 
 priv fn error_at(position: syntax.Position, move kind: Error.Kind) -> Error {
@@ -141,6 +162,23 @@ priv fn push_kind(mut s: str, kind: Error.Kind) {
         },
         .LabelOnEmptyMacro(name) => s.push("the label `$name` has no statement, because this macro is empty"),
         .UnsupportedOption { option, reason } => push_unsupported(mut s, option, reason),
+        .RepeatedName { construct, name } => s.push("the $construct `$name` has a name that is already declared"),
+        .ReservedVariable(name) => s.push("`$name` cannot be a variable, because the translation declares it"),
+        .UnknownLabel(name) => s.push("there is no label `$name` in this process or procedure to go to"),
+        .UnknownProcedure(name) => s.push("the procedure `$name` is not defined"),
+        .WrongCallArguments { procedure, expected, found } => {
+            s.push("wrong number of arguments for the procedure `$procedure`, expected $expected, found $found")
+        },
+        .RenamedProcedure(name) => {
+            s.push("this needs the procedure `$name`, and a global variable has the same name, so rename one of them")
+        },
+        .CallReturnInMacro => s.push("a `return` cannot follow a `call` inside a macro"),
+        .UndeclaredVariable(name) => s.push("this assigns to `$name`, which is not a variable of the algorithm"),
+        .AssignedTwiceInStep(name) => s.push("this step assigns to `$name` twice"),
+        .NoVariables => s.push("the algorithm has no variables, so there is nothing to translate"),
+        .DefaultValueTaken(construct) => {
+            s.push("a $construct cannot have the name `defaultInitValue`, because a variable without an initial value uses it")
+        },
     }
 }
 
