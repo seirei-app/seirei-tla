@@ -1,5 +1,6 @@
 Package {
     name: "oracle"
     entry: "oracle.main"
+    deps: [Dep { name: "checkout", caps: [] }]
     caps: [.Env, .Fs, .Process, .Stdio]
 }

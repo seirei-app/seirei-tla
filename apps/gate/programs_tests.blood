@@ -23,3 +23,13 @@ test "comments and dependencies do not name the program" {
     let text = "// name: \"no\"\nPackage {\n    deps: [Dep { name: \"no\", entry: \"no\" }]\n    // entry: \"no\"\n    name: \"yes\"\n}\n"
     assert programs([manifest("apps/yes/package.blood", text)]) == [Program { name: "yes", entry: "yes.main" }]
 }
+
+test "every member is a package folder and nothing nested in one is" {
+    let found = package_folders([
+        manifest("workspace.blood", "Workspace { members: [\"pkg/*\", \"apps/*\"] }\n"),
+        manifest("apps/gate/package.blood", "Package { name: \"gate\" }\n"),
+        manifest("pkg/syntax/package.blood", "Package { name: \"syntax\" }\n"),
+        manifest("pkg/syntax/oracle/package.blood", "Package { name: \"syntax\" }\n"),
+    ])
+    assert found == ["apps/gate", "pkg/syntax"]
+}

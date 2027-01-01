@@ -3,6 +3,7 @@
 Package {
     name: "syntax"
     src: "."
+    test_deps: [Dep { name: "checkout", caps: [] }]
     caps: []
     test_caps: [.Env, .Fs, .Stdio]
 }

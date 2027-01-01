@@ -1,9 +1,8 @@
 namespace gate
 
-priv fn write_workspace(dir: std.r#test.TempDir, files: [(str, str)]) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refused } {
+priv fn write_workspace(dir: std.r#test.TempDir, files: [(str, str)]) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refused, checkout.Outside } {
     run_git(dir.path(), ["init", "--quiet"])?
-    let workspace = std.path.join(repository_root()?, "workspace.blood")
-    std.sys.write_text(dir.join("workspace.blood")?, std.sys.Fs.read_text(workspace)?)?
+    std.sys.write_text(dir.join("workspace.blood")?, std.sys.Fs.read_text(checkout.file("workspace.blood")?)?)?
     std.sys.write_text(dir.join(".gitignore")?, "/build/\n")?
     for file in files {
         let path = dir.join(file.0)?
@@ -59,7 +58,42 @@ test "members whose manifests hold only a name pass every step" {
             ("pkg/two/two.blood", "namespace two\n\npub fn zero() -> u8 { 0 }\n\ntest \"zero is 0\" { assert zero() == 0 }\n"),
         ])?
         assert outcome(dir.path()) == "passed"
-        assert std.sys.Stdio.Capture.stderr_text()? == "gate: check\ngate: lint\ngate: rules\ngate: test\ngate: build\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == "gate: check\ngate: lint\ngate: rules\ngate: test\ngate: folders\ngate: build\n"
         assert std.sys.Fs.exists(dir.join("build/one")?)?
+    }
+}
+
+@timeout(ms: 120000)
+test "a test that depends on the current directory stops the gate at folders" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Stdio.Capture } {
+        let places_and_failures: [(str, str); 3] = [
+            ("\"workspace.blood\"", "fails from pkg/one, pkg/two, build/outside/every/package"),
+            ("\"two.txt\", \"pkg/two/two.txt\"", "fails from pkg/one, build/outside/every/package"),
+            ("\"pkg/two/two.txt\", \"../../pkg/two/two.txt\"", "fails from build/outside/every/package"),
+        ]
+        for case in places_and_failures {
+            let dir = std.r#test.TempDir.with_prefix("gate")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            write_workspace(dir, [
+                ("pkg/one/package.blood", "Package { name: \"one\" }\n"),
+                ("pkg/one/one.blood", "namespace one\n\npub fn one() -> u8 { 1 }\n\ntest \"one is 1\" { assert one() == 1 }\n"),
+                ("pkg/two/package.blood", "Package { name: \"two\", caps: [], test_caps: [.Fs] }\n"),
+                ("pkg/two/two.txt", "2\n"),
+                ("pkg/two/two_tests.blood", """
+                    namespace two
+
+                    test "the file is found" {
+                        provide { std.sys.SystemFs } {
+                            let found = false
+                            for place in [${case.0}] { found = found || std.sys.Fs.exists(place)? }
+                            assert found
+                        }
+                    }
+
+                    """),
+            ])?
+            let reason = try { run_steps(dir.path())?; "passed" } catch { StepFailed { step, reason } => "$step: $reason" }
+            assert reason == "folders: the suite passes from the root, but `blood test` ${case.1}"
+        }
     }
 }

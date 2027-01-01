@@ -1,11 +1,11 @@
 namespace gate
 
 @derive(Copy, Eq)
-pub enum Step { Check, Lint, Rules, Test, Build }
+pub enum Step { Check, Lint, Rules, Test, Folders, Build }
 
 /// The steps in the order they run. `Check` is first because in BLOOD 0.0.29 only `blood check` and
 /// `blood lint` report a type error in a function that nothing calls.
-pub const STEPS: [Step; 5] = [.Check, .Lint, .Rules, .Test, .Build]
+pub const STEPS: [Step; 6] = [.Check, .Lint, .Rules, .Test, .Folders, .Build]
 
 impl std.Show for Step {
     fn show(x: Self, mut s: str) {
@@ -14,6 +14,7 @@ impl std.Show for Step {
             .Lint => "lint",
             .Rules => "rules",
             .Test => "test",
+            .Folders => "folders",
             .Build => "build",
         })
     }
@@ -39,6 +40,7 @@ priv fn run_step(step: Step, root: str) needs { std.sys.Fs, std.sys.Process, std
         .Lint => run_blood(root, ["lint"])?,
         .Rules => check_rules(root)?,
         .Test => run_blood(root, ["test"])?,
+        .Folders => test_from_folders(root)?,
         .Build => build_programs(root)?,
     }
 }
@@ -47,6 +49,36 @@ priv fn check_rules(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdi
     let found = violations(read_unignored_files(root)?)
     for violation in found { std.sys.Stdio.eprintln("$violation") }
     if !found.is_empty() { fail Refused { reason: "${found.len()} rule violation(s)" } }
+}
+
+priv const FOLDER_DEEPER_THAN_ANY_PACKAGE: str = "build/outside/every/package"
+
+priv const FOLDERS_AT_ONCE: u64 = 3
+
+priv fn test_from_folders(root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    std.sys.Fs.make_dir_all(std.path.join(root, FOLDER_DEEPER_THAN_ANY_PACKAGE)) catch {
+        e => fail Refused { reason: "cannot create $e" },
+    }
+    let folders = package_folders(read_unignored_files(root)?)
+    folders.push(FOLDER_DEEPER_THAN_ANY_PACKAGE.clone())
+    // Plain runs take turns on the store lock. This flag avoids that, but needs the store that the test step filled.
+    let commands = [std.sys.Command {
+        args: ["--read-only-store", "test"]
+        cwd: std.path.join(root, folder)
+        stdout: .Capture
+        stderr: .MergeStdout
+        ..std.sys.command("blood")
+    } for folder in folders]
+    let outputs = std.sys.run_batch(commands, FOLDERS_AT_ONCE) catch { e => fail Refused { reason: "cannot run `blood test`: $e" } }
+    let failed: Vec<str> = []
+    for i in 0..folders.len() {
+        if outputs[i].status == .Code(0) { continue }
+        if failed.is_empty() { std.sys.Stdio.eprintln(outputs[i].stdout) }
+        failed.push(folders[i].clone())
+    }
+    if !failed.is_empty() {
+        fail Refused { reason: "the suite passes from the root, but `blood test` fails from ${std.text.join(failed, ", ")}" }
+    }
 }
 
 priv fn build_programs(root: str) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
@@ -62,12 +94,6 @@ priv fn run_blood(root: str, move args: Vec<str>) needs { std.sys.Process } fail
     let cmd = std.sys.Command { args, cwd: root.clone(), stdout: .Inherit, stderr: .Inherit, ..std.sys.command("blood") }
     let output = std.sys.Process.run_status(cmd) catch { e => fail Refused { reason: "cannot run `$line`: $e" } }
     if output.status != .Code(0) { fail Refused { reason: "`$line` ended with ${output.status}" } }
-}
-
-pub fn repository_root() -> str needs { std.sys.Process } fails { Refused } {
-    let output = run_git("", ["rev-parse", "--show-toplevel"])?
-    let root = std.text.from_utf8_slice(output) catch { _ => fail Refused { reason: "the repository path is not UTF-8" } }
-    root.strip_suffix("\n") ?? root
 }
 
 priv fn read_unignored_files(root: str) -> Vec<SourceFile> needs { std.sys.Fs, std.sys.Process } fails { Refused } {

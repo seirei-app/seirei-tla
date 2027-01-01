@@ -1,7 +1,5 @@
 namespace syntax
 
-priv const CORPUS_PLACES: [str; 2] = ["corpus", "pkg/syntax/corpus"]
-
 priv const SANY_ANSWERS: str = "sany-shapes.txt"
 
 priv struct Answer {
@@ -12,7 +10,7 @@ priv struct Answer {
 @timeout(ms: 60000)
 test "every corpus case has SANY's verdict and shape" {
     provide { std.sys.Host } {
-        let corpus = find_corpus()?
+        let corpus = checkout.file("pkg/syntax/corpus")?
         let answers = read_answers(std.sys.Fs.read_text(std.path.join(corpus, SANY_ANSWERS))?)?
         let cases: u64 = 0
         let differences: Vec<str> = []
@@ -35,15 +33,6 @@ test "every corpus case has SANY's verdict and shape" {
         assert differences.is_empty()
         assert cases == answers.len()
     }
-}
-
-priv fn find_corpus() -> str needs { std.sys.Fs } fails { NotFound } {
-    for place in CORPUS_PLACES {
-        if std.sys.Fs.exists(std.path.join(place, SANY_ANSWERS)) catch { std.sys.IoError { .. } => false } {
-            return place.clone()
-        }
-    }
-    fail NotFound {}
 }
 
 priv fn read_answers(text: str) -> Map<str, Answer> fails { NotFound } {

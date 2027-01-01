@@ -34,6 +34,8 @@ wait "$mutated"
 
 mkdir "$out/syntax"
 cp "$package"/*.blood "$out/syntax"
+# This test needs the `checkout` package, and a plain `blood test` already runs it.
+rm "$out/syntax/corpus_tests.blood"
 cp "$package"/oracle/*.blood "$out/syntax"
 cd "$out/syntax"
 export SEIREI_TLA_EXAMPLES="$examples" SEIREI_SANY_DUMPS="$out/dumps" SEIREI_SANY_CASES="$out/cases"
