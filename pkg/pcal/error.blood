@@ -17,6 +17,12 @@ pub enum Error.Kind {
     UnknownToken(str)
     /// `BEGIN TRANSLATION` without `END TRANSLATION`.
     UnendedTranslation
+    /// A translation needs an algorithm.
+    NoAlgorithm
+    /// Without an old translation, the new one goes after the comment that holds the algorithm.
+    AlgorithmOutsideComment
+    /// Text behind that comment, on its last line.
+    TextAfterComment
     /// `found` is `.None` at the end of the comment that holds the algorithm, or of the file.
     UnexpectedToken { expected: str, found: Option<str> }
     /// Blames a bracket that nothing closes before the expression ends.
@@ -129,6 +135,11 @@ priv fn push_kind(mut s: str, kind: Error.Kind) {
         .InvalidString => s.push("a string in an algorithm can have only printable ASCII characters"),
         .UnknownToken(text) => s.push("`$text` is not a token that PlusCal and TLA+ have"),
         .UnendedTranslation => s.push("this `BEGIN TRANSLATION` has no `END TRANSLATION` after it"),
+        .NoAlgorithm => s.push("the file has no `--algorithm` or `--fair algorithm`"),
+        .AlgorithmOutsideComment => s.push("this algorithm is not in a comment that ends with `*)`"),
+        .TextAfterComment => {
+            s.push("no text can follow the `*)` that ends the comment with the algorithm, because the translation goes after it")
+        },
         .UnexpectedToken { expected, found } => match found {
             .Some(text) => s.push("expected $expected, found `$text`"),
             .None => s.push("expected $expected, found the end of the text that holds the algorithm"),

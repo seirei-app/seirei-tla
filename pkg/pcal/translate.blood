@@ -1,0 +1,104 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/trans.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// A module with a new translation.
+pub struct Translation {
+    /// The whole module. Every line ends in `\n`, and outside the translation nothing else changes.
+    pub module_text: str
+    /// The settings of the caller, with the options of the file on top of them.
+    pub settings: Settings
+    pub warnings: Vec<Warning>
+    /// The labels that the author left out, in the order in which they were numbered.
+    pub added_labels: Vec<MissingLabel>
+    /// Whether the translation renames something, because two things in the algorithm share a name.
+    pub renamed: bool
+    /// Whether a variable starts as `defaultInitValue`. The configuration then declares it.
+    pub uses_default: bool
+}
+
+/// Puts the translation of the algorithm into its module.
+///
+/// It replaces the lines between an old `BEGIN TRANSLATION` and `END TRANSLATION`. Without these
+/// markers, it goes after the comment that holds the algorithm.
+pub fn translate_source(source: [u8], settings: Settings) -> Translation fails { Error } {
+    let document = read_document(source, settings.clone())?
+    let .Some(start) = document.start else {
+        fail error_at(syntax.Position { line: 1, column: 1 }, .NoAlgorithm)
+    }
+    let original = document.original.view_of()
+    let warnings: Vec<Warning> = []
+    // `before` and `after` are the lines that stay, without the two markers.
+    let (before, begin, end, after) = if document.translation is .Some(markers) {
+        let begin = original[markers.begin - 1].clone()
+        if hand_edit(begin, original[markers.begin..markers.end - 1]) is .Some(text) {
+            let line = document.prepared[markers.begin - 1]
+            let column = column_at(line, line.find("BEGIN") ?? 0)
+            warnings.push(Warning { position: syntax.Position { line: markers.begin, column }, text })
+        }
+        (original[..markers.begin - 1], begin, original[markers.end - 1].clone(), original[markers.end..])
+    } else {
+        let (line, offset) = comment_end(document, start)?
+        // The translator reads on after a `*)` that is in a string or behind a `\*`, so an open quote
+        // there is an error too. But an algorithm that goes on there would be cut by its translation.
+        let _ = uncomment(document, start)?
+        let last = "${document.prepared[line][..offset]} "
+        document.prepared.truncate(line)
+        document.prepared.push(last)
+        (original[..line + 1], NEW_BEGIN.clone(), NEW_END.clone(), original[line + 1..])
+    }
+
+    let .Some(algorithm) = parse_document(document)? else {
+        fail error_at(syntax.Position { line: 1, column: 1 }, .NoAlgorithm)
+    }
+    let generated = generate(algorithm)?
+    let module_text = ""
+    push_lines(mut module_text, before)
+    push_lines(mut module_text, [with_checksums(begin, generated)])
+    push_lines(mut module_text, generated.lines)
+    push_lines(mut module_text, [end])
+    push_lines(mut module_text, after)
+    for warning in algorithm.warnings { warnings.push(warning.clone()) }
+    Translation {
+        module_text
+        settings: document.settings.clone()
+        warnings
+        added_labels: algorithm.added_labels.clone()
+        renamed: generated.renamed
+        uses_default: generated.uses_default
+    }
+}
+
+priv fn push_lines(mut out: str, lines: [str]) {
+    for line in lines { out.push("$line\n") }
+}
+
+/// The line and the offset right after the comment that holds the algorithm. Like TLA+, this finds the
+/// `*)` also in a string and after `\*`.
+priv fn comment_end(document: Document, start: AlgorithmStart) -> (u64, u64) fails { Error } {
+    let depth: u64 = 1
+    let at = start.offset
+    for index in start.line..document.prepared.len() {
+        let line = document.prepared[index].clone()
+        while at < line.len() {
+            if line.matches_at(at, "(*") {
+                depth += 1
+                at += 2
+            } else if line.matches_at(at, "*)") {
+                depth -= 1
+                at += 2
+                if depth > 0 { continue }
+                let text = line.skip_bytes(at) { byte => byte <= ' ' }
+                if text < line.len() && !line.matches_at(text, "\\*") {
+                    fail error_at(syntax.Position { line: index + 1, column: column_at(line, text) }, .TextAfterComment)
+                }
+                return (index, at)
+            } else {
+                at += 1
+            }
+        }
+        at = 0
+    }
+    let marker = document.prepared[start.line][..start.offset].rfind("--") ?? 0
+    fail error_at(syntax.Position { line: start.line + 1, column: column_at(document.prepared[start.line], marker) }, .AlgorithmOutsideComment)
+}

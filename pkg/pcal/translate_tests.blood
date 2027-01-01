@@ -1,0 +1,211 @@
+namespace pcal
+
+/// The expected modules in this file are output of the PlusCal translator.
+priv const ABOVE: str = r#"---- MODULE M ----
+EXTENDS Integers
+(* --algorithm A {
+  variables x = 0, y;
+  { a: x := 1;
+    b: x := 2; }
+} *)
+"#
+
+priv const BEGIN: str = r#"\* BEGIN TRANSLATION (chksum(pcal) = "2e16f5d7" /\ chksum(tla) = "cb33bef4")"#
+
+/// The lines between the markers.
+priv const LINES: str = r#"CONSTANT defaultInitValue
+VARIABLES pc, x, y
+
+vars == << pc, x, y >>
+
+Init == (* Global variables *)
+        /\ x = 0
+        /\ y = defaultInitValue
+        /\ pc = "a"
+
+a == /\ pc = "a"
+     /\ x' = 1
+     /\ pc' = "b"
+     /\ y' = y
+
+b == /\ pc = "b"
+     /\ x' = 2
+     /\ pc' = "Done"
+     /\ y' = y
+
+(* Allow infinite stuttering to prevent deadlock on termination. *)
+Terminating == pc = "Done" /\ UNCHANGED vars
+
+Next == a \/ b
+           \/ Terminating
+
+Spec == Init /\ [][Next]_vars
+
+Termination == <>(pc = "Done")
+
+"#
+
+priv const BELOW: str = r#"Inv == x \in 0..2
+====
+"#
+
+priv fn plain_module() -> str { "$ABOVE$BELOW" }
+
+priv fn translated_module() -> str { with_translation(ABOVE, BELOW) }
+
+priv fn with_translation(above: str, below: str) -> str { "$above$BEGIN\n$LINES\\* END TRANSLATION \n$below" }
+
+/// The module with an old translation of one line.
+priv fn module_with_begin(begin: str) -> str { "$ABOVE$begin\nVARIABLE old\n\\* END TRANSLATION\n$BELOW" }
+
+priv fn expect_module(what: str, source: str, want: str) needs { std.test.Asserts } {
+    match try translate_source(source, Settings {}) {
+        .Ok(translation) => std.test.assert_eq_str(what, translation.module_text, want),
+        .Err(error) => std.test.fail_msg("$what: $error"),
+    }
+}
+
+test "a first translation goes after the comment, and a second one changes nothing" {
+    expect_module("first", plain_module(), translated_module())
+    expect_module("second", translated_module(), translated_module())
+}
+
+test "every line ends in a line feed, and the last one too" {
+    for line_end in ["\r\n", "\r"] { expect_module("line ends", plain_module().replace("\n", line_end), translated_module()) }
+    expect_module("no last line end", plain_module().trim_end(), translated_module())
+}
+
+test "a tab outside the translation stays" {
+    let above = ABOVE.replace("  variables", "\tvariables")
+    expect_module("tabs", "$above\tInv ==\tx\n", with_translation(above, "\tInv ==\tx\n"))
+}
+
+test "the algorithm can follow its translation" {
+    let comment = ABOVE[ABOVE.find("(*")?..].clone()
+    let after = "\\* END TRANSLATION\n$comment$BELOW"
+    expect_module("after", "$BEGIN\nVARIABLE old\n$after", "$BEGIN\n$LINES$after")
+}
+
+test "the comment of the algorithm can go on, and a line comment can follow it" {
+    for ending in ["} *) \\* note\n", "}\n prose (* inner *) prose\n *)   \n", "}\n\\* *)\n"] {
+        let above = ABOVE.replace("} *)\n", ending)
+        expect_module(ending, "$above$BELOW", with_translation(above, BELOW))
+    }
+}
+
+test "the line of the first marker changes only in its checksums" {
+    for (old, new) in [
+        (r#"\* BEGIN TRANSLATION (chksum(pcal) = "1" /\ chksum(tla) = "2")"#, r#"\* BEGIN TRANSLATION (chksum(pcal) = "2e16f5d7" /\ chksum(tla) = "cb33bef4")"#),
+        (r#"\* BEGIN TRANSLATION (checksum(pcal) = "1" /\ checksum(tla) = "2")"#, r#"\* BEGIN TRANSLATION (checksum(pcal) = "2e16f5d7" /\ checksum(tla) = "cb33bef4")"#),
+        (r#"\* BEGIN TRANSLATION (chksum(pluscal) = "1" /\ chksum(tla+) = "2")"#, r#"\* BEGIN TRANSLATION (chksum(pluscal) = "2e16f5d7" /\ chksum(tla+) = "cb33bef4")"#),
+        (r#"\* BEGIN TRANSLATION (CHECKSUM(PlusCal) = "1" /\ ChkSum(TLA+) = "2")"#, r#"\* BEGIN TRANSLATION (CHECKSUM(PlusCal) = "2e16f5d7" /\ ChkSum(TLA+) = "cb33bef4")"#),
+        (r#"\* BEGIN TRANSLATION   (  chksum(pcal)="AbC"/\chksum(tla)=""  ) and more"#, r#"\* BEGIN TRANSLATION   (  chksum(pcal)="2e16f5d7"/\chksum(tla)="cb33bef4"  ) and more"#),
+        (r#"\* BEGIN TRANSLATION (chksum(pcal) \inSTRING /\ chksum(tla) = "2")"#, r#"\* BEGIN TRANSLATION (chksum(pcal) \inSTRING /\ chksum(tla) = "cb33bef4")"#),
+        (r#"\* BEGIN TRANSLATION (chksum(pcal) = "1" /\ chksum(tla) \in   STRING)"#, r#"\* BEGIN TRANSLATION (chksum(pcal) = "2e16f5d7" /\ chksum(tla) \in   STRING)"#),
+        (r#"\* BEGIN TRANSLATION \* BEGIN TRANSLATION (chksum(pcal) = "1" /\ chksum(tla) = "2") \* BEGIN TRANSLATION (chksum(pcal) = "1" /\ chksum(tla) = "2")"#, r#"\* BEGIN TRANSLATION \* BEGIN TRANSLATION (chksum(pcal) = "2e16f5d7" /\ chksum(tla) = "cb33bef4") \* BEGIN TRANSLATION (chksum(pcal) = "1" /\ chksum(tla) = "2")"#),
+        ("\\* BEGIN TRANSLATION\t(chksum(pcal)\t=\t\"1\"\t/\\\tchksum(tla)\t=\t\"2\"\t)", "\\* BEGIN TRANSLATION\t(chksum(pcal)\t=\t\"2e16f5d7\"\t/\\\tchksum(tla)\t=\t\"cb33bef4\"\t)"),
+    ] {
+        expect_module(old, module_with_begin(old), module_with_begin(new).replace("VARIABLE old\n", LINES))
+    }
+}
+
+test "the line of the first marker gets no checksums when it has none" {
+    for line in [
+        r#"\* BEGIN TRANSLATION(chksum(pcal) = "1" /\ chksum(tla) = "2")"#,
+        r#"\* BEGIN TRANSLATION (chksum(pcal) \in STRING /\ chksum(tla) \in STRING)"#,
+        r#"\* BEGIN TRANSLATION (chksum(pcal) = "1" /\ chksum(tla) \in string)"#,
+        r#"\* BEGIN TRANSLATION (chksum(pcal) = "1")"#,
+        r#"\* BEGIN TRANSLATION (chksum(tla) = "1" /\ chksum(pcal) = "2")"#,
+        r#"\* BEGIN TRANSLATION (chksum(pcal) = "xyz" /\ chksum(tla) = "2")"#,
+        r#"\* BEGIN TRANSLATION (chksum(pcal) = "1 " /\ chksum(tla) = "2")"#,
+        r#"\* BEGIN TRANSLATION (chksum (pcal) = "1" /\ chksum(tla) = "2")"#,
+        r#"\* BEGIN TRANSLATION (chksum(pcal) = "1" \/ chksum(tla) = "2")"#,
+        r#"\* BEGIN TRANSLATION - the hash (chksum(pcal) = "1" /\ chksum(tla) = "2")"#,
+        r#"\* BEGIN TRANSLATION"#,
+        r#"  prose \* BEGIN TRANSLATION prose"#,
+        r#"\*  BEGIN TRANSLATION (chksum(pcal) = "1" /\ chksum(tla) = "2")"#,
+        r#"\* BEGIN  TRANSLATION (chksum(pcal) = "1" /\ chksum(tla) = "2")"#,
+        r#"(* BEGIN TRANSLATION *)"#,
+        r#"BEGINTRANSLATION"#,
+        r#"\* é 😀 BEGIN TRANSLATION"#,
+        "\t\\* BEGIN\tTRANSLATION\t(chksum(pcal) = \"1\" /\\ chksum(tla) = \"2\")",
+    ] {
+        expect_module(line, module_with_begin(line), module_with_begin(line).replace("VARIABLE old\n", LINES))
+    }
+}
+
+priv fn expect_no_translation(source: str, want: str) needs { std.test.Asserts } {
+    match try translate_source(source, Settings {}) {
+        .Ok(_) => std.test.fail_msg("translated: $source"),
+        .Err(error) => std.test.assert_eq_str(source, "$error", want),
+    }
+}
+
+test "what cannot have a translation" {
+    let no_algorithm = "1:1: the file has no `--algorithm` or `--fair algorithm`"
+    expect_no_translation("", no_algorithm)
+    expect_no_translation(plain_module().replace("--algorithm", "algorithm"), no_algorithm)
+    for ending in ["}\n", "} (* *)\n"] {
+        expect_no_translation(plain_module().replace("} *)\n", ending), "3:4: this algorithm is not in a comment that ends with `*)`")
+    }
+    let text_after = "no text can follow the `*)` that ends the comment with the algorithm, because the translation goes after it"
+    expect_no_translation(plain_module().replace("} *)", "} *) Foo == 1"), "7:6: $text_after")
+    expect_no_translation(plain_module().replace("} *)", "} *) (* note *)"), "7:6: $text_after")
+    expect_no_translation(plain_module().replace("x = 0", "x = \"*)\""), "4:20: $text_after")
+    let unended = module_with_begin(BEGIN).replace("END TRANSLATION", "")
+    expect_no_translation(unended, "8:4: this `BEGIN TRANSLATION` has no `END TRANSLATION` after it")
+}
+
+/// The translator cuts such an algorithm in two and says nothing.
+test "an algorithm cannot go on after its comment" {
+    let source = plain_module().replace("x := 1;", "x := 1 + \\* *)\n 2;")
+    let want = "5:22: expected the end of the expression, found the end of the text that holds the algorithm"
+    expect_no_translation(source, want)
+}
+
+/// The translator reads on after this `*)`, and so does the next translation.
+test "an open quote after the comment counts when a line comment has the end" {
+    let source = plain_module().replace("} *)", "}\n\\* *)")
+    expect_no_translation("${source}An \"open quote\n", "11:4: this string has no closing quote on its line")
+}
+
+test "a translation that was changed by hand gives a warning" {
+    let edited = translated_module().replace("x' = 2", "x' = 3")
+    let translation = translate_source(edited, Settings {})?
+    std.test.assert_eq_str("output", translation.module_text, translated_module())
+    let want = Warning {
+        position: syntax.Position { line: 8, column: 4 }
+        text: "the old translation was changed by hand, and the new one replaces it"
+    }
+    assert translation.warnings == [want]
+}
+
+test "a translation that nobody changed by hand gives no warning" {
+    for source in [
+        plain_module()
+        translated_module()
+        translated_module().replace("x := 2", "x := 3")
+        module_with_begin("\\* BEGIN TRANSLATION")
+        module_with_begin("\\* BEGIN TRANSLATION (chksum(pcal) = \"1\" /\\ chksum(tla) \\in STRING)")
+    ] {
+        assert translate_source(source, Settings {})?.warnings.is_empty()
+    }
+}
+
+test "a translation has the options of the file, the labels and what the configuration needs" {
+    let source = plain_module().replace("EXTENDS Integers", "\\* PlusCal options (-label -nocfg what)").replace("b: x", "x")
+    let translation = translate_source(source, Settings {})?
+    assert !translation.settings.writes_config && translation.settings.keeps_old
+    std.test.assert_eq("warnings", translation.warnings.len(), 1)
+    std.test.assert_eq("labels", translation.added_labels.len(), 1)
+    std.test.assert_eq_str("label", translation.added_labels[0].name, "Lbl_1")
+    assert translation.uses_default && !translation.renamed
+    assert !translate_source(plain_module().replace(", y;", ";"), Settings {})?.uses_default
+}
+
+test "a translation tells when it renames something" {
+    let processes = "{ process (P = 1) variable v = 1; { a: v := 2 } process (Q = 2) variable v = 1; { b: v := 2 } }"
+    let source = "---- MODULE M ----\n(* --algorithm A $processes *)\n====\n"
+    let translation = translate_source(source, Settings {})?
+    assert translation.renamed && translation.module_text.contains("v_ = 1")
+}
