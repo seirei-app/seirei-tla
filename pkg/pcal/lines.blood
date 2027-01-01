@@ -1,0 +1,78 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/PcalTLAGen.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// The translation as far as it is written.
+priv struct Lines {
+    priv done: Vec<str>
+    /// The line that is not finished. An empty one does not count as a line.
+    priv current: str
+    /// The line length to aim for.
+    priv limit: u64
+}
+
+priv fn add_text(mut lines: Lines, text: str) { lines.current.push(text) }
+
+priv fn end_line(mut lines: Lines) {
+    if !lines.current.is_empty() { lines.done.push(std.mem.take(mut lines.current)) }
+}
+
+/// Adds a whole line, which can be empty.
+priv fn add_line(mut lines: Lines, text: str) {
+    end_line(mut lines)
+    lines.done.push(text.clone())
+}
+
+/// Every row starts under the first one.
+priv fn add_expression(mut lines: Lines, expression: Expression) {
+    let indent = spaces(utf16_width(lines.current))
+    let texts = rows(expression)
+    for index in 0..texts.len() {
+        if index > 0 {
+            lines.done.push(std.mem.take(mut lines.current))
+            lines.current.push(indent)
+        }
+        lines.current.push(texts[index])
+    }
+}
+
+/// Adds the names with commas between them. A name that does not fit starts a line that has `indent`
+/// spaces.
+priv fn add_names_to_lines(mut lines: Lines, names: [str], indent: u64) {
+    for index in 0..names.len() {
+        if index > 0 { add_text(mut lines, ", ") }
+        if utf16_width(lines.current) + names[index].len() + 1 > lines.limit {
+            end_line(mut lines)
+            add_text(mut lines, spaces(indent))
+        }
+        add_text(mut lines, names[index])
+    }
+}
+
+/// The lines of an `UNCHANGED` for `names`. `start` goes in front of the first one.
+priv fn unchanged_lines(start: str, names: [str], limit: u64) -> Vec<str> {
+    if names.is_empty() { return [] }
+    if names.len() == 1 { return ["$start${unchanged(names[0])}"] }
+    let first = "${start}UNCHANGED << "
+    let used = first.len()
+    let pieces: Vec<str> = []
+    let piece = ""
+    for index in 0..names.len() {
+        if index > 0 { piece.push(", ") }
+        if used + piece.len() + names[index].len() > limit {
+            if !piece.is_empty() { pieces.push(std.mem.take(mut piece)) }
+            piece = ""
+        }
+        piece.push(names[index])
+    }
+    pieces.push(piece)
+    let margin = spaces(used)
+    for index in 0..pieces.len() {
+        pieces[index] = "${if index == 0 { first } else { margin }}${pieces[index]}"
+    }
+    pieces[pieces.len() - 1].push(" >>")
+    pieces
+}
+
+/// A short name is easier to read as an equation.
+priv fn unchanged(name: str) -> str { if name.len() > 5 { "UNCHANGED $name" } else { "$name' = $name" } }

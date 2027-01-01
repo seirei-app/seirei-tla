@@ -6,6 +6,7 @@ This file lists the projects whose code may be ported into this repository, with
 
 - Source: <https://github.com/tlaplus/tlaplus>
 - Use: the reference for algorithms and behavior. Code ported from it into this repository keeps the notice below. `pkg/syntax/corpus` holds exact copies of its syntax test corpus, `pkg/sema/corpus` of its semantic test corpus, and `pkg/sema/modules` of its standard modules.
+- PlusCal translation: the generator in `pkg/pcal` is ported from `AST.java`, `Changed.java`, `ParseAlgorithm.java`, `PCalTLAGenerator.java`, `PcalFixIDs.java`, `PcalSymTab.java`, `PcalTLAGen.java`, `PcalTranslate.java`, `TLAExpr.java` and `Validator.java` in `tlatools/org.lamport.tlatools/src/pcal`. The expected translations in `pkg/pcal/generate_tests.blood` are output of that translator.
 
 ```text
 MIT License

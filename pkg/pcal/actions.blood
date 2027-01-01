@@ -1,0 +1,272 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/PcalTLAGen.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/Changed.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// What the expressions of a process or procedure can use.
+priv struct Scope {
+    /// The variables of the translation, in the order of `vars`.
+    priv variables: Vec<str>
+    /// The variables that hold one value for each process.
+    priv indexed: Set<str>
+    /// The process that runs, or `.None` in an algorithm without processes.
+    priv process: Option<Expression>
+    /// Where the earlier translation is.
+    priv markers: Option<Markers>
+}
+
+/// The name `self`, for an action that several processes share.
+priv fn self_expression() -> Expression { Expression { tokens: [added(.Identifier, "self", 0)] } }
+
+/// Adds the process to the variables that need it, and a prime to those that the action has already
+/// changed.
+priv fn in_scope(expression: Expression, scope: Scope, changed: Set<str>) -> Expression {
+    let replacements: Vec<Replacement> = []
+    for token in expression.tokens {
+        if !(token.kind is .Identifier) { continue }
+        let is_added = is_added_variable(token)
+        let has_prime = changed.contains(token.text) && !is_added
+        let has_subscript = scope.process.is_some() && (is_added || scope.indexed.contains(token.text))
+        if !has_prime && !has_subscript { continue }
+        if replacements.find_index({ other => other.name == token.text }).is_some() { continue }
+        let tokens: Vec<Token> = [Token { row: 0, column: 0, ..token.clone() }]
+        if has_prime { tokens.push(added(.Operator(.Prime), "'", end_column(token) - token.column)) }
+        if has_subscript && scope.process is .Some(process) { tokens = prepend(move tokens, subscript_of(process)).tokens }
+        replacements.push(Replacement { name: token.text.clone(), tokens })
+    }
+    replace(expression, replacements)
+}
+
+/// Writes the definition of an action.
+priv fn write_action(mut lines: Lines, title: str, action: Action, scope: Scope) fails { Error } {
+    let commands = action.commands
+    let indent = title.len() + 4
+    let first_line = lines.done.len()
+    let changed: Set<str> = Set.new()
+    for index in 0..commands.len() {
+        let prefix = if index == 0 { "$title == /\\ " } else { "${spaces(indent)}/\\ " }
+        write_command(mut lines, commands[index], scope, mut changed, prefix) catch {
+            error => fail if error.place.position == NOWHERE { error_at(action.position, error.kind) } else { error }
+        }
+    }
+    let same = scope.variables.filter { name => !changed.contains(name) }
+    for line in unchanged_lines("${spaces(indent)}/\\ ", same, lines.limit) { lines.done.push(line.clone()) }
+    if same.is_empty() && commands.len() == 1 {
+        // A list of one item loses its bullet, and the lines below move with it.
+        for index in first_line..lines.done.len() {
+            let line = lines.done[index].clone()
+            if index == first_line {
+                lines.done[index] = "${line[..indent]}${line[indent + 3..]}"
+            } else if utf16_width(line) > 3 {
+                lines.done[index] = line[3..].clone()
+            }
+        }
+    }
+    add_line(mut lines, "")
+}
+
+/// `prefix` is what stands in front of the command on its first line. Afterwards `changed` also has
+/// the variables that the command changes.
+priv fn write_command(
+    mut lines: Lines,
+    command: Command,
+    scope: Scope,
+    mut changed: Set<str>,
+    prefix: str,
+) fails { Error } {
+    match command {
+        .Assign(assignments) => write_assign(mut lines, assignments, scope, mut changed, prefix)?,
+        .If { condition, then, otherwise } => {
+            add_text(mut lines, "${prefix}IF ")
+            add_expression(mut lines, in_scope(condition, scope, changed))
+            end_line(mut lines)
+            let margin = spaces(prefix.len() + 3)
+            let by_then = changed.clone()
+            write_list(mut lines, then, scope, mut by_then, "${margin}THEN ")?
+            let end_of_then = lines.done.len()
+            let by_else = changed.clone()
+            if otherwise.is_empty() {
+                add_line(mut lines, "${margin}ELSE /\\ TRUE")
+            } else {
+                write_list(mut lines, otherwise, scope, mut by_else, "${margin}ELSE ")?
+            }
+            let bullet = "$margin     /\\ "
+            let only_then = scope.variables.filter { name => by_then.contains(name) && !by_else.contains(name) }
+            let only_else = scope.variables.filter { name => by_else.contains(name) && !by_then.contains(name) }
+            for line in unchanged_lines(bullet, only_then, lines.limit) { lines.done.push(line.clone()) }
+            // Without an `UNCHANGED`, an empty `then` leaves no line at all.
+            let start = if then.is_empty() { "${margin}THEN /\\ " } else { bullet }
+            insert_lines(mut lines, end_of_then, unchanged_lines(start, only_else, lines.limit))
+            add_all(mut changed, by_then)
+            add_all(mut changed, by_else)
+        },
+        .Either(clauses) => {
+            let ends: Vec<u64> = []
+            let changes: Vec<Set<str>> = []
+            let by_any = changed.clone()
+            let margin = spaces(prefix.len())
+            for index in 0..clauses.len() {
+                let title = if index == 0 { "$prefix\\/ " } else { "$margin\\/ " }
+                let by_clause = changed.clone()
+                write_list(mut lines, clauses[index], scope, mut by_clause, title)?
+                add_all(mut by_any, by_clause)
+                changes.push(by_clause)
+                ends.push(lines.done.len())
+            }
+            for back in 0..clauses.len() {
+                let index = clauses.len() - 1 - back
+                let same = scope.variables.filter { name => by_any.contains(name) && !changes[index].contains(name) }
+                if same.is_empty() { continue }
+                let what = if same.len() == 1 { unchanged(same[0]) } else { "UNCHANGED <<${std.text.join(same, ", ")}>>" }
+                insert_lines(mut lines, ends[index], ["$margin   /\\ $what"])
+            }
+            changed = by_any
+        },
+        .With { variable, value, body } => {
+            let is_equal = value.kind is .Equal
+            add_text(mut lines, if is_equal { "${prefix}LET $variable == " } else { "$prefix\\E $variable \\in " })
+            add_expression(mut lines, in_scope(value.expression, scope, changed))
+            add_text(mut lines, if is_equal { " IN" } else { ":" })
+            end_line(mut lines)
+            let margin = spaces(prefix.len() + 2)
+            let start = if body.len() > 1 { "$margin/\\ " } else { margin }
+            for index in 0..body.len() {
+                write_command(mut lines, body[index], scope, mut changed, start)?
+            }
+        },
+        .Await(condition) => {
+            add_text(mut lines, prefix)
+            add_expression(mut lines, in_scope(condition, scope, changed))
+            end_line(mut lines)
+        },
+        .Print(value) => {
+            add_text(mut lines, "${prefix}PrintT(")
+            add_expression(mut lines, in_scope(value, scope, changed))
+            add_text(mut lines, ")")
+            end_line(mut lines)
+        },
+        .Assert { condition, place } => {
+            add_text(mut lines, "${prefix}Assert(")
+            add_expression(mut lines, in_scope(condition, scope, changed))
+            let message = "\"Failure of assertion at ${describe(place, scope.markers)}.\")"
+            add_text(mut lines, ", ")
+            if utf16_width(lines.current) + message.len() >= lines.limit {
+                end_line(mut lines)
+                add_text(mut lines, spaces(prefix.len() + 7))
+            }
+            add_text(mut lines, message)
+            end_line(mut lines)
+        },
+        .Skip => {
+            add_text(mut lines, "${prefix}TRUE")
+            end_line(mut lines)
+        },
+    }
+}
+
+/// A list with a bullet for each command, in a branch that starts with `title`.
+priv fn write_list(
+    mut lines: Lines,
+    commands: Vec<Command>,
+    scope: Scope,
+    mut changed: Set<str>,
+    title: str,
+) fails { Error } {
+    let margin = spaces(title.len())
+    for index in 0..commands.len() {
+        let prefix = if index == 0 { "$title/\\ " } else { "$margin/\\ " }
+        write_command(mut lines, commands[index], scope, mut changed, prefix)?
+    }
+}
+
+priv fn insert_lines(mut lines: Lines, at: u64, more: Vec<str>) {
+    let rest = lines.done.view_of()[at..].to_vec()
+    lines.done.truncate(at)
+    lines.done.append_cloned(more)
+    lines.done.append_move(rest)
+}
+
+priv fn add_all(mut names: Set<str>, more: Set<str>) {
+    for name in more.items_view() { let _ = names.insert(name.clone()) }
+}
+
+priv fn describe(place: Place, markers: Option<Markers>) -> str {
+    let at = "line ${reported_line(place.position, markers)}, column ${place.position.column}"
+    match place.macro_call {
+        .Some(call) => "$at of macro called at line ${reported_line(call, markers)}, column ${call.column}",
+        .None => at,
+    }
+}
+
+/// Writes one equation for each variable. The translator sorts them by name. There is none when a
+/// procedure without parameters ends with a call of itself, and then the line has only the prefix.
+priv fn write_assign(
+    mut lines: Lines,
+    assignments: Vec<Assignment>,
+    scope: Scope,
+    mut changed: Set<str>,
+    prefix: str,
+) fails { Error } {
+    let parts = sorted_by_variable(assignments)
+    let before = changed.clone()
+    let has_bullets = parts.len() > 1 && parts[0].variable.text != parts[parts.len() - 1].variable.text
+    let start: u64 = 0
+    add_text(mut lines, prefix)
+    while start < parts.len() {
+        let name = parts[start].variable.text.clone()
+        let end = start
+        let has_whole = false
+        while end < parts.len() && parts[end].variable.text == name {
+            has_whole = has_whole || parts[end].subscript.is_none()
+            end += 1
+        }
+        let position = parts[start].variable.position
+        if !scope.variables.contains(name) { fail error_at(position, .UndeclaredVariable(name)) }
+        if !changed.insert(name.clone()) || (has_whole && end - start > 1) {
+            fail error_at(position, .AssignedTwiceInStep(name))
+        }
+        if has_bullets { add_text(mut lines, "/\\ ") }
+        write_equation(mut lines, parts.view_of()[start..end], scope, before)
+        start = end
+        if start < parts.len() {
+            end_line(mut lines)
+            add_text(mut lines, spaces(prefix.len()))
+        }
+    }
+    end_line(mut lines)
+}
+
+/// The parts of an assignment to one variable.
+priv fn write_equation(mut lines: Lines, parts: [Assignment], scope: Scope, changed: Set<str>) {
+    let name = parts[0].variable.text.clone()
+    let is_shared = name == "pc" || name == "stack"
+    let process: Option<Expression> = if scope.indexed.contains(name) || (is_shared && parts.len() == 1) { scope.process.clone() } else { .None }
+    if process.is_none() && parts[0].subscript.is_none() {
+        add_text(mut lines, "$name' = ")
+        let value = in_scope(parts[0].value, scope, changed)
+        let needs = needs_parentheses(rows(value))
+        if needs { add_text(mut lines, "(") }
+        add_expression(mut lines, value)
+        if needs { add_text(mut lines, ")") }
+        return
+    }
+    add_text(mut lines, "$name' = [$name EXCEPT ")
+    let indent = utf16_width(lines.current)
+    for index in 0..parts.len() {
+        if index > 0 {
+            add_text(mut lines, ",")
+            end_line(mut lines)
+            add_text(mut lines, spaces(indent))
+        }
+        add_text(mut lines, "!")
+        if process is .Some(process) {
+            add_text(mut lines, "[")
+            add_expression(mut lines, process)
+            add_text(mut lines, "]")
+        }
+        if parts[index].subscript is .Some(subscript) { add_expression(mut lines, in_scope(subscript, scope, changed)) }
+        add_text(mut lines, " = ")
+        add_expression(mut lines, in_scope(parts[index].value, scope, changed))
+    }
+    add_text(mut lines, "]")
+}
