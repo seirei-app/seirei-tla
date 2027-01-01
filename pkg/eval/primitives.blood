@@ -113,6 +113,10 @@ priv fn primitive_value(
     }
 }
 
+/// What an operator of a standard module costs on top of the callbacks for its operands, in the terms of
+/// `value.STACK_BUDGET`. The README tells how it was measured.
+priv const STANDARD_COST: u32 = 6000
+
 priv fn standard_value(
     p: Program
     mut a: value.Arena
@@ -120,6 +124,8 @@ priv fn standard_value(
     operator: Standard
     values: [value.Value]
 ) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    a.enter(STANDARD_COST)?
+    defer a.leave(STANDARD_COST)
     match operator {
         .Seq | .Len | .Concat | .Append | .Head | .Tail | .SubSeq => sequence_value(p, mut a, mut m, operator, values)?
         .IsFiniteSet | .Cardinality => finite_set_value(mut a, mut m, operator, values[0])?
