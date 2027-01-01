@@ -59,6 +59,7 @@ priv struct Parts {
     priv possible: Vec<Part>
     priv view: Option<Part>
     priv symmetry: Option<Part>
+    priv permutations: Vec<value.Permutation>
     priv alias: Option<Part>
     priv periodic: Option<Part>
     priv rl_reward: Option<Part>
@@ -115,7 +116,7 @@ priv fn new_binder(move spec: sema.Spec, settings: config.Config) -> Binder {
         parts: Parts {
             init: [], next: .None, fairness: [], temporal: [], invariants: [], implied_inits: [], implied_actions: []
             implied_temporals: [], constraints: [], action_constraints: [], postconditions: [], possible: []
-            view: .None, symmetry: .None, alias: .None, periodic: .None, rl_reward: .None, warnings: []
+            view: .None, symmetry: .None, permutations: [], alias: .None, periodic: .None, rl_reward: .None, warnings: []
         }
     }
 }
@@ -152,6 +153,7 @@ priv fn finish(move b: Binder) -> Model fails { Error } {
         possible: parts.possible
         view: parts.view
         symmetry: parts.symmetry
+        permutations: parts.permutations
         alias: parts.alias
         periodic: parts.periodic
         rl_reward: parts.rl_reward

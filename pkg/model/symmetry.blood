@@ -1,0 +1,144 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, getSymmetryPerms, addToSubTwoSizedSymmetrySetList and
+// getSetEnumValueFromArgumentNode only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace model
+
+/// Evaluates the symmetry set and keeps the group that it generates. Refuses a set that is no set of permutations of
+/// model values.
+///
+/// As in TLC, the text decides whether a set counts at all. One that has no more elements than its expression has
+/// arguments is taken for the union of sets with one element each, and only gives a warning.
+priv fn bind_permutations(mut b: Binder, name: config.Name) needs { eval.World } fails { Error } {
+    let .Some(part) = b.parts.symmetry else { return }
+    let set = match evaluate_constant(mut b, part.formula) {
+        .Ok(found) => found
+        .Err(e) => {
+            if e.kind is .TooDeep { fail blame(name, .TooDeep) }
+            if e.kind is .Unsupported { construct } { fail blame(name, .Unsupported { construct: construct.clone() }) }
+            fail blame(name, .SymmetryFailed { name: name.text.clone(), reason: eval_message(mut b, e) })
+        }
+    }
+    let refused = blame(name, .NotPermutations { name: name.text.clone() })
+    if !b.arena.is_explicit_set(set) { fail refused }
+    let .Some(program) = b.program else { return }
+    let elements = eval.elements(program, mut b.arena, set, .Normal) catch { _ => fail refused }
+    for element in elements {
+        if !(b.arena.view(element) is .Function { .. } | .Range { .. }) { fail refused }
+    }
+    let .Expr(body) = definition_of(b, part.formula).body else { return }
+    let arguments = arguments_of(b, body)
+    if !arguments.is_empty() && arguments.len() >= elements.len() {
+        warn(mut b, .SmallSymmetrySets { names: [symmetry_name(b, one.text) for one in arguments] })
+        return
+    }
+    let generators: Vec<value.Permutation> = []
+    for element in elements {
+        let .Some(pairs) = eval.pairs(program, mut b.arena, element) catch { _ => fail refused } else { fail refused }
+        generators.push(value.Permutation.of(b.arena, pairs) ?? fail refused)
+    }
+    b.parts.permutations = value.closed_group(b.arena, generators)
+    let idle = [symmetry_name(b, one.text) for one in arguments if is_idle(b, one)]
+    if !idle.is_empty() { warn(mut b, .SmallSymmetrySets { names: idle }) }
+}
+
+/// An argument of an expression as SANY counts them, and its text without spaces.
+priv struct SymmetryArgument {
+    priv expr: Option<sema.Expr.Id>
+    priv text: str
+}
+
+priv fn argument_of(b: Binder, id: sema.Expr.Id) -> SymmetryArgument {
+    SymmetryArgument { expr: .Some(id), text: text_without_spaces(b, place_of(b, id)) }
+}
+
+priv fn plain_argument(text: str) -> SymmetryArgument { SymmetryArgument { expr: .None, text: text.clone() } }
+
+/// `OpApplNode.getArgs` for an expression whose value can be an explicit set of functions. The bounds of a set or of a
+/// `CHOOSE` are no arguments. Any other expression has none here. TLC crashes at a `LET` and at a label.
+priv fn arguments_of(b: Binder, id: sema.Expr.Id) -> Vec<SymmetryArgument> {
+    let spec = b.spec
+    match expr_of(b, id) {
+        .Apply { arguments, .. } => {
+            let found: Vec<SymmetryArgument> = []
+            for argument in spec.arguments.items(arguments) {
+                found.push(match argument {
+                    .Expr(one) => argument_of(b, one)
+                    .Operator(symbol) => plain_argument(spec.name(symbol))
+                    .Lambda { body, .. } => plain_argument("LAMBDA:${text_without_spaces(b, place_of(b, body))}")
+                })
+            }
+            found
+        }
+        .Set(items) => [argument_of(b, one) for one in spec.expr_lists.items(items)]
+        .SetFilter { condition, .. } => [argument_of(b, condition)]
+        .SetMap { body, .. } | .Choose { body, .. } => [argument_of(b, body)]
+        // Several indexes are one tuple.
+        .Index { function, arguments } => {
+            let indexes = [text_without_spaces(b, place_of(b, one)) for one in spec.expr_lists.items(arguments)]
+            [argument_of(b, function), plain_argument(std.text.join(indexes, ","))]
+        }
+        .Member { record, field } => [argument_of(b, record), plain_argument(spec.text(field))]
+        .If { condition, yes, no } => [argument_of(b, condition), argument_of(b, yes), argument_of(b, no)]
+        .Case { arms, other } => {
+            let found: Vec<SymmetryArgument> = []
+            for arm in spec.arms.items(arms) {
+                let condition = text_without_spaces(b, place_of(b, arm.condition))
+                found.push(plain_argument("$condition->${text_without_spaces(b, place_of(b, arm.value))}"))
+            }
+            if other is .Some(last) { found.push(plain_argument("OTHER->${text_without_spaces(b, place_of(b, last))}")) }
+            found
+        }
+        _ => []
+    }
+}
+
+/// The tokens at this place, one right after the other. `getHumanReadableImage`
+priv fn text_without_spaces(b: Binder, place: sema.Place) -> str {
+    let source = b.spec.files[place.file.index.to_u64()].source
+    // The file was parsed before, so this finds no mistake in it.
+    let .Ok(lexed) = try syntax.lex(source) else { return "" }
+    let text = std.bytes.Bytes.new()
+    for token in lexed.tokens {
+        if token.span.start >= place.start.to_u64() && token.span.end <= place.end.to_u64() {
+            text.push_bytes(source[token.span.start..token.span.end])
+        }
+    }
+    (try text.to_str()).ok() ?? ""
+}
+
+/// What a warning calls an argument with this text. That is the name of the constant if the configuration replaces one
+/// with it.
+priv fn symmetry_name(b: Binder, text: str) -> str {
+    let operator = "Permutations"
+    let name = text.clone()
+    // TLC cuts the brackets off without a look at them.
+    if text.starts_with(operator) && text.len() > operator.len() + 1 { name = text[operator.len() + 1..text.len() - 1].clone() }
+    let found = name.clone()
+    for definition in b.settings.constants {
+        if definition.module.is_none() && definition.meaning is .Replacement(by) && by.text == name { found = definition.name.text.clone() }
+    }
+    found
+}
+
+/// Whether an argument is `Permutations(N)`, where `N` names an explicit set without an element that the group moves.
+/// TLC finds no set for a constant that a definition replaces.
+priv fn is_idle(b: Binder, argument: SymmetryArgument) -> bool {
+    let .Some(id) = argument.expr else { return false }
+    let .Apply { operator: .Definition(called), arguments } = expr_of(b, id) else { return false }
+    let given = b.spec.arguments.items(arguments)
+    if b.spec.name(.Definition(called)) != "Permutations" || given.len() != 1 { return false }
+    let .Expr(only) = given[0] else { return false }
+    let .Apply { operator: named, arguments: none } = expr_of(b, only) else { return false }
+    if !b.spec.arguments.items(none).is_empty() { return false }
+    let .Value(set) = look_up(b, named, MODULE_SCOPE) else { return false }
+    let .Set { len } = b.arena.view(set) else { return false }
+    for i in 0..len {
+        let element = b.arena.item(set, i)
+        if std.slice.any(b.parts.permutations, { one => one.moves_value(b.arena, element) }) { return false }
+    }
+    true
+}

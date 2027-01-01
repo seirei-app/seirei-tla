@@ -432,6 +432,8 @@ fn model_lines(mut model: Model, wanted: [str], has_timeout: bool) -> Vec<str> n
         for part in parts { lines.push("$kind\t${escape(eval.place_text(model.program, part.place))}") }
     }
     for warning in model.warnings.clone() {
+        // `oracle/Bind.java` does not start a search, and TLC looks for the group only then.
+        if warning is .SmallSymmetrySets { .. } { continue }
         if warning.tlc_code() is .Some(code) { lines.push("warning\t$code${warning_fields(warning)}") }
     }
     if !has_timeout { lines.append_move(assumption_lines(mut model)) }
@@ -510,7 +512,7 @@ fn interleave(wanted: [str], fairness: Vec<str>, temporal: Vec<str>) -> Vec<str>
 
 fn warning_fields(warning: Warning) -> str {
     let fields: Vec<str> = match warning {
-        .UnusedValue { .. } | .UncheckedSymmetry { .. } | .UnknownSubscript => []
+        .UnusedValue { .. } | .SmallSymmetrySets { .. } | .UnknownSubscript => []
         .ConstantInvariant { name } => [name.clone(), "TRUE"]
         .StateProperty { name } => [name.clone()]
         .MissingInSubscript { variable } => [variable.clone()]

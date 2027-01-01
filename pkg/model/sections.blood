@@ -1,8 +1,7 @@
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/SpecProcessor.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Spec.java
 // Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
-// Revision 76957193632dfd942458f266b907ed32d591e4fd, the sections that name one definition each, and
-// getSymmetryPerms.
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the sections that name one definition each.
 // Copyright (c) 2003 Compaq Corporation.  All rights reserved.
 // Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
 // MIT license, see THIRD-PARTY-NOTICES.md
@@ -128,7 +127,7 @@ priv fn bind_other_sections(mut b: Binder) needs { eval.World } fails { Error } 
         if listed_part(mut b, .Possible, name, .Refuse, .Action)? is .Some(part) { b.parts.possible.push(part) }
     }
     b.parts.symmetry = unprocessed_part(mut b, .Symmetry, settings.symmetry, .Constant)?
-    if settings.symmetry is .Some(name) { check_permutations(mut b, name)? }
+    if settings.symmetry is .Some(name) { bind_permutations(mut b, name)? }
     if settings.view is .Some(name) { b.parts.view = listed_part(mut b, .View, name, .Refuse, .State)? }
     if settings.alias is .Some(name) { b.parts.alias = listed_part(mut b, .Alias, name, .Refuse, .Action)? }
     for name in settings.postconditions {
@@ -166,39 +165,5 @@ priv fn unprocessed_part(
     match part {
         .Ok(found) => found
         .Err(e) => fail e
-    }
-}
-
-/// Refuses a symmetry set that is no set of functions on model values.
-priv fn check_permutations(mut b: Binder, name: config.Name) needs { eval.World } fails { Error } {
-    let .Some(part) = b.parts.symmetry else { return }
-    let set = match evaluate_constant(mut b, part.formula) {
-        .Ok(found) => found
-        .Err(e) => {
-            if e.kind is .TooDeep { fail blame(name, .TooDeep) }
-            if e.kind is .Unsupported { construct } {
-                warn(mut b, .UncheckedSymmetry { name: name.text.clone(), construct: construct.clone() })
-                return
-            }
-            fail blame(name, .SymmetryFailed { name: name.text.clone(), reason: eval_message(mut b, e) })
-        }
-    }
-    let refused = blame(name, .NotPermutations { name: name.text.clone() })
-    if !b.arena.is_explicit_set(set) { fail refused }
-    let .Some(program) = b.program else { return }
-    let elements = eval.elements(program, mut b.arena, set, .Written) catch { _ => fail refused }
-    let formula = definition_of(b, part.formula).body
-    // TLC does not use a set that is this small, and does not look into it either.
-    let is_ignored = formula is .Expr(body) && sema.children(b.spec, expr_of(b, body)).len() >= elements.len()
-    for element in elements {
-        match b.arena.view(element) {
-            .Function { .. } | .Range { .. } => {}
-            _ => fail refused
-        }
-        if is_ignored { continue }
-        let .Some(pairs) = eval.pairs(program, mut b.arena, element) catch { _ => fail refused } else { fail refused }
-        for (from, to) in pairs {
-            if !(b.arena.view(from) is .Model { .. } && b.arena.view(to) is .Model { .. }) { fail refused }
-        }
     }
 }
