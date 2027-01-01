@@ -278,9 +278,22 @@ fn Lab.padded(mut lab: Lab, x: i32, y: i32) -> value.Value {
     lab.numbers(numbers)
 }
 
+/// In about one of a thousand modules, every action reads a variable that has no value yet. Then there is nothing to
+/// compare, and the next module takes its place.
+const ATTEMPTS: u64 = 4
+
 /// `blood test uses_fuzz_tests.blood --seeds START:COUNT` runs others.
 @timeout(ms: 120000)
 test "uses of instances inside of each other have the values of the expanded module" (seed: u64) {
+    let compared: u64 = 0
+    for attempt in 0..ATTEMPTS {
+        if compared == 0 { compared = compare_woven(seed + attempt * 1_000_000_007)? }
+    }
+    assert compared > 0
+}
+
+/// How many values there were to compare. All of them are the same.
+fn compare_woven(seed: u64) -> u64 fails { Refused } {
     let (woven, expanded) = woven_labs(seed)?
     let states = woven.domain()
     let wide: Vec<value.Value> = []
@@ -309,5 +322,5 @@ test "uses of instances inside of each other have the values of the expanded mod
             }
         }
     }
-    assert compared > 0
+    compared
 }
