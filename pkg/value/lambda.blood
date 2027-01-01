@@ -1,0 +1,453 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnLambdaValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnParams.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/ValueExcept.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace value
+
+/// One bound of a function: `x, y \in domain` with two names, or the pattern `<<x, y>> \in domain`.
+@derive(Copy)
+pub struct Parameter {
+    pub domain: Value,
+    pub names: u32,
+    pub pattern: bool,
+}
+
+/// The most elements that the domain of a function may have when it gets built. TLC has no limit here and
+/// runs out of memory.
+pub const MAX_FUNCTION_SIZE: u32 = 1 << 24
+
+/// The updates of an `EXCEPT` that a function has not applied yet, newest first, or none.
+@derive(Copy, Eq)
+priv struct Pending {
+    last: u32,
+}
+
+priv const NOTHING: Pending = Pending { last: UNKNOWN }
+
+@derive(Copy)
+priv struct Update {
+    earlier: Pending,
+    path: Span,
+    value: Value,
+}
+
+/// What a function that is not built yet needs to give its value for an argument.
+pub enum Application {
+    Done { value: Value },
+    /// The value of the body, with `arguments` for the names of all its bounds. `Arena.finish` turns it
+    /// into the value of the function.
+    Body { function: u32, scope: Value, arguments: Vec<Value>, rest: Rest },
+}
+
+/// The updates that still apply to the value of a body.
+@derive(Copy)
+pub struct Rest {
+    priv pending: Pending,
+}
+
+/// `[x \in S |-> e]` without any value yet, where `function` and `scope` stand for `e`.
+pub fn Arena.lambda(mut a: Arena, function: u32, scope: Value, parameters: [Parameter]) -> Value
+requires parameters.len() > 0
+{
+    let words: Vec<u32> = [scope.id]
+    for parameter in parameters {
+        words.push(parameter.domain.id)
+        words.push(2 * parameter.names + (if parameter.pattern { 1 } else { 0 }))
+    }
+    let parts = add_words(mut a, words)
+    add_node(mut a, .Lambda { function, parts, pending: NOTHING, built: UNKNOWN })
+}
+
+/// Gives `v` another scope, one that holds `v` itself. For a function that is defined by recursion.
+pub fn Arena.tie(mut a: Arena, v: Value, scope: Value) {
+    assert a.is_open_function(v)
+    a.pool[span_of(node_at(a, v)).start.to_u64()] = scope.id
+}
+
+/// Whether `v` is a function that is not built yet.
+pub fn Arena.is_open_function(a: Arena, v: Value) -> bool { built_node(a, v) is .Lambda { .. } }
+
+/// The first step of `f[argument]`, for a function `f` that is not built yet. An evaluator takes the steps
+/// itself, so that a recursive function does not nest calls.
+pub fn application(
+    mut a: Arena,
+    f: Value,
+    argument: Value,
+) -> Application needs { Predicates } fails { Error } {
+    assert a.is_open_function(f)
+    let .Lambda { pending, .. } = node_at(a, f) else { return .Done { value: f } }
+    let (replacement, rest) = matching(mut a, pending, argument)?
+    if replacement is .Some(value) {
+        return .Done { value: finish(mut a, rest, value)? }
+    }
+    let arguments = arguments_for(mut a, f, argument, .Apply)?
+    let .Some(list) = arguments else { fail .OutsideDomain { function: f, argument } }
+    body_of(a, f, list, rest)
+}
+
+/// The value of a function from that of its body.
+pub fn finish(mut a: Arena, rest: Rest, value: Value) -> Value needs { Predicates } fails { Error } {
+    let result = value
+    for update in oldest_first(a, rest.pending) {
+        result = replace(mut a, result, update.path, update.value)?
+    }
+    result
+}
+
+priv fn body_of(a: Arena, f: Value, arguments: [Value], rest: Rest) -> Application {
+    let .Lambda { function, parts, .. } = node_at(a, f) else { return .Done { value: f } }
+    .Body { function, scope: Value { id: word_at(a, parts, 0) }, arguments: arguments.to_vec(), rest }
+}
+
+/// `select` for a function that is not built yet.
+priv fn select_open(
+    mut a: Arena,
+    f: Value,
+    argument: Value,
+) -> Option<Value> needs { Predicates } fails { Error } {
+    let .Lambda { pending, .. } = node_at(a, f) else { return .None }
+    let (replacement, rest) = matching(mut a, pending, argument)?
+    if replacement is .Some(value) {
+        return .Some(finish(mut a, rest, value)?)
+    }
+    let .Some(list) = arguments_for(mut a, f, argument, .Select)? else { return .None }
+    let .Body { function, scope, arguments, .. } = body_of(a, f, list, rest) else { return .None }
+    let result = Predicates.apply(mut a, function, scope, arguments)?
+    .Some(finish(mut a, rest, result)?)
+}
+
+/// `matchExcepts`: the last value that an update gives for exactly `argument`, and the updates after it
+/// that go on below `argument`.
+priv fn matching(
+    mut a: Arena,
+    pending: Pending,
+    argument: Value,
+) -> (Option<Value>, Rest) needs { Predicates } fails { Error } {
+    let found: Vec<Update> = []
+    let replacement: Option<Value> = .None
+    let at = pending
+    while at != NOTHING {
+        let update = a.updates[at.last.to_u64()]
+        at = update.earlier
+        let step = Value { id: word_at(a, update.path, 0) }
+        if walk(mut a, step, argument, .Equality)? != .Equal {
+            continue
+        }
+        if update.path.words == 1 {
+            replacement = .Some(update.value)
+            break
+        }
+        found.push(Update { path: after_first(update.path), ..update })
+    }
+    let rest = NOTHING
+    found.reverse()
+    for update in found {
+        rest = add_update(mut a, rest, update.path, update.value)
+    }
+    (replacement, Rest { pending: rest })
+}
+
+priv fn after_first(path: Span) -> Span { Span { start: path.start + 1, words: path.words - 1 } }
+
+priv fn add_update(mut a: Arena, earlier: Pending, path: Span, value: Value) -> Pending {
+    a.updates.push(Update { earlier, path, value })
+    Pending { last: narrow(a.updates.len() - 1) }
+}
+
+priv fn oldest_first(a: Arena, pending: Pending) -> Vec<Update> {
+    let list: Vec<Update> = []
+    let at = pending
+    while at != NOTHING {
+        let update = a.updates[at.last.to_u64()]
+        list.push(update)
+        at = update.earlier
+    }
+    list.reverse()
+    list
+}
+
+/// Why a function gets its arguments. TLC has the same code three times, with other answers for an
+/// argument that is not in the domain.
+@derive(Copy, Eq)
+priv enum Purpose {
+    Apply,
+    Select,
+    /// The arguments come from the domain itself.
+    Build,
+}
+
+/// What is wrong with an argument of a function.
+@derive(Copy, Eq, Show)
+pub enum ArgumentFault {
+    OutsideDomain,
+    /// Not a tuple, or one of another length than the pattern.
+    Mismatch,
+}
+
+priv fn parameter_count(a: Arena, f: Value) -> u32 { (span_of(node_at(a, f)).words - 1) / 2 }
+
+priv fn parameter(a: Arena, f: Value, i: u32) -> Parameter {
+    let parts = span_of(node_at(a, f))
+    let shape = word_at(a, parts, 2 * i + 2)
+    Parameter { domain: Value { id: word_at(a, parts, 2 * i + 1) }, names: shape / 2, pattern: shape % 2 == 1 }
+}
+
+/// The number of arguments that the function takes. A pattern takes one.
+priv fn argument_count(a: Arena, f: Value) -> u32 {
+    let count: u32 = 0
+    for i in 0..parameter_count(a, f) {
+        let bound = parameter(a, f, i)
+        count += if bound.pattern { 1 } else { bound.names }
+    }
+    count
+}
+
+/// The values of all names of `f`, for an argument that is a tuple if `f` takes several. `.None` if it is
+/// not in the domain and the purpose is `.Select`.
+priv fn arguments_for(
+    mut a: Arena,
+    f: Value,
+    argument: Value,
+    purpose: Purpose,
+) -> Option<Vec<Value>> needs { Predicates } fails { Error } {
+    let several = argument_count(a, f) != 1
+    let given: Vec<u32> = [argument.id]
+    if several {
+        let .Some(items) = as_tuple(mut a, argument)? else {
+            show_in_message(mut a, f)
+            fail .NoArgumentList { function: f, argument }
+        }
+        given = items
+    }
+    let values: Vec<Value> = []
+    let at: u64 = 0
+    for i in 0..parameter_count(a, f) {
+        let bound = parameter(a, f, i)
+        let wanted: u32 = if bound.pattern { 1 } else { bound.names }
+        for _ in 0..wanted {
+            // An argument list may be longer than needed. TLC ignores the rest.
+            if at >= given.len() { fail .NoArgumentList { function: f, argument } }
+            let item = Value { id: given[at] }
+            at += 1
+            let position = if several { at.to_u32() } else { 0 }
+            if purpose != .Build && !member(mut a, bound.domain, item)? {
+                if purpose == .Select { return .None }
+                let named = several && !bound.pattern
+                show_in_message(mut a, f)
+                fail .BadArgument { function: f, argument: item, position, fault: .OutsideDomain, show_domain: named }
+            }
+            if !bound.pattern {
+                values.push(item)
+                continue
+            }
+            let mismatch = Error.BadArgument { function: f, argument: item, position, fault: .Mismatch, show_domain: false }
+            let .Some(parts) = as_tuple(mut a, item)? else { fail mismatch }
+            if parts.len() != bound.names.to_u64() { fail mismatch }
+            for id in parts { values.push(Value { id }) }
+        }
+    }
+    .Some(values)
+}
+
+/// TLC makes the message as soon as it fails, also when nobody ever reads it. Printing `f` for that builds
+/// it if that is possible, and then a later failure has the message of a function that is built.
+priv fn show_in_message(mut a: Arena, f: Value) needs { Predicates } {
+    match try as_built(mut a, f) {
+        .Ok(_) => {}
+        // A function that cannot be built is shown in its written form.
+        .Err(_) => {}
+    }
+}
+
+/// The domain of a function that is not built yet.
+priv fn open_domain(mut a: Arena, f: Value) -> Value {
+    if argument_count(a, f) == 1 {
+        return parameter(a, f, 0).domain
+    }
+    let sets: Vec<Value> = []
+    for i in 0..parameter_count(a, f) {
+        let bound = parameter(a, f, i)
+        for _ in 0..(if bound.pattern { 1 } else { bound.names }) { sets.push(bound.domain) }
+    }
+    a.product(sets)
+}
+
+/// `FcnParams.size`.
+priv fn open_size(mut a: Arena, f: Value) -> u32 needs { Predicates } fails { Error } {
+    let count: u64 = 1
+    for i in 0..parameter_count(a, f) {
+        let bound = parameter(a, f, i)
+        let choices = size(mut a, bound.domain)?.to_u64()
+        for _ in 0..(if bound.pattern { 1 } else { bound.names }) {
+            count *= choices
+            if count > std.i32.MAX.to_u64() { fail .DomainOverflow { function: f } }
+        }
+    }
+    count.to_u32()
+}
+
+/// Every combination of elements of some sets. The first set turns fastest.
+pub struct Wheels {
+    priv turning: Vec<Elements>,
+    /// Each wheel after its first element, and those elements.
+    priv rewound: Vec<Elements>,
+    priv firsts: Vec<Value>,
+    priv current: Vec<Value>,
+    priv through: bool,
+}
+
+pub fn Wheels.new() -> Wheels { Wheels { turning: [], rewound: [], firsts: [], current: [], through: false } }
+
+/// Adds a wheel. After one without elements there are no combinations, and the later ones stay untouched.
+pub fn Wheels.add(mut w: Wheels, mut a: Arena, move elements: Elements) needs { Predicates } fails { Error } {
+    if w.through {
+        return
+    }
+    let .Some(first) = elements.next(mut a)? else {
+        w.through = true
+        return
+    }
+    w.rewound.push(clone_nested(elements, mut a)?)
+    w.turning.push(move elements)
+    w.firsts.push(first)
+    w.current.push(first)
+}
+
+/// The next combination, with an element for each wheel.
+pub fn Wheels.next(mut w: Wheels, mut a: Arena) -> Option<Vec<Value>> needs { Predicates } fails { Error } {
+    if w.through {
+        return .None
+    }
+    let result = w.current.clone()
+    for i in 0..w.turning.len() {
+        if w.turning[i].next(mut a)? is .Some(element) {
+            w.current[i] = element
+            return .Some(result)
+        }
+        w.turning[i] = clone_nested(w.rewound[i], mut a)?
+        w.current[i] = w.firsts[i]
+    }
+    w.through = true
+    .Some(result)
+}
+
+/// Collects the values of a function for all of its domain. `next` gives the arguments for the body, and
+/// `push` takes its value.
+pub struct Build {
+    priv function: Value,
+    priv wheels: Wheels,
+    priv keys: Vec<u32>,
+    priv values: Vec<u32>,
+}
+
+/// Starts to build `f`, a function that is not built yet.
+pub fn build_function(mut a: Arena, f: Value) -> Build needs { Predicates } fails { Error } {
+    assert a.is_open_function(f)
+    let count = open_size(mut a, f)?
+    if count > MAX_FUNCTION_SIZE {
+        fail .FunctionTooLarge { limit: MAX_FUNCTION_SIZE }
+    }
+    let b = Build { function: f, wheels: Wheels.new(), keys: [], values: [] }
+    let single = argument_count(a, f) == 1
+    for i in 0..parameter_count(a, f) {
+        let bound = parameter(a, f, i)
+        for _ in 0..(if bound.pattern { 1 } else { bound.names }) {
+            if b.wheels.through {
+                return b
+            }
+            if !is_enumerable(a, bound.domain) {
+                fail .DomainsNotEnumerable { single }
+            }
+            let elements = written(mut a, bound.domain)?
+            b.wheels.add(mut a, move elements)?
+        }
+    }
+    b
+}
+
+/// The values of all names for the next body to evaluate, or `.None` at the end.
+pub fn Build.next(mut b: Build, mut a: Arena) -> Option<Vec<Value>> needs { Predicates } fails { Error } {
+    let .Some(items) = b.wheels.next(mut a)? else { return .None }
+    let key = if items.len() == 1 { items[0] } else { a.tuple(items) }
+    b.keys.push(key.id)
+    arguments_for(mut a, b.function, key, .Build)?
+}
+
+pub fn Build.push(mut b: Build, value: Value) { b.values.push(value.id) }
+
+/// The explicit function, which the one that is not built yet remembers.
+pub fn Build.finish(b: Build, mut a: Arena) -> Value needs { Predicates } fails { Error }
+requires b.values.len() == b.keys.len()
+{
+    let .Lambda { function, parts, pending, .. } = node_at(a, b.function) else { return b.function }
+    let domain = parameter(a, b.function, 0).domain
+    let result = if argument_count(a, b.function) == 1 && node_at(a, domain) is .Interval { low, .. } {
+        let items = add_words(mut a, b.values)
+        add_node(mut a, .Range { low, items })
+    } else {
+        let words: Vec<u32> = []
+        for i in 0..b.keys.len() {
+            words.push(b.keys[i])
+            words.push(b.values[i])
+        }
+        let pairs = add_words(mut a, words)
+        add_node(mut a, .Function { pairs, sorted: false })
+    }
+    let all = finish(mut a, Rest { pending }, result)?
+    settle(mut a, all)?
+    a.nodes[b.function.id.to_u64()] = .Lambda { function, parts, pending, built: all.id }
+    all
+}
+
+/// `v`, or the explicit function if `v` is one that is not built yet.
+priv fn as_built(mut a: Arena, v: Value) -> Value needs { Predicates } fails { Error } {
+    let .Lambda { function, parts, built, .. } = node_at(a, v) else { return v }
+    if built != UNKNOWN {
+        return Value { id: built }
+    }
+    a.enter(BUILD_COST)?
+    defer a.leave(BUILD_COST)
+    let scope = Value { id: word_at(a, parts, 0) }
+    let b = build_function(mut a, v)?
+    while b.next(mut a)? is .Some(arguments) {
+        b.push(Predicates.apply(mut a, function, scope, arguments)?)
+    }
+    b.finish(mut a)?
+}
+
+/// `toTuple` for a function that is not built yet. It evaluates the items and remembers nothing.
+priv fn open_as_tuple(mut a: Arena, f: Value) -> Option<Vec<u32>> needs { Predicates } fails { Error } {
+    if argument_count(a, f) != 1 {
+        return .None
+    }
+    let domain = parameter(a, f, 0).domain
+    let count: u32 = 0
+    if node_at(a, domain) is .Interval { low, high } {
+        count = size_of(low, high)?
+        if low != 1 && count != 0 {
+            return .None
+        }
+    } else {
+        let .Some(list) = listed(mut a, domain)? else { fail .NoTupleDomain }
+        settle(mut a, list)?
+        count = span_of(node_at(a, list)).words
+        domain = list
+    }
+    if count > MAX_FUNCTION_SIZE {
+        fail .FunctionTooLarge { limit: MAX_FUNCTION_SIZE }
+    }
+    let items: Vec<u32> = []
+    for i in 0..count {
+        let key = element_at(mut a, domain, i)
+        if as_integer(a, key) != .Some((i + 1).to_i32()) {
+            return .None
+        }
+        let .Some(item) = select(mut a, f, key)? else { return .None }
+        items.push(item.id)
+    }
+    .Some(items)
+}

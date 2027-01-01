@@ -1,0 +1,127 @@
+// What names stand for while an expression is evaluated. TLC calls this a context. It is kept in the arena,
+// so that what a lazy value captured is still there in a clone.
+namespace value
+
+/// What the names in some place stand for: a list of bindings, of which the last one is the innermost.
+/// Adding a binding gives a new list and leaves the old one alone.
+@derive(Copy, Eq)
+pub struct Env {
+    /// The place of the last binding plus one, or 0 for none.
+    priv last: u32,
+}
+
+/// What a name stands for. `code` is a number of the evaluator.
+@derive(Copy, Eq)
+pub enum Binding {
+    Value { value: Value },
+    /// An expression that has no value yet, or whose value nobody remembered.
+    Delayed { code: u32, env: Env },
+    Operator { code: u32, env: Env },
+}
+
+@derive(Copy)
+priv struct Bound {
+    outer: Env,
+    binding: Binding,
+    /// Where the binding really is, if this one stands for another.
+    source: Env,
+}
+
+pub fn Env.empty() -> Env { Env { last: 0 } }
+
+/// `env` and one more binding.
+pub fn Arena.bind(mut a: Arena, env: Env, binding: Binding) -> Env {
+    a.bound.push(Bound { outer: env, binding, source: Env.empty() })
+    Env { last: narrow(a.bound.len()) }
+}
+
+/// `env` and a binding that stands for the last one of `other`.
+pub fn Arena.bind_same(mut a: Arena, env: Env, other: Env) -> Env
+requires other != Env.empty()
+{
+    let source = owner(a, other)
+    let result = a.bind(env, a.binding(source))
+    if a.binding(source) is .Delayed { .. } {
+        a.bound[place(result)].source = source
+    }
+    result
+}
+
+/// `env` and an expression for each of `codes`, which can all refer to each other.
+pub fn Arena.bind_together(mut a: Arena, env: Env, codes: [u32]) -> Env {
+    let all = Env { last: narrow(a.bound.len() + codes.len()) }
+    let result = env
+    for code in codes {
+        result = a.bind(result, .Delayed { code, env: all })
+    }
+    result
+}
+
+/// `env` without its last `count` bindings.
+pub fn Arena.outer(a: Arena, env: Env, count: u32) -> Env {
+    let result = env
+    for _ in 0..count {
+        result = a.bound[place(result)].outer
+    }
+    result
+}
+
+/// The last binding of `env`.
+pub fn Arena.binding(a: Arena, env: Env) -> Binding
+requires env != Env.empty()
+{
+    a.bound[place(owner(a, env))].binding
+}
+
+/// Replaces an expression, the last binding of `env`, by its value.
+pub fn Arena.remember(mut a: Arena, env: Env, value: Value)
+requires env != Env.empty()
+{
+    let at = place(owner(a, env))
+    a.bound[at].binding = .Value { value }
+}
+
+/// The number of bindings in the arena, for `release`.
+pub fn Arena.binding_count(a: Arena) -> u32 { narrow(a.bound.len()) }
+
+/// Forgets the bindings that came after `binding_count` gave `count`, unless a scope may refer to them.
+/// Nothing else may use them anymore.
+pub fn Arena.release(mut a: Arena, count: u32) {
+    a.bound.truncate(std.num.max(count, a.captured).to_u64())
+}
+
+/// A scope for a filtered set or a function that is not built yet: `env`, and the state if there is one.
+/// The arena keeps its bindings.
+pub fn Arena.scope(mut a: Arena, env: Env, state: Option<Value>) -> Value {
+    a.captured = narrow(a.bound.len())
+    let last = a.int(env.last.to_i32())
+    if state is .Some(value) { a.tuple([last, value]) } else { a.tuple([last]) }
+}
+
+/// What `Arena.scope` put in a scope.
+pub fn Arena.open_scope(a: Arena, scope: Value) -> (Env, Option<Value>) {
+    let env = Env { last: (as_integer(a, a.item(scope, 0)) ?? 0).to_u32() }
+    (env, if a.view(scope) is .Tuple { len: 2 } { .Some(a.item(scope, 1)) } else { .None })
+}
+
+priv fn place(env: Env) -> u64
+requires env.last > 0
+{
+    (env.last - 1).to_u64()
+}
+
+/// The list whose last binding is the one that `env` stands for.
+priv fn owner(a: Arena, env: Env) -> Env {
+    let source = a.bound[place(env)].source
+    if source == Env.empty() { env } else { source }
+}
+
+/// Says that `remember` will not come for the last binding of `env`, which `binding` shows as an operator.
+pub fn Arena.give_up(mut a: Arena, env: Env)
+requires env != Env.empty()
+{
+    let at = place(owner(a, env))
+    if a.bound[at].binding is .Delayed { code, env: inner } {
+        a.bound[at].binding = .Operator { code, env: inner }
+    }
+}

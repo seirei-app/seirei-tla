@@ -26,6 +26,12 @@ pub fn Strings.intern(mut s: Strings, text: str) -> Name {
     Name { token: narrow(s.tokens.ensure_str(text, ())) }
 }
 
+/// The name of `text` if it was interned before.
+pub fn Strings.find(s: Strings, text: str) -> Option<Name> {
+    let index = s.tokens.index_of_str(text) catch { NotFound {} => return .None }
+    .Some(Name { token: narrow(index) })
+}
+
 pub fn Strings.text(s: Strings, name: Name) -> view str {
     s.tokens.keys_view()[name.token.to_u64()]
 }

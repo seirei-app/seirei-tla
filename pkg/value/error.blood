@@ -92,6 +92,40 @@ pub enum Error {
     RepeatedSetField { name: Name },
     /// A filtered set met a function without `needs`.
     NoEvaluator { predicate: u32 },
+    /// Values or sets inside each other, or predicates that lead to each
+    /// other, beyond `STACK_BUDGET`.
+    TooDeep,
+    /// A predicate was neither true nor false. `member` tells whether a
+    /// membership test asked.
+    PredicateNotBoolean { predicate: u32, member: bool },
+    /// A pattern of `width` names met an element that is no such tuple.
+    NotATuple { element: Value, width: u32 },
+    /// A tuple was applied to something that is not an integer.
+    TupleIndex { index: Value },
+    TupleBounds { tuple: Value, index: i32 },
+    /// A record was applied to something that is not a string.
+    NotAFieldName { argument: Value },
+    NoSuchField { record: Value, name: Name },
+    /// A function on a range of integers was applied to something else.
+    NotAnIntegerKey { argument: Value },
+    OutsideDomain { function: Value, argument: Value },
+    /// An argument of a function that is not built yet. `position` is 0 if it
+    /// takes one argument, and counts from 1 else.
+    BadArgument { function: Value, argument: Value, position: u32, fault: ArgumentFault, show_domain: bool },
+    /// Something else than a tuple, where a function takes several arguments.
+    NoArgumentList { function: Value, argument: Value },
+    /// The domain of a function cannot be listed, so nothing can tell whether
+    /// the function is a tuple.
+    NoTupleDomain,
+    DomainsNotEnumerable { single: bool },
+    /// The domain of a function has more than 2147483647 elements.
+    DomainOverflow { function: Value },
+    /// See `MAX_FUNCTION_SIZE`.
+    FunctionTooLarge { limit: u32 },
+    /// `EXCEPT` looked for a part of something without parts.
+    NoSelection { value: Value },
+    /// `EXCEPT` was to change a part of something without parts.
+    NoUpdate { value: Value },
     /// A predicate failed with error `number` of the evaluator. `undecided`
     /// tells whether a membership test reports it as `Undecided`, as TLC does
     /// for the errors of its modules, such as an arithmetic overflow.
@@ -102,6 +136,12 @@ pub enum Error {
 /// the messages show that set. Beyond this many elements they show the
 /// interval instead, because the text alone would exhaust the memory.
 priv const LARGEST_SPELLED_OUT: i64 = 1000000
+
+priv const TOO_DEEP_TEXT: str = "Values or definitions nest too deeply to evaluate. This is probably the result of a recursive definition without an end."
+
+/// How many failures in a row `message` follows when it cannot print an operand. For a value that refers to
+/// itself, printing one failure can fail with the next one without end. Then the text is that of `TooDeep`.
+pub const MAX_FAILED_MESSAGES: u32 = 100
 
 /// The text of `e`. Printing an operand sorts the sets in it. If that fails,
 /// the text is that of the new failure.
@@ -114,10 +154,18 @@ pub fn message(mut a: Arena, e: Error, strings: Strings) -> str {
 /// `message` for errors about any values. The evaluator has to replace the
 /// text of its own errors, which only gives their number.
 pub fn message_open(mut a: Arena, e: Error, strings: Strings) -> str needs { Predicates } {
-    describe(mut a, e, strings) catch { inner => message_open(mut a, inner, strings) }
+    let current = e
+    for _ in 0..MAX_FAILED_MESSAGES {
+        match try describe(mut a, current, strings) {
+            .Ok(text) => return text,
+            .Err(inner) => current = inner,
+        }
+    }
+    describe(mut a, .TooDeep, strings) ?? ""
 }
 
 priv fn describe(mut a: Arena, e: Error, strings: Strings) -> str needs { Predicates } fails { Error } {
+    a.printed_too_deep = false
     match e {
         .KindMismatch { check, left, right } => {
             let (before, between) = mismatch_text(node_at(a, left), check)
@@ -221,7 +269,63 @@ priv fn describe(mut a: Arena, e: Error, strings: Strings) -> str needs { Predic
             "Attempted to evaluate predicate $predicate of a filtered set without an evaluator."
         }
         .Evaluator { number, .. } => "Evaluating the predicate of a filtered set failed with error $number.",
+        .TooDeep => TOO_DEEP_TEXT,
+        .PredicateNotBoolean { predicate, member } => {
+            let intro = if member { "The evaluation of predicate" } else { "Evaluating predicate" }
+            "$intro ${Predicates.text(predicate)?.body} yielded non-Boolean value."
+        }
+        .NotATuple { element, width } => {
+            "Attempted to check if the value:\n${shown_as_is(mut a, element, strings)?}\nis an element of a set of $width-tuples."
+        }
+        .TupleIndex { index } => {
+            "Attempted to access tuple at a non integral index: ${shown_as_is(mut a, index, strings)?}"
+        }
+        .TupleBounds { tuple, index } => {
+            "Attempted to access index $index of tuple\n${shown_as_is(mut a, tuple, strings)?}\nwhich is out of bounds."
+        }
+        .NotAFieldName { argument } => {
+            "Attempted to access record by a non-string argument: ${shown_as_is(mut a, argument, strings)?}"
+        }
+        .NoSuchField { record, name } => {
+            "Attempted to access nonexistent field '${strings.text(name)}' of record\n${shown_as_is(mut a, record, strings)?}"
+        }
+        .NotAnIntegerKey { argument } => {
+            let shown = shown_as_is(mut a, argument, strings)?
+            "Attempted to apply function with integer domain to the non-integer argument $shown"
+        }
+        .OutsideDomain { function, argument } => {
+            let shown = shown_as_is(mut a, function, strings)?
+            let given = shown_as_is(mut a, argument, strings)?
+            "Attempted to apply function:\n$shown\nto argument $given, which is not in the domain of the function."
+        }
+        .BadArgument { .. } => describe_argument(mut a, e, strings)?,
+        .NoArgumentList { function, argument } => {
+            let shown = shown_as_is(mut a, function, strings)?
+            let given = shown_as_is(mut a, argument, strings)?
+            "In applying the function\n$shown,\nthe argument list is:\n$given\nwhich does not match its formal parameter.\n"
+        }
+        .NoTupleDomain => {
+            "To convert a function of form [x \\in S |-> f(x)] to a tuple, the set S must be enumerable."
+        }
+        .DomainsNotEnumerable { single } => {
+            "The domains of ${if single { "formal" } else { "the" }} parameters must be enumerable."
+        }
+        .DomainOverflow { function } => {
+            let bounds = ""
+            write_bounds(mut a, function, strings, mut bounds)?
+            "Overflow when computing the number of elements in:\n$bounds"
+        }
+        .FunctionTooLarge { limit } => "Attempted to construct a function with too many elements (>$limit).",
+        .NoSelection { value } => {
+            "Attempted to apply EXCEPT construct to the value ${shown_as_is(mut a, value, strings)?}."
+        }
+        .NoUpdate { value } => describe_update(mut a, value, strings)?,
     }
+}
+
+/// The text of `e`, unless printing one of its values fails.
+pub fn describe_open(mut a: Arena, e: Error, strings: Strings) -> str needs { Predicates } fails { Error } {
+    describe(mut a, e, strings)?
 }
 
 /// What TLC calls a value that is not a set with elements to list.
@@ -308,6 +412,45 @@ priv fn describe_part(
         .Filter { .. } => {
             "Attempted to enumerate { x \\in S : p(x) } when S:\n$shown\nis not enumerable"
         }
+    }
+}
+
+priv fn describe_argument(mut a: Arena, e: Error, strings: Strings) -> str needs { Predicates } fails { Error } {
+    let .BadArgument { function, argument, position, fault, show_domain } = e else { return "" }
+    // A function that fails to build may not be built to show it.
+    let whole = ""
+    if fault == .Mismatch {
+        write_lambda(mut a, function, strings, mut whole)?
+    } else {
+        write(mut a, function, strings, mut whole)?
+    }
+    let which = if position == 0 { "first argument" } else { "argument number $position" }
+    let given = shown_as_is(mut a, argument, strings)?
+    let reason = match fault {
+        .Mismatch => "does not match its formal parameter",
+        .OutsideDomain if show_domain => {
+            let all = open_domain(mut a, function)
+            "is not in the function's domain ${print_open(mut a, all, strings)?}"
+        }
+        .OutsideDomain => "is not in its domain",
+    }
+    "In applying the function\n${wrap(whole, DEFAULT_WIDTH)},\nthe $which is:\n$given\nwhich $reason.\n"
+}
+
+priv fn describe_update(mut a: Arena, v: Value, strings: Strings) -> str needs { Predicates } fails { Error } {
+    let node = node_at(a, v)
+    let shown = shown_as_is(mut a, v, strings)?
+    match node {
+        .Interval { .. } => "Attempted to apply EXCEPT construct to the interval value $shown.",
+        .Bool { .. } | .Int { .. } | .Str { .. } | .Model { .. } => {
+            "Attempted to apply EXCEPT construct to the ${kind_of(node)} $shown."
+        }
+        .Endless { .. } => "Attempted to apply EXCEPT to the overridden value $shown.",
+        .Lazy { form: .Functions, .. } => "Attempted to apply EXCEPT to the set of functions:\n$shown",
+        .Lazy { form: .Records, .. } => "Attempted to apply EXCEPT to the set of records:\n$shown",
+        .Lazy { form: .Product, .. } => "Attempted to apply EXCEPT construct to the set of tuples:\n$shown",
+        .Lazy { form: .Union, .. } => "Attempted to apply EXCEPT to the set:\n$shown",
+        _ => "Attempted to apply EXCEPT to the set $shown.",
     }
 }
 

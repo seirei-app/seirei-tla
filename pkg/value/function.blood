@@ -1,0 +1,306 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/Value.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnRcdValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnLambdaValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/TupleValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/EnumerableValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SubsetValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/IntervalValue.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, apply, select, takeExcept, getDomain, isSubsetEq
+// and getKindString only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace value
+
+/// A sorted function with this many keys or more is searched by halves. Like the order of the
+/// comparisons, this decides which keys `argument` meets, and so what can fail.
+priv const HALVING_THRESHOLD: u32 = 32
+
+/// Whether `v` can be applied: a function, a tuple or a record.
+pub fn Arena.is_applicable(a: Arena, v: Value) -> bool {
+    let node = node_at(a, v)
+    is_function(node) || node is .Lambda { .. }
+}
+
+/// Whether `v` is written as a record. A function on names is none.
+pub fn Arena.is_record(a: Arena, v: Value) -> bool { node_at(a, v) is .Record { .. } }
+
+/// Whether the elements of `v` can be listed, as far as its own form tells.
+pub fn Arena.is_enumerable(a: Arena, v: Value) -> bool { is_enumerable(a, v) }
+
+/// Whether `v` is an explicit set or an interval. A filtered set or a function over one is built at once.
+pub fn Arena.is_explicit_set(a: Arena, v: Value) -> bool { is_reducible(a, v) }
+
+/// `f[argument]`, or `.None` if the argument is not in the domain. It fails for an argument of another
+/// kind than the keys.
+pub fn select(
+    mut a: Arena,
+    f: Value,
+    argument: Value,
+) -> Option<Value> needs { Predicates } fails { Error } {
+    match node_at(a, f) {
+        .Lambda { built, .. } if built != UNKNOWN => select(mut a, Value { id: built }, argument)?,
+        .Lambda { .. } => select_open(mut a, f, argument)?,
+        .Tuple { items } => {
+            let .Some(index) = as_integer(a, argument) else { fail .TupleIndex { index: argument } }
+            item_from(a, items, 1, index)
+        }
+        .Range { low, items } => {
+            let .Some(index) = as_integer(a, argument) else { fail .NotAnIntegerKey { argument } }
+            item_from(a, items, low, index)
+        }
+        .Record { pairs, .. } => {
+            let .Str { name } = node_at(a, argument) else { fail .NotAFieldName { argument } }
+            for i in 0..pairs.words / 2 {
+                if word_at(a, pairs, 2 * i) == name.token {
+                    return .Some(Value { id: word_at(a, pairs, 2 * i + 1) })
+                }
+            }
+            .None
+        }
+        .Function { pairs, sorted } => {
+            let place = find_key(mut a, pairs, sorted, argument)?
+            if place is .Some(i) { .Some(Value { id: word_at(a, pairs, 2 * i + 1) }) } else { .None }
+        }
+        _ => fail .NoSelection { value: f },
+    }
+}
+
+/// `f[argument]` for a function that is built, a tuple or a record. It fails outside the domain.
+pub fn apply(mut a: Arena, f: Value, argument: Value) -> Value needs { Predicates } fails { Error } {
+    let function = if node_at(a, f) is .Lambda { built, .. } && built != UNKNOWN { Value { id: built } } else { f }
+    if select(mut a, function, argument)? is .Some(result) {
+        return result
+    }
+    match (node_at(a, function), node_at(a, argument)) {
+        (.Tuple { .. }, .Int { value }) => fail .TupleBounds { tuple: function, index: value },
+        (.Record { .. }, .Str { name }) => fail .NoSuchField { record: function, name },
+        _ => fail .OutsideDomain { function, argument },
+    }
+}
+
+/// The value that `path` leads to in `f`, or `.None` if a step is outside a domain.
+pub fn select_path(
+    mut a: Arena,
+    f: Value,
+    path: [Value],
+) -> Option<Value> needs { Predicates } fails { Error } {
+    let result = f
+    for step in path {
+        let .Some(next) = select(mut a, result, step)? else { return .None }
+        result = next
+    }
+    .Some(result)
+}
+
+/// `[f EXCEPT !path = value]`, where the steps of `path` are the arguments of `f`, of its value, and so on.
+/// Outside a domain nothing changes.
+pub fn except(
+    mut a: Arena,
+    f: Value,
+    path: [Value],
+    value: Value,
+) -> Value needs { Predicates } fails { Error } {
+    let span = add_items(mut a, path)
+    replace(mut a, f, span, value)?
+}
+
+/// `DOMAIN f`.
+pub fn domain(mut a: Arena, f: Value) -> Value needs { Predicates } fails { Error } {
+    assert a.is_applicable(f)
+    match node_at(a, f) {
+        .Lambda { built, .. } if built != UNKNOWN => domain(mut a, Value { id: built })?,
+        .Lambda { .. } => open_domain(mut a, f),
+        .Record { pairs, sorted } => {
+            let names: Vec<u32> = []
+            for i in 0..pairs.words / 2 {
+                names.push(share_scalar(mut a, .Str { name: Name { token: word_at(a, pairs, 2 * i) } }).id)
+            }
+            set_of(mut a, names, sorted)
+        }
+        .Function { .. } => {
+            settle(mut a, f)?
+            let pairs = span_of(node_at(a, f))
+            let keys = [word_at(a, pairs, 2 * i) for i in 0..pairs.words / 2]
+            set_of(mut a, keys, true)
+        }
+        .Range { low, items } if items.words > 0 => {
+            a.interval(low, (low.to_i64() + items.words.to_i64() - 1).to_i32())
+        }
+        node => a.interval(1, span_of(node).words.to_i32()),
+    }
+}
+
+/// `l \subseteq r`, for a set `l` that can be enumerated.
+pub fn subset_eq(mut a: Arena, l: Value, r: Value) -> bool needs { Predicates } fails { Error } {
+    assert is_enumerable(a, l)
+    let left = l
+    let right = r
+    while node_at(a, left) is .Lazy { form: .Subset, .. } && node_at(a, right) is .Lazy { form: .Subset, .. }
+        && is_enumerable(a, a.item(left, 0))
+    {
+        left = a.item(left, 0)
+        right = a.item(right, 0)
+    }
+    if node_at(a, left) is .Interval { low, high } {
+        if node_at(a, right) is .Interval { low: other_low, high: other_high } && other_low <= low && other_high >= high {
+            return true
+        }
+        for i in low.to_i64()..high.to_i64() + 1 {
+            if !has_integer(mut a, right, i.to_i32())? {
+                return false
+            }
+        }
+        return true
+    }
+    let all = written(mut a, left)?
+    while all.next(mut a)? is .Some(element) {
+        if !member(mut a, right, element)? {
+            return false
+        }
+    }
+    true
+}
+
+/// `toFcnRcd`: the explicit function that `v` is, or `.None` if it is none. A tuple becomes a function on a
+/// range of integers.
+pub fn as_function(mut a: Arena, v: Value) -> Option<Value> needs { Predicates } fails { Error } {
+    match node_at(a, v) {
+        .Lambda { .. } => .Some(as_built(mut a, v)?),
+        .Tuple { items } => .Some(add_node(mut a, .Range { low: 1, items })),
+        .Record { .. } | .Function { .. } | .Range { .. } => .Some(v),
+        _ => .None,
+    }
+}
+
+/// The items of a value that is a tuple, whichever way it is written.
+pub fn tuple_items(mut a: Arena, v: Value) -> Option<Vec<Value>> needs { Predicates } fails { Error } {
+    let .Some(words) = as_tuple(mut a, v)? else { return .None }
+    .Some([Value { id } for id in words])
+}
+
+/// What TLC calls a value of this kind in its messages, such as `a tuple`.
+pub fn Arena.kind_text(a: Arena, v: Value) -> str {
+    match node_at(a, v) {
+        .Bool { .. } => "a Boolean value",
+        .Int { .. } => "an integer",
+        .Str { .. } => "a string",
+        .Model { .. } => "a model value",
+        .Interval { .. } => "a set of the form i..j",
+        .Set { .. } => "a set of the form {e1, ... ,eN}",
+        .Tuple { .. } => "a tuple",
+        .Record { .. } => "a record",
+        .Function { .. } | .Range { .. } => "a function  of the form (d1 :> e1 @@ ... @@ dN :> eN)",
+        .Lambda { .. } => "a function of the form  [x \\in S |-> expr]",
+        .Endless { .. } => "a special set constant",
+        .Lazy { form, .. } => match form {
+            .Subset => "a set of the form SUBSET S",
+            .Functions => "a set of the form [S -> T]",
+            .Records => "a set of the form [d1 : S1, ... , dN : SN]",
+            .Product => "a cartesian product",
+            .Union => "a set of the form UNION  S",
+            .Cup => "a set of the form S \\cup T",
+            .Cap => "a set of the form S \\cap T",
+            .Diff => "a set of the form S \\ T",
+            .Filter { .. } => "a set of the form {x \\in S : expr}",
+        },
+    }
+}
+
+priv fn item_from(a: Arena, items: Span, low: i32, index: i32) -> Option<Value> {
+    let place = index.to_i64() - low.to_i64()
+    if place < 0 || place >= items.words.to_i64() { return .None }
+    .Some(Value { id: word_at(a, items, place.to_u32()) })
+}
+
+/// The place of the pair whose key equals `argument`.
+priv fn find_key(
+    mut a: Arena,
+    pairs: Span,
+    sorted: bool,
+    argument: Value,
+) -> Option<u32> needs { Predicates } fails { Error } {
+    let count = pairs.words / 2
+    if !sorted || count < HALVING_THRESHOLD {
+        for i in 0..count {
+            let key = Value { id: word_at(a, pairs, 2 * i) }
+            if walk(mut a, key, argument, .Equality)? == .Equal { return .Some(i) }
+        }
+        return .None
+    }
+    let low: u32 = 0
+    let high = count
+    while low < high {
+        let middle = (low + high - 1) / 2
+        let key = Value { id: word_at(a, pairs, 2 * middle) }
+        match walk(mut a, key, argument, .Order)? {
+            .Less => low = middle + 1,
+            .Greater => high = middle,
+            .Equal => return if walk(mut a, key, argument, .Equality)? == .Equal { .Some(middle) } else { .None },
+        }
+    }
+    .None
+}
+
+/// `takeExcept` for one update, whose remaining steps are `path`.
+priv fn replace(
+    mut a: Arena,
+    f: Value,
+    path: Span,
+    value: Value,
+) -> Value needs { Predicates } fails { Error } {
+    if path.words == 0 {
+        return value
+    }
+    a.enter(REPLACE_COST)?
+    defer a.leave(REPLACE_COST)
+    let step = Value { id: word_at(a, path, 0) }
+    let node = node_at(a, f)
+    match node {
+        .Lambda { built, .. } if built != UNKNOWN => replace(mut a, Value { id: built }, path, value)?,
+        .Lambda { function, parts, pending, .. } => {
+            let later = add_update(mut a, pending, path, value)
+            add_node(mut a, .Lambda { function, parts, pending: later, built: UNKNOWN })
+        }
+        .Tuple { items } | .Range { items, .. } => {
+            let low: i32 = if node is .Range { low, .. } { low } else { 1 }
+            let .Some(index) = as_integer(a, step) else {
+                // `select_path` has refused such a step already, unless the function was not built then.
+                return if node is .Range { .. } { f } else { value }
+            }
+            let .Some(old) = item_from(a, items, low, index) else { return f }
+            let new = replace(mut a, old, after_first(path), value)?
+            let words = words_of(a, items)
+            words[(index.to_i64() - low.to_i64()).to_u64()] = new.id
+            let changed = add_words(mut a, words)
+            add_node(mut a, if node is .Range { .. } { .Range { low, items: changed } } else { .Tuple { items: changed } })
+        }
+        .Record { pairs, sorted } => {
+            let .Str { name } = node_at(a, step) else { return value }
+            let words = words_of(a, pairs)
+            for i in 0..words.len() / 2 {
+                if words[2 * i] == name.token {
+                    words[2 * i + 1] = replace(mut a, Value { id: words[2 * i + 1] }, after_first(path), value)?.id
+                }
+            }
+            let changed = add_words(mut a, words)
+            add_node(mut a, .Record { pairs: changed, sorted })
+        }
+        .Function { pairs, sorted } => {
+            for i in 0..pairs.words / 2 {
+                let key = Value { id: word_at(a, pairs, 2 * i) }
+                if walk(mut a, step, key, .Equality)? != .Equal { continue }
+                let old = Value { id: word_at(a, pairs, 2 * i + 1) }
+                let new = replace(mut a, old, after_first(path), value)?
+                let words = words_of(a, pairs)
+                words[2 * i.to_u64() + 1] = new.id
+                let changed = add_words(mut a, words)
+                return add_node(mut a, .Function { pairs: changed, sorted })
+            }
+            f
+        }
+        _ => fail .NoUpdate { value: f },
+    }
+}

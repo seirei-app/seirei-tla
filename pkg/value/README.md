@@ -6,10 +6,13 @@ sets, tuples, records and functions, and sets that are not built until something
 
 - `Strings` interns text. Names order by first use, never alphabetically. All workers share one table.
 - `Arena` holds the values of one worker. A `Value` is a `u32` id into it and stays valid in a clone.
+  Booleans and integers of up to 30 bits are in the id itself and take no room.
 - `compare` and `equal` answer or fail with an `Error`, for example for `1` and `"a"`.
 - `normalize` gives equal values the same id.
 - `member`, `size` and `elements` answer questions about sets. `cup`, `cap`, `diff`, `union` and `filter`
   are the set operators.
+- `select`, `apply`, `domain` and `except` are the operations on functions, tuples and records.
+- `subset_eq` is `\subseteq`.
 - `print` gives the text of a value, `wrap` breaks it over lines, and `message` gives the text of an `Error`.
 - `add`, `subtract`, `multiply`, `divide`, `modulo`, `power` and `negate` fail with an `ArithmeticError`.
 
@@ -42,10 +45,46 @@ the result at once. `Arena.view` shows the form of a lazy set, and `Arena.item` 
 | `Normal` | Quantifiers, `{e : x \in S}` and `[x \in S \|-> e]` |
 | `Choice` | `CHOOSE` |
 
+## Functions that are not built yet
+
+`Arena.lambda` makes `[x \in S |-> e]` without any value, as TLC does when the domain is not an explicit set or
+an interval, or when the function is recursive. It can be applied, updated and printed. What needs all of it,
+such as `compare` or `normalize`, builds it first, and the function remembers that.
+
+An evaluator does not have to nest calls for a recursive function. `application` says what to evaluate for one
+argument, and `finish` applies the updates of an `EXCEPT` to the result. `build_function` does the same for all
+arguments. `Arena.is_open_function` tells whether a function still has no values. Until then `Arena.view`
+shows it as a function without items.
+
+Building stops at `MAX_FUNCTION_SIZE` elements, where TLC has no limit but its memory.
+
+## Bindings and scopes
+
+`Env` is the list of what the names in some place stand for: a value, an expression without a value yet, or an
+operator. It lives in the arena, so a lazy value that captured it stays valid in a clone. `Arena.release`
+forgets the bindings of an iteration, unless a scope may still need them.
+
+## The evaluator
+
 A filtered set `{x \in S : P}` holds a predicate number and a `scope`, a value with everything that `P`
 captured. The evaluator supplies the predicates as a layer of the service `Predicates`. `compare`, `equal`,
 `normalize`, `print` and `message` work without one, and fail on a filtered set that is not built yet. An
-evaluator calls `compare_open`, `equal_open`, `normalize_open`, `print_open` and `message_open` instead.
+evaluator calls `compare_open`, `equal_open`, `normalize_open`, `print_open` and `message_open` instead. The
+bodies of functions work in the same way, with a function number and the operation `apply`.
+
+## Nesting
+
+A set can hold sets, and the predicate of a filtered set can ask for another one. Every function here that can
+reach itself counts the stack that it takes, and fails with `TooDeep` beyond `STACK_BUDGET`, which is 6 MiB. The
+limit is the same in every build and on every thread. A tuple in a tuple can go 1400 levels deep for `print` and
+2500 for `equal`, and a filtered set that asks another one 530.
+
+`nesting.blood` holds what each function costs: the sizes of its stack frame and of those below it, until the
+next function that counts. They come from the first instructions of each function in a dev build for arm64. As
+a check, a program ran every operation on values of 16 kinds that were nested 20,000 levels deep, with a
+smaller and smaller stack. The worst one takes 5.6 MiB in a dev build and 2.0 MiB in a release build.
+With the evaluator of `pkg/eval` in between, the worst is 5.6 MiB and 2.8 MiB. A worker
+of `std.tasks.PoolTasks` has 8 MiB. Measure again after a change to these functions.
 
 ## Tests
 

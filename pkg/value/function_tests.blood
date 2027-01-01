@@ -1,0 +1,295 @@
+// Functions that are not built yet, EXCEPT, the bindings that lazy values capture, and nesting that is too
+// deep. The expected answers follow from FcnLambdaValue.java and FcnRcdValue.java of TLC 1.8.0.
+namespace value
+
+priv const TEN_TIMES: u32 = 0
+priv const TEN_BY: u32 = 1
+priv const SUM: u32 = 2
+priv const SCOPE: u32 = 3
+
+/// A small evaluator of bodies: `x * 10`, `10 \div (x - 2)`, `x + y`, and the scope itself.
+priv layer Predicates.Bodies: Predicates {
+    fn holds(mut a: Arena, predicate: u32, scope: Value, element: Value) -> bool fails { Error } {
+        provide { Predicates.Bodies } { member(mut a, scope, element)? }
+    }
+    fn text(predicate: u32) -> PredicateText fails { Error } { PredicateText { names: "x", body: "P" } }
+    fn apply(mut a: Arena, function: u32, scope: Value, arguments: [Value]) -> Value fails { Error } {
+        let x = as_integer(a, arguments[0]) ?? 0
+        match function {
+            TEN_TIMES => a.int(10 * x)
+            TEN_BY => if x == 2 { fail .Evaluator { number: 9, undecided: true } } else { a.int(10 / (x - 2)) }
+            SUM => a.int(x + (as_integer(a, arguments[1]) ?? 0))
+            _ => scope
+        }
+    }
+    fn function_text(function: u32) -> FunctionText fails { Error } {
+        FunctionText { bounds: if function == SUM { ["<<x, y>>"] } else { ["x"] }, body: "e$function" }
+    }
+}
+
+priv fn open_over(mut a: Arena, function: u32, domain: Value) -> Value {
+    a.lambda(function, a.any(), [Parameter { domain, names: 1, pattern: false }])
+}
+
+priv fn shown(mut a: Arena, v: Value) -> str needs { Predicates } {
+    let strings = Strings.new()
+    print_open(mut a, v, strings) catch { e => "! ${message_open(mut a, e, strings)}" }
+}
+
+priv fn failure(mut a: Arena, e: Error) -> str needs { Predicates } { message_open(mut a, e, Strings.new()) }
+
+test "a function over Nat has values, a domain and a text, but no list" {
+    let a = Arena.new()
+    let naturals = a.naturals()
+    provide { Predicates.Bodies } {
+        let f = open_over(mut a, TEN_TIMES, naturals)
+        assert a.is_open_function(f)
+        assert a.kind_text(f) == "a function of the form  [x \\in S |-> expr]"
+        assert select(mut a, f, a.int(7))? == .Some(a.int(70))
+        assert select(mut a, f, a.int(-1))? == .None
+        assert domain(mut a, f)? == naturals
+        assert shown(mut a, f) == "[x \\in Nat |-> <expression e0>]"
+        assert (try normalize_open(mut a, f)) == .Err(.NoSize { value: naturals })
+        assert (try equal_open(mut a, a.tuple([naturals]), f)) == .Err(.NoTupleDomain)
+    }
+}
+
+test "a function that is built remembers it and equals the explicit one" {
+    let a = Arena.new()
+    provide { Predicates.Bodies } {
+        let f = open_over(mut a, TEN_TIMES, a.interval(1, 3))
+        let twin = a.tuple([a.int(10), a.int(20), a.int(30)])
+        assert equal_open(mut a, twin, f)?
+        assert a.is_open_function(f)
+        assert equal_open(mut a, f, twin)?
+        assert !a.is_open_function(f)
+        assert normalize_open(mut a, f)? == normalize(mut a, twin)?
+        assert a.view(f) == .Range { low: 1, len: 3 }
+        assert apply(mut a, f, a.int(2))? == a.int(20)
+        assert member(mut a, a.functions(a.interval(1, 3), a.naturals()), f)?
+    }
+}
+
+test "a value that fails stays hidden until something needs it" {
+    let a = Arena.new()
+    provide { Predicates.Bodies } {
+        let f = open_over(mut a, TEN_BY, a.interval(1, 3))
+        assert select(mut a, f, a.int(3))? == .Some(a.int(10))
+        assert (try select(mut a, f, a.int(2))) == .Err(.Evaluator { number: 9, undecided: true })
+        assert size(mut a, f)? == 3
+        assert shown(mut a, f) == "[x \\in 1..3 |-> <expression e1>]"
+    }
+}
+
+test "the first of several parameters turns fastest, and patterns take tuples apart" {
+    let a = Arena.new()
+    provide { Predicates.Bodies } {
+        let low = a.interval(1, 2)
+        let f = a.lambda(SUM, low, [Parameter { domain: a.interval(1, 2), names: 2, pattern: false }])
+        let b = build_function(mut a, f)?
+        let seen: Vec<str> = []
+        while b.next(mut a)? is .Some(arguments) {
+            seen.push("${shown(mut a, arguments[0])}${shown(mut a, arguments[1])}")
+            b.push(a.int(0))
+        }
+        assert std.text.join(seen, " ") == "11 21 12 22"
+        assert shown(mut a, domain(mut a, f)?) == "{<<1, 1>>, <<1, 2>>, <<2, 1>>, <<2, 2>>}"
+
+        let pairs = a.set([a.tuple([a.int(3), a.int(4)])])
+        let g = a.lambda(SUM, low, [Parameter { domain: pairs, names: 2, pattern: true }])
+        let pair = a.function_from(1, [a.int(3), a.int(4)])
+        assert select(mut a, g, pair)? == .Some(a.int(7))
+        let mixed = a.lambda(SUM, low, [Parameter { domain: a.interval(1, 2), names: 2, pattern: true }])
+        let refused = try normalize_open(mut a, mixed)
+        assert refused is .Err(.BadArgument { fault: .Mismatch, position: 0, .. })
+        if refused is .Err(e) {
+            assert failure(mut a, e)
+                == "In applying the function\n[<<x, y>> \\in 1..2 |-> <expression e2>],\nthe first argument is:\n1\nwhich does not match its formal parameter.\n"
+        }
+    }
+}
+
+test "messages about arguments name their place" {
+    let a = Arena.new()
+    provide { Predicates.Bodies } {
+        let f = open_over(mut a, TEN_TIMES, a.interval(1, 2))
+        let one = try application(mut a, f, a.int(5))
+        assert one is .Err(_)
+        if one is .Err(e) {
+            assert failure(mut a, e)
+                == "In applying the function\n<<10, 20>>,\nthe first argument is:\n5\nwhich is not in its domain.\n"
+        }
+        let g = a.lambda(SCOPE, a.int(0), [Parameter { domain: a.naturals(), names: 2, pattern: false }])
+        let two = try application(mut a, g, a.tuple([a.int(1), a.int(-1)]))
+        if two is .Err(e) {
+            assert failure(mut a, e).ends_with(
+                "the argument number 2 is:\n-1\nwhich is not in the function's domain (Nat \\X Nat).\n",
+            )
+        }
+        assert two is .Err(_)
+        assert (try application(mut a, g, a.int(1))) is .Err(.NoArgumentList { .. })
+    }
+}
+
+test "EXCEPT on a function that is not built waits, and the last update wins" {
+    let a = Arena.new()
+    provide { Predicates.Bodies } {
+        let f = open_over(mut a, SCOPE, a.naturals())
+        let row = a.tuple([a.int(1), a.int(2)])
+        a.tie(f, row)
+        let one = a.int(1)
+        let g = except(mut a, f, [one, a.int(2)], a.int(7))?
+        assert shown(mut a, select(mut a, g, one)?.unwrap_or(one)) == "<<1, 7>>"
+        assert shown(mut a, select(mut a, g, a.int(0))?.unwrap_or(one)) == "<<1, 2>>"
+        let h = except(mut a, except(mut a, g, [one], row)?, [one, one], a.int(5))?
+        assert shown(mut a, select(mut a, h, one)?.unwrap_or(one)) == "<<5, 2>>"
+        assert shown(mut a, select(mut a, f, one)?.unwrap_or(one)) == "<<1, 2>>"
+    }
+}
+
+test "EXCEPT changes one path, and nothing outside a domain" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let b = strings.intern("b")
+    let c = strings.intern("c")
+    let key = a.string(c)
+    provide { Predicates.None } {
+        let record = a.record([(c, a.tuple([a.int(1), a.int(2)])), (b, a.int(3))])
+        let changed = except(mut a, record, [key, a.int(1)], a.int(9))?
+        assert print(mut a, changed, strings)? == "[c |-> <<9, 2>>, b |-> 3]"
+        assert print(mut a, record, strings)? == "[c |-> <<1, 2>>, b |-> 3]"
+        assert select_path(mut a, record, [key, a.int(3)])? == .None
+        assert (try select_path(mut a, record, [key, a.int(1), a.int(1)])) == .Err(.NoSelection { value: a.int(1) })
+        assert (try select(mut a, record, a.int(1))) == .Err(.NotAFieldName { argument: a.int(1) })
+        let sparse = a.function([(a.int(5), a.int(0)), (a.int(7), a.int(1))])
+        assert print(mut a, except(mut a, sparse, [a.int(6)], key)?, strings)? == "(5 :> 0 @@ 7 :> 1)"
+        assert print(mut a, domain(mut a, record)?, strings)? == "{\"b\", \"c\"}"
+    }
+}
+
+test "a large sorted function finds every key by halves" {
+    let a = Arena.new()
+    provide { Predicates.None } {
+        let pairs: Vec<(Value, Value)> = [(a.int(3 * i), a.int(i)) for i: i32 in 0..100]
+        let f = a.sorted_function(pairs)
+        for i: i32 in 0..100 {
+            assert select(mut a, f, a.int(3 * i))? == .Some(a.int(i))
+            assert select(mut a, f, a.int(3 * i + 1))? == .None
+        }
+    }
+}
+
+test "subsets of sets without end, and of sets of subsets" {
+    let a = Arena.new()
+    provide { Predicates.None } {
+        let small = a.interval(1, 2)
+        assert subset_eq(mut a, small, a.naturals())?
+        assert !subset_eq(mut a, a.interval(-1, 2), a.naturals())?
+        assert subset_eq(mut a, a.subset(a.interval(1, 40)), a.subset(a.naturals()))?
+        assert !subset_eq(mut a, a.set([a.int(1), a.int(9)]), small)?
+    }
+}
+
+test "small integers and booleans take no room, and large ones only once" {
+    let a = Arena.new()
+    let limits: [i32; 6] = [0, -1, 536870911, -536870912, 1, 7]
+    for i in limits {
+        assert a.view(a.int(i)) == .Int { value: i }
+        assert normalize(mut a, a.int(i))? == a.int(i)
+    }
+    assert a.view(a.bool(true)) == .Bool { value: true }
+    assert a.view(a.bool(false)) == .Bool { value: false }
+    assert a.nodes.is_empty()
+    let beyond: [i32; 4] = [536870912, -536870913, std.i32.MAX, std.i32.MIN]
+    for i in beyond {
+        assert a.view(a.int(i)) == .Int { value: i }
+        assert a.int(i) == a.int(i)
+    }
+    assert a.nodes.len() == 4
+}
+
+test "bindings are found by distance, shared, and released unless a scope keeps them" {
+    let a = Arena.new()
+    let one = a.int(1)
+    let two = a.int(2)
+    let outer = a.bind(Env.empty(), .Delayed { code: 5, env: Env.empty() })
+    let start = a.binding_count()
+    let inner = a.bind(a.bind_same(outer, outer), .Value { value: two })
+    assert a.binding(inner) == .Value { value: two }
+    assert a.binding(a.outer(inner, 1)) == .Delayed { code: 5, env: Env.empty() }
+    a.remember(a.outer(inner, 1), one)
+    assert a.binding(outer) == .Value { value: one }
+    a.release(start)
+    assert a.binding_count() == start
+
+    let both = a.bind_together(outer, [8, 9])
+    assert a.binding(both) == .Delayed { code: 9, env: both }
+    assert a.binding(a.outer(both, 1)) == .Delayed { code: 8, env: both }
+    let scope = a.scope(both, .Some(two))
+    a.release(start)
+    let b = a.clone()
+    assert b.open_scope(scope) == (both, .Some(two))
+    assert b.binding(both) == .Delayed { code: 9, env: both }
+}
+
+/// `depth` values or sets inside each other.
+priv fn nest(mut a: Arena, kind: u64, depth: u64) -> Value needs { Predicates } fails { Error } {
+    let few = a.subset(a.set([a.int(1)]))
+    let v = if kind == 5 { few } else { a.set([a.int(1)]) }
+    for _ in 0..depth {
+        v = match kind {
+            0 => a.tuple([v])
+            1 => a.set([v])
+            2 => a.subset(v)
+            3 => a.lambda(SCOPE, v, [Parameter { domain: a.interval(1, 1), names: 1, pattern: false }])
+            4 => filter(mut a, a.subset(v), 0, a.any())?
+            5 => filter(mut a, few, 0, v)?
+            6 => a.product([v])
+            7 => union(mut a, a.subset(v))?
+            _ => diff(mut a, a.subset(v), v)?
+        }
+    }
+    v
+}
+
+/// What the operations that go through all of a value say about one that is nested this deep. A filtered set
+/// that cannot be listed (kind 5) still prints as it is written.
+priv fn is_always_too_deep(kind: u64, depth: u64) -> bool {
+    provide { Predicates.Bodies } {
+        let a = Arena.new()
+        let strings = Strings.new()
+        let v = nest(mut a, kind, depth) ?? a.int(0)
+        let w = nest(mut a, kind, depth) ?? a.int(0)
+        let answers: Vec<bool> = [
+            kind == 5 || (try print_open(mut a, v, strings)) is .Err(.TooDeep),
+            (try normalize_open(mut a, v)) is .Err(.TooDeep),
+            (try equal_open(mut a, v, w)) is .Err(.TooDeep),
+        ]
+        let text = message_open(mut a, .NoSize { value: v }, strings)
+        a.stack_in_use == 0 && !answers.contains(false) && (kind == 5 || text == TOO_DEEP_TEXT)
+    }
+}
+
+test "values that nest too deeply are a typed error on the main thread" {
+    let wrong: Vec<u64> = [kind for kind in 0..9 if !is_always_too_deep(kind, 100000)]
+    assert wrong == []
+}
+
+test "values that nest too deeply are a typed error on a worker" {
+    provide { std.tasks.PoolTasks } {
+        let answers = std.tasks.for_n_bounded(9, 2) { kind => is_always_too_deep(kind, 100000) }
+        assert !answers.contains(false)
+    }
+}
+
+test "values that nest hundreds of levels deep are fine" {
+    for kind in [0u64, 1, 3] {
+        provide { Predicates.Bodies } {
+            let a = Arena.new()
+            let v = nest(mut a, kind, 500)?
+            let w = nest(mut a, kind, 500)?
+            assert equal_open(mut a, v, w)?
+            assert normalize_open(mut a, v)? == normalize_open(mut a, w)?
+        }
+    }
+}

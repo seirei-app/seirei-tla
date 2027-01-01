@@ -52,11 +52,23 @@ priv const PRINTED_BASE: u32 = 7
 /// `print` for any value.
 pub fn print_open(mut a: Arena, v: Value, strings: Strings) -> str needs { Predicates } fails { Error } {
     let out = ""
+    a.printed_too_deep = false
     write(mut a, v, strings, mut out)?
     out
 }
 
+priv fn enter_printing(mut a: Arena, cost: u32) fails { Error } {
+    a.enter(cost) catch {
+        e => {
+            a.printed_too_deep = true
+            fail e
+        }
+    }
+}
+
 priv fn write(mut a: Arena, v: Value, strings: Strings, mut out: str) needs { Predicates } fails { Error } {
+    enter_printing(mut a, WRITE_COST)?
+    defer a.leave(WRITE_COST)
     match node_at(a, v) {
         .Bool { value } => out.push(if value { "TRUE" } else { "FALSE" }),
         .Int { value } => out.push("$value"),
@@ -82,6 +94,7 @@ priv fn write(mut a: Arena, v: Value, strings: Strings, mut out: str) needs { Pr
         .Record { pairs, .. } => write_record(mut a, words_of(a, pairs), strings, mut out)?,
         .Function { pairs, sorted } => write_function(mut a, words_of(a, pairs), sorted, strings, mut out)?,
         .Lazy { form, .. } => write_lazy(mut a, v, form, strings, mut out)?,
+        .Lambda { .. } => write_function_or_form(mut a, v, strings, mut out)?,
         .Endless { which } => match which {
             .Naturals => out.push("Nat"),
             .Integers => out.push("Int"),
@@ -96,7 +109,44 @@ priv fn write(mut a: Arena, v: Value, strings: Strings, mut out: str) needs { Pr
     }
 }
 
-/// Prints the elements, or the written form if listing them fails. As in TLC,
+/// Prints a function that is not built yet by its values, or the written form if one of them fails.
+priv fn write_function_or_form(
+    mut a: Arena,
+    v: Value,
+    strings: Strings,
+    mut out: str,
+) needs { Predicates } fails { Error } {
+    enter_printing(mut a, WRITE_LAZY_COST)?
+    defer a.leave(WRITE_LAZY_COST)
+    let built: Option<Value> = try as_built(mut a, v)
+    if built is .Some(function) {
+        let whole = try write(mut a, function, strings, mut out)
+        let .Err(e) = whole else { return }
+        end_if_too_deep(a, e)?
+    }
+    write_lambda(mut a, v, strings, mut out)?
+}
+
+/// A function that is not built yet, the way it is written in TLA+. This lists none of its values.
+priv fn write_lambda(mut a: Arena, v: Value, strings: Strings, mut out: str) needs { Predicates } fails { Error } {
+    let .Lambda { function, .. } = node_at(a, v) else { return }
+    out.push("[")
+    write_bounds(mut a, v, strings, mut out)?
+    out.push(" |-> <expression ${Predicates.function_text(function)?.body}>]")
+}
+
+priv fn write_bounds(mut a: Arena, v: Value, strings: Strings, mut out: str) needs { Predicates } fails { Error } {
+    let .Lambda { function, .. } = node_at(a, v) else { return }
+    let names = Predicates.function_text(function)?.bounds
+    for i in 0..parameter_count(a, v) {
+        out.push(if i == 0 { "" } else { ", " })
+        out.push("${names[i.to_u64()]} \\in ")
+        write(mut a, parameter(a, v, i).domain, strings, mut out)?
+    }
+}
+
+/// Prints the elements, or the written form if listing them fails, also if that
+/// nests too deeply. Only printing that is too deep itself ends the work. As in TLC,
 /// a `UNION` and a small `SUBSET S` fail instead. Without an evaluator the
 /// written form of a filtered set fails too, so nothing hides that.
 priv fn write_lazy(
@@ -106,6 +156,8 @@ priv fn write_lazy(
     strings: Strings,
     mut out: str,
 ) needs { Predicates } fails { Error } {
+    enter_printing(mut a, WRITE_LAZY_COST)?
+    defer a.leave(WRITE_LAZY_COST)
     match form {
         .Union => return write_listed(mut a, v, strings, mut out)?,
         .Subset | .Functions | .Records | .Product => {
@@ -119,9 +171,11 @@ priv fn write_lazy(
             }
         }
         .Cup | .Cap | .Diff | .Filter { .. } => {
-            // What this wrote before it failed stays, as in TLC.
-            if (try write_listed(mut a, v, strings, mut out)) is .Ok(_) {
-                return
+            if (listed(mut a, v) ?? .None) is .Some(list) {
+                // What this wrote before it failed stays, as in TLC.
+                let whole = try write(mut a, list, strings, mut out)
+                let .Err(e) = whole else { return }
+                end_if_too_deep(a, e)?
             }
         }
     }
