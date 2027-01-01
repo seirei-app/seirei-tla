@@ -36,6 +36,9 @@ pub fn compile(
 /// Lets `A \cdot B` have a value. Without it, evaluating one fails with `Error.Kind.NoComposition`.
 pub fn allow_composition(mut program: Program) { program.composes = true }
 
+/// Whether the modules print or store something in a register. Then someone can see how often an expression is evaluated.
+pub fn leaves_traces(program: Program) -> bool { program.leaves_traces }
+
 priv const NO_OWNER: u32 = std.u32.MAX
 
 priv struct Compiler {
@@ -91,6 +94,7 @@ priv fn new_compiler(
         definition_count: count.to_u32()
         natives: Map.new()
         has_effects: false
+        leaves_traces: false
         selected: Map.new()
         owners: Map.new()
         seeming: Map.new()
@@ -368,6 +372,7 @@ priv fn use_global(mut c: Compiler, id: sema.Definition.Id) {
     need_global(mut c, id)
     if c.program.operators[id.index.to_u64()].kind is .Primitive(.Standard(operator)) && operator.has_effect() {
         c.program.has_effects = true
+        if operator is .Print | .PrintT | .TlcSet { c.program.leaves_traces = true }
     }
     if c.owner == NO_OWNER { return }
     c.uses.users[id.index.to_u64()].push(c.owner)

@@ -50,6 +50,7 @@ while search.next(program, mut arena)? is .Some(state) {
 - `actions` splits the next-state relation into actions with the names, parameters and places that TLC shows. The actions refer to the arena, so clone it for the workers after this call and not before.
 - `initial_states` and `next_states` give a `Search`. Each call of `Search.next` gives one state, so an error comes after the states that TLC generates before it. After an error there are no more states. Only after `Error.Kind.Incomplete`, a state without a value for some variable, the search can go on. Several searches can take turns on one arena, but then it keeps their bindings until the end.
 - The values of a new state are as the formula made them. `sort` puts sets and records in TLC's order, which decides how they are printed. `normalize` gives equal states the same value.
+- `Search.count_between` tells how many states the search met between `A` and `B` in an `A \cdot B`. TLC counts them as generated.
 - `allow_composition` lets `A \cdot B` have a value. Without it, evaluating one fails with `NoComposition`. TLC wants a Java property for that.
 - `refuse_constant` is for the definitions after `INIT` and `NEXT` in a configuration, which TLC does not take if they are constant.
 
@@ -68,17 +69,20 @@ An evaluation reaches outside through the service `World`. All workers share one
 | `number` | Strings that no source contains, such as the value of `"a" \o "b"`. Each new text gets a number, the same one for every worker. Strings order by it, after those of the sources. |
 | `stop`, `is_stopped` | `TLCSet("exit", TRUE)`. Whoever evaluates has to ask. In `prepare` it stops nothing, as in TLC. |
 | `has_registers` | Whether `TLCSet` has registers to store in. Only `prepare_search` and `actions` go without. |
-| `fact` | `TLCGet("level")`, `TLCGet("distinct")` and the other names that TLC knows itself. Most are about a search for states, and [`check`](../check/README.md) has a layer that knows them. `World.Live` knows the duration, and the level where there is no state. A state carries what it is for `TLCGet`, a `Viewpoint`, into a `'`, an `ENABLED` and every value that captures it. |
+| `environment` | `IOEnv`. A world that does not tell the environment variables has none, and then `IOEnv` fails as unsupported. |
+| `fact` | `TLCGet("level")`, `TLCGet("distinct")` and the other names that TLC knows itself, and the properties of Java, such as `"-Dname"`. Most are about a search for states, and [`check`](../check/README.md) has a layer that knows them. `World.Live` knows the duration, and the level where there is no state. A state carries what it is for `TLCGet`, a `Viewpoint`, into a `'`, an `ENABLED` and every value that captures it. |
 
 `World.Live` prints to the standard output and reads the clock.
 
-`fact` gets a `Viewpoint`: whether the expression looks at no state, at the current one, or at the next one inside of `'`. The state of an initial predicate does not count, because the predicate still makes it. The answer is a `Fact`. `Undefined` fails like a register that nothing was stored in, and `Unsupported` with the error of that name. While `prepare`, `prepare_search` and `actions` run, only `"level"`, `"action"`, `"duration"` and `"revision"` reach the world. The others are undefined, because TLC has no checker yet at that time.
+`fact` gets a `Viewpoint`: whether the expression looks at no state, at the current one, or at the next one inside of `'`. The state of an initial predicate does not count, because the predicate still makes it. The answer is a `Fact`. `Undefined` fails like a register that nothing was stored in, and `Unsupported` with the error of that name. While `prepare`, `prepare_search` and `actions` run, only `"level"`, `"action"`, `"duration"`, `"revision"` and the properties of Java reach the world. The others are undefined, because TLC has no checker yet at that time.
 
 What belongs to one worker is in its arena: the registers of `TLCSet` and the random numbers of `RandomElement`. A clone starts with the same ones. So a `TLCSet` in an initial predicate counts for all workers, as in TLC. `TLCGet("all")` and `TLCGet("all:named")` list the registers of the arena, as TLC does with one worker. `Arena.seed_random` starts the random numbers over.
 
 ## Standard modules
 
 `Naturals`, `Integers`, `Sequences`, `FiniteSets`, `Bags` and `TLC` are native where TLC has Java code. `native.blood` lists the operators. TLC goes by the names of the module and the operator, also when the module is a file of the user. `SubBag`, `Reals`, `RealTime` and `Toolbox` are evaluated from their text. So `1 / 2` fails, because `Real` cannot be enumerated.
+
+Two operators of the CommunityModules are native too, because their text has no value: `IOEnv` of `IOUtils`, and `ConnectedComponents` of `UndirectedGraphs`. The others are evaluated from their text, or fail with the error of that.
 
 `TLCEval(e)` keeps its value for good if `e` has the constant level and TLC has no name bound around it. Elsewhere it lists the elements of a set, or the values of a function, each time.
 
@@ -108,7 +112,7 @@ Nothing is skipped. Each of these fails with `Error.Kind.Unsupported` when somet
 |---|---|
 | Operators of other modules that TLC runs in Java, such as `TLCExt`, `Json` and `Randomization`. `MISSING` in `native.blood` lists them. | None yet |
 | `TLCGet("revision")`, which describes a build of TLC, and every other name that `World.fact` does not support | None |
-| `TLCSet("pause", TRUE)`, and `TLCGet` and `TLCSet` of a Java property, such as `"-Dname"` | None |
+| `TLCSet("pause", TRUE)`, and `TLCSet` of a Java property, such as `"-Dname"` | None |
 | `Tail` or `SubSeq` of a string where it cuts a character beyond `U+FFFF` in half | None |
 
 The other operators of those modules are evaluated from their text. Temporal formulas fail with TLC's own message. [`model`](../model/README.md) binds a configuration file. A constant that gets no `Meaning` is `Undefined`.
@@ -175,6 +179,7 @@ Beyond the first two an evaluation fails with `TooDeep`, in every build and on e
 | `fuzz_tests.blood` | Random expressions end with a value or a message |
 | `steps_tests.blood` | Actions in a given step, and what is remembered from one state to the other |
 | `search_tests.blood` | What a search takes back, where its errors come, their calls, its depth, and `\cdot` |
+| `overrides_tests.blood` | `IOEnv`, `ConnectedComponents`, properties of Java, and the states between composed actions |
 | `instances_tests.blood` | `ENABLED` and `\cdot` in the text of an instantiated module |
 | `enabled_fuzz_tests.blood` | For random actions, a search finds the states that satisfy the action, and `ENABLED` says whether there is one. The same for `\cdot`. In an instance, both have the value that they have in the module itself. |
 | `uses_fuzz_tests.blood` | Random uses of instances inside of each other have the values, the steps and the next states of a module that the test expands, where each use has variables of its own |

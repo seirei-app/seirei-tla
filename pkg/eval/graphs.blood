@@ -1,0 +1,49 @@
+namespace eval
+
+priv const GRAPH: str = "a record with the sets node and edge"
+
+/// `ConnectedComponents(G)` of the module `UndirectedGraphs`: the largest sets of nodes that paths of edges connect. Its
+/// text quantifies over every sequence of nodes, so it has no value. An edge is a set with one or two nodes, and one that
+/// is not among the nodes connects nothing.
+priv fn connected_components(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    graph: value.Value
+) -> value.Value needs { value.Predicates } fails { value.Error } {
+    let nodes = field_elements(p, mut a, mut m, graph, "node")?
+    // The component of each node, by the index of one of its nodes.
+    let parts: Vec<u64> = [i for i in 0..nodes.len()]
+    for edge in field_elements(p, mut a, mut m, graph, "edge")? {
+        let ends: Vec<u64> = []
+        for end in value.sorted_elements(mut a, edge)? ?? fail not_a_graph(mut m, graph) {
+            for i in 0..nodes.len() { if value.equal(mut a, nodes[i], end)? { ends.push(i) } }
+        }
+        if ends.len() != 2 { continue }
+        let (kept, lost) = (parts[ends[0]], parts[ends[1]])
+        for i in 0..parts.len() { if parts[i] == lost { parts[i] = kept } }
+    }
+    let components: Vec<value.Value> = []
+    for i in 0..nodes.len() {
+        if parts[i] == i { components.push(a.set([nodes[j] for j in 0..nodes.len() if parts[j] == i])) }
+    }
+    a.set(components)
+}
+
+priv fn not_a_graph(mut m: Machine, graph: value.Value) -> value.Error { wrong_operand(mut m, "ConnectedComponents", 1, GRAPH, graph, .Applying) }
+
+/// The elements of the set in the field `name` of a graph.
+priv fn field_elements(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    graph: value.Value
+    name: str
+) -> Vec<value.Value> needs { value.Predicates } fails { value.Error } {
+    let .Record { len } = a.view(graph) else { fail not_a_graph(mut m, graph) }
+    for i in 0..len {
+        if a.text(a.field(graph, i), p.strings) != name { continue }
+        return value.sorted_elements(mut a, a.item(graph, i))? ?? fail not_a_graph(mut m, graph)
+    }
+    fail not_a_graph(mut m, graph)
+}

@@ -1,0 +1,71 @@
+// The operators of the CommunityModules that are native here, and what a world can tell about its computer.
+namespace eval
+
+/// A world that knows two variables and one property.
+layer World.Telling: World {
+    let numbers: std.sync.Mutex<Map<str, ()>> = std.sync.Mutex.new(no_texts())
+    fn print(text: str) fails { std.sys.IoError } {}
+    fn seconds() -> i64 { 0 }
+    fn number(text: str) -> u32 { numbers.with { mut texts => texts.ensure_str(text, ()).to_u32() } }
+    fn stop() {}
+    fn is_stopped() -> bool { false }
+    fn has_registers() -> bool { true }
+    fn fact(mut a: value.Arena, name: str, at: Viewpoint) -> Fact { if name == "-Dknown" { .Known(a.int(4)) } else { .Unsupported } }
+    fn environment() -> Option<Vec<(str, str)>> { .Some([("K", "3"), ("HOME", "/home")]) }
+}
+
+const IO_UTILS: (str, str) = ("IOUtils", "IOEnv == CHOOSE r \\in [STRING -> STRING] : TRUE")
+
+test "IOEnv is a record with the environment variables" {
+    let lab = lab([("M", "EXTENDS IOUtils\nE == IOEnv.K\nF == \"K\" \\in DOMAIN IOEnv /\\ \"L\" \\notin DOMAIN IOEnv"), IO_UTILS])?
+    provide { World.Telling } {
+        assert lab.answer_in_world("E")? == "\"3\""
+        assert lab.answer_in_world("F")? == "TRUE"
+    }
+    assert lab.answer("E")?.contains("does not evaluate IOUtils!IOEnv")
+}
+
+test "TLCGet asks the world for a Java property, also before a search starts" {
+    let lab = lab([("M", "$STANDARD_MODULES\nE == TLCGet(\"-Dknown\")\nF == TLCGet(\"-Dother\")")])?
+    provide { World.Telling } {
+        assert lab.answer_in_world("E")? == "4"
+        assert lab.answer_in_world("F")?.contains("does not evaluate TLCGet(\"-Dother\")")
+        provide { World.Startup(false) } { assert lab.answer_in_world("E")? == "4" }
+    }
+}
+
+test "ConnectedComponents gives the largest connected sets of nodes" {
+    let module = ("UndirectedGraphs", "EXTENDS Sequences\nConnectedComponents(G) == CHOOSE s \\in Seq({}) : FALSE")
+    let cases: [(str, str); 5] = [
+        ("[node |-> {}, edge |-> {}]", "{}")
+        ("[node |-> 1..3, edge |-> {}]", "{{1}, {2}, {3}}")
+        ("[node |-> 1..5, edge |-> {{1, 4}, {4, 2}, {5}}]", "{{3}, {5}, {1, 2, 4}}")
+        ("[node |-> 1..4, edge |-> {{1, 2}, {3, 4}, {2, 3}}]", "{1..4}")
+        // A node that is not in the graph connects nothing.
+        ("[node |-> {1, 2}, edge |-> {{1, 7}, {7, 2}}]", "{{1}, {2}}")
+    ]
+    for (graph, wanted) in cases {
+        let lab = lab([("M", "EXTENDS Integers, UndirectedGraphs\nE == ConnectedComponents($graph) = $wanted"), module.clone()])?
+        assert lab.answer("E")? == "TRUE"
+    }
+    let broken = lab([("M", "EXTENDS UndirectedGraphs\nE == ConnectedComponents([node |-> {1}])"), module])?
+    assert broken.answer("E")?.contains("a record with the sets node and edge")
+}
+
+test "a search counts the states between two composed actions, but not those of a composition inside of another" {
+    let cases: [(str, u64); 4] = [
+        ("x' = 1 /\\ y' = 1", 0), ("(x' \\in 1..3 /\\ y' = 1) \\cdot (x' = x /\\ y' = 2)", 3)
+        ("(x' \\in 1..3 /\\ y' = 1) \\cdot FALSE", 3)
+        ("((x' \\in 1..3 /\\ y' = 1) \\cdot (x' = 1 /\\ y' \\in 1..2)) \\cdot (x' = x /\\ y' = 2)", 6)
+    ]
+    for (next, wanted) in cases {
+        let lab = search_lab("", next)?
+        allow_composition(mut lab.program)
+        let split = lab.actions(root_named(lab, "Next")?)?
+        let now = lab.numbers([1, 5])
+        let search = next_states(lab.program, mut lab.arena, split[0], now)
+        while lab.next(mut search)? is .Some(_) {}
+        if search.count_between() != wanted { dbg("$next: ${search.count_between()}") }
+        assert search.count_between() == wanted
+    }
+}

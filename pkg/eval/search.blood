@@ -38,6 +38,8 @@ pub struct Search {
     /// How many bindings there were before the search, and when it gave its last state.
     priv first_binding: u32
     priv last_binding: u32
+    /// See `Search.count_between`.
+    priv between: u64
 }
 
 /// The index of a goal or an entry plus one, or 0 for none.
@@ -126,7 +128,7 @@ priv fn new_search(
     }
     machine.draft = new_draft(p, mut a, marks)
     Search {
-        phase, machine, draft, frames_below, goals: [], choices: [], wheels: [], elements: [], middles: [], entries: []
+        phase, machine, draft, frames_below, goals: [], choices: [], wheels: [], elements: [], middles: [], entries: [], between: 0
         step: .Done, at: END, action: .None
         first_binding: a.binding_count(), last_binding: a.binding_count()
     }
@@ -163,6 +165,10 @@ pub fn initial_states(program: Program, mut a: value.Arena, init: [Root]) -> Sea
     if next != END { s.step = .Expand(s.goals[s.goals.len() - 1]) }
     s
 }
+
+/// How many states the search met so far between `A` and `B` in an `A \cdot B` that is not inside of another one. TLC
+/// counts them among the states that it generated.
+pub fn Search.count_between(s: Search) -> u64 { s.between }
 
 /// The next state, or none at the end. After an error there is no other state, unless the error is `Incomplete`.
 pub fn Search.next(
