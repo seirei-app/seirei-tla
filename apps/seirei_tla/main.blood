@@ -1,6 +1,6 @@
 namespace seirei_tla
 
-/// Reads TLA+ specifications. It does not run a model yet.
+/// Reads TLA+ specifications, evaluates definitions and generates single steps. It does not search all states yet.
 @derive(cli.Command)
 pub enum SeireiTla {
     /// Resolve every name of a specification and check its levels. It reads proofs, but does not verify them.
@@ -26,6 +26,24 @@ pub enum SeireiTla {
         @cli.Command(positional: true)
         names: Vec<str>,
     },
+    /// Print the actions of a specification, its initial states, and the states one step after each of them.
+    States {
+        /// Look for modules in this folder after the folder of FILE. Give it once for each folder.
+        @cli.Command(short: "I", long: "include")
+        include: Vec<str>,
+        /// The definition of the initial states.
+        @cli.Command(long: "init")
+        init: str = "Init",
+        /// The definition of the next-state relation.
+        @cli.Command(long: "next")
+        next: str = "Next",
+        /// Evaluate the composition of actions, `A \cdot B`.
+        @cli.Command(long: "allow-composition")
+        allow_composition: bool,
+        /// The file of the root module.
+        @cli.Command(positional: true)
+        file: str,
+    },
 }
 
 pub fn main() -> u8 {
@@ -41,7 +59,11 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdi
             },
             .Evaluate { include, file, names } => {
                 let spec = sema.load(file, include)?
-                provide { eval.World.Live } { evaluate(spec, names)? }
+                provide { eval.World.Live } { print_values(spec, names)? }
+            },
+            .States { include, init, next, allow_composition, file } => {
+                let spec = sema.load(file, include)?
+                provide { eval.World.Live } { print_states(spec, init, next, allow_composition)? }
             },
         }
     } catch {
@@ -55,41 +77,6 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdi
             std.num.min(cli.report(cli.Usage { message, usage, code, kind }), 1)
         },
     }
-}
-
-/// Evaluates the definitions in the order of `names` and stops at the first error.
-priv fn evaluate(
-    spec: sema.Spec
-    names: [str]
-) -> u8 needs { eval.World, std.sys.Stdio } fails { std.sys.IoError } {
-    let strings = value.Strings.new()
-    eval.intern_names(spec, [], mut strings)
-    let arena = value.Arena.new()
-    let program = eval.compile(spec, [], mut arena, strings) catch {
-        error => {
-            std.sys.Stdio.eprintln(eval.compile_message(error))
-            return error.exit_status() ?? 1
-        }
-    }
-    eval.prepare(program, mut arena, strings)
-    for name in names {
-        if eval.World.is_stopped() { break }
-        let .Some(.Definition(id)) = spec.find(spec.root, name) else {
-            std.sys.Stdio.eprintln("`$name` is not a definition of the root module")
-            return 1
-        }
-        let text = try {
-            let found = eval.evaluate(program, mut arena, .Use(id), .None)?
-            eval.print(program, mut arena, found, strings)?
-        } catch {
-            error => {
-                std.sys.Stdio.eprintln(eval.message(program, mut arena, error, strings))
-                return error.exit_status() ?? 1
-            }
-        }
-        std.sys.Stdio.write_out("$text\n")?
-    }
-    0
 }
 
 priv fn summary(spec: sema.Spec) -> str {

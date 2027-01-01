@@ -79,6 +79,103 @@ test "wrong usage exits with 1 and a usage text, and help with 0" {
     }
 }
 
+/// Writes one module to `/spec/Root.tla` and prints its states, with `options` before the file.
+priv fn states_of(body: str, options: [str]) -> Ran needs { std.sys.Fs } fails { std.Malformed, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/spec")?
+    std.sys.write_text("/spec/Root.tla", "---- MODULE Root ----\nEXTENDS Integers\nVARIABLES x, y\n$body\n====\n")?
+    let args: Vec<str> = ["states"]
+    for option in options { args.push(option.clone()) }
+    args.push("/spec/Root.tla")
+    run_captured(args)?
+}
+
+test "states prints the actions, the initial states and one step from each" {
+    provide { std.sys.MemFs } {
+        let ran = states_of("Init == x = 0 /\\ y = {2, 1}\nMove(n) == x' = n /\\ UNCHANGED y\nNext == Move(1) \\/ (x' = 2 /\\ y' = {})", [])?
+        assert ran.err == ""
+        assert ran.status == 0
+        assert ran.out == "action 1: Move(1), line 5, col 12 to line 5, col 32 of module Root
+action 2: Next, line 6, col 21 to line 6, col 37 of module Root
+
+initial state 1:
+/\\ x = 0
+/\\ y = {1, 2}
+
+from state 1 by action 1, Move(1):
+/\\ x = 1
+/\\ y = {1, 2}
+
+from state 1 by action 2, Next:
+/\\ x = 2
+/\\ y = {}
+"
+    }
+}
+
+test "states exits with 255 for an incomplete initial state and with 75 for an incomplete next state" {
+    provide { std.sys.MemFs } {
+        let first = states_of("Init == x = 0\nNext == UNCHANGED <<x, y>>", [])?
+        assert first.status == 255
+        assert first.err == "current state is not a legal state\nWhile working on the initial state:\n/\\ x = 0\n/\\ y = null\n\n"
+        let second = states_of("Init == x = 0 /\\ y = 0\nGo == x' = 1\nNext == UNCHANGED <<x, y>> \\/ Go", [])?
+        assert second.status == 75
+        assert second.out.contains("from state 1 by action 1, Next:")
+        assert second.err.contains("is not completely specified by action Go of the next-state relation")
+    }
+}
+
+test "states takes other names, and allows composition only on request" {
+    provide { std.sys.MemFs } {
+        let body = "Start == x = 1 /\\ y = 1\nDouble == (x' = x + 1) \\cdot (x' = x + 1 /\\ y' = 0)"
+        let refused = states_of(body, ["--init", "Start", "--next", "Double"])?
+        assert refused.status == 1
+        assert refused.err.contains("only if that is allowed")
+        let allowed = states_of(body, ["--init", "Start", "--next", "Double", "--allow-composition"])?
+        assert allowed.status == 0
+        assert allowed.out.ends_with("by action 1, Double:\n/\\ x = 3\n/\\ y = 0\n")
+    }
+}
+
+test "states prints what the actions print before the state, and uses registers as a run of TLC does" {
+    provide { std.sys.MemFs } {
+        let body = "LOCAL INSTANCE TLC\nReset == TLCSet(0, 0)\nSaid == PrintT(\"once\")\nInit == Reset /\\ x = 0 /\\ y = 0\nGo == TLCSet(0, TLCGet(0) + 1) /\\ Said /\\ PrintT(<<x, TLCGet(0)>>)\nNext == Reset /\\ Go /\\ x' \\in 1..2 /\\ Go /\\ y' = TLCGet(0)"
+        let ran = states_of(body, [])?
+        assert ran.err == ""
+        assert ran.status == 0
+        let wanted = "<<0, 1>>\n<<0, 2>>\n\nfrom state 1 by action 1, Next:\n/\\ x = 1\n/\\ y = 2\n<<0, 3>>\n\nfrom state 1 by action 1, Next:\n/\\ x = 2\n/\\ y = 3\n"
+        assert ran.out.starts_with("\"once\"\naction 1: Next, ")
+        assert ran.out.ends_with(wanted)
+    }
+}
+
+test "states stops at an assertion after the states before it, and at TLCSet exit after the state at work" {
+    provide { std.sys.MemFs } {
+        let failed = states_of("LOCAL INSTANCE TLC\nInit == x \\in 1..3 /\\ y = 0 /\\ Assert(x < 2, \"no\")\nNext == x' = 1", [])?
+        assert failed.status == 1
+        assert failed.out.ends_with("initial state 1:\n/\\ x = 1\n/\\ y = 0\n")
+        assert failed.err == "The first argument of Assert evaluated to FALSE; the second argument was:\n\"no\"\n"
+        let stopped = states_of("LOCAL INSTANCE TLC\nInit == x \\in 1..2 /\\ y = 0\nNext == x' \\in 5..6 /\\ y' = y /\\ TLCSet(\"exit\", x' = 5)", [])?
+        assert stopped.status == 0
+        assert stopped.out.ends_with("from state 1 by action 1, Next:\n/\\ x = 6\n/\\ y = 0\n")
+    }
+}
+
+test "states refuses what has no states" {
+    provide { std.sys.MemFs } {
+        let cases: Vec<(str, u8, str)> = [
+            ("Init == x = 0", 1, "`Next` is not a definition"), ("Init == x = 0\nNext == FALSE", 151, "Next cannot be a constant"),
+            ("CONSTANT C\nInit == x = C /\\ y = 0\nNext == x' = 1", 1, "the identifier C is either undefined"),
+            ("Init == x = 99999999999\nNext == x' = 1", 255, "TLC can't handle a number this big.\n99999999999"),
+            ("Init == nowhere\nNext == x' = 1", 150, "`nowhere` is not defined"),
+        ]
+        for (body, status, message) in cases {
+            let ran = states_of(body, [])?
+            assert ran.status == status
+            assert ran.err.contains(message)
+        }
+    }
+}
+
 /// Writes one module to `/spec/Root.tla` and evaluates `names` in it.
 priv fn evaluate_root(body: str, names: [str]) -> Ran needs { std.sys.Fs } fails { std.Malformed, std.sys.IoError } {
     std.sys.Fs.make_dir_all("/spec")?
