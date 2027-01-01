@@ -16,7 +16,7 @@ The second one prints the value of definitions that depend on no variable and no
 blood run seirei_tla.main -- evaluate path/to/Spec.tla Limit Squares
 ```
 
-As TLC does, it first evaluates every constant definition of the specification once, so what those print comes first. It has the standard modules that come with TLC, such as `Sequences`, `FiniteSets`, `Bags` and `TLC`. It exits with 75 if an evaluation fails, with 151 for a specification with a decimal number, and with 255 for one with a number above 2147483647. Those are the statuses of TLC. [`pkg/eval`](pkg/eval/README.md) lists the differences from it.
+As TLC does, it first evaluates every constant definition of the specification once, so what those print comes first. A `TLCSet` in such a definition has no effect then. The definition runs again at each use, and only that counts for a later `TLCGet`. It has the standard modules that come with TLC, such as `Sequences`, `FiniteSets`, `Bags` and `TLC`. It exits with 75 if an evaluation fails, with 151 for a specification with a decimal number, and with 255 for one with a number above 2147483647. Those are the statuses of TLC. [`pkg/eval`](pkg/eval/README.md) lists the differences from it.
 
 The third one prints the actions of a specification, its initial states, and the states one step after each of them:
 

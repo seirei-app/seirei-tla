@@ -7,7 +7,7 @@ priv fn print_values(
 ) -> u8 needs { eval.World, std.sys.Stdio } fails { std.sys.IoError } {
     try {
         let ready = compiled(spec, false)?
-        eval.prepare(ready.program, mut ready.arena, ready.strings)
+        eval.prepare_search(ready.program, mut ready.arena, ready.strings)
         for name in names {
             if eval.World.is_stopped() { break }
             let .Some(.Definition(id)) = spec.find(spec.root, name) else { return refuse_name(name) }

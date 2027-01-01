@@ -6,11 +6,13 @@ namespace eval
 /// TLC's answers need it, for three reasons. New strings order by their first use, and so `CHOOSE` can depend on
 /// what runs first. `TLCSet`, `PrintT` and `RandomElement` in a constant definition act here. And TLC makes the
 /// message of each failure and forgets it, and printing a function in a message builds that function.
+///
+/// Here `TLCSet` has registers, as in `oracle/Record.java`. The command of TLC has none, see `prepare_search`.
 pub fn prepare(program: Program, mut a: value.Arena, strings: value.Strings) needs { World } {
     provide { World.Startup(true) } { run_startup(program, mut a, strings) }
 }
 
-/// `prepare` for a search for states. There TLC has no registers before its workers start. So a constant definition
+/// `prepare` as the command of TLC does it. It has no registers before its workers start. So a constant definition
 /// with a `TLCSet` fails now, and runs each time that something uses it.
 pub fn prepare_search(program: Program, mut a: value.Arena, strings: value.Strings) needs { World } {
     provide { World.Startup(false) } { run_startup(program, mut a, strings) }

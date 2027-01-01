@@ -9,7 +9,7 @@ eval.intern_names(spec, [], mut strings)
 let arena = value.Arena.new()
 let program = eval.compile(spec, [], mut arena, strings)?
 provide { eval.World.Live } {
-    eval.prepare(program, mut arena, strings)
+    eval.prepare_search(program, mut arena, strings)
     if spec.find(spec.root, "Limit") is .Some(.Definition(id)) {
         let result = eval.evaluate(program, mut arena, .Definition(id), .None)?
         dbg(eval.print(program, mut arena, result, strings)?)
@@ -19,8 +19,8 @@ provide { eval.World.Live } {
 
 1. `intern_names` numbers the strings in TLC's order, which decides what `CHOOSE` takes from a set of strings. Its second argument holds the model values and strings of the configuration file.
 2. `compile` takes what the configuration gives the constants and the definitions, and gives a `Program`. A `Meaning` is a value, a definition, or a table for lines such as `f(1, 2) = 3`. A constant that a definition replaces is evaluated at every use, as in TLC. `compile` refuses a number above 2147483647 and a decimal number anywhere in the modules outside of the proofs, as TLC does before it starts. Any other mistake shows only when something evaluates it.
-3. `prepare` evaluates every constant definition once, in TLC's order. Skip it only if TLC's exact answers do not matter: without it each arena evaluates a definition when it first needs one. Then strings that are new order differently, which `CHOOSE` can show, and a `TLCSet` or a `PrintT` in a definition that nothing uses does not run. For a search for states, call `prepare_search` instead.
-4. `evaluate` gives the value of a definition or an assumption in a state. `Root.Definition` evaluates the body again, and `Root.Use` takes the value that `prepare` found. `evaluate_step` gives the value of an action in a step from one state to another.
+3. `prepare_search` evaluates every constant definition once, in TLC's order. Skip it only if TLC's exact answers do not matter: without it each arena evaluates a definition when it first needs one. Then strings that are new order differently, which `CHOOSE` can show, and a `PrintT` in a definition that nothing uses does not run. `prepare` differs in one point, see [States and actions](#states-and-actions).
+4. `evaluate` gives the value of a definition or an assumption in a state. `Root.Definition` evaluates the body again, and `Root.Use` takes the value that `prepare_search` found. `evaluate_step` gives the value of an action in a step from one state to another.
 
 A state is a tuple with a value for each variable of the root module, in the order of `spec.modules[spec.root].variables`. That includes the variables of extended modules, and no others. In particular, the shadows that `sema` makes for an `INSTANCE` are never part of it, and neither is the use that they belong to.
 
@@ -53,7 +53,7 @@ while search.next(program, mut arena)? is .Some(state) {
 - `allow_composition` lets `A \cdot B` have a value. Without it, evaluating one fails with `NoComposition`. TLC wants a Java property for that.
 - `refuse_constant` is for the definitions after `INIT` and `NEXT` in a configuration, which TLC does not take if they are constant.
 
-`prepare_search` differs from `prepare` in one point. TLC has no registers before its workers start, so a `TLCSet` in a constant definition fails there. The definition then runs each time that something uses it. The same goes for the arguments that `actions` evaluates to split a relation.
+`prepare_search` differs from `prepare` in one point. The command of TLC has no registers before its workers start, so a `TLCSet` in a constant definition fails there. The definition then runs each time that something uses it. The same goes for the arguments that `actions` evaluates to split a relation. Call `prepare` only to compare with `oracle/Record.java`, which has registers from the start.
 
 `search.blood` explains how a search works. `ENABLED A` is another search inside of an evaluation. It ends with the first state.
 
