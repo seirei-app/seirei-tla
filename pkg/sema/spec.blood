@@ -1,0 +1,463 @@
+namespace sema
+
+/// A root module and everything it loads, with every name resolved to an id.
+///
+/// Nodes refer to each other by index into these lists. Read a `syntax.List` with `items` on the list that
+/// holds its entries, as in `spec.expr_lists.items(factors)`.
+pub struct Spec {
+    /// In the order that SANY reads them, with the root first. A later stage interns strings in this
+    /// order, so it is part of the contract.
+    pub files: Vec<File>
+    /// The module of a file comes after those of the files that it needs, and before its inner modules.
+    pub modules: Vec<Module>
+    pub root: Module.Id
+    pub constants: Vec<Constant>
+    pub variables: Vec<Variable>
+    pub definitions: Vec<Definition>
+    pub locals: Vec<Local>
+    pub instances: Vec<Instance>
+    pub assumptions: Vec<Assumption>
+    pub theorems: Vec<Theorem>
+    pub sequents: Vec<Sequent>
+    pub exprs: Vec<Expr>
+    /// `places[i]` is the place of `exprs[i]`. A node that an `INSTANCE` copied keeps the place of the
+    /// original, and a substituted value keeps the place where the `WITH` clause wrote it.
+    pub places: Vec<Place>
+    /// Equal texts have equal indexes.
+    pub texts: Vec<str>
+    pub expr_lists: Vec<Expr.Id>
+    pub arguments: Vec<Argument>
+    pub local_lists: Vec<Local.Id>
+    pub definition_lists: Vec<Definition.Id>
+    pub bounds: Vec<Bound>
+    pub updates: Vec<Update>
+    pub update_steps: Vec<Update.Step>
+    pub arms: Vec<Arm>
+    pub fields: Vec<Field>
+    pub premises: Vec<Premise>
+    pub substitutions: Vec<Substitution>
+    /// What every name in the sources refers to, in the order that SANY resolves them.
+    pub references: Vec<Reference>
+}
+
+pub struct File {
+    /// The name of its module.
+    pub name: str
+    pub path: str
+    /// Whether it is one of the modules in `modules/`, and not a file of the user.
+    pub bundled: bool
+    pub source: Vec<u8>
+    pub ast: syntax.Ast
+}
+
+pub struct Module {
+    pub name: str
+    pub place: Place
+    /// The module that it is written in.
+    pub outer: Option<Module.Id>
+    pub extends: Vec<Module.Id>
+    /// The next four include what comes from the extended modules.
+    pub constants: Vec<Constant.Id>
+    pub variables: Vec<Variable.Id>
+    pub assumptions: Vec<Assumption.Id>
+    pub theorems: Vec<Theorem.Id>
+    /// The definitions that it adds itself, with those of its `INSTANCE` statements.
+    pub definitions: Vec<Definition.Id>
+    pub instances: Vec<Instance.Id>
+    /// Everything that its text can refer to at its end, apart from built-in operators and the names
+    /// of an outer module.
+    pub scope: Scope
+}
+
+/// `I` is a name too, in `I == INSTANCE M`. An expression cannot refer to it alone.
+pub struct Scope {
+    pub names: Map<str, Scope.Entry>
+    pub modules: Map<str, Module.Id>
+}
+
+@derive(Copy, Eq, Show)
+pub struct Scope.Entry {
+    pub named: Scope.Named
+    /// An extending or instantiating module cannot see it.
+    pub local: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum Scope.Named {
+    Symbol(Symbol)
+    /// `arity` also counts the parameters of `I` in `I!J`.
+    Instance { instance: Instance.Id, arity: u32 }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Place {
+    pub file: File.Id
+    /// The bytes `start..end` of the file.
+    pub start: u32
+    pub end: u32
+    /// The place of `start`, counted as in `syntax.Position`.
+    pub line: u32
+    pub column: u32
+}
+
+pub fn Place.location(place: Place) -> syntax.Location {
+    syntax.Location {
+        span: syntax.Span { start: place.start.to_u64(), end: place.end.to_u64() }
+        position: syntax.Position { line: place.line.to_u64(), column: place.column.to_u64() }
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct File.Id { pub index: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct Module.Id { pub index: u32 }
+
+@derive(Copy, Eq, Hash, Show)
+pub struct Constant.Id { pub index: u32 }
+
+@derive(Copy, Eq, Hash, Show)
+pub struct Variable.Id { pub index: u32 }
+
+@derive(Copy, Eq, Hash, Show)
+pub struct Definition.Id { pub index: u32 }
+
+@derive(Copy, Eq, Hash, Show)
+pub struct Local.Id { pub index: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct Instance.Id { pub index: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct Assumption.Id { pub index: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct Theorem.Id { pub index: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct Sequent.Id { pub index: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct Expr.Id { pub index: u32 }
+
+/// An index into `Spec.texts`.
+@derive(Copy, Eq, Show)
+pub struct Text { pub index: u32 }
+
+/// What a name stands for. An operator of `Naturals` and the like is a `Definition`.
+@derive(Copy, Eq, Hash, Show)
+pub enum Symbol {
+    Constant(Constant.Id)
+    Variable(Variable.Id)
+    Definition(Definition.Id)
+    Local(Local.Id)
+    Builtin(Builtin)
+}
+
+/// The name of an operator is its canonical spelling in SANY, such as `\leq`.
+@derive(Copy, Eq, Show)
+pub struct Constant {
+    pub name: Text
+    pub arity: u32
+    pub module: Module.Id
+    pub place: Place
+}
+
+@derive(Copy, Eq, Show)
+pub struct Variable {
+    pub name: Text
+    pub owner: Variable.Owner
+    pub place: Place
+}
+
+@derive(Copy, Eq, Show)
+pub enum Variable.Owner {
+    Module(Module.Id)
+    /// It stands for a variable of the instantiated module where `ENABLED` or `\cdot` binds that
+    /// variable and the value that replaces it cannot be bound. Its name holds a `$`, so no module
+    /// can contain it. It occurs only where such an operator binds it.
+    Shadow(Instance.Id)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Definition {
+    /// `I!J!Op` when it comes from `I == INSTANCE M`.
+    pub name: Text
+    pub kind: Definition.Kind
+    /// The module whose text, or whose `INSTANCE` statement, creates it.
+    pub module: Module.Id
+    /// The parameters of `I(x) == INSTANCE M` come first in `I!Op`.
+    pub parameters: syntax.List<Local.Id>
+    pub body: Body
+    pub local: bool
+    /// Whether a `RECURSIVE` statement declares it.
+    pub recursive: bool
+    /// The name in the text that defines it, also when an `INSTANCE` copied it.
+    pub place: Place
+    /// `.None` for a definition that the text writes out.
+    pub origin: Option<Origin>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Definition.Kind {
+    Operator
+    /// `THEOREM T == ...`
+    Theorem
+    /// `ASSUME A == ...`
+    Assumption
+}
+
+/// Only a theorem can have a sequent for its body.
+@derive(Copy, Eq, Show)
+pub enum Body {
+    Expr(Expr.Id)
+    Sequent(Sequent.Id)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Origin {
+    pub instance: Instance.Id
+    pub source: Definition.Id
+}
+
+/// One binder. A copied binder has an id of its own, so no binder can capture a substituted value.
+@derive(Copy, Eq, Show)
+pub struct Local {
+    pub name: Text
+    pub arity: u32
+    pub kind: Local.Kind
+    pub place: Place
+}
+
+@derive(Copy, Eq, Show)
+pub enum Local.Kind {
+    /// A parameter of a definition, an `INSTANCE` or a `LAMBDA`.
+    Parameter
+    /// A variable that a quantifier, `CHOOSE`, a set or a function binds.
+    Bound
+    /// `f` in the body of `f[x \in S] == ...`
+    Function
+    /// `@` in one update of an `EXCEPT`. Its place is the `!` of the update.
+    At
+    /// `NEW x`
+    New(syntax.Level)
+}
+
+/// An `INSTANCE` statement.
+@derive(Copy, Eq, Show)
+pub struct Instance {
+    /// `I` in `I == INSTANCE M`.
+    pub name: Option<Text>
+    pub module: Module.Id
+    /// The module that holds the statement.
+    pub instantiated_by: Module.Id
+    pub parameters: syntax.List<Local.Id>
+    /// One entry for each constant and variable of `module`, in the order of their declaration.
+    pub substitutions: syntax.List<Substitution>
+    pub local: bool
+    pub place: Place
+}
+
+@derive(Copy, Eq, Show)
+pub struct Substitution {
+    /// A `Constant` or a `Variable`.
+    pub target: Symbol
+    pub value: Argument
+    /// The `WITH` clause does not mention it, so it stands for the symbol with the same name.
+    pub implicit: bool
+}
+
+@derive(Copy, Eq, Show)
+pub struct Assumption {
+    pub definition: Option<Definition.Id>
+    pub body: Expr.Id
+    pub place: Place
+}
+
+@derive(Copy, Eq, Show)
+pub struct Theorem {
+    pub definition: Option<Definition.Id>
+    pub body: Body
+    /// The theorem has a proof, which nothing has resolved or checked.
+    pub has_unchecked_proof: bool
+    pub place: Place
+}
+
+/// `ASSUME premises PROVE goal`
+@derive(Copy, Eq, Show)
+pub struct Sequent {
+    pub label: Option<Text>
+    /// `[]ASSUME ... []PROVE`
+    pub boxed: bool
+    pub premises: syntax.List<Premise>
+    pub goal: Expr.Id
+}
+
+@derive(Copy, Eq, Show)
+pub enum Premise {
+    Expr(Expr.Id)
+    Sequent(Sequent.Id)
+    New { local: Local.Id, domain: Option<Expr.Id> }
+}
+
+/// An expression whose names are resolved. No tree of them is higher than `MAX_HEIGHT`.
+@derive(Copy, Eq, Show)
+pub enum Expr {
+    /// `x`, `F(a, b)`, `a + b` or `x'`. The arity of `operator` is the number of arguments.
+    Apply { operator: Symbol, arguments: syntax.List<Argument> }
+    /// The digits, without the `\b`, `\o` or `\h`.
+    Integer { radix: syntax.Radix, digits: Text }
+    Decimal(Text)
+    String(Text)
+    /// `A \X B \X C`
+    Product(syntax.List<Expr.Id>)
+    /// A bulleted `/\` list. `a /\ b` is an `Apply`.
+    Conjunction(syntax.List<Expr.Id>)
+    /// A bulleted `\/` list.
+    Disjunction(syntax.List<Expr.Id>)
+    Tuple(syntax.List<Expr.Id>)
+    Set(syntax.List<Expr.Id>)
+    SetFilter { bound: Bound, condition: Expr.Id }
+    SetMap { body: Expr.Id, bounds: syntax.List<Bound> }
+    /// `[x \in S |-> body]`, or the body of `f[x \in S] == body`. `recursive` is `f` when `body` uses
+    /// it.
+    Function { recursive: Option<Local.Id>, bounds: syntax.List<Bound>, body: Expr.Id }
+    FunctionSet { domain: Expr.Id, range: Expr.Id }
+    Index { function: Expr.Id, arguments: syntax.List<Expr.Id> }
+    Record(syntax.List<Field>)
+    RecordSet(syntax.List<Field>)
+    Member { record: Expr.Id, field: Text }
+    Except { function: Expr.Id, updates: syntax.List<Update> }
+    /// `[action]_subscript`
+    BoxAction { action: Expr.Id, subscript: Expr.Id }
+    /// `<<action>>_subscript`
+    AngleAction { action: Expr.Id, subscript: Expr.Id }
+    /// `WF_subscript(action)` or `SF_subscript(action)`. `enabled` is the `ENABLED <<action>>_subscript`
+    /// in its meaning, and it is there only when a shadow makes that differ from the other parts.
+    Fairness { strength: syntax.Fairness, subscript: Expr.Id, action: Expr.Id, enabled: Option<Expr.Id> }
+    If { condition: Expr.Id, yes: Expr.Id, no: Expr.Id }
+    Case { arms: syntax.List<Arm>, other: Option<Expr.Id> }
+    /// The definitions can refer to each other in any order, and to the locals around the `LET`.
+    Let { definitions: syntax.List<Definition.Id>, body: Expr.Id }
+    Quantified { quantifier: syntax.Quantifier, bounds: syntax.List<Bound>, body: Expr.Id }
+    Unbounded { quantifier: syntax.Quantifier, names: syntax.List<Local.Id>, body: Expr.Id }
+    /// `\AA x : body` or `\EE x : body`
+    Temporal { quantifier: syntax.Quantifier, names: syntax.List<Local.Id>, body: Expr.Id }
+    Choose { binder: Binder, domain: Option<Expr.Id>, body: Expr.Id }
+    /// `name(x, y) :: body`. The parameters are the bound variables around it.
+    Label { name: Text, parameters: syntax.List<Local.Id>, body: Expr.Id }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Argument {
+    Expr(Expr.Id)
+    /// `+` or `F` where an operator is expected.
+    Operator(Symbol)
+    Lambda { parameters: syntax.List<Local.Id>, body: Expr.Id }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Binder {
+    Names(syntax.List<Local.Id>)
+    Tuple(syntax.List<Local.Id>)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Bound {
+    pub binder: Binder
+    pub domain: Expr.Id
+}
+
+@derive(Copy, Eq, Show)
+pub struct Update {
+    pub path: syntax.List<Update.Step>
+    /// What `@` stands for in `value`.
+    pub at: Local.Id
+    pub value: Expr.Id
+}
+
+@derive(Copy, Eq, Show)
+pub enum Update.Step {
+    Field(Text)
+    Index(syntax.List<Expr.Id>)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Arm {
+    pub condition: Expr.Id
+    pub value: Expr.Id
+}
+
+@derive(Copy, Eq, Show)
+pub struct Field {
+    pub name: Text
+    pub value: Expr.Id
+}
+
+/// One use of a name in a source.
+@derive(Copy, Eq, Show)
+pub struct Reference {
+    pub place: Place
+    pub target: Reference.Target
+}
+
+@derive(Copy, Eq, Show)
+pub enum Reference.Target {
+    Symbol(Symbol)
+    /// `Op!1` or `Op!label`.
+    Selection { definition: Definition.Id, selected: Place }
+}
+
+/// What `name` refers to in the text of `module`, at its end. Use it for a name from a configuration
+/// file, such as `Init`. An operator goes by its canonical spelling in SANY.
+pub fn Spec.find(spec: Spec, module: Module.Id, name: str) -> Option<Symbol> {
+    let at: Option<Module.Id> = .Some(module)
+    while at is .Some(id) {
+        let scope = spec.modules[id.index.to_u64()]
+        if scope.scope.names.lookup(name) is .Some(entry) {
+            return if entry.named is .Symbol(symbol) { .Some(symbol) } else { .None }
+        }
+        at = scope.outer
+    }
+    if builtin_named(name) is .Some(builtin) { .Some(.Builtin(builtin)) } else { .None }
+}
+
+pub fn Spec.arity(spec: Spec, symbol: Symbol) -> u32 {
+    match symbol {
+        .Constant(id) => spec.constants[id.index.to_u64()].arity
+        .Variable(_) => 0
+        .Definition(id) => spec.definitions[id.index.to_u64()].parameters.count
+        .Local(id) => spec.locals[id.index.to_u64()].arity
+        .Builtin(builtin) => builtin.arity()
+    }
+}
+
+/// The name without the name of its module.
+pub fn Spec.name(spec: Spec, symbol: Symbol) -> str {
+    match symbol {
+        .Constant(id) => spec.text(spec.constants[id.index.to_u64()].name)
+        .Variable(id) => spec.text(spec.variables[id.index.to_u64()].name)
+        .Definition(id) => spec.text(spec.definitions[id.index.to_u64()].name)
+        .Local(id) => spec.text(spec.locals[id.index.to_u64()].name)
+        .Builtin(builtin) => builtin.name()
+    }
+}
+
+/// Where the symbol is declared or defined. A built-in operator has no place.
+pub fn Spec.declared_at(spec: Spec, symbol: Symbol) -> Option<Place> {
+    match symbol {
+        .Constant(id) => .Some(spec.constants[id.index.to_u64()].place)
+        .Variable(id) => .Some(spec.variables[id.index.to_u64()].place)
+        .Definition(id) => .Some(spec.definitions[id.index.to_u64()].place)
+        .Local(id) => .Some(spec.locals[id.index.to_u64()].place)
+        .Builtin(_) => .None
+    }
+}
+
+pub fn Spec.text(spec: Spec, text: Text) -> str { spec.texts[text.index.to_u64()].clone() }
+
+priv fn expr_of(spec: Spec, id: Expr.Id) -> Expr { spec.exprs[id.index.to_u64()] }
+
+priv fn place_of(spec: Spec, id: Expr.Id) -> Place { spec.places[id.index.to_u64()] }
+
+priv fn definition_of(spec: Spec, id: Definition.Id) -> Definition { spec.definitions[id.index.to_u64()] }

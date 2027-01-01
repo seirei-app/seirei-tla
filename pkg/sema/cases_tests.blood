@@ -1,0 +1,222 @@
+namespace sema
+
+/// The codes that only level checking gives. Issue #16 owns them.
+const LEVEL_CODES: [str; 16] = [
+    "4205", "4206", "4244", "4245", "4246", "4247", "4272", "4273", "4290", "4310", "4311", "4312", "4313", "4314"
+    "4315", "4356"
+]
+
+/// What SANY said about one root module.
+struct SanyCase {
+    name: str
+    verdict: str
+    root: str
+    library: Vec<str>
+    body: str
+}
+
+struct Difference {
+    name: str
+    size: u64
+    text: str
+}
+
+/// How many cases got which answer.
+struct Tally {
+    accepted: u64 = 0
+    refused: u64 = 0
+    /// SANY refuses these for their proofs only, or for their levels only.
+    proof_only: u64 = 0
+    level_only: u64 = 0
+    references: u64 = 0
+    deliberate: u64 = 0
+    /// Why, for the deliberate differences.
+    reasons: Vec<str> = []
+}
+
+fn read_case(cases: [u8], mut at: u64, base: str) -> SanyCase fails { std.Malformed, std.Overflow } {
+    let line_end = cases.find_byte(at, cases.len(), '\n')
+    let header = std.text.from_utf8_slice(cases[at..line_end])?.split("\t")
+    let start = line_end + 1
+    at = start + std.num.parse_u64(header[4])?
+    SanyCase {
+        name: header[0].clone()
+        verdict: header[1].clone()
+        root: std.path.join(base, header[2])
+        library: [std.path.join(base, folder) for folder in header[3].split(":")]
+        body: std.text.from_utf8_slice(cases[start..at])?
+    }
+}
+
+/// Compares the package with SANY on the cases of a file, or on every `parts`th of them from `part` on.
+/// Paths in the file are relative to `base`, or absolute.
+///
+/// `pinned` names the cases that must show a deliberate difference. No other case may show one, unless
+/// the cases are random edits, which can come across them again.
+fn compare_cases(file: str, base: str, part: u64, parts: u64, pinned: [str], is_random: bool)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.test.Asserts }
+    fails { std.sys.IoError, std.Malformed, std.Overflow }
+{
+    let traces = std.sys.Env.var("SEIREI_TRACE_CASES").is_some()
+    let cases = std.sys.Fs.read(file)?
+    let tally = Tally {}
+    let differences: Vec<Difference> = []
+    let count: u64 = 0
+    let index: u64 = 0
+    let at: u64 = 0
+    while at < cases.len() {
+        let case = read_case(cases, mut at, base)?
+        index += 1
+        if (index - 1) % parts != part { continue }
+        if traces { std.sys.Stdio.eprintln(case.name) }
+        count += 1
+        let before = tally.deliberate
+        let found = differs(case, mut tally)
+        let is_deliberate = tally.deliberate > before
+        let is_pinned = std.slice.any(pinned, { name => name == case.name })
+        if is_pinned && !is_deliberate { found = .Some("this must show a deliberate difference, and it does not") }
+        if is_deliberate && !is_pinned && !is_random { found = .Some("this deliberate difference is not pinned") }
+        if found is .Some(text) { differences.push(Difference { name: case.name, size: text.len(), text }) }
+    }
+    differences.sort_by { a, b => a.size.cmp(b.size) }
+    for i in 0..std.num.min(differences.len(), 40) {
+        std.sys.Stdio.eprintln("== ${differences[i].name}\n${differences[i].text}")
+    }
+    std.sys.Stdio.eprintln("$file: $count cases, ${differences.len()} differences")
+    std.sys.Stdio.eprintln("  ${tally.accepted} accepted, with ${tally.references} equal references")
+    std.sys.Stdio.eprintln("  ${tally.refused} refused, with a code that SANY gives")
+    std.sys.Stdio.eprintln("  ${tally.level_only} accepted, where SANY refuses only the levels")
+    std.sys.Stdio.eprintln("  ${tally.proof_only} accepted, where SANY refuses only proofs, USE or HIDE")
+    std.sys.Stdio.eprintln("  ${tally.deliberate} deliberate differences: ${std.text.join(tally.reasons, "; ")}")
+    assert count > 0
+    assert is_random || tally.deliberate == pinned.len()
+    assert differences.is_empty()
+}
+
+fn differs(case: SanyCase, mut tally: Tally) -> Option<str> needs { std.sys.Fs } {
+    let unowned = unowned_lines(case)
+    let refuses = case.verdict != "ok"
+    match try load(case.root, case.library) {
+        .Ok(spec) => {
+            if refuses && unowned.len() > 0 { return .Some("SANY refuses this with ${case.verdict}, and we accept it") }
+            if refuses {
+                if case.body.contains("\tproof\n") { tally.proof_only += 1 } else { tally.level_only += 1 }
+                return .None
+            }
+            if defect(spec) is .Some(text) { return .Some("the result is malformed. $text") }
+            let difference = compare_references(case.body, spec)
+            if difference.is_none() {
+                tally.accepted += 1
+                tally.references += case.body.count("\n")
+            }
+            difference
+        }
+        .Err(error) => {
+            if !refuses && known_difference(error.kind) is .Some(reason) {
+                tally.deliberate += 1
+                if !tally.reasons.contains(reason) { tally.reasons.push(reason) }
+                return .None
+            }
+            let code = match error.kind.sany_code() {
+                .Some(number) => "$number"
+                .None => if error.kind is .Syntax(_) { "syntax" } else { "internal" }
+            }
+            let codes = case.verdict.split(",")
+            let is_same = refuses && std.slice.any(codes, { one => one == code || one == "internal" })
+            if !is_same { return .Some("SANY has ${case.verdict}, and we have $code: $error") }
+            tally.refused += 1
+            .None
+        }
+    }
+}
+
+/// Why we refuse something that SANY accepts. The README explains each one.
+fn known_difference(kind: Error.Kind) -> Option<str> {
+    match kind {
+        .Syntax(error) => if error.kind == .NotALabel { .Some("the parser refuses a path as a label") } else { .None }
+        .ImplicitOperator { .. } => .Some("SANY leaves an operator parameter without arguments")
+        .BadSelection(.InsideItself) => .Some("SANY builds a function that contains itself")
+        .Unsupported { construct } => .Some("not supported: $construct")
+        _ => .None
+    }
+}
+
+/// The codes of the errors that this package must find, which leaves out proofs and levels.
+fn unowned_lines(case: SanyCase) -> Vec<str> {
+    if case.verdict == "ok" { return [] }
+    let found: Vec<str> = []
+    for line in case.body.lines() {
+        let fields = line.split("\t")
+        if line.ends_with("\tproof") || std.slice.any(LEVEL_CODES, { code => code == fields[0] }) { continue }
+        found.push(fields[0].clone())
+    }
+    if found.is_empty() && case.verdict.contains("internal") { found.push("internal") }
+    found
+}
+
+fn compare_references(expected: str, spec: Spec) -> Option<str> {
+    let wanted: Set<str> = Set.new()
+    for line in expected.lines() { wanted.insert(line.clone()) }
+    let given: Set<str> = Set.new()
+    for reference in spec.references {
+        if spec.files[reference.place.file.index.to_u64()].bundled { continue }
+        let use_place = place_text(spec, reference.place)
+        match reference.target {
+            .Symbol(symbol) => given.insert("$use_place\t${symbol_text(spec, symbol)}")
+            .Selection { definition, selected } => {
+                let target = place_text(spec, place_of_at(spec, selected))
+                let as_operator = "$use_place\tselection\tLAMBDA\t$target"
+                if wanted.contains(as_operator) {
+                    given.insert(as_operator)
+                } else {
+                    given.insert("$use_place\t${symbol_text(spec, .Definition(definition))}")
+                    given.insert("$use_place\tselection\t${spec.name(.Definition(definition))}\t$target")
+                }
+            }
+        }
+    }
+    let lines: Vec<str> = []
+    for line in given.items() {
+        if !wanted.contains(line) { lines.push("only ours:   $line") }
+    }
+    for line in wanted.items() {
+        if !given.contains(line) { lines.push("only SANY's: $line") }
+    }
+    lines.sort()
+    if lines.is_empty() { .None } else { .Some(std.text.join(lines, "\n")) }
+}
+
+/// SANY has no place for an `@`. It gives the place of its update instead.
+fn place_of_at(spec: Spec, selected: Place) -> Place {
+    for reference in spec.references {
+        if reference.place == selected && reference.target is .Symbol(.Local(id))
+            && spec.locals[id.index.to_u64()].kind == .At
+        {
+            return spec.locals[id.index.to_u64()].place
+        }
+    }
+    selected
+}
+
+fn symbol_text(spec: Spec, symbol: Symbol) -> str {
+    let kind = match symbol {
+        .Constant(_) => "constant"
+        .Variable(_) => "variable"
+        .Definition(_) => "definition"
+        .Local(_) => "local"
+        .Builtin(_) => "builtin"
+    }
+    let text = "$kind\t${spec.name(symbol)}"
+    if spec.declared_at(symbol) is .Some(place) { "$text\t${place_text(spec, place)}" } else { text }
+}
+
+/// A module that SANY takes out of the root file counts its lines from its own first line there.
+fn place_text(spec: Spec, place: Place) -> str {
+    let index = place.file.index.to_u64()
+    let file = spec.files[index]
+    let line = place.line.to_u64()
+    if index > 0 && file.path == spec.files[0].path {
+        line -= file.ast.locations.modules[file.ast.root.index.to_u64()].position.line - 1
+    }
+    "${file.name}:$line:${place.column}"
+}

@@ -1,0 +1,3 @@
+---- MODULE OperatorWithoutDefinition ----
+A == ++
+====

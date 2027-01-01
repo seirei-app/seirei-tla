@@ -1,0 +1,272 @@
+namespace sema
+
+/// `oracle/enabled.sh` checks that the reference checker gives these modules the values used here. Each
+/// instance of `Inner` gives `u` and `v` other values.
+const INSTANCES: [str; 3] = ["Apart", "Same", "Next1"]
+
+const PARTS: [str; 11] = ["E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "Argument"]
+
+fn load_fixture(name: str) -> Spec needs { std.sys.Fs } fails { Error, checkout.Outside, std.sys.IoError } {
+    load(checkout.file("pkg/sema/oracle/quirks/enabled/$name.tla")?, [])?
+}
+
+/// The values of `u` and `v` in the three instances, when `x` has the value `x` and `y` is 0.
+fn inner_state(instance: str, x: i64) -> [(str, i64); 2] {
+    match instance {
+        "Apart" => [("u", x), ("v", 0)]
+        "Same" => [("u", x), ("v", x)]
+        _ => [("u", x + 1), ("v", x)]
+    }
+}
+
+@timeout(ms: 120000)
+test "ENABLED in an instance has the value that it has in the module itself" {
+    provide { std.sys.Host } {
+        let inner = new_evaluator(load_fixture("Inner")?, false)
+        let root = new_evaluator(load_fixture("RootInstance")?, false)
+        for instance in INSTANCES {
+            for x in 0i64..3 {
+                for part in PARTS {
+                    let expected = value_of(mut inner, part, inner_state(instance, x))?
+                    let found = value_of(mut root, "$instance!$part", [("x", x), ("y", 0)])?
+                    assert found == expected
+                }
+            }
+        }
+    }
+}
+
+@timeout(ms: 120000)
+test "ENABLED in an instance has the value of the module expanded by hand" {
+    provide { std.sys.Host } {
+        let expanded = new_evaluator(load_fixture("RootExpanded")?, false)
+        let root = new_evaluator(load_fixture("RootInstance")?, false)
+        for instance in INSTANCES {
+            for x in 0i64..3 {
+                let found = value_of(mut root, "$instance!All", [("x", x), ("y", 0)])?
+                assert found == value_of(mut expanded, instance, [("x", x), ("y", 0)])?
+            }
+        }
+    }
+}
+
+@timeout(ms: 120000)
+test "without shadows these values would be wrong" {
+    provide { std.sys.Host } {
+        let root = new_evaluator(load_fixture("RootInstance")?, false)
+        let captured = new_evaluator(load_fixture("RootInstance")?, true)
+        // `x' = 1 /\ x' = 2` has no next state, and `x' = 1 /\ UNCHANGED x` has one only when `x` is 1.
+        for part in ["E1", "E2", "E4", "E5", "E9", "Argument"] {
+            let found = value_of(mut root, "Same!$part", [("x", 0), ("y", 0)])?
+            let wrong = value_of(mut captured, "Same!$part", [("x", 0), ("y", 0)])?
+            assert found == .Bool(true)
+            assert wrong == .Bool(false)
+        }
+        // With `u <- x + 1` and `v <- x`, `u' = 1 /\ v' = 2` becomes `x' + 1 = 1 /\ x' = 2`.
+        for part in ["E1", "E2", "E4", "Argument"] {
+            assert value_of(mut root, "Next1!$part", [("x", 0), ("y", 0)])? == .Bool(true)
+            assert value_of(mut captured, "Next1!$part", [("x", 0), ("y", 0)])? == .Bool(false)
+        }
+    }
+}
+
+@timeout(ms: 120000)
+test "the state between two composed actions is not captured either" {
+    provide { std.sys.Host } {
+        let inner = new_evaluator(load_fixture("Inner")?, false)
+        let composed = new_evaluator(load_fixture("RootComposed")?, false)
+        let captured = new_evaluator(load_fixture("RootComposed")?, true)
+        for x in 0i64..3 {
+            assert value_of(mut inner, "Composed", [("u", x), ("v", x)])? == .Bool(true)
+            assert value_of(mut composed, "Same!Composed", [("x", x)])? == .Bool(true)
+            assert value_of(mut captured, "Same!Composed", [("x", x)])? == .Bool(false)
+        }
+    }
+}
+
+/// `RootReach` names the ways. The values follow from the modules by hand.
+@timeout(ms: 120000)
+test "a variable that the instantiated module can reach in two ways is not captured" {
+    provide { std.sys.Host } {
+        let expanded = new_evaluator(load_fixture("RootReachExpanded")?, false)
+        let root = new_evaluator(load_fixture("RootReach")?, false)
+        let extends = [Value.Bool(false), .Bool(true), .Bool(false), .Bool(false), .Bool(false)].to_vec()
+        let nesting = [Value.Bool(true), .Bool(true), .Bool(false)].to_vec()
+        let arguments = [Value.Bool(true), .Bool(true), .Bool(false)].to_vec()
+        let expected: Value = .Tuple([Value.Tuple(extends), .Tuple(nesting), .Tuple(arguments)].to_vec())
+        for x in 0i64..3 {
+            assert value_of(mut root, "Reach", [("x", x)])? == expected
+            assert value_of(mut expanded, "Reach", [("x", x)])? == expected
+        }
+    }
+}
+
+const FAIR: str = r"EXTENDS Naturals
+VARIABLES u, v
+Step(p) == p' = p + 1 /\ UNCHANGED v
+Weak == WF_<<u, v>>(Step(u))
+Strong == SF_v(v' = u)
+Compose == (u' = 1 /\ v' = v) \cdot (u = v /\ u' = v)
+Plain == Step(u)
+Box == [][Step(u)]_<<u, v>>"
+
+/// Worked out by hand from `WF_v(A) == []<><<A>>_v \/ []<>~ENABLED <<A>>_v`. The part in braces is the
+/// `ENABLED`. Only there does `u'` become a shadow, and `u` keeps its value.
+test "fairness keeps the action and gives its ENABLED shadows" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([("Root", "VARIABLE x\nI == INSTANCE Fair WITH u <- x, v <- x"), ("Fair", FAIR)])?
+        assert printed(spec, "I!Plain")? == "I!Plain == I!Step(x)"
+        assert printed(spec, "I!Box")? == "I!Box == ([][I!Step(x)]_(<<x, x>>))"
+        let step = r"(((u$0') = (x + 1)) /\ ((v$0') = x))"
+        let change = r"((<<u$0, v$0>>') # <<x, x>>)"
+        assert printed(spec, "I!Weak")?
+            == "I!Weak == WF_(<<x, x>>)(I!Step(x)){(ENABLED ($step /\\ $change))}"
+        assert printed(spec, "I!Strong")?
+            == r"I!Strong == SF_(x)(((x') = x)){(ENABLED (((v$0') = x) /\ ((v$0') # x)))}"
+    }
+}
+
+test "an action composition gets shadows for the state between its parts" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([("Root", "VARIABLE x\nI == INSTANCE Fair WITH u <- x, v <- x"), ("Fair", FAIR)])?
+        let first = r"(((u$0') = 1) /\ ((v$0') = x))"
+        let second = r"((u$0 = v$0) /\ ((x') = v$0))"
+        assert printed(spec, "I!Compose")? == "I!Compose == ($first \\cdot $second)"
+    }
+}
+
+test "an instance with distinct variables needs no shadows" {
+    provide { std.sys.MemFs } {
+        let root = "VARIABLES x, y\nI == INSTANCE Fair WITH u <- y, v <- x"
+        let spec = resolve_modules([("Root", root), ("Fair", FAIR)])?
+        assert printed(spec, "I!Weak")? == "I!Weak == WF_(<<y, x>>)(I!Step(y))"
+        assert spec.variables.len() == 4
+    }
+}
+
+test "a parameter of the instance gets a shadow, because its value can be any expression" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "I(x) == INSTANCE M WITH u <- x"),
+            ("M", "VARIABLE u\nGo == u' = 1\nCan == ENABLED Go\nStay == ENABLED UNCHANGED <<u, u>>"),
+        ])?
+        assert printed(spec, "I!Go")? == "I!Go(x) == ((x') = 1)"
+        // `Go` has a second copy for the `ENABLED`, which has the same name.
+        assert printed(spec, "I!Can")? == "I!Can(x) == (ENABLED I!Go(x))"
+        let hidden = [spec.print(id) for id in spec.modules[spec.root.index.to_u64()].definitions]
+        assert hidden.contains(r"I!Go(x) == ((u$0') = 1)")
+        assert printed(spec, "I!Stay")? == r"I!Stay(x) == (ENABLED (((u$0') = x) /\ ((u$0') = x)))"
+    }
+}
+
+/// In each of these, `u'` reaches the `ENABLED` through an operator that primes its parameter.
+test "a primed parameter gets the shadow through any kind of call" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "VARIABLE x\nI == INSTANCE M WITH u <- {x}"),
+            ("M", r"VARIABLE u
+Go(p) == p' = 1
+Apply(F(_), a) == F(a)
+Twice(p) == Go(p) /\ Go(p)
+Direct == ENABLED Go(u)
+Nested == ENABLED Twice(u)
+Lambda == ENABLED Apply(LAMBDA z : z' = 1, u)
+Named == ENABLED Apply(Go, u)
+InLet == LET D(q) == q' = u IN ENABLED D(u)
+Around == LET D == u' = 1 IN D /\ ENABLED D
+Outside == Go(u)
+Still(p) == ENABLED (p = u)
+Unprimed == Still(u)"),
+        ])?
+        let primed = "((u$0') = 1)"
+        assert printed(spec, "I!Direct")? == "I!Direct == (ENABLED $primed)"
+        assert printed(spec, "I!Nested")? == "I!Nested == (ENABLED ($primed /\\ $primed))"
+        assert printed(spec, "I!Lambda")? == "I!Lambda == (ENABLED $primed)"
+        assert printed(spec, "I!Named")? == "I!Named == (ENABLED $primed)"
+        assert printed(spec, "I!InLet")?
+            == "I!InLet == (LET D(q) == ((q') = {x}) IN (ENABLED ((u$0') = {x})))"
+        assert printed(spec, "I!Around")?
+            == "I!Around == (LET D == (({x}') = 1) D_1 == $primed IN (D /\\ (ENABLED D_1)))"
+        assert printed(spec, "I!Outside")? == "I!Outside == Go({x})"
+        assert printed(spec, "I!Unprimed")? == "I!Unprimed == I!Still({x})"
+    }
+}
+
+test "an operator that is written out twice has its own bound variables each time" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "VARIABLE x\nI == INSTANCE M WITH u <- {x}"),
+            ("M", r"VARIABLE u
+Some(p, q) == \E y \in {1} : p' = y /\ q
+Op == ENABLED Some(u, Some(u, TRUE))"),
+        ])?
+        let inner = r"(\E y_1 \in {1} : (((u$0') = y_1) /\ TRUE))"
+        assert printed(spec, "I!Op")?
+            == "I!Op == (ENABLED (\\E y \\in {1} : (((u$$0') = y) /\\ $inner)))"
+        assert defect(spec).is_none()
+    }
+}
+
+/// `p` stands after `\cdot` and is not primed, so only the state between the actions moves it.
+test "a parameter after an action composition gets the shadow too" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "VARIABLE x\nI == INSTANCE M WITH u <- {x}"),
+            ("M", r"VARIABLE u
+Mid(p) == (u' = 2) \cdot (p = 2)
+Op == Mid(u)"),
+        ])?
+        assert printed(spec, "I!Op")? == r"I!Op == (((u$0') = 2) \cdot (u$0 = 2))"
+    }
+}
+
+test "an operator that is written out keeps the parameters of the instance" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "VARIABLE x\nI(k) == INSTANCE M WITH u <- {x, k}"),
+            ("M", "VARIABLE u\nGo(q) == q' = u\nOp == ENABLED Go(u)"),
+        ])?
+        assert printed(spec, "I!Op")? == r"I!Op(k) == (ENABLED ((u$0') = {x, k}))"
+        assert defect(spec).is_none()
+    }
+}
+
+test "an operator from outside that would prime a replaced variable is refused by name" {
+    provide { std.sys.MemFs } {
+        let m = ("M", "VARIABLES u, v\nOp(F(_)) == ENABLED (F(u) /\\ v' = 2)\nPass(G(_)) == Op(G)")
+        let instance = "VARIABLE x\nI == INSTANCE M WITH u <- x, v <- x\n"
+        for (use, name) in [
+            ("A == I!Op(LAMBDA a : a' = 1)", "I!Op"),
+            ("A == I!Pass(LAMBDA a : a' = 1)", "I!Pass"),
+            ("Go(a) == a' = 1\nA == I!Op(Go)", "I!Op"),
+            ("Mine(H(_)) == I!Op(LAMBDA a : H(a))\nA == Mine(LAMBDA a : a' = 1)", "Mine"),
+        ] {
+            let text = refusal([("Root", "$instance$use"), m.clone()])?
+            assert text.ends_with("not supported: an operator that primes its parameter, as an argument of `$name`")
+        }
+        for use in ["A == I!Op(LAMBDA a : a = 1)", "Mine(H(_)) == I!Op(H)\nA == Mine(LAMBDA a : {a} = x')", ""] {
+            assert refusal([("Root", "$instance$use"), m.clone()])? == "accepted"
+        }
+    }
+}
+
+test "a path into an ENABLED selects an action that reads the real state" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "VARIABLE x\nI == INSTANCE M WITH u <- {x}\nA == I!Op!1"),
+            ("M", "VARIABLE u\nOp == ENABLED (u' = 1)"),
+        ])?
+        assert printed(spec, "A")? == "A == (LET I!Op == (({x}') = 1) IN I!Op)"
+    }
+}
+
+test "a recursive operator that ENABLED would have to write out is refused by name" {
+    provide { std.sys.MemFs } {
+        let text = refusal([
+            ("Root", "VARIABLE x\nI == INSTANCE M WITH u <- x, v <- x"),
+            ("M", "VARIABLES u, v\nRECURSIVE Go(_)\nGo(p) == ENABLED p \\/ Go(p)\nCan == Go(u' = 1)"),
+        ])?
+        let construct = r"the recursive operator `Go` with an argument that `ENABLED` or `\cdot` binds"
+        assert text == "M.tla:5:8: not supported: $construct"
+    }
+}

@@ -1,0 +1,3 @@
+---- MODULE RootMissingAll ----
+INSTANCE Plain
+====

@@ -1,0 +1,485 @@
+namespace sema
+
+/// The definition as TLA+ text on one line, with parentheses around every operator. Equal definitions
+/// have equal texts. Where two things would have the same name, such as a bound variable and a variable
+/// that an `INSTANCE` put in its scope, the later one gets a number, as in `x_1`.
+pub fn Spec.print(spec: Spec, id: Definition.Id) -> str {
+    let p = Printer { names: Map.new(), taken: Set.new(), text: std.bytes.Bytes.new() }
+    p.taken.insert(spec.name(.Definition(id)))
+    p.names.insert(.Definition(id), spec.name(.Definition(id)))
+    for symbol in symbols_below(spec, id) { name_symbol_once(spec, mut p, symbol) }
+    print_definition(spec, mut p, id)
+    p.text.to_str() ?? ""
+}
+
+priv struct Printer {
+    priv names: Map<Symbol, str>
+    priv taken: Set<str>
+    priv text: std.bytes.Bytes
+}
+
+/// The symbols that the definition and the `LET` definitions inside it mention, in a fixed order.
+priv fn symbols_below(spec: Spec, id: Definition.Id) -> Vec<Symbol> {
+    let found: Vec<Symbol> = []
+    let inner = [id].to_vec()
+    let at: u64 = 0
+    while at < inner.len() {
+        for symbol in symbols_of(spec, inner[at]) { found.push(symbol) }
+        for definition in let_definitions(spec, inner[at]) {
+            if !inner.contains(definition) { inner.push(definition) }
+        }
+        at += 1
+    }
+    found
+}
+
+priv fn let_definitions(spec: Spec, id: Definition.Id) -> Vec<Definition.Id> {
+    let found: Vec<Definition.Id> = []
+    let pending = body_parts(spec, definition_of(spec, id).body)
+    while (try pending.pop()).ok() is .Some(part) {
+        let expr = expr_of(spec, part)
+        if expr is .Let { definitions, .. } { found.append_copy(spec.definition_lists.items(definitions).to_vec()) }
+        visit_children(spec, expr, { child => pending.push(child) })
+    }
+    found
+}
+
+priv fn name_symbol_once(spec: Spec, mut p: Printer, symbol: Symbol) {
+    if symbol is .Builtin(_) | .Local(_) || p.names.contains(symbol) { return }
+    take_name(mut p, symbol, spec.name(symbol))
+}
+
+priv fn take_name(mut p: Printer, symbol: Symbol, name: str) {
+    let free = name.clone()
+    let number: u64 = 0
+    while p.taken.contains(free) {
+        number += 1
+        free = "${name}_$number"
+    }
+    p.taken.insert(free.clone())
+    p.names.insert(symbol, free)
+}
+
+priv fn write(mut p: Printer, text: str) { p.text.push_str(text) }
+
+priv fn shown_name(spec: Spec, p: Printer, symbol: Symbol) -> str {
+    let name = p.names.lookup(symbol) ?? spec.name(symbol)
+    match name {
+        "\\lnot" => "~"
+        "\\land" => "/\\"
+        "\\lor" => "\\/"
+        "\\equiv" => "<=>"
+        "/=" => "#"
+        "\\leq" => "<="
+        "\\geq" => ">="
+        "\\union" => "\\cup"
+        "\\intersect" => "\\cap"
+        "\\times" => "\\X"
+        _ => name
+    }
+}
+
+priv fn is_word(name: str) -> bool {
+    let first = name.byte(0)
+    std.text.is_ascii_alnum(first) || first == '_' || first >= 0x80
+}
+
+/// Gives names to locals while `body` prints, and takes them back after it.
+priv fn with_names(spec: Spec, mut p: Printer, ids: Vec<Local.Id>, body: (mut Printer) -> ()) {
+    for id in ids { take_name(mut p, .Local(id), spec.name(.Local(id))) }
+    body(mut p)
+    for id in ids {
+        if p.names.lookup(.Local(id)) is .Some(name) { p.taken.remove(name) }
+        p.names.remove(.Local(id))
+    }
+}
+
+priv fn locals_in(spec: Spec, list: syntax.List<Local.Id>) -> Vec<Local.Id> { spec.local_lists.items(list).to_vec() }
+
+priv fn print_definition(spec: Spec, mut p: Printer, id: Definition.Id) {
+    let definition = definition_of(spec, id)
+    let parameters = locals_in(spec, definition.parameters)
+    with_names(spec, mut p, parameters) { mut p =>
+        write(mut p, shown_name(spec, p, .Definition(id)))
+        if parameters.len() > 0 {
+            write(mut p, "(")
+            for i in 0..parameters.len() {
+                if i > 0 { write(mut p, ", ") }
+                print_parameter(spec, mut p, parameters[i])
+            }
+            write(mut p, ")")
+        }
+        write(mut p, " == ")
+        match definition.body {
+            .Expr(body) => print_expr(spec, mut p, body)
+            .Sequent(body) => print_sequent(spec, mut p, body)
+        }
+    }
+}
+
+priv fn print_parameter(spec: Spec, mut p: Printer, id: Local.Id) {
+    write(mut p, shown_name(spec, p, .Local(id)))
+    let arity = spec.arity(.Local(id))
+    if arity == 0 { return }
+    write(mut p, "(_")
+    for _ in 1..arity { write(mut p, ", _") }
+    write(mut p, ")")
+}
+
+priv fn print_sequent(spec: Spec, mut p: Printer, id: Sequent.Id) {
+    let sequent = spec.sequents[id.index.to_u64()]
+    let box = if sequent.boxed { "[]" } else { "" }
+    if sequent.label is .Some(label) { write(mut p, "${spec.text(label)} :: ") }
+    let locals: Vec<Local.Id> = []
+    for premise in spec.premises.items(sequent.premises) {
+        if premise is .New { local, .. } { locals.push(local) }
+    }
+    with_names(spec, mut p, locals) { mut p =>
+        write(mut p, "${box}ASSUME ")
+        let is_first = true
+        for premise in spec.premises.items(sequent.premises) {
+            if !is_first { write(mut p, ", ") }
+            is_first = false
+            match premise {
+                .Expr(part) => print_expr(spec, mut p, part)
+                .Sequent(part) => print_sequent(spec, mut p, part)
+                .New { local, domain } => {
+                    write(mut p, "NEW ${level_text(spec.locals[local.index.to_u64()].kind)}")
+                    print_parameter(spec, mut p, local)
+                    if domain is .Some(part) {
+                        write(mut p, " \\in ")
+                        print_expr(spec, mut p, part)
+                    }
+                }
+            }
+        }
+        write(mut p, " ${box}PROVE ")
+        print_expr(spec, mut p, sequent.goal)
+    }
+}
+
+priv fn level_text(kind: Local.Kind) -> str {
+    match kind {
+        .New(.Variable) => "VARIABLE "
+        .New(.State) => "STATE "
+        .New(.Action) => "ACTION "
+        .New(.Temporal) => "TEMPORAL "
+        _ => ""
+    }
+}
+
+priv fn print_list(spec: Spec, mut p: Printer, open: str, items: syntax.List<Expr.Id>, between: str, close: str) {
+    write(mut p, open)
+    let is_first = true
+    for id in spec.expr_lists.items(items) {
+        if !is_first { write(mut p, between) }
+        is_first = false
+        print_expr(spec, mut p, id)
+    }
+    write(mut p, close)
+}
+
+priv fn print_call(spec: Spec, mut p: Printer, operator: Symbol, arguments: [Argument]) {
+    let name = shown_name(spec, p, operator)
+    let is_symbol = !is_word(name) && !name.contains("!")
+    if is_symbol && arguments.len() == 2 {
+        write(mut p, "(")
+        print_argument(spec, mut p, arguments[0])
+        write(mut p, " $name ")
+        print_argument(spec, mut p, arguments[1])
+        write(mut p, ")")
+        return
+    }
+    let is_postfix = name == "'" || name.starts_with("^")
+    let is_prefix = operator is .Builtin(_) || name == "-."
+    if arguments.len() == 1 && (is_postfix || is_prefix) {
+        write(mut p, "(")
+        if !is_postfix { write(mut p, if is_word(name) { "$name " } else { name }) }
+        print_argument(spec, mut p, arguments[0])
+        if is_postfix { write(mut p, name) }
+        write(mut p, ")")
+        return
+    }
+    write(mut p, name)
+    if arguments.len() == 0 { return }
+    write(mut p, "(")
+    for i in 0..arguments.len() {
+        if i > 0 { write(mut p, ", ") }
+        print_argument(spec, mut p, arguments[i])
+    }
+    write(mut p, ")")
+}
+
+priv fn print_argument(spec: Spec, mut p: Printer, argument: Argument) {
+    match argument {
+        .Expr(id) => print_expr(spec, mut p, id)
+        .Operator(symbol) => write(mut p, shown_name(spec, p, symbol))
+        .Lambda { parameters, body } => {
+            let locals = locals_in(spec, parameters)
+            with_names(spec, mut p, locals) { mut p =>
+                write(mut p, "LAMBDA ")
+                print_names(spec, mut p, locals)
+                write(mut p, " : ")
+                print_expr(spec, mut p, body)
+            }
+        }
+    }
+}
+
+priv fn print_names(spec: Spec, mut p: Printer, ids: Vec<Local.Id>) {
+    for i in 0..ids.len() {
+        if i > 0 { write(mut p, ", ") }
+        write(mut p, shown_name(spec, p, .Local(ids[i])))
+    }
+}
+
+priv fn print_binder(spec: Spec, mut p: Printer, binder: Binder) {
+    match binder {
+        .Names(names) => print_names(spec, mut p, locals_in(spec, names))
+        .Tuple(names) => {
+            write(mut p, "<<")
+            print_names(spec, mut p, locals_in(spec, names))
+            write(mut p, ">>")
+        }
+    }
+}
+
+priv fn print_bounds(spec: Spec, mut p: Printer, bounds: [Bound]) {
+    for i in 0..bounds.len() {
+        if i > 0 { write(mut p, ", ") }
+        print_binder(spec, mut p, bounds[i].binder)
+        write(mut p, " \\in ")
+        print_expr(spec, mut p, bounds[i].domain)
+    }
+}
+
+priv fn names_in(spec: Spec, bounds: [Bound]) -> Vec<Local.Id> {
+    let all: Vec<Local.Id> = []
+    for bound in bounds { all.append_copy(locals_in(spec, names_of(bound.binder))) }
+    all
+}
+
+priv fn print_expr(spec: Spec, mut p: Printer, id: Expr.Id) {
+    let expr = expr_of(spec, id)
+    match expr {
+        .Apply { operator, arguments } => print_call(spec, mut p, operator, spec.arguments.items(arguments))
+        .Integer { radix, digits } => {
+            let prefix = match radix {
+                .Decimal => ""
+                .Binary => "\\b"
+                .Octal => "\\o"
+                .Hexadecimal => "\\h"
+            }
+            write(mut p, "$prefix${spec.text(digits)}")
+        }
+        .Decimal(text) => write(mut p, spec.text(text))
+        .String(text) => write(mut p, quoted(spec.text(text)))
+        .Product(items) => print_list(spec, mut p, "(", items, " \\X ", ")")
+        .Conjunction(items) => print_junction(spec, mut p, items, " /\\ ", "TRUE")
+        .Disjunction(items) => print_junction(spec, mut p, items, " \\/ ", "FALSE")
+        .Tuple(items) => print_list(spec, mut p, "<<", items, ", ", ">>")
+        .Set(items) => print_list(spec, mut p, "{", items, ", ", "}")
+        .SetFilter { .. } | .SetMap { .. } | .Function { .. } | .Quantified { .. } | .Unbounded { .. }
+            | .Temporal { .. } | .Choose { .. } => print_binding(spec, mut p, expr)
+        .FunctionSet { domain, range } => print_pair(spec, mut p, "[", domain, " -> ", range, "]")
+        .Index { function, arguments } => {
+            print_expr(spec, mut p, function)
+            print_list(spec, mut p, "[", arguments, ", ", "]")
+        }
+        .Record(fields) => print_fields(spec, mut p, fields, " |-> ")
+        .RecordSet(fields) => print_fields(spec, mut p, fields, " : ")
+        .Member { record, field } => {
+            print_expr(spec, mut p, record)
+            write(mut p, ".${spec.text(field)}")
+        }
+        .Except { function, updates } => print_except(spec, mut p, function, updates)
+        .BoxAction { action, subscript } => print_pair(spec, mut p, "[", action, "]_(", subscript, ")")
+        .AngleAction { action, subscript } => print_pair(spec, mut p, "<<", action, ">>_(", subscript, ")")
+        .Fairness { strength, subscript, action, enabled } => {
+            write(mut p, if strength == .Weak { "WF_(" } else { "SF_(" })
+            print_expr(spec, mut p, subscript)
+            write(mut p, ")(")
+            print_expr(spec, mut p, action)
+            write(mut p, ")")
+            if enabled is .Some(condition) {
+                write(mut p, "{")
+                print_expr(spec, mut p, condition)
+                write(mut p, "}")
+            }
+        }
+        .If { condition, yes, no } => {
+            write(mut p, "(IF ")
+            print_expr(spec, mut p, condition)
+            print_pair(spec, mut p, " THEN ", yes, " ELSE ", no, ")")
+        }
+        .Case { arms, other } => {
+            let is_first = true
+            for arm in spec.arms.items(arms) {
+                print_pair(spec, mut p, if is_first { "(CASE " } else { " [] " }, arm.condition, " -> ", arm.value, "")
+                is_first = false
+            }
+            if other is .Some(value) {
+                write(mut p, " [] OTHER -> ")
+                print_expr(spec, mut p, value)
+            }
+            write(mut p, ")")
+        }
+        .Let { definitions, body } => {
+            write(mut p, "(LET ")
+            for definition in spec.definition_lists.items(definitions) {
+                print_definition(spec, mut p, definition)
+                write(mut p, " ")
+            }
+            write(mut p, "IN ")
+            print_expr(spec, mut p, body)
+            write(mut p, ")")
+        }
+        .Label { name, parameters, body } => {
+            write(mut p, "(${spec.text(name)}")
+            if parameters.count > 0 {
+                write(mut p, "(")
+                print_names(spec, mut p, locals_in(spec, parameters))
+                write(mut p, ")")
+            }
+            write(mut p, " :: ")
+            print_expr(spec, mut p, body)
+            write(mut p, ")")
+        }
+    }
+}
+
+priv fn print_pair(
+    spec: Spec,
+    mut p: Printer,
+    open: str,
+    first: Expr.Id,
+    between: str,
+    second: Expr.Id,
+    close: str,
+) {
+    write(mut p, open)
+    print_expr(spec, mut p, first)
+    write(mut p, between)
+    print_expr(spec, mut p, second)
+    write(mut p, close)
+}
+
+priv fn print_junction(spec: Spec, mut p: Printer, items: syntax.List<Expr.Id>, between: str, empty: str) {
+    if items.count == 0 { write(mut p, empty) } else { print_list(spec, mut p, "(", items, between, ")") }
+}
+
+priv fn print_fields(spec: Spec, mut p: Printer, fields: syntax.List<Field>, between: str) {
+    write(mut p, "[")
+    let is_first = true
+    for field in spec.fields.items(fields) {
+        if !is_first { write(mut p, ", ") }
+        is_first = false
+        write(mut p, "${spec.text(field.name)}$between")
+        print_expr(spec, mut p, field.value)
+    }
+    write(mut p, "]")
+}
+
+priv fn print_except(spec: Spec, mut p: Printer, function: Expr.Id, updates: syntax.List<Update>) {
+    write(mut p, "[")
+    print_expr(spec, mut p, function)
+    write(mut p, " EXCEPT ")
+    let is_first = true
+    for update in spec.updates.items(updates) {
+        if !is_first { write(mut p, ", ") }
+        is_first = false
+        write(mut p, "!")
+        for step in spec.update_steps.items(update.path) {
+            match step {
+                .Field(name) => write(mut p, ".${spec.text(name)}")
+                .Index(indexes) => print_list(spec, mut p, "[", indexes, ", ", "]")
+            }
+        }
+        write(mut p, " = ")
+        with_names(spec, mut p, [update.at]) { mut p => print_expr(spec, mut p, update.value) }
+    }
+    write(mut p, "]")
+}
+
+priv fn print_binding(spec: Spec, mut p: Printer, expr: Expr) {
+    match expr {
+        .SetFilter { bound, condition } => {
+            with_names(spec, mut p, names_in(spec, [bound])) { mut p =>
+                write(mut p, "{")
+                print_bounds(spec, mut p, [bound])
+                write(mut p, " : ")
+                print_expr(spec, mut p, condition)
+                write(mut p, "}")
+            }
+        }
+        .SetMap { body, bounds } => {
+            let list = spec.bounds.items(bounds)
+            with_names(spec, mut p, names_in(spec, list)) { mut p =>
+                write(mut p, "{")
+                print_expr(spec, mut p, body)
+                write(mut p, " : ")
+                print_bounds(spec, mut p, list)
+                write(mut p, "}")
+            }
+        }
+        .Function { recursive, bounds, body } => {
+            let list = spec.bounds.items(bounds)
+            let names = names_in(spec, list)
+            if recursive is .Some(itself) { names.push(itself) }
+            with_names(spec, mut p, names) { mut p =>
+                write(mut p, "[")
+                if recursive is .Some(itself) { write(mut p, "${shown_name(spec, p, .Local(itself))} @ ") }
+                print_bounds(spec, mut p, list)
+                write(mut p, " |-> ")
+                print_expr(spec, mut p, body)
+                write(mut p, "]")
+            }
+        }
+        .Quantified { quantifier, bounds, body } => {
+            let list = spec.bounds.items(bounds)
+            with_names(spec, mut p, names_in(spec, list)) { mut p =>
+                write(mut p, if quantifier == .ForAll { "(\\A " } else { "(\\E " })
+                print_bounds(spec, mut p, list)
+                write(mut p, " : ")
+                print_expr(spec, mut p, body)
+                write(mut p, ")")
+            }
+        }
+        .Unbounded { quantifier, names, body } => {
+            print_unbounded(spec, mut p, if quantifier == .ForAll { "(\\A " } else { "(\\E " }, names, body)
+        }
+        .Temporal { quantifier, names, body } => {
+            print_unbounded(spec, mut p, if quantifier == .ForAll { "(\\AA " } else { "(\\EE " }, names, body)
+        }
+        .Choose { binder, domain, body } => {
+            with_names(spec, mut p, locals_in(spec, names_of(binder))) { mut p =>
+                write(mut p, "(CHOOSE ")
+                print_binder(spec, mut p, binder)
+                if domain is .Some(set) {
+                    write(mut p, " \\in ")
+                    print_expr(spec, mut p, set)
+                }
+                write(mut p, " : ")
+                print_expr(spec, mut p, body)
+                write(mut p, ")")
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn print_unbounded(spec: Spec, mut p: Printer, open: str, names: syntax.List<Local.Id>, body: Expr.Id) {
+    let locals = locals_in(spec, names)
+    with_names(spec, mut p, locals) { mut p =>
+        write(mut p, open)
+        print_names(spec, mut p, locals)
+        write(mut p, " : ")
+        print_expr(spec, mut p, body)
+        write(mut p, ")")
+    }
+}
+
+priv fn quoted(text: str) -> str {
+    let escaped = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t")
+    "\"${escaped.replace("\r", "\\r")}\""
+}

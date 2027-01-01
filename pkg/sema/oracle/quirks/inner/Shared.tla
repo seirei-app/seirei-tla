@@ -1,0 +1,3 @@
+---- MODULE Shared ----
+From == "file"
+====

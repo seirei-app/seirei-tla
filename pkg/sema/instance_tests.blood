@@ -1,0 +1,167 @@
+namespace sema
+
+const LEAF: str = r"EXTENDS Naturals
+CONSTANTS C, F(_)
+VARIABLE v
+LOCAL Help(a) == F(a) + C
+Op(a) == Help(a) + v
+RECURSIVE Sum(_)
+Sum(n) == IF n = 0 THEN v ELSE Sum(n - 1) + C
+Bound == \A x \in {C} : x = v
+Next == v' = Help(v)
+Apply(G(_), a) == G(a) + v
+Use == Apply(Help, 1)
+Local == LET D(z) == z + v IN D(C)
+Free(a) == a + 1"
+
+const MIDDLE: str = r"EXTENDS Naturals
+CONSTANT D
+VARIABLE w
+Inner(p) == INSTANCE Leaf WITH C <- p + D, F <- LAMBDA y : y * p + D, v <- w
+Twice(q) == Inner(q)!Op(q) + w"
+
+/// What `M(k)!...` means, worked out by hand: `C` is `p + k`, `F(y)` is `y * p + k`, `v` is `x`.
+const EXPANDED: str = r"EXTENDS Naturals
+VARIABLE x
+M_Inner_F(k, p, y) == y * p + k
+M_Inner_Help(k, p, a) == M_Inner_F(k, p, a) + (p + k)
+M_Inner_Op(k, p, a) == M_Inner_Help(k, p, a) + x
+RECURSIVE M_Inner_Sum(_, _, _)
+M_Inner_Sum(k, p, n) == IF n = 0 THEN x ELSE M_Inner_Sum(k, p, n - 1) + (p + k)
+M_Inner_Bound(k, p) == \A x_1 \in {p + k} : x_1 = x
+M_Inner_Next(k, p) == x' = M_Inner_Help(k, p, x)
+M_Inner_Apply(k, p, G(_), a) == G(a) + x
+M_Inner_Use(k, p) == M_Inner_Apply(k, p, LAMBDA a1 : M_Inner_Help(k, p, a1), 1)
+M_Inner_Local(k, p) == LET D(z) == z + x IN D(p + k)
+M_Inner_Free(k, p, a) == a + 1
+M_Twice(k, q) == M_Inner_Op(k, q, q) + x"
+
+test "a nested instance with parameters equals the module expanded by hand" {
+    provide { std.sys.MemFs } {
+        let root = "VARIABLE x\nM(k) == INSTANCE Middle WITH D <- k, w <- x"
+        let spec = resolve_modules([("Root", root), ("Middle", MIDDLE), ("Leaf", LEAF)])?
+        let expanded = resolve_modules([("Expanded", EXPANDED)])?
+        for name in ["Op", "Sum", "Bound", "Next", "Apply", "Use", "Local", "Free"] {
+            let ours = printed(spec, "M!Inner!$name")?
+            assert ours.replace("!", "_") == printed(expanded, "M_Inner_$name")?
+        }
+        assert printed(spec, "M!Twice")?.replace("!", "_") == printed(expanded, "M_Twice")?
+    }
+}
+
+test "the definitions that only an instance uses are expanded too" {
+    provide { std.sys.MemFs } {
+        let root = "VARIABLE x\nM(k) == INSTANCE Middle WITH D <- k, w <- x"
+        let spec = resolve_modules([("Root", root), ("Middle", MIDDLE), ("Leaf", LEAF)])?
+        let expanded = resolve_modules([("Expanded", EXPANDED)])?
+        let hidden = [spec.print(id).replace("!", "_") for id in spec.modules[spec.root.index.to_u64()].definitions]
+        assert hidden.contains(printed(expanded, "M_Inner_Help")?)
+        assert hidden.contains(printed(expanded, "M_Inner_F")?)
+    }
+}
+
+test "a bound variable cannot capture a substituted value" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "CONSTANTS S, T\nOut(y) == LET I == INSTANCE M WITH c <- y IN I!Op"),
+            ("M", "CONSTANTS c, S\nOp == \\E y \\in S : y = c"),
+        ])?
+        assert printed(spec, "Out")? == r"Out(y) == (LET I!Op == (\E y_1 \in S : (y_1 = y)) IN I!Op)"
+    }
+}
+
+test "what an instance does not replace is the same definition" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "CONSTANT N\nINSTANCE M WITH c <- N\nINSTANCE Naturals"),
+            ("M", "CONSTANT c\nFree(a) == {a}\nUses == Free(c)"),
+        ])?
+        let free = definition_named(spec, "Free")?
+        assert spec.definitions[free.index.to_u64()].origin.is_none()
+        assert printed(spec, "Uses")? == "Uses == Free(N)"
+        let uses = spec.definitions[definition_named(spec, "Uses")?.index.to_u64()]
+        assert uses.origin is .Some(origin) && spec.print(origin.source) == "Uses == Free(c)"
+        let plus = spec.definitions[definition_named(spec, "+")?.index.to_u64()]
+        assert spec.modules[plus.module.index.to_u64()].name == "Naturals"
+    }
+}
+
+test "a path into an instance selects from the text and then substitutes" {
+    provide { std.sys.MemFs } {
+        let paths = "A == I(2)!Op(3)!1\nB == I(2)!Op(3)!lab(4)"
+        let spec = resolve_modules([
+            ("Root", "EXTENDS Naturals\nVARIABLE x\nI(k) == INSTANCE M WITH u <- x + k\n$paths"),
+            ("M", "EXTENDS Naturals\nVARIABLE u\nOp(a) == \\A b \\in {u, a} : lab(b) :: b = u + a"),
+        ])?
+        assert printed(spec, "A")? == "A == (LET I!Op(k, a) == {(x + k), a} IN I!Op(2, 3))"
+        let b = r"B == (LET I!Op(k, a, b) == (lab(b) :: (b = ((x + k) + a))) IN I!Op(2, 3, 4))"
+        assert printed(spec, "B")? == b
+    }
+}
+
+/// SANY shares `Op` without a substitution here, because `Inner` declares nothing itself.
+test "an inner module sees the value that replaces a variable of its outer module" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "VARIABLE y\nINSTANCE Outer WITH x <- {y}"),
+            ("Outer", "VARIABLE x\n---- MODULE Inner ----\nOp == x\n====\nINSTANCE Inner"),
+        ])?
+        assert printed(spec, "Op")? == "Op == {y}"
+    }
+}
+
+/// SANY accepts this and leaves `u` without its argument.
+test "an operator parameter cannot be the implicit value of a variable" {
+    provide { std.sys.MemFs } {
+        let m = ("M", "VARIABLE u\nOp == u")
+        assert refusal([("Root", "A(u(_)) == LET I == INSTANCE M IN I!Op"), m.clone()])?
+            == "Root.tla:2:16: `u` is an operator here, so it cannot be the value of `u` there"
+        assert refusal([("Root", "A(u(_)) == LET I == INSTANCE M WITH u <- u(1) IN I!Op"), m])? == "accepted"
+    }
+}
+
+test "a path out of a recursive function takes the function along" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([("Root", "f[n \\in {1}] == lab(n) :: f[n]\nA == f!lab(1)")])?
+        let function = r"[f_1 @ n_1 \in {1} |-> (lab(n_1) :: f_1[n_1])]"
+        assert printed(spec, "A")? == "A == (LET f(n) == (lab(n) :: $function[n]) IN f(1))"
+    }
+}
+
+test "a substituted value keeps the place where WITH wrote it" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "VARIABLE x\nI == INSTANCE M WITH u <- {x}"),
+            ("M", "VARIABLE u\nOp ==\n  <<u>>"),
+        ])?
+        let .Expr(tuple) = spec.definitions[definition_named(spec, "I!Op")?.index.to_u64()].body else {
+            assert false
+            return
+        }
+        assert spec.exprs[tuple.index.to_u64()] is .Tuple(items)
+            && place_text(spec, spec.places[spec.expr_lists.items(items)[0].index.to_u64()]) == "Root:3:27"
+        assert place_text(spec, spec.places[tuple.index.to_u64()]) == "M:4:3"
+    }
+}
+
+test "an instance lists the values that its WITH clause leaves out" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "CONSTANT F(_)\nVARIABLE x, y\nI == INSTANCE M WITH x <- y"),
+            ("M", "CONSTANT F(_)\nVARIABLES x, y"),
+        ])?
+        let found: Vec<str> = []
+        for entry in spec.substitutions.items(spec.instances[0].substitutions) {
+            let value = match entry.value {
+                .Operator(symbol) => spec.name(symbol)
+                .Expr(id) => match spec.exprs[id.index.to_u64()] {
+                    .Apply { operator, .. } => spec.name(operator)
+                    _ => "an expression"
+                }
+                .Lambda { .. } => "LAMBDA"
+            }
+            found.push("${spec.name(entry.target)} <- $value ${entry.implicit}")
+        }
+        assert std.text.join(found, ", ") == "F <- F true, x <- y false, y <- y true"
+    }
+}

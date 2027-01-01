@@ -1,0 +1,993 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/Generator.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace sema
+
+/// One part of `I(x)!Op(y)!(z)!1`.
+priv struct Part {
+    priv kind: Part.Kind
+    priv arguments: Option<syntax.List<syntax.Expr.Id>>
+    priv location: syntax.Location
+}
+
+@derive(Eq)
+priv enum Part.Kind {
+    Name(str)
+    /// `!(a, b)`
+    Arguments
+    Number(u64)
+    First
+    Last
+    Colon
+    At
+}
+
+/// A definition that a path goes into.
+priv struct Level {
+    priv definition: Definition.Id
+    /// The definition as the text writes it, and the instances that made `definition` from it. The
+    /// outermost instance comes first. A selection follows the text, because a copy can differ from it.
+    priv original: Definition.Id
+    priv instances: Vec<Instance.Id>
+    /// The parameters of `original`, and then the bound variables that the path left behind.
+    priv names: Vec<Local.Id>
+    /// The `LET`s between the definition and the selected part.
+    priv lets: Vec<Expr.Id>
+    /// The functions around the selected part whose body uses their own name.
+    priv functions: Vec<Expr.Id>
+}
+
+@derive(Copy, Eq)
+priv enum Target {
+    /// `layers` of its selections are behind us. See `Builder.selections`.
+    Expr { id: Expr.Id, layers: u64 }
+    Operator(Argument)
+    Sequent(Sequent.Id)
+    New
+}
+
+priv fn resolve_path_expr(ast: syntax.Ast, mut r: Resolver, id: syntax.Expr.Id) -> Expr.Id fails { Error } {
+    let location = ast.locations.exprs[id.index.to_u64()]
+    if ast.nodes.exprs[id.index.to_u64()] is .Name(name) && name_symbol(ast, name) == .At {
+        if r.ats.len() == 0 { fail refuse(r, .AtOutsideExcept, location) }
+        let at: Symbol = .Local(r.ats[r.ats.len() - 1])
+        refer(mut r, location, at)
+        return add_call(mut r.b, at, [], place_at(r, location))?
+    }
+    match resolve_path(ast, mut r, parts_of(ast, r, id)?, 0, location)? {
+        .Expr(found) => found
+        _ => fail refuse(r, .BadSelection(.NotAnExpression), location)
+    }
+}
+
+/// What stands where an operator with `arity` parameters must be, or `.None` for an expression. The
+/// result of a `LAMBDA` or of an operator symbol can have another arity.
+priv fn resolve_operator_name(ast: syntax.Ast, mut r: Resolver, id: syntax.Expr.Id, arity: u32)
+    -> Option<Argument> fails { Error }
+{
+    let location = ast.locations.exprs[id.index.to_u64()]
+    match ast.nodes.exprs[id.index.to_u64()] {
+        .Lambda { parameters, body } => {
+            push_scope(mut r)
+            let locals = declare_names(ast, mut r, parameters, .Parameter)?
+            let value = resolve_scoped(ast, mut r, body, locals)?
+            pop_scope(mut r)
+            .Some(.Lambda { parameters: store(mut r.b.spec.local_lists, locals), body: value })
+        }
+        .Name(name) if name_symbol(ast, name) is .Operator(_) && !is_in_parentheses(r, location) => {
+            let text = identifier(ast, name)
+            let .Some(.Symbol(symbol)) = look_up(r, text) else {
+                fail refuse(r, .UndefinedOperator { name: text }, location)
+            }
+            refer(mut r, location, symbol)
+            .Some(.Operator(symbol))
+        }
+        .Name(_) | .Select(_) if !is_in_parentheses(r, location) => {
+            .Some(resolve_path(ast, mut r, parts_of(ast, r, id)?, arity, location)?)
+        }
+        _ => .None
+    }
+}
+
+/// The tree drops parentheses, but SANY takes `F((G))` for an expression.
+priv fn is_in_parentheses(r: Resolver, location: syntax.Location) -> bool {
+    let at = token_index(r, location.span.start)
+    if at < 2 || r.tokens[at - 1].kind != .Punctuation(.LeftParen) { return false }
+    r.tokens[at - 2].kind is .Punctuation(.LeftParen) | .Punctuation(.Comma) | .Punctuation(.LeftArrow)
+}
+
+priv fn parts_of(ast: syntax.Ast, r: Resolver, id: syntax.Expr.Id) -> Vec<Part> fails { Error } {
+    let whole = ast.locations.exprs[id.index.to_u64()]
+    let parts: Vec<Part> = []
+    match ast.nodes.exprs[id.index.to_u64()] {
+        .Name(name) => parts.push(name_part(ast, name, .None))
+        .Apply { operator, arguments } => parts.push(name_part(ast, operator, .Some(arguments)))
+        .Select(selectors) => {
+            for selector in ast.nodes.selectors.items(selectors) {
+                let kind: Part.Kind = match selector {
+                    .Name(name) => {
+                        parts.push(name_part(ast, name, .None))
+                        continue
+                    }
+                    .Call { name, arguments } => {
+                        parts.push(name_part(ast, name, .Some(arguments)))
+                        continue
+                    }
+                    .Arguments(arguments) => {
+                        parts.push(Part { kind: .Arguments, arguments: .Some(arguments), location: whole })
+                        continue
+                    }
+                    .Number { radix, digits } => {
+                        let value = std.num.parse_u64(ast.nodes.texts[digits.index.to_u64()]) ?? std.u64.MAX
+                        if radix != .Decimal || value > 0x7fff_ffff {
+                            fail refuse(r, .BadSelection(.BadNumber), whole)
+                        }
+                        .Number(value)
+                    }
+                    .First => .First
+                    .Last => .Last
+                    .Colon => .Colon
+                    // After `]_`, `>>_`, `WF_` and `SF_`, SANY reads `@` as the name of a label.
+                    .At => if is_subscript(r, whole) { .Name("@") } else { .At }
+                }
+                parts.push(Part { kind, arguments: .None, location: whole })
+            }
+        }
+        _ => {}
+    }
+    parts
+}
+
+priv fn is_subscript(r: Resolver, location: syntax.Location) -> bool {
+    let at = token_index(r, location.span.start)
+    at > 0 && (r.tokens[at - 1].kind is .Punctuation(.RightBracketUnderscore) | .Punctuation(.RightAngleUnderscore)
+        | .Keyword(.WeakFairness) | .Keyword(.StrongFairness))
+}
+
+priv fn name_part(ast: syntax.Ast, name: syntax.Name.Id, arguments: Option<syntax.List<syntax.Expr.Id>>) -> Part {
+    Part { kind: .Name(identifier(ast, name)), arguments, location: name_location(ast, name) }
+}
+
+/// The operand of `count` that a part selects, from 0.
+priv fn operand_index(kind: Part.Kind, count: u64) -> Option<u64> {
+    match kind {
+        .Number(number) => if number >= 1 && number <= count { .Some(number - 1) } else { .None }
+        .First => if count > 0 { .Some(0) } else { .None }
+        .Last => if count == 2 { .Some(1) } else { .None }
+        _ => .None
+    }
+}
+
+/// A walk along a path. It is in one of SANY's three modes: it looks for a name, it follows labels, or
+/// it goes into an expression.
+priv struct Walk {
+    priv levels: Vec<Level>
+    /// The arguments so far, for the names of all levels.
+    priv values: Vec<Argument>
+    /// The scope for the next name: a `LET`, or `.None` for the current scope.
+    priv inside: Option<Expr.Id>
+    priv at: u64
+}
+
+/// Resolves a name or a path where an operator with `arity` parameters belongs, or an expression when
+/// that is 0.
+priv fn resolve_path(ast: syntax.Ast, mut r: Resolver, parts: Vec<Part>, arity: u32, whole: syntax.Location)
+    -> Argument fails { Error }
+{
+    let w = Walk { levels: [], values: [], inside: .None, at: 0 }
+    loop {
+        let symbol = find_name(ast, mut r, mut w, parts, arity, whole)?
+        if w.at == parts.len() {
+            if w.levels.len() == 0 { return name_alone(mut r, w, symbol, arity, whole)? }
+            return finish_at_name(mut r, w, symbol, arity, whole)?
+        }
+        let .Definition(id) = symbol else { fail refuse(r, .BadSelection(.NotADefinition), whole) }
+        w.levels.push(open_level(r, id, whole)?)
+        let target = follow(ast, mut r, mut w, parts, arity, whole)?
+        if target is .Some(found) { return finish(mut r, w, found, arity, whole)? }
+    }
+}
+
+/// Reads `I!J!Op` up to the first prefix that names something other than an instance. `w.at` goes to
+/// the part after it.
+priv fn find_name(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    mut w: Walk,
+    parts: Vec<Part>,
+    arity: u32,
+    whole: syntax.Location,
+) -> Symbol fails { Error } {
+    let name = ""
+    let counted: u64 = 0
+    let waiting: Vec<syntax.Expr.Id> = []
+    let is_start = true
+    while w.at < parts.len() {
+        let part = parts[w.at]
+        if is_start && arity > 0 && part.arguments.is_some() {
+            fail refuse(r, .BadSelection(.UnexpectedArguments), whole)
+        }
+        is_start = false
+        if part.arguments is .Some(list) { waiting.append_copy(ast.nodes.expr_lists.items(list).to_vec()) }
+        let .Name(text) = part.kind else {
+            if name.is_empty() { fail refuse(r, .BadSelection(.NoName), whole) }
+            w.at += 1
+            continue
+        }
+        name = if name.is_empty() { text.clone() } else { "$name!$text" }
+        let found = if w.inside is .Some(let_id) { look_up_in(r, let_id, name) } else { look_up(r, name) }
+        w.at += 1
+        let .Some(named) = found else { continue }
+        if named is .Symbol(.Definition(id)) && w.at < parts.len() && open_recursion_of(r, id).is_some() {
+            take_arguments(ast, mut r, mut w, named, name, arity, mut counted, mut waiting, part, whole)?
+            fail refuse(r, .BadSelection(.InsideItself), whole)
+        }
+        if named is .Symbol(symbol) && !(symbol is .Definition(_)) && parts.len() > 1 {
+            fail refuse(r, .BadSelection(.NotADefinition), whole)
+        }
+        take_arguments(ast, mut r, mut w, named, name, arity, mut counted, mut waiting, part, whole)?
+        if named is .Symbol(symbol) { return symbol }
+        if w.at == parts.len() { fail refuse(r, .IncompleteName { name }, whole) }
+        is_start = true
+    }
+    fail refuse(r, .Undefined { name }, whole)
+}
+
+priv fn look_up_in(r: Resolver, let_id: Expr.Id, name: str) -> Option<Scope.Named> {
+    let .Let { definitions, .. } = expr_of(r.b.spec, let_id) else { return .None }
+    for id in r.b.spec.definition_lists.items(definitions) {
+        let definition = definition_of(r.b.spec, id)
+        if !r.b.hidden.contains(id) && r.b.spec.text(definition.name) == name { return .Some(.Symbol(.Definition(id))) }
+    }
+    .None
+}
+
+/// Resolves the arguments that the path has up to here. `counted` of the parameters have theirs.
+priv fn take_arguments(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    mut w: Walk,
+    named: Scope.Named,
+    name: str,
+    arity: u32,
+    mut counted: u64,
+    mut waiting: Vec<syntax.Expr.Id>,
+    part: Part,
+    whole: syntax.Location,
+) fails { Error } {
+    let total = arity_of(r.b, named).to_u64()
+    if arity == 0 {
+        if counted + waiting.len() != total {
+            let location = if part.arguments.is_some() { part.location } else { whole }
+            let expected = (total - std.num.min(counted, total)).to_u32()
+            let kind: Error.Kind = .WrongArgumentCount { name: name.clone(), expected, found: waiting.len().to_u32() }
+            fail refuse(r, kind, location)
+        }
+        let parameters: Vec<Local.Id> = match named {
+            .Symbol(.Definition(id)) => {
+                r.b.spec.local_lists.items(definition_of(r.b.spec, id).parameters).to_vec()
+            }
+            .Instance { .. } => instance_parameters(r.b, r, name)
+            _ => []
+        }
+        for i in 0..waiting.len() {
+            let position = counted + i
+            let expected = if position < parameters.len() { local_of(r.b, parameters[position]).arity } else { 0 }
+            w.values.push(resolve_argument(ast, mut r, waiting[i], name, position, expected)?)
+        }
+    }
+    waiting.clear()
+    counted = total
+}
+
+/// The parameters of `I!J`: those of `I`, and then those of `J`.
+priv fn instance_parameters(b: Builder, r: Resolver, name: str) -> Vec<Local.Id> {
+    let found: Vec<Local.Id> = []
+    let prefix = ""
+    for part in name.split("!") {
+        prefix = if prefix.is_empty() { part.clone() } else { "$prefix!$part" }
+        if look_up(r, prefix) is .Some(.Instance { instance, .. }) {
+            found.append_copy(b.spec.local_lists.items(instance_of(b, instance).parameters).to_vec())
+        }
+    }
+    found
+}
+
+/// An argument that must be an expression. Only here does SANY read a bare `+` as an operator. Elsewhere
+/// it is a name that lacks its arguments.
+priv fn resolve_operand(ast: syntax.Ast, mut r: Resolver, id: syntax.Expr.Id) -> Expr.Id fails { Error } {
+    let location = ast.locations.exprs[id.index.to_u64()]
+    if ast.nodes.exprs[id.index.to_u64()] is .Name(name) && name_symbol(ast, name) is .Operator(operator)
+        && !is_in_parentheses(r, location)
+    {
+        fail refuse(r, .OperatorAsExpression { name: canonical(operator) }, location)
+    }
+    resolve_expr(ast, mut r, id)?
+}
+
+priv fn resolve_argument(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    id: syntax.Expr.Id,
+    operator: str,
+    position: u64,
+    expected: u32,
+) -> Argument fails { Error } {
+    if expected == 0 { return .Expr(resolve_operand(ast, mut r, id)?) }
+    let location = ast.locations.exprs[id.index.to_u64()]
+    let argument = (position + 1).to_u32()
+    let .Some(value) = resolve_operator_name(ast, mut r, id, expected)? else {
+        fail refuse(r, .OperatorExpected { operator: operator.clone(), argument }, location)
+    }
+    let found = argument_arity(r.b.spec, value)
+    if found != expected {
+        if value is .Operator(symbol) {
+            fail refuse(r, .OperatorArity { name: r.b.spec.name(symbol), expected, found }, location)
+        }
+        fail refuse(r, .LambdaArity { operator: operator.clone(), argument, expected, found }, location)
+    }
+    let parameters: Vec<Local.Id> = match value {
+        .Operator(.Definition(definition)) => locals_in(r.b.spec, definition_of(r.b.spec, definition).parameters)
+        .Lambda { parameters: list, .. } => locals_in(r.b.spec, list)
+        _ => []
+    }
+    for parameter in parameters {
+        if local_of(r.b, parameter).arity > 0 {
+            let name = if value is .Operator(symbol) { r.b.spec.name(symbol) } else { "LAMBDA" }
+            fail refuse(r, .HigherOrderArgument { name }, location)
+        }
+    }
+    value
+}
+
+/// A path that is only a name.
+priv fn name_alone(mut r: Resolver, w: Walk, symbol: Symbol, arity: u32, whole: syntax.Location) -> Argument
+    fails { Error }
+{
+    refer(mut r, whole, symbol)
+    if arity > 0 {
+        let found = r.b.spec.arity(symbol)
+        if found != arity {
+            fail refuse(r, .OperatorArity { name: r.b.spec.name(symbol), expected: arity, found }, whole)
+        }
+        return .Operator(symbol)
+    }
+    if symbol is .Definition(id) && definition_of(r.b.spec, id).body is .Sequent(_) {
+        fail refuse(r, .SequentAsExpression, whole)
+    }
+    .Expr(add_call(mut r.b, symbol, w.values, place_at(r, whole))?)
+}
+
+priv fn open_level(r: Resolver, id: Definition.Id, whole: syntax.Location) -> Level fails { Error } {
+    let original = id
+    let instances: Vec<Instance.Id> = []
+    while definition_of(r.b.spec, original).origin is .Some(origin) {
+        if r.b.detached.contains(original) {
+            if r.b.copiers[origin.instance.index.to_u64()].shadows.len() > 0 {
+                let construct = "a path into an operator of an `INSTANCE` in a `LET` that a path selected"
+                fail refuse(r, .Unsupported { construct }, whole)
+            }
+            break
+        }
+        instances.push(origin.instance)
+        original = origin.source
+    }
+    let names = r.b.spec.local_lists.items(definition_of(r.b.spec, original).parameters).to_vec()
+    Level { definition: id, original, instances, names, lets: [], functions: [] }
+}
+
+/// Goes into the definition of the last level. It stops at the end of the path, or at a `LET` whose
+/// definition the next part names, and then the result is `.None`.
+priv fn follow(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    mut w: Walk,
+    parts: Vec<Part>,
+    arity: u32,
+    whole: syntax.Location,
+) -> Option<Target> fails { Error } {
+    let level = w.levels.len() - 1
+    let target: Target = match definition_of(r.b.spec, w.levels[level].original).body {
+        .Expr(id) => .Expr { id, layers: 0 }
+        .Sequent(id) => .Sequent(id)
+    }
+    let after_name = true
+    if parts[w.at].kind is .Name(_) {
+        while w.at < parts.len() && parts[w.at].kind is .Name(label) {
+            let is_outer = !after_name
+            target = follow_label(ast, mut r, mut w, target, is_outer, label, parts[w.at].arguments, arity, whole)?
+            after_name = false
+            w.at += 1
+        }
+        if w.at == parts.len() { return .Some(target) }
+        target = without_label(r.b, target)
+    }
+    let is_first = true
+    while w.at < parts.len() {
+        let part = parts[w.at]
+        if part.arguments.is_some() && arity > 0 { fail refuse(r, .BadSelection(.UnexpectedArguments), whole) }
+        let is_last = w.at + 1 == parts.len()
+        if part.kind == .Colon {
+            let before_name = !is_last && parts[w.at + 1].kind is .Name(_)
+            if !is_first || !(before_name || (is_last && after_name)) {
+                fail refuse(r, .BadSelection(.MisplacedColon), whole)
+            }
+        } else {
+            target = select(ast, mut r, mut w, target, parts, whole)?
+        }
+        w.at += 1
+        is_first = false
+        if w.at == parts.len() { break }
+        if parts[w.at].kind == .Colon { fail refuse(r, .BadSelection(.MisplacedColon), whole) }
+        if parts[w.at].kind is .Name(_) {
+            let .Expr { id, layers } = without_labels(r.b, target) else { fail refuse(r, .BadSelection(.NoLet), whole) }
+            if layers < layers_of(r.b, id) || !(expr_of(r.b.spec, id) is .Let { .. }) {
+                fail refuse(r, .BadSelection(.NoLet), whole)
+            }
+            w.levels[level].lets.push(id)
+            w.inside = .Some(id)
+            return .None
+        }
+    }
+    .Some(target)
+}
+
+priv fn layers_of(b: Builder, id: Expr.Id) -> u64 {
+    if b.selections.get_view(id.index) is .Some(layers) { layers.len() } else { 0 }
+}
+
+priv fn without_label(b: Builder, target: Target) -> Target {
+    if target is .Expr { id, layers } && layers >= layers_of(b, id)
+        && expr_of(b.spec, id) is .Label { body, .. }
+    {
+        return .Expr { id: body, layers: 0 }
+    }
+    target
+}
+
+priv fn without_labels(b: Builder, target: Target) -> Target {
+    let inner = target
+    loop {
+        let next = without_label(b, inner)
+        if next == inner { return inner }
+        inner = next
+    }
+}
+
+priv struct LabelHit {
+    priv target: Target
+    priv lets: Vec<Expr.Id>
+    priv functions: Vec<Expr.Id>
+    priv parameters: syntax.List<Local.Id>
+    priv depends_on_new: bool
+}
+
+priv fn follow_label(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    mut w: Walk,
+    from: Target,
+    from_label: bool,
+    label: str,
+    arguments: Option<syntax.List<syntax.Expr.Id>>,
+    arity: u32,
+    whole: syntax.Location,
+) -> Target fails { Error } {
+    if arity > 0 && arguments.is_some() { fail refuse(r, .BadSelection(.UnexpectedArguments), whole) }
+    let hit: Option<LabelHit> = .None
+    if r.b.text_indexes.lookup(label) is .Some(text) {
+        hit = match if from_label { without_label(r.b, from) } else { from } {
+            .Expr { id, .. } => find_label(r.b, id, text)
+            .Sequent(id) => find_sequent_label(r.b, id, text)
+            _ => .None
+        }
+    }
+    let .Some(found) = hit else { fail refuse(r, .UnknownLabel { name: label.clone() }, whole) }
+    if found.depends_on_new { fail refuse(r, .BadSelection(.DependsOnNew), whole) }
+    let given: Vec<syntax.Expr.Id> = match arguments {
+        .Some(list) => ast.nodes.expr_lists.items(list).to_vec()
+        .None => []
+    }
+    if arity == 0 {
+        if given.len() != found.parameters.count {
+            let expected = found.parameters.count
+            let count = given.len().to_u32()
+            fail refuse(r, .LabelArgumentCount { label: label.clone(), expected, found: count }, whole)
+        }
+        for id in given { w.values.push(.Expr(resolve_operand(ast, mut r, id)?)) }
+    }
+    let level = w.levels.len() - 1
+    w.levels[level].names.append_copy(r.b.spec.local_lists.items(found.parameters).to_vec())
+    w.levels[level].lets.append_copy(found.lets)
+    w.levels[level].functions.append_copy(found.functions)
+    found.target
+}
+
+/// A label belongs to the nearest definition or label around it, so the search stops at both. What a
+/// path selected brings no labels along.
+priv fn find_label(b: Builder, root: Expr.Id, label: Text) -> Option<LabelHit> {
+    // Each with the `LET`s and the functions around it.
+    let pending: Vec<(Expr.Id, Vec<Expr.Id>, Vec<Expr.Id>)> = []
+    pending.push((root, [], []))
+    while (try pending.pop()).ok() is .Some((id, lets, functions)) {
+        if layers_of(b, id) > 0 { continue }
+        let expr = expr_of(b.spec, id)
+        if expr is .Label { name, parameters, .. } {
+            if name == label {
+                return .Some(LabelHit {
+                    target: .Expr { id, layers: std.u64.MAX }, lets, functions, parameters, depends_on_new: false
+                })
+            }
+            continue
+        }
+        if expr is .Let { .. } { lets.push(id) }
+        if expr is .Function { recursive: .Some(_), .. } { functions.push(id) }
+        for child in children(b.spec, expr) { pending.push((child, lets.clone(), functions.clone())) }
+    }
+    .None
+}
+
+/// What comes after a `NEW` of the outermost sequent depends on it.
+priv fn find_sequent_label(b: Builder, id: Sequent.Id, label: Text) -> Option<LabelHit> {
+    let sequent = b.spec.sequents[id.index.to_u64()]
+    let has_new = false
+    for premise in b.spec.premises.items(sequent.premises) {
+        match premise {
+            .Expr(part) => {
+                if find_label(b, part, label) is .Some(hit) {
+                    return .Some(LabelHit { depends_on_new: has_new, ..hit })
+                }
+            }
+            .Sequent(inner) => {
+                let inner_label = b.spec.sequents[inner.index.to_u64()].label
+                if inner_label == .Some(label) {
+                    let none: syntax.List<Local.Id> = syntax.List { start: 0, count: 0 }
+                    return .Some(LabelHit {
+                        target: .Sequent(inner), lets: [], functions: [], parameters: none, depends_on_new: has_new
+                    })
+                }
+                if inner_label.is_none() && find_sequent_label(b, inner, label) is .Some(hit) {
+                    return .Some(LabelHit { depends_on_new: has_new || hit.depends_on_new, ..hit })
+                }
+            }
+            .New { domain, .. } => {
+                if domain is .Some(part) && find_label(b, part, label) is .Some(hit) {
+                    return .Some(LabelHit { depends_on_new: has_new, ..hit })
+                }
+                has_new = true
+            }
+        }
+    }
+    if find_label(b, sequent.goal, label) is .Some(hit) {
+        return .Some(LabelHit { depends_on_new: has_new, ..hit })
+    }
+    .None
+}
+
+/// One step into an expression. A `CASE` takes two parts.
+priv fn select(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    mut w: Walk,
+    from: Target,
+    parts: Vec<Part>,
+    whole: syntax.Location,
+) -> Target fails { Error } {
+    let no_operand = refuse(r, .BadSelection(.NoSuchOperand), whole)
+    let part = parts[w.at]
+    match without_labels(r.b, from) {
+        .New => fail refuse(r, .BadSelection(.NotAnExpression), whole)
+        .Sequent(id) => select_in_sequent(r, id, part, whole)?
+        .Operator(argument) => {
+            let .Lambda { parameters, body } = argument else { fail refuse(r, .BadSelection(.NotADefinition), whole) }
+            select_body(ast, mut r, mut w, parameters, body, part, whole)?
+        }
+        .Expr { id, layers } => {
+            let all = if r.b.selections.get_view(id.index) is .Some(view_of) { view_of.to_owned() } else { [] }
+            if layers < all.len() {
+                match all[all.len() - 1 - layers] {
+                    .Whole(_) => {
+                        if operand_index(part.kind, 1).is_none() { fail no_operand }
+                        return .Expr { id, layers: layers + 1 }
+                    }
+                    .Applied => return operand_of_call(r.b, values_of(r.b, id), part.kind) ?? fail no_operand
+                }
+            }
+            select_in_expr(ast, mut r, mut w, id, parts, whole)?
+        }
+    }
+}
+
+/// The values in `LET Op(x) == ... IN Op(value)`.
+priv fn values_of(b: Builder, id: Expr.Id) -> Vec<Argument> {
+    let inner = id
+    while expr_of(b.spec, inner) is .Let { body, .. } { inner = body }
+    let .Apply { arguments, .. } = expr_of(b.spec, inner) else { return [] }
+    b.spec.arguments.items(arguments).to_vec()
+}
+
+priv fn operand_of_call(b: Builder, arguments: Vec<Argument>, kind: Part.Kind) -> Option<Target> {
+    let index = operand_index(kind, arguments.len())?
+    match arguments[index] {
+        .Expr(id) => .Some(.Expr { id, layers: 0 })
+        argument => .Some(.Operator(argument))
+    }
+}
+
+priv fn select_in_sequent(r: Resolver, id: Sequent.Id, part: Part, whole: syntax.Location) -> Target
+    fails { Error }
+{
+    let sequent = r.b.spec.sequents[id.index.to_u64()]
+    let premises = r.b.spec.premises.items(sequent.premises)
+    let .Some(index) = operand_index(part.kind, premises.len() + 1) else {
+        fail refuse(r, .BadSelection(.NoSuchOperand), whole)
+    }
+    for i in 0..index {
+        if premises[i] is .New { .. } { fail refuse(r, .BadSelection(.DependsOnNew), whole) }
+    }
+    if index == premises.len() { return .Expr { id: sequent.goal, layers: 0 } }
+    match premises[index] {
+        .Expr(premise) => .Expr { id: premise, layers: 0 }
+        .Sequent(inner) => .Sequent(inner)
+        .New { .. } => .New
+    }
+}
+
+/// `!(a, b)` gives values to the bound variables, and `!@` keeps them as parameters.
+priv fn select_body(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    mut w: Walk,
+    names: syntax.List<Local.Id>,
+    body: Expr.Id,
+    part: Part,
+    whole: syntax.Location,
+) -> Target fails { Error } {
+    if part.kind != .At && part.kind != .Arguments { fail refuse(r, .BadSelection(.NoSuchOperand), whole) }
+    let locals = r.b.spec.local_lists.items(names).to_vec()
+    if part.arguments is .Some(list) {
+        if list.count != locals.len() { fail refuse(r, .BadSelection(.WrongArgumentCount), whole) }
+        for id in ast.nodes.expr_lists.items(list) { w.values.push(.Expr(resolve_operand(ast, mut r, id)?)) }
+    }
+    let level = w.levels.len() - 1
+    w.levels[level].names.append_copy(locals)
+    .Expr { id: body, layers: 0 }
+}
+
+priv fn select_in_expr(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    mut w: Walk,
+    id: Expr.Id,
+    parts: Vec<Part>,
+    whole: syntax.Location,
+) -> Target fails { Error } {
+    let part = parts[w.at]
+    let expr = expr_of(r.b.spec, id)
+    let place = place_of(r.b.spec, id)
+    let operands: Vec<Expr.Id> = match expr {
+        .Apply { arguments, .. } => {
+            let list = r.b.spec.arguments.items(arguments).to_vec()
+            return operand_of_call(r.b, list, part.kind) ?? fail refuse(r, .BadSelection(.NoSuchOperand), whole)
+        }
+        .Let { body, .. } => {
+            let level = w.levels.len() - 1
+            w.levels[level].lets.push(id)
+            [body]
+        }
+        .Integer { .. } | .Decimal(_) | .String(_) => []
+        .SetFilter { .. } | .SetMap { .. } | .Function { .. } | .Quantified { .. } | .Unbounded { .. }
+            | .Temporal { .. } | .Choose { .. } => {
+            let (names, body, domains) = binding_parts(mut r.b, expr)
+            if part.kind == .At || part.kind == .Arguments {
+                if expr is .Function { recursive: .Some(_), .. } {
+                    let level = w.levels.len() - 1
+                    w.levels[level].functions.push(id)
+                }
+                return select_body(ast, mut r, mut w, names, body, part, whole)?
+            }
+            domains
+        }
+        .Index { function, arguments } => {
+            let index = if arguments.count == 1 {
+                r.b.spec.expr_lists[arguments.start.to_u64()]
+            } else {
+                add_expr(mut r.b, .Tuple(arguments), place)?
+            }
+            [function, index]
+        }
+        .Member { record, field } => {
+            let field_place = r.b.field_places.lookup(id.index) ?? place
+            [record, add_expr(mut r.b, .String(field), field_place)?]
+        }
+        .Except { function, updates } => {
+            if operand_index(part.kind, updates.count.to_u64() + 1) is .Some(index) && index > 0 {
+                fail refuse(r, .BadSelection(.ExceptUpdate), whole)
+            }
+            if operand_index(part.kind, updates.count.to_u64() + 1).is_some() { [function] } else { [] }
+        }
+        .Fairness { subscript, action, .. } => [subscript, action]
+        .Case { arms, other } => {
+            w.at += 1
+            if w.at == parts.len() { fail refuse(r, .BadSelection(.CaseNeedsTwo), whole) }
+            let list = r.b.spec.arms.items(arms).to_vec()
+            let count = list.len() + if other.is_some() { 1 } else { 0 }
+            let .Some(arm) = operand_index(part.kind, count) else {
+                fail refuse(r, .BadSelection(.NoSuchOperand), whole)
+            }
+            let .Some(side) = operand_index(parts[w.at].kind, 2) else {
+                fail refuse(r, .BadSelection(.CaseNeedsTwo), whole)
+            }
+            let chosen = if arm < list.len() {
+                if side == 0 { list[arm].condition } else { list[arm].value }
+            } else {
+                if side == 0 { fail refuse(r, .BadSelection(.CaseNeedsTwo), whole) }
+                other ?? id
+            }
+            return .Expr { id: chosen, layers: 0 }
+        }
+        _ => children(r.b.spec, expr)
+    }
+    let .Some(index) = operand_index(part.kind, operands.len()) else {
+        fail refuse(r, .BadSelection(.NoSuchOperand), whole)
+    }
+    .Expr { id: operands[index], layers: 0 }
+}
+
+/// The bound variables, the body and the domains of an expression that binds variables.
+priv fn binding_parts(mut b: Builder, expr: Expr) -> (syntax.List<Local.Id>, Expr.Id, Vec<Expr.Id>) {
+    let (bounds, body): (Vec<Bound>, Expr.Id) = match expr {
+        .SetFilter { bound, condition } => ([bound], condition)
+        .SetMap { body, bounds } | .Function { bounds, body, .. } | .Quantified { bounds, body, .. } => {
+            (b.spec.bounds.items(bounds).to_vec(), body)
+        }
+        .Choose { binder, domain, body } => {
+            let .Some(set) = domain else { return (names_of(binder), body, []) }
+            ([Bound { binder, domain: set }], body)
+        }
+        .Unbounded { names, body, .. } | .Temporal { names, body, .. } => return (names, body, [])
+        _ => ([], Expr.Id { index: 0 })
+    }
+    let names: Vec<Local.Id> = []
+    let domains: Vec<Expr.Id> = []
+    for bound in bounds {
+        names.append_copy(b.spec.local_lists.items(names_of(bound.binder)).to_vec())
+        domains.push(bound.domain)
+    }
+    (store(mut b.spec.local_lists, names), body, domains)
+}
+
+priv fn names_of(binder: Binder) -> syntax.List<Local.Id> {
+    match binder {
+        .Names(names) | .Tuple(names) => names
+    }
+}
+
+/// The end of a path at the name of a `LET` definition, as in `Op!:!D(y)`.
+priv fn finish_at_name(mut r: Resolver, w: Walk, symbol: Symbol, arity: u32, whole: syntax.Location) -> Argument
+    fails { Error }
+{
+    let .Definition(id) = symbol else { fail refuse(r, .BadSelection(.NotADefinition), whole) }
+    let place = place_at(r, whole)
+    if definition_of(r.b.spec, id).body is .Sequent(_) { fail refuse(r, .SequentAsExpression, whole) }
+    let parameters = r.b.spec.local_lists.items(definition_of(r.b.spec, id).parameters).to_vec()
+    if is_closed(w) {
+        // Nothing but the `LET`s stands between the name and its definition, so this is a plain call.
+        refer(mut r, whole, symbol)
+        if arity == 0 {
+            let call = add_call(mut r.b, symbol, w.values, place)?
+            let (copy, _) = refresh(mut r.b, put_in_lets(mut r.b, w.levels, call)?, [])?
+            add_layer(mut r.b, copy, .Applied)
+            return .Expr(copy)
+        }
+    } else {
+        record(mut r, w, place, place)
+    }
+    let names = fresh_locals(mut r.b, parameters)
+    let arguments = pass_all(mut r.b, names, place)?
+    let body = add_expr(mut r.b, .Apply { operator: symbol, arguments }, place)?
+    build(mut r, w, body, names, arity, whole)?
+}
+
+/// Whether the selected part uses no bound variables of the definitions around it, and no instance has
+/// to change it.
+priv fn is_closed(w: Walk) -> bool {
+    !std.slice.any(w.levels, { level =>
+        level.names.len() > 0 || level.instances.len() > 0 || level.functions.len() > 0
+    })
+}
+
+priv fn record(mut r: Resolver, w: Walk, place: Place, selected: Place) {
+    let definition = w.levels[0].definition
+    r.b.spec.references.push(Reference { place, target: .Selection { definition, selected } })
+}
+
+priv fn put_in_lets(mut b: Builder, levels: Vec<Level>, body: Expr.Id) -> Expr.Id fails { Error } {
+    let result = body
+    for i in 0..levels.len() {
+        let lets = levels[levels.len() - 1 - i].lets
+        for j in 0..lets.len() {
+            let let_id = lets[lets.len() - 1 - j]
+            let .Let { definitions, .. } = expr_of(b.spec, let_id) else { continue }
+            result = add_expr(mut b, .Let { definitions, body: result }, place_of(b.spec, let_id))?
+        }
+    }
+    result
+}
+
+/// The expression without the layers that the path went through.
+priv fn without_layers(mut b: Builder, id: Expr.Id, passed: u64) -> Expr.Id fails { Error } {
+    let layers = b.selections.lookup(id.index) ?? []
+    if passed == 0 || layers.len() == 0 { return id }
+    let copy = add_expr(mut b, expr_of(b.spec, id), place_of(b.spec, id))?
+    copy_notes(mut b, id, copy)
+    layers.truncate(layers.len() - std.num.min(passed, layers.len()))
+    b.selections.insert(copy.index, layers)
+    copy
+}
+
+/// Where a selected expression starts. One that another path selected starts where that path does.
+priv fn place_of_target(b: Builder, target: Target, place: Place) -> Place {
+    let .Expr { id, layers } = target else { return place }
+    if b.selections.get_view(id.index) is .Some(all) && layers < all.len()
+        && all[all.len() - 1 - layers] is .Whole(path)
+    {
+        return path
+    }
+    place_of(b.spec, id)
+}
+
+priv fn finish(mut r: Resolver, w: Walk, target: Target, arity: u32, whole: syntax.Location) -> Argument
+    fails { Error }
+{
+    let place = place_at(r, whole)
+    match target {
+        .Sequent(id) => {
+            let has_label = r.b.spec.sequents[id.index.to_u64()].label.is_some()
+            fail refuse(r, if has_label { .SequentAsExpression } else { .BadSelection(.NotAnExpression) }, whole)
+        }
+        .New => fail refuse(r, .BadSelection(.NotAnExpression), whole)
+        .Expr { id, layers } => {
+            record(mut r, w, place, place_of_target(r.b, without_labels(r.b, target), place))
+            build(mut r, w, without_layers(mut r.b, id, layers)?, [], arity, whole)?
+        }
+        .Operator(argument) => {
+            if arity == 0 { fail refuse(r, .BadSelection(.NotAnOperator), whole) }
+            let count = argument_arity(r.b.spec, argument)
+            let names: Vec<Local.Id> = []
+            let (selected, body) = if argument is .Lambda { parameters, body } {
+                names = r.b.spec.local_lists.items(parameters).to_vec()
+                (place_of(r.b.spec, body), body)
+            } else {
+                let text = intern(mut r.b, "a")
+                for _ in 0..count {
+                    names.push(add_local(mut r.b, Local { name: text, arity: 0, kind: .Parameter, place }))
+                }
+                let arguments = pass_all(mut r.b, names, place)?
+                let .Operator(symbol) = argument else { fail refuse(r, .BadSelection(.NotAnOperator), whole) }
+                (place, add_expr(mut r.b, .Apply { operator: symbol, arguments }, place)?)
+            }
+            // SANY uses the argument itself then, so the path leaves no trace.
+            if !is_closed(w) { record(mut r, w, place, selected) }
+            build(mut r, w, body, names, arity, whole)?
+        }
+    }
+}
+
+/// Makes an expression or an operator from the selected `body`, whose free locals are the names of the
+/// levels and `names`. From the last level to the first, it puts the `LET`s around the body, and lets
+/// the instances of the level copy the result.
+priv fn build(
+    mut r: Resolver,
+    w: Walk,
+    selected_body: Expr.Id,
+    selected_names: Vec<Local.Id>,
+    arity: u32,
+    whole: syntax.Location,
+) -> Argument fails { Error } {
+    let place = place_at(r, whole)
+    let owner = w.levels[0].definition
+    let body = selected_body
+    let names = selected_names.clone()
+    let made: Option<InstanceCopy> = .None
+    for i in 0..w.levels.len() {
+        let level = w.levels[w.levels.len() - 1 - i]
+        body = put_in_lets(mut r.b, [level.clone()], body)?
+        if level.functions.len() > 0 { body = without_functions(mut r.b, body, level.functions)? }
+        let all = level.names.clone()
+        all.append_copy(names)
+        names = all
+        made = .None
+        for j in 0..level.instances.len() {
+            let instance = level.instances[level.instances.len() - 1 - j]
+            let copy = select_in_instance(mut r, instance, level.original, body, names)?
+            let parameters = definition_of(r.b.spec, copy.operator).parameters
+            names = fresh_locals(mut r.b, r.b.spec.local_lists.items(parameters).to_vec())
+            let arguments = pass_all(mut r.b, names, place)?
+            let call = add_expr(mut r.b, .Apply { operator: .Definition(copy.operator), arguments }, place)?
+            body = add_let(mut r.b, copy.definitions, call, place)?
+            made = .Some(copy)
+        }
+    }
+    if arity > 0 && names.len() != arity {
+        let name = r.b.spec.name(.Definition(owner))
+        fail refuse(r, .OperatorArity { name, expected: arity, found: names.len().to_u32() }, whole)
+    }
+    if arity == 0 && names.len() != w.values.len() { fail refuse(r, .BadSelection(.NeedsArguments), whole) }
+    if arity == 0 && made is .Some(instance_copy) {
+        let call = add_call(mut r.b, .Definition(instance_copy.operator), w.values, place)?
+        let result = add_let(mut r.b, instance_copy.definitions, call, place)?
+        add_layer(mut r.b, result, if names.len() == 0 { .Whole(place) } else { .Applied })
+        return .Expr(result)
+    }
+    let (copy, parameters) = refresh(mut r.b, body, names)?
+    if arity > 0 { return .Lambda { parameters: store(mut r.b.spec.local_lists, parameters), body: copy } }
+    if names.len() == 0 {
+        add_layer(mut r.b, copy, .Whole(place))
+        return .Expr(copy)
+    }
+    let operator = name_selection(mut r.b, owner, copy, parameters, place)
+    let call = add_call(mut r.b, .Definition(operator), w.values, place)?
+    let result = add_let(mut r.b, [operator], call, place)?
+    add_layer(mut r.b, result, .Applied)
+    .Expr(result)
+}
+
+priv fn add_layer(mut b: Builder, id: Expr.Id, layer: Selection) {
+    let layers = b.selections.lookup(id.index) ?? []
+    layers.push(layer)
+    b.selections.insert(id.index, layers)
+}
+
+priv fn add_let(mut b: Builder, definitions: Vec<Definition.Id>, body: Expr.Id, place: Place) -> Expr.Id
+    fails { Error }
+{
+    let list = store(mut b.spec.definition_lists, definitions)
+    add_expr(mut b, .Let { definitions: list, body }, place)?
+}
+
+/// A definition that holds the selected part of `owner`.
+priv fn name_selection(
+    mut b: Builder,
+    owner: Definition.Id,
+    body: Expr.Id,
+    names: Vec<Local.Id>,
+    place: Place,
+) -> Definition.Id {
+    let definition = definition_of(b.spec, owner)
+    let parameters = store(mut b.spec.local_lists, names)
+    add_definition(mut b, Definition {
+        kind: .Operator, parameters, body: .Expr(body), local: true, recursive: false, place, origin: .None
+        ..definition
+    })
+}
+
+/// What an instance makes of a selected part.
+priv struct InstanceCopy {
+    /// Its parameters are those of the instance and the bound variables that the path left behind.
+    priv operator: Definition.Id
+    /// `operator` and the definitions that only it uses. They live in one `LET`.
+    priv definitions: Vec<Definition.Id>
+}
+
+priv fn select_in_instance(
+    mut r: Resolver,
+    instance: Instance.Id,
+    owner: Definition.Id,
+    body: Expr.Id,
+    names: Vec<Local.Id>,
+) -> InstanceCopy fails { Error } {
+    // The instance may keep the selected part as it is, and its binders already belong to the text.
+    let (part, locals) = refresh(mut r.b, body, names)?
+    let original = name_selection(mut r.b, owner, part, locals, place_of(r.b.spec, body))
+    let index = instance.index.to_u64()
+    let copies = r.b.copiers[index].copies.clone()
+    let operators = r.b.copiers[index].operators.clone()
+    let made = run_instance(mut r, instance, [original])?
+    // Nothing else may find the new definitions, because they live in this `LET` only.
+    r.b.copiers[index].copies = copies
+    r.b.copiers[index].operators = operators
+    let operator = made.copies[0]
+    let definitions = made.created.clone()
+    if !definitions.contains(operator) { definitions.push(operator) }
+    InstanceCopy { operator, definitions }
+}

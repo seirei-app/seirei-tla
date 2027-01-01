@@ -1,0 +1,3 @@
+---- MODULE ModuleNameAsValue ----
+A == ModuleNameAsValue
+====

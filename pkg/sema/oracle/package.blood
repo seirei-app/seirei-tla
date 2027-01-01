@@ -1,0 +1,10 @@
+/// This manifest keeps the comparison out of `sema`, because it needs files that a plain `blood test`
+/// does not have.
+Package {
+    name: "sema"
+    src: "."
+    deps: [Dep { name: "syntax" }]
+    test_deps: [Dep { name: "checkout", caps: [] }]
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+}

@@ -1,0 +1,6 @@
+---- MODULE UseAndHide ----
+A == 1
+USE DEF A
+HIDE DEF A
+THEOREM TRUE OBVIOUS
+====

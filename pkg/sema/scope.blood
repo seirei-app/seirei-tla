@@ -1,0 +1,189 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/Context.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/SymbolTable.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace sema
+
+/// The state of one walk over the modules of a file.
+priv struct Resolver {
+    priv b: Builder
+    priv file: File.Id
+    priv source: Vec<u8>
+    priv tokens: Vec<syntax.Token>
+    priv module: Module.Id
+    /// The innermost scope comes last. An inner module sees the scopes of its outer modules.
+    priv scopes: Vec<Scope>
+    /// The modules of the files that are finished.
+    priv finished: Map<str, Module.Id>
+    /// The number of `LET`s whose definitions are being read.
+    priv let_level: u64
+    /// By `LET` level, the number of `RECURSIVE` declarations that still need a definition.
+    priv open_recursions: Vec<u64>
+    priv recursions: Vec<Recursion>
+    priv labels: Vec<LabelScope>
+    /// The `@` of every `EXCEPT` value around the current expression.
+    priv ats: Vec<Local.Id>
+    priv sequents: Vec<OpenSequent>
+    /// The functions whose body uses their name.
+    priv recursive_functions: Set<Local.Id>
+}
+
+@derive(Copy)
+priv struct Recursion {
+    priv definition: Definition.Id
+    priv let_level: u64
+    priv is_defined: bool
+}
+
+/// The labels of one definition or of one label, and the variables bound in it around the current
+/// expression.
+priv struct LabelScope {
+    priv names: Set<str>
+    priv bound: Vec<Vec<Local.Id>>
+}
+
+@derive(Copy)
+priv struct OpenSequent {
+    priv is_plain: bool
+    priv has_new: bool
+}
+
+/// SANY lets a name have two meanings of the same kind and arity, and keeps the first one.
+@derive(Copy, Eq)
+priv enum SymbolClass {
+    Constant
+    Variable
+    Operator
+    Fact
+    Instance
+    Parameter
+    New(syntax.Level)
+}
+
+priv fn new_scope() -> Scope { Scope { names: Map.new(), modules: Map.new() } }
+
+priv fn place_at(r: Resolver, location: syntax.Location) -> Place {
+    Place {
+        file: r.file
+        start: location.span.start.to_u32()
+        end: location.span.end.to_u32()
+        line: location.position.line.to_u32()
+        column: location.position.column.to_u32()
+    }
+}
+
+priv fn refuse(r: Resolver, kind: Error.Kind, location: syntax.Location) -> Error {
+    error_at(r.b, kind, place_at(r, location))
+}
+
+priv fn push_scope(mut r: Resolver) { r.scopes.push(new_scope()) }
+
+priv fn pop_scope(mut r: Resolver) -> Scope {
+    match try r.scopes.pop() {
+        .Ok(scope) => scope
+        .Err(_) => new_scope()
+    }
+}
+
+priv fn look_up(r: Resolver, name: str) -> Option<Scope.Named> {
+    for i in 0..r.scopes.len() {
+        let scope = r.scopes[r.scopes.len() - 1 - i]
+        if scope.names.lookup(name) is .Some(entry) { return .Some(entry.named) }
+    }
+    if builtin_named(name) is .Some(builtin) { .Some(.Symbol(.Builtin(builtin))) } else { .None }
+}
+
+priv fn look_up_module(r: Resolver, name: str) -> Option<Module.Id> {
+    for i in 0..r.scopes.len() {
+        let scope = r.scopes[r.scopes.len() - 1 - i]
+        if scope.modules.lookup(name) is .Some(id) { return .Some(id) }
+    }
+    r.finished.lookup(name)
+}
+
+priv fn class_of(b: Builder, named: Scope.Named) -> Option<SymbolClass> {
+    let .Symbol(symbol) = named else { return .Some(.Instance) }
+    let class: SymbolClass = match symbol {
+        .Constant(_) => .Constant
+        .Variable(_) => .Variable
+        .Definition(id) => if definition_of(b.spec, id).kind == .Operator { .Operator } else { .Fact }
+        .Local(id) => if local_of(b, id).kind is .New(level) { .New(level) } else { .Parameter }
+        .Builtin(_) => return .None
+    }
+    .Some(class)
+}
+
+priv fn arity_of(b: Builder, named: Scope.Named) -> u32 {
+    match named {
+        .Symbol(symbol) => b.spec.arity(symbol)
+        .Instance { arity, .. } => arity
+    }
+}
+
+/// Whether a new meaning for `name` goes into the scope. It does not when the name has a meaning that
+/// SANY only warns about.
+priv fn admits(r: Resolver, name: str, class: SymbolClass, arity: u32, location: syntax.Location) -> bool
+    fails { Error }
+{
+    let .Some(named) = look_up(r, name) else { return true }
+    let .Some(existing) = class_of(r.b, named) else {
+        fail refuse(r, .BuiltinRedefined { name: name.clone() }, location)
+    }
+    if class == .Parameter || existing != class || arity_of(r.b, named) != arity {
+        fail refuse(r, .Redefined { name: name.clone() }, location)
+    }
+    false
+}
+
+priv fn bind(mut r: Resolver, name: str, named: Scope.Named, local: bool) {
+    let last = r.scopes.len() - 1
+    r.scopes[last].names.insert(name.clone(), Scope.Entry { named, local })
+}
+
+priv fn refer(mut r: Resolver, location: syntax.Location, symbol: Symbol) {
+    if symbol is .Local(id) && local_of(r.b, id).kind == .Function { r.recursive_functions.insert(id) }
+    let place = place_at(r, location)
+    r.b.spec.references.push(Reference { place, target: .Symbol(symbol) })
+}
+
+/// `EXTENDS`. A name keeps its first meaning, and two meanings must at least be of the same kind.
+priv fn extend_with(mut r: Resolver, extended: Module.Id, location: syntax.Location) fails { Error } {
+    let scope = module_of(r.b, extended).scope.clone()
+    let top = r.scopes.len() - 1
+    let current = r.module.index.to_u64()
+    for (name, entry) in scope.names.into_entries() {
+        if entry.local { continue }
+        if r.scopes[top].names.lookup(name) is .Some(existing) {
+            if family_of(r.b, existing.named) != family_of(r.b, entry.named) {
+                fail refuse(r, .ExtendsConflict { name: name.clone() }, location)
+            }
+            continue
+        }
+        bind(mut r, name, entry.named, false)
+        if entry.named is .Symbol(.Constant(id)) { r.b.spec.modules[current].constants.push(id) }
+        if entry.named is .Symbol(.Variable(id)) { r.b.spec.modules[current].variables.push(id) }
+    }
+    for (name, id) in scope.modules.into_entries() {
+        if !r.scopes[top].modules.contains(name) { r.scopes[top].modules.insert(name.clone(), id) }
+    }
+    for id in module_of(r.b, extended).assumptions.clone() {
+        if !r.b.spec.modules[current].assumptions.contains(id) { r.b.spec.modules[current].assumptions.push(id) }
+    }
+    for id in module_of(r.b, extended).theorems.clone() {
+        if !r.b.spec.modules[current].theorems.contains(id) { r.b.spec.modules[current].theorems.push(id) }
+    }
+    r.b.spec.modules[current].extends.push(extended)
+}
+
+/// 0 for a declaration, 1 for an operator or an instance, and 2 for a theorem or an assumption.
+priv fn family_of(b: Builder, named: Scope.Named) -> u32 {
+    match class_of(b, named) {
+        .Some(.Constant) | .Some(.Variable) => 0
+        .Some(.Fact) => 2
+        _ => 1
+    }
+}
+
+priv fn has_parameters(b: Builder, id: Module.Id) -> bool {
+    let module = module_of(b, id)
+    module.constants.len() + module.variables.len() > 0
+}

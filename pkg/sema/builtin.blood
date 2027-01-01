@@ -1,0 +1,115 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/BuiltInOperators.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/parser/Operators.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace sema
+
+/// An operator that belongs to the language. Constructs with a syntax of their own, such as
+/// `IF` and `[f EXCEPT ![a] = b]`, have a variant in `Expr` instead.
+@derive(Copy, Eq, Hash, Show)
+pub enum Builtin {
+    /// `STRING`
+    Strings
+    /// `BOOLEAN`
+    Booleans
+    True
+    False
+    Equal
+    NotEqual
+    Prime
+    Not
+    And
+    Or
+    Equiv
+    Implies
+    PowerSet
+    BigUnion
+    Domain
+    SubsetEq
+    In
+    NotIn
+    SetMinus
+    Intersect
+    Union
+    /// `\X(a, b)`. `a \X b` is an `Expr.Product`.
+    Times
+    LeadsTo
+    Always
+    Eventually
+    Enabled
+    Unchanged
+    Cdot
+    PlusArrow
+}
+
+priv const BUILTINS: [Builtin; 29] = [
+    .Strings, .Booleans, .True, .False, .Equal, .NotEqual, .Prime, .Not, .And, .Or, .Equiv, .Implies,
+    .PowerSet, .BigUnion, .Domain, .SubsetEq, .In, .NotIn, .SetMinus, .Intersect, .Union, .Times, .LeadsTo,
+    .Always, .Eventually, .Enabled, .Unchanged, .Cdot, .PlusArrow,
+]
+
+pub fn Builtin.arity(builtin: Builtin) -> u32 {
+    match builtin {
+        .Strings | .Booleans | .True | .False => 0
+        .Prime | .Not | .PowerSet | .BigUnion | .Domain | .Always | .Eventually | .Enabled | .Unchanged => 1
+        _ => 2
+    }
+}
+
+/// The canonical spelling in SANY.
+pub fn Builtin.name(builtin: Builtin) -> str {
+    match builtin {
+        .Strings => "STRING"
+        .Booleans => "BOOLEAN"
+        .True => "TRUE"
+        .False => "FALSE"
+        .Equal => "="
+        .NotEqual => "/="
+        .Prime => "'"
+        .Not => "\\lnot"
+        .And => "\\land"
+        .Or => "\\lor"
+        .Equiv => "\\equiv"
+        .Implies => "=>"
+        .PowerSet => "SUBSET"
+        .BigUnion => "UNION"
+        .Domain => "DOMAIN"
+        .SubsetEq => "\\subseteq"
+        .In => "\\in"
+        .NotIn => "\\notin"
+        .SetMinus => "\\"
+        .Intersect => "\\intersect"
+        .Union => "\\union"
+        .Times => "\\times"
+        .LeadsTo => "~>"
+        .Always => "[]"
+        .Eventually => "<>"
+        .Enabled => "ENABLED"
+        .Unchanged => "UNCHANGED"
+        .Cdot => "\\cdot"
+        .PlusArrow => "-+->"
+    }
+}
+
+priv fn builtin_named(name: str) -> Option<Builtin> {
+    for builtin in BUILTINS {
+        if builtin.name() == name { return .Some(builtin) }
+    }
+    .None
+}
+
+/// The spelling that SANY uses for every spelling of the operator.
+priv fn canonical(operator: syntax.Operator) -> str {
+    match operator {
+        .NotEqual => "/="
+        .Not => "\\lnot"
+        .And => "\\land"
+        .Or => "\\lor"
+        .Equiv => "\\equiv"
+        .LessEq => "\\leq"
+        .GreaterEq => "\\geq"
+        .Union => "\\union"
+        .Intersect => "\\intersect"
+        .Times => "\\times"
+        _ => operator.row().text
+    }
+}

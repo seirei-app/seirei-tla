@@ -1,0 +1,264 @@
+namespace sema
+
+/// Why a specification was refused, and where. Resolution stops at the first error.
+@derive(Eq)
+pub struct Error {
+    pub kind: Error.Kind
+    /// The file to blame. It is the root file when the root itself cannot be read.
+    pub path: str
+    /// `.None` when the whole file is to blame.
+    pub location: Option<syntax.Location>
+}
+
+/// Names and operators are spelled as in `Scope`.
+@derive(Eq)
+pub enum Error.Kind {
+    Syntax(syntax.ParseError)
+    /// The file exists, but reading it failed.
+    Unreadable(std.sys.IoKind)
+    ModuleNotFound { name: str }
+    /// The file `M.tla` holds a module with the name `found`.
+    WrongModuleName { expected: str, found: str }
+    /// Each module extends or instantiates the next one, and the last one the first.
+    CircularModules { cycle: Vec<str> }
+    /// An inner module that comes only after its use.
+    ModuleNotYetDefined { name: str }
+    ModuleRedefined { name: str }
+    /// Two extended modules give one name to things of different kinds, such as a constant and an
+    /// operator.
+    ExtendsConflict { name: str }
+    Undefined { name: str }
+    /// `a + b` or `F( + )`, where nothing defines `+`.
+    UndefinedOperator { name: str }
+    Redefined { name: str }
+    BuiltinRedefined { name: str }
+    /// `I` alone, where `I == INSTANCE M`.
+    IncompleteName { name: str }
+    WrongArgumentCount { name: str, expected: u32, found: u32 }
+    /// `INSTANCE M` has no value for the constant or variable `name` of `M`.
+    MissingSubstitution { name: str, module: str }
+    RepeatedSubstitution { name: str }
+    /// `M` declares no constant or variable `name`.
+    NotSubstitutable { name: str, module: str }
+    SubstitutionArity { name: str, expected: u32, found: u32 }
+    /// An expression in place of a constant `name` that takes arguments.
+    OperatorValueExpected { name: str }
+    /// A constant without arguments or a variable `name` has no usable value, because `name` is an
+    /// operator here. SANY refuses that even when the `WITH` clause gives another value.
+    ImplicitOperator { name: str }
+    /// `f[a, b]` where the definition of `f` has another number of bound variables.
+    WrongIndexCount { name: str, expected: u32, found: u32 }
+    /// `@` outside an `EXCEPT`.
+    AtOutsideExcept
+    RepeatedField { name: str }
+    /// An expression where `operator` takes an operator. Arguments count from 1.
+    OperatorExpected { operator: str, argument: u32 }
+    OperatorArity { name: str, expected: u32, found: u32 }
+    LambdaArity { operator: str, argument: u32, expected: u32, found: u32 }
+    LambdaAsExpression
+    /// An operator symbol such as `+` where an expression is expected.
+    OperatorAsExpression { name: str }
+    /// A parameter takes operators without operator parameters only.
+    HigherOrderArgument { name: str }
+    RecursiveWithoutDefinition { name: str }
+    RecursiveArity { name: str }
+    /// The definition is not in the same `LET` as its `RECURSIVE` declaration.
+    RecursiveInOtherLet { name: str }
+    /// Something other than a definition stands between a `RECURSIVE` declaration and its definition.
+    InsideRecursiveSection
+    LabelParameterRepeated { label: str, name: str }
+    /// A label must list every bound variable around it.
+    LabelParameterMissing { label: str, name: str }
+    LabelParameterNotBound { label: str, name: str }
+    LabelOutsideDefinition { label: str }
+    /// In an inner `ASSUME/PROVE`, after a `NEW`.
+    LabelAfterNew { label: str }
+    LabelInExcept { label: str }
+    LabelRedefined { label: str }
+    LabelArgumentCount { label: str, expected: u32, found: u32 }
+    /// `Op!name` where `Op` has no label `name`.
+    UnknownLabel { name: str }
+    /// A path such as `Op!1` that selects nothing.
+    BadSelection(Error.Selection)
+    SequentAsExpression
+    LabeledSequent
+    /// `[]ASSUME` without `[]PROVE` or the other way round, or `[]ASSUME` in a plain `ASSUME`.
+    MixedBoxes
+    /// A construct that SANY accepts and this package does not.
+    Unsupported { construct: str }
+    /// See `MAX_HEIGHT`, `MAX_LET_DEPTH`, `MAX_EXPRS` and `MAX_EXPORTS`.
+    TooDeep
+    TooLarge
+}
+
+@derive(Copy, Eq, Show)
+pub enum Error.Selection {
+    /// A number, `<<` or `>>` for an operand that is not there.
+    NoSuchOperand
+    /// The first part of a path must be a name.
+    NoName
+    /// `c!1` where `c` is not a definition.
+    NotADefinition
+    /// Arguments after a part that takes none.
+    UnexpectedArguments
+    /// A number of arguments that differs from the number of bound variables.
+    WrongArgumentCount
+    /// `!@` leaves bound variables without a value, so only an operator argument can use it.
+    NeedsArguments
+    /// `F!1` inside the definition of `F`.
+    InsideItself
+    /// `!:` takes its place only right after a name.
+    MisplacedColon
+    /// `!name` after a part that is not a `LET`.
+    NoLet
+    /// A part of a `CASE` needs two numbers, and `OTHER` has no condition.
+    CaseNeedsTwo
+    /// The updates of an `EXCEPT` cannot be selected.
+    ExceptUpdate
+    /// A part of an `ASSUME/PROVE` that depends on a `NEW`.
+    DependsOnNew
+    /// `ASSUME/PROVE` or `NEW` where an expression is expected.
+    NotAnExpression
+    /// An operator where an expression is expected, or the other way round.
+    NotAnOperator
+    /// A number that is not a decimal below 2147483648.
+    BadNumber
+}
+
+/// The code that SANY gives for the same mistake, or `.None` when it has no code for it.
+pub fn Error.Kind.sany_code(kind: Error.Kind) -> Option<u32> {
+    match kind {
+        .Syntax(_) | .Unreadable(_) | .Unsupported { .. } | .TooDeep | .TooLarge | .BadSelection(.BadNumber) => .None
+        .OperatorAsExpression { .. } | .ModuleNotYetDefined { .. } => .Some(4003)
+        .UndefinedOperator { .. } | .OperatorValueExpected { .. } | .ImplicitOperator { .. } | .UnknownLabel { .. }
+            | .LabeledSequent | .BadSelection(.NeedsArguments) => .Some(4004)
+        .BadSelection(_) | .MixedBoxes => .Some(4005)
+        .Undefined { .. } => .Some(4200)
+        .Redefined { .. } => .Some(4201)
+        .BuiltinRedefined { .. } => .Some(4202)
+        .IncompleteName { .. } => .Some(4203)
+        .WrongArgumentCount { .. } => .Some(4204)
+        .ModuleNotFound { .. } => .Some(4220)
+        .WrongModuleName { .. } => .Some(4221)
+        .CircularModules { .. } => .Some(4222)
+        .ModuleRedefined { .. } => .Some(4223)
+        .ExtendsConflict { .. } => .Some(4224)
+        .MissingSubstitution { .. } => .Some(4240)
+        .RepeatedSubstitution { .. } => .Some(4241)
+        .NotSubstitutable { .. } => .Some(4242)
+        .SubstitutionArity { .. } => .Some(4243)
+        .WrongIndexCount { .. } => .Some(4260)
+        .AtOutsideExcept => .Some(4261)
+        .RepeatedField { .. } => .Some(4262)
+        .OperatorExpected { .. } => .Some(4270)
+        .OperatorArity { .. } | .HigherOrderArgument { .. } => .Some(4271)
+        .LambdaArity { .. } => .Some(4274)
+        .LambdaAsExpression => .Some(4275)
+        .RecursiveWithoutDefinition { .. } => .Some(4291)
+        .RecursiveArity { .. } => .Some(4292)
+        .RecursiveInOtherLet { .. } => .Some(4293)
+        .InsideRecursiveSection => .Some(4294)
+        .LabelParameterRepeated { .. } => .Some(4330)
+        .LabelParameterMissing { .. } => .Some(4331)
+        .LabelParameterNotBound { .. } => .Some(4332)
+        .LabelOutsideDefinition { .. } => .Some(4333)
+        .LabelAfterNew { .. } => .Some(4334)
+        .LabelInExcept { .. } => .Some(4335)
+        .LabelRedefined { .. } => .Some(4336)
+        .LabelArgumentCount { .. } => .Some(4337)
+        .SequentAsExpression => .Some(4355)
+    }
+}
+
+impl std.Show for Error {
+    fn show(x: Self, mut s: str) {
+        s.push("${x.path}:")
+        if x.kind is .Syntax(error) {
+            s.push("$error")
+            return
+        }
+        if x.location is .Some(location) { s.push("${location.position.line}:${location.position.column}:") }
+        s.push(" ${message(x.kind)}")
+    }
+}
+
+priv fn message(kind: Error.Kind) -> str {
+    match kind {
+        .Syntax(error) => "$error"
+        .Unreadable(reason) => "cannot read this file: $reason"
+        .ModuleNotFound { name } => "cannot find module `$name`"
+        .WrongModuleName { expected, found } => "the file must hold module `$expected`, but it holds `$found`"
+        .CircularModules { cycle } => "modules depend on each other: ${std.text.join(cycle, " -> ")} -> ${cycle[0]}"
+        .ModuleNotYetDefined { name } => "the inner module `$name` must come before its use"
+        .ModuleRedefined { name } => "there is another module `$name`"
+        .ExtendsConflict { name } => "the extended modules give `$name` different kinds of meaning"
+        .Undefined { name } | .UndefinedOperator { name } => "`$name` is not defined"
+        .Redefined { name } => "`$name` is already defined or declared"
+        .BuiltinRedefined { name } => "`$name` is a built-in operator and cannot be defined"
+        .IncompleteName { name } => "`$name` is an instance of a module, so `$name!` and a name must follow"
+        .WrongArgumentCount { name, expected, found } => "`$name` takes ${arguments(expected)}, not $found"
+        .MissingSubstitution { name, module } => "nothing gives a value to `$name` of module `$module`"
+        .RepeatedSubstitution { name } => "`$name` already has a value"
+        .NotSubstitutable { name, module } => "module `$module` declares no constant or variable `$name`"
+        .SubstitutionArity { name, expected, found } => {
+            "the value of `$name` must be an operator with ${arguments(expected)}, not $found"
+        }
+        .OperatorValueExpected { name } => "the value of `$name` must be an operator"
+        .ImplicitOperator { name } => "`$name` is an operator here, so it cannot be the value of `$name` there"
+        .WrongIndexCount { name, expected, found } => "function `$name` takes ${arguments(expected)}, not $found"
+        .AtOutsideExcept => "`@` has no meaning outside an `EXCEPT`"
+        .RepeatedField { name } => "the field `$name` occurs twice"
+        .OperatorExpected { operator, argument } => "argument $argument of `$operator` must be an operator"
+        .OperatorArity { name, expected, found } => {
+            "an operator with ${arguments(expected)} must be here, and `$name` takes $found"
+        }
+        .LambdaArity { operator, argument, expected, found } => {
+            "argument $argument of `$operator` must be an operator with ${arguments(expected)}, not $found"
+        }
+        .LambdaAsExpression => "a `LAMBDA` cannot be an expression"
+        .OperatorAsExpression { name } => "the operator `$name` cannot be an expression"
+        .HigherOrderArgument { name } => "`$name` takes an operator itself, so it cannot be an argument"
+        .RecursiveWithoutDefinition { name } => "`RECURSIVE` declares `$name`, but nothing defines it"
+        .RecursiveArity { name } => "the definition of `$name` does not fit its `RECURSIVE` declaration"
+        .RecursiveInOtherLet { name } => "`$name` must be defined in the same `LET` as its `RECURSIVE` declaration"
+        .InsideRecursiveSection => "only definitions can come between a `RECURSIVE` declaration and its definition"
+        .LabelParameterRepeated { label, name } => "label `$label` has the parameter `$name` twice"
+        .LabelParameterMissing { label, name } => "label `$label` needs the bound variable `$name` as a parameter"
+        .LabelParameterNotBound { label, name } => "label `$label` has the parameter `$name`, which is not bound here"
+        .LabelOutsideDefinition { label } => "label `$label` is not in a definition or in a named theorem"
+        .LabelAfterNew { label } => "label `$label` comes after a `NEW` in an inner `ASSUME`"
+        .LabelInExcept { label } => "label `$label` is in an `EXCEPT`"
+        .LabelRedefined { label } => "there is another label `$label`"
+        .LabelArgumentCount { label, expected, found } => "label `$label` takes ${arguments(expected)}, not $found"
+        .UnknownLabel { name } => "there is no label `$name`"
+        .BadSelection(reason) => "this path selects nothing: ${selection_message(reason)}"
+        .SequentAsExpression => "an `ASSUME/PROVE` cannot be an expression"
+        .LabeledSequent => "this `ASSUME/PROVE` cannot have a label"
+        .MixedBoxes => "`[]ASSUME` needs `[]PROVE`, and it cannot be inside a plain `ASSUME`"
+        .Unsupported { construct } => "not supported: $construct"
+        .TooDeep => "the specification is nested too deeply here"
+        .TooLarge => "the specification is too large"
+    }
+}
+
+priv fn arguments(count: u32) -> str { if count == 1 { "1 argument" } else { "$count arguments" } }
+
+priv fn selection_message(reason: Error.Selection) -> str {
+    match reason {
+        .NoSuchOperand => "there is no such operand"
+        .NoName => "it must start with a name"
+        .NotADefinition => "the name before `!` is not a definition"
+        .UnexpectedArguments => "this part takes no arguments"
+        .WrongArgumentCount => "the number of arguments differs from the number of bound variables"
+        .NeedsArguments => "`!@` can only be part of an operator argument"
+        .InsideItself => "the operator is not defined yet"
+        .MisplacedColon => "`!:` must follow a name"
+        .NoLet => "a name can only select from a `LET` here"
+        .CaseNeedsTwo => "a part of a `CASE` needs two numbers, and `OTHER` has no condition"
+        .ExceptUpdate => "the updates of an `EXCEPT` cannot be selected"
+        .DependsOnNew => "the part depends on a `NEW`"
+        .NotAnExpression => "the part is not an expression"
+        .NotAnOperator => "the part is not an operator with the right number of arguments"
+        .BadNumber => "a number must be a decimal below 2147483648"
+    }
+}

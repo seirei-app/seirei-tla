@@ -1,0 +1,3 @@
+---- MODULE RootMixed ----
+EXTENDS Middle
+====

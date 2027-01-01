@@ -1,0 +1,392 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/Generator.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace sema
+
+/// Recursion is as deep as the syntax tree, which `syntax.MAX_HEIGHT` limits. Operators can nest that
+/// deep and the other constructs only half of it, so this function and `resolve_operation` must need
+/// little stack.
+priv fn resolve_expr(ast: syntax.Ast, mut r: Resolver, id: syntax.Expr.Id) -> Expr.Id fails { Error } {
+    match ast.nodes.exprs[id.index.to_u64()] {
+        .Name(_) | .Apply { .. } | .Select(_) => resolve_path_expr(ast, mut r, id)?
+        .Prefix { operator, operand } => {
+            let start = ast.locations.exprs[id.index.to_u64()].span.start
+            resolve_operation(ast, mut r, operator, start, [operand], id)?
+        }
+        .Infix { operator, left, right } => {
+            resolve_operation(ast, mut r, operator, end_of(ast, left), [left, right], id)?
+        }
+        .Postfix { operator, operand } => {
+            resolve_operation(ast, mut r, operator, end_of(ast, operand), [operand], id)?
+        }
+        .SetFilter { .. } | .SetMap { .. } | .Function { .. } | .Quantified { .. } | .Unbounded { .. }
+            | .Temporal { .. } | .Choose { .. } => resolve_binding(ast, mut r, id)?
+        .Let { items, body } => resolve_let(ast, mut r, items, body, ast.locations.exprs[id.index.to_u64()])?
+        .Label { name, parameters, body } => {
+            resolve_label(ast, mut r, name, parameters, body, ast.locations.exprs[id.index.to_u64()])?
+        }
+        _ => resolve_construct(ast, mut r, id)?
+    }
+}
+
+priv fn end_of(ast: syntax.Ast, id: syntax.Expr.Id) -> u64 { ast.locations.exprs[id.index.to_u64()].span.end }
+
+priv fn resolve_construct(ast: syntax.Ast, mut r: Resolver, id: syntax.Expr.Id) -> Expr.Id fails { Error } {
+    let location = ast.locations.exprs[id.index.to_u64()]
+    let expr: Expr = match ast.nodes.exprs[id.index.to_u64()] {
+        .Integer { radix, digits } => .Integer { radix, digits: copy_text(ast, mut r, digits) }
+        .Decimal(text) => .Decimal(copy_text(ast, mut r, text))
+        .String(text) => .String(copy_text(ast, mut r, text))
+        .Product(items) => .Product(resolve_list(ast, mut r, items)?)
+        .Conjunction(items) => .Conjunction(resolve_list(ast, mut r, items)?)
+        .Disjunction(items) => .Disjunction(resolve_list(ast, mut r, items)?)
+        .Tuple(items) => .Tuple(resolve_list(ast, mut r, items)?)
+        .Set(items) => .Set(resolve_list(ast, mut r, items)?)
+        .FunctionSet { domain, range } => .FunctionSet {
+            domain: resolve_expr(ast, mut r, domain)?
+            range: resolve_expr(ast, mut r, range)?
+        }
+        .Index { function, arguments } => resolve_index(ast, mut r, function, arguments, location)?
+        .Record(fields) => .Record(resolve_fields(ast, mut r, fields)?)
+        .RecordSet(fields) => .RecordSet(resolve_fields(ast, mut r, fields)?)
+        .Member { record, field } => {
+            let value = resolve_expr(ast, mut r, record)?
+            let member: Expr = .Member { record: value, field: intern(mut r.b, identifier(ast, field)) }
+            let expr_id = add_expr(mut r.b, member, place_at(r, location))?
+            r.b.field_places.insert(expr_id.index, place_at(r, name_location(ast, field)))
+            return expr_id
+        }
+        .Except { function, updates } => resolve_except(ast, mut r, function, updates)?
+        .BoxAction { action, subscript } => .BoxAction {
+            action: resolve_expr(ast, mut r, action)?
+            subscript: resolve_expr(ast, mut r, subscript)?
+        }
+        .AngleAction { action, subscript } => .AngleAction {
+            action: resolve_expr(ast, mut r, action)?
+            subscript: resolve_expr(ast, mut r, subscript)?
+        }
+        .Fairness { strength, subscript, action } => .Fairness {
+            strength
+            subscript: resolve_expr(ast, mut r, subscript)?
+            action: resolve_operand(ast, mut r, action)?
+            enabled: .None
+        }
+        .If { condition, yes, no } => .If {
+            condition: resolve_expr(ast, mut r, condition)?
+            yes: resolve_expr(ast, mut r, yes)?
+            no: resolve_expr(ast, mut r, no)?
+        }
+        .Case { arms, other } => resolve_case(ast, mut r, arms, other)?
+        .Lambda { .. } => fail refuse(r, .LambdaAsExpression, location)
+        // `resolve_expr` sends the others elsewhere.
+        _ => return resolve_expr(ast, mut r, id)?
+    }
+    add_expr(mut r.b, expr, place_at(r, location))?
+}
+
+priv fn copy_text(ast: syntax.Ast, mut r: Resolver, text: syntax.Text) -> Text {
+    intern(mut r.b, ast.nodes.texts[text.index.to_u64()])
+}
+
+priv fn resolve_list(ast: syntax.Ast, mut r: Resolver, items: syntax.List<syntax.Expr.Id>) -> syntax.List<Expr.Id>
+    fails { Error }
+{
+    let found: Vec<Expr.Id> = []
+    for id in ast.nodes.expr_lists.items(items) { found.push(resolve_expr(ast, mut r, id)?) }
+    store(mut r.b.spec.expr_lists, found)
+}
+
+/// The body of something that binds `bound`, in the scope that holds them.
+priv fn resolve_scoped(ast: syntax.Ast, mut r: Resolver, body: syntax.Expr.Id, bound: Vec<Local.Id>) -> Expr.Id
+    fails { Error }
+{
+    let depth = r.labels.len()
+    if depth > 0 { r.labels[depth - 1].bound.push(bound.clone()) }
+    let expr = resolve_expr(ast, mut r, body)?
+    if depth > 0 {
+        let count = r.labels[depth - 1].bound.len()
+        r.labels[depth - 1].bound.truncate(count - 1)
+    }
+    expr
+}
+
+/// `a + b`, `-a` or `a'`. SANY looks up the operator before it reads the operands. `after` is an offset
+/// from which the operator is the next one.
+priv fn resolve_operation(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    operator: syntax.Operator,
+    after: u64,
+    operands: Vec<syntax.Expr.Id>,
+    id: syntax.Expr.Id,
+) -> Expr.Id fails { Error } {
+    let symbol = resolve_symbol(mut r, operator, after, ast.locations.exprs[id.index.to_u64()])?
+    let arguments: Vec<Argument> = []
+    for operand in operands { arguments.push(.Expr(resolve_expr(ast, mut r, operand)?)) }
+    add_call(mut r.b, symbol, arguments, place_at(r, ast.locations.exprs[id.index.to_u64()]))?
+}
+
+priv fn resolve_symbol(mut r: Resolver, operator: syntax.Operator, after: u64, whole: syntax.Location) -> Symbol
+    fails { Error }
+{
+    let name = canonical(operator)
+    let at = operator_token(r, after) ?? whole
+    let .Some(.Symbol(symbol)) = look_up(r, name) else { fail refuse(r, .UndefinedOperator { name }, at) }
+    refer(mut r, at, symbol)
+    symbol
+}
+
+priv fn operator_token(r: Resolver, after: u64) -> Option<syntax.Location> {
+    for at in token_index(r, after)..r.tokens.len() {
+        let token = r.tokens[at]
+        if token.kind is .Operator(_) { return .Some(syntax.Location { span: token.span, position: token.position }) }
+    }
+    .None
+}
+
+/// The index of the first token that starts at `offset` or after it.
+priv fn token_index(r: Resolver, offset: u64) -> u64 {
+    let low: u64 = 0
+    let high = r.tokens.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if r.tokens[middle].span.start < offset { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+priv fn resolve_binding(ast: syntax.Ast, mut r: Resolver, id: syntax.Expr.Id) -> Expr.Id fails { Error } {
+    push_scope(mut r)
+    let all: Vec<Local.Id> = []
+    let found: Expr = match ast.nodes.exprs[id.index.to_u64()] {
+        .SetFilter { bound, condition } => {
+            let domain = resolve_expr(ast, mut r, bound.domain)?
+            let binder = resolve_binder(ast, mut r, bound.binder, mut all)?
+            let body = resolve_scoped(ast, mut r, condition, all)?
+            .SetFilter { bound: Bound { binder, domain }, condition: body }
+        }
+        .SetMap { body, bounds } => {
+            let (list, names) = resolve_bounds(ast, mut r, bounds)?
+            .SetMap { body: resolve_scoped(ast, mut r, body, names)?, bounds: list }
+        }
+        .Function { bounds, body } => {
+            let (list, names) = resolve_bounds(ast, mut r, bounds)?
+            .Function { recursive: .None, bounds: list, body: resolve_scoped(ast, mut r, body, names)? }
+        }
+        .Quantified { quantifier, bounds, body } => {
+            let (list, names) = resolve_bounds(ast, mut r, bounds)?
+            .Quantified { quantifier, bounds: list, body: resolve_scoped(ast, mut r, body, names)? }
+        }
+        .Unbounded { quantifier, names, body } => {
+            let locals = declare_names(ast, mut r, names, .Bound)?
+            let list = store(mut r.b.spec.local_lists, locals)
+            .Unbounded { quantifier, names: list, body: resolve_scoped(ast, mut r, body, locals)? }
+        }
+        .Temporal { quantifier, names, body } => {
+            let locals = declare_names(ast, mut r, names, .Bound)?
+            let list = store(mut r.b.spec.local_lists, locals)
+            .Temporal { quantifier, names: list, body: resolve_scoped(ast, mut r, body, locals)? }
+        }
+        .Choose { binder, domain, body } => {
+            let set: Option<Expr.Id> = match domain {
+                .Some(part) => .Some(resolve_expr(ast, mut r, part)?)
+                .None => .None
+            }
+            let names = resolve_binder(ast, mut r, binder, mut all)?
+            .Choose { binder: names, domain: set, body: resolve_scoped(ast, mut r, body, all)? }
+        }
+        _ => .Tuple(syntax.List { start: 0, count: 0 })
+    }
+    pop_scope(mut r)
+    add_expr(mut r.b, found, place_at(r, ast.locations.exprs[id.index.to_u64()]))?
+}
+
+priv fn resolve_index(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    function: syntax.Expr.Id,
+    arguments: syntax.List<syntax.Expr.Id>,
+    location: syntax.Location,
+) -> Expr fails { Error } {
+    let value = resolve_expr(ast, mut r, function)?
+    let is_selected = r.b.selections.contains(value.index)
+    if !is_selected && arguments.count >= 2 && expr_of(r.b.spec, value) is .Apply { operator: .Definition(id), .. }
+        && r.b.index_counts.lookup(id) is .Some(expected) && expected != arguments.count
+    {
+        let name = r.b.spec.name(.Definition(id))
+        fail refuse(r, .WrongIndexCount { name, expected, found: arguments.count }, location)
+    }
+    .Index { function: value, arguments: resolve_list(ast, mut r, arguments)? }
+}
+
+priv fn resolve_fields(ast: syntax.Ast, mut r: Resolver, fields: syntax.List<syntax.Field>) -> syntax.List<Field>
+    fails { Error }
+{
+    let names: Set<str> = Set.new()
+    let found: Vec<Field> = []
+    for field in ast.nodes.fields.items(fields) {
+        let name = identifier(ast, field.name)
+        if !names.insert(name.clone()) { fail refuse(r, .RepeatedField { name }, name_location(ast, field.name)) }
+        let value = resolve_expr(ast, mut r, field.value)?
+        found.push(Field { name: intern(mut r.b, name), value })
+    }
+    store(mut r.b.spec.fields, found)
+}
+
+priv fn resolve_except(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    function: syntax.Expr.Id,
+    updates: syntax.List<syntax.Update>,
+) -> Expr fails { Error } {
+    let value = resolve_expr(ast, mut r, function)?
+    let found: Vec<Update> = []
+    for update in ast.nodes.updates.items(updates) {
+        let steps: Vec<Update.Step> = []
+        for step in ast.nodes.update_steps.items(update.path) {
+            steps.push(match step {
+                .Field(name) => .Field(intern(mut r.b, identifier(ast, name)))
+                .Index(indexes) => .Index(resolve_list(ast, mut r, indexes)?)
+            })
+        }
+        let name = intern(mut r.b, "@")
+        let place = place_at(r, start_of_update(ast, r, update))
+        let at = add_local(mut r.b, Local { name, arity: 0, kind: .At, place })
+        r.ats.push(at)
+        let new_value = resolve_expr(ast, mut r, update.value)?
+        r.ats.truncate(r.ats.len() - 1)
+        found.push(Update { path: store(mut r.b.spec.update_steps, steps), at, value: new_value })
+    }
+    .Except { function: value, updates: store(mut r.b.spec.updates, found) }
+}
+
+/// The `!` of an update, which is the last one before its first field or index.
+priv fn start_of_update(ast: syntax.Ast, r: Resolver, update: syntax.Update) -> syntax.Location {
+    let first = match ast.nodes.update_steps[update.path.start.to_u64()] {
+        .Field(name) => name_location(ast, name)
+        .Index(indexes) => ast.locations.exprs[ast.nodes.expr_lists[indexes.start.to_u64()].index.to_u64()]
+    }
+    let at = token_index(r, first.span.start)
+    while at > 0 {
+        at -= 1
+        let token = r.tokens[at]
+        if token.kind == .Punctuation(.Bang) {
+            return syntax.Location { span: token.span, position: token.position }
+        }
+    }
+    first
+}
+
+priv fn resolve_case(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    arms: syntax.List<syntax.Arm>,
+    other: Option<syntax.Expr.Id>,
+) -> Expr fails { Error } {
+    let found: Vec<Arm> = []
+    for arm in ast.nodes.arms.items(arms) {
+        found.push(Arm {
+            condition: resolve_expr(ast, mut r, arm.condition)?
+            value: resolve_expr(ast, mut r, arm.value)?
+        })
+    }
+    let last: Option<Expr.Id> = match other {
+        .Some(id) => .Some(resolve_expr(ast, mut r, id)?)
+        .None => .None
+    }
+    .Case { arms: store(mut r.b.spec.arms, found), other: last }
+}
+
+/// The level counts while the definitions are read, and not in the body.
+priv fn resolve_let(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    items: syntax.List<syntax.LetItem>,
+    body: syntax.Expr.Id,
+    location: syntax.Location,
+) -> Expr.Id fails { Error } {
+    if r.let_level == MAX_LET_DEPTH { fail refuse(r, .TooDeep, location) }
+    push_scope(mut r)
+    r.let_level += 1
+    if r.open_recursions.len() == r.let_level { r.open_recursions.push(0) } else { r.open_recursions[r.let_level] = 0 }
+    let definitions: Vec<Definition.Id> = []
+    for item in ast.nodes.let_items.items(items) {
+        match item {
+            .Definition(id) => definitions.append_copy(resolve_definition(ast, mut r, id)?)
+            .Recursive(declarations) => declare_recursive(ast, mut r, declarations)?
+        }
+    }
+    refuse_open_recursion(r)?
+    r.let_level -= 1
+    let value = resolve_expr(ast, mut r, body)?
+    pop_scope(mut r)
+    add_let(mut r.b, definitions, value, place_at(r, location))?
+}
+
+priv fn open_labels(mut r: Resolver) { r.labels.push(LabelScope { names: Set.new(), bound: [] }) }
+
+priv fn close_labels(mut r: Resolver) { r.labels.truncate(r.labels.len() - 1) }
+
+/// Refuses a label where SANY allows none.
+priv fn open_label(r: Resolver, label: str, location: syntax.Location) fails { Error } {
+    if r.labels.len() == 0 { fail refuse(r, .LabelOutsideDefinition { label: label.clone() }, location) }
+    for i in 1..r.sequents.len() {
+        if r.sequents[i].has_new { fail refuse(r, .LabelAfterNew { label: label.clone() }, location) }
+    }
+    if r.ats.len() > 0 { fail refuse(r, .LabelInExcept { label: label.clone() }, location) }
+}
+
+priv fn resolve_label(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    name: syntax.Name.Id,
+    parameters: syntax.List<syntax.Name.Id>,
+    body: syntax.Expr.Id,
+    whole: syntax.Location,
+) -> Expr.Id fails { Error } {
+    let label = identifier(ast, name)
+    let location = name_location(ast, name)
+    open_label(r, label, location)?
+    open_labels(mut r)
+    let value = resolve_expr(ast, mut r, body)?
+    close_labels(mut r)
+    let locals: Vec<Local.Id> = []
+    for parameter in ast.nodes.name_lists.items(parameters) {
+        let text = identifier(ast, parameter)
+        match look_up(r, text) {
+            .Some(.Symbol(.Local(id))) if !(local_of(r.b, id).kind is .New(_)) => locals.push(id)
+            _ => fail refuse(r, .LabelParameterNotBound { label, name: text }, name_location(ast, parameter))
+        }
+    }
+    finish_label(mut r, label, locals, location)?
+    let list = store(mut r.b.spec.local_lists, locals)
+    let expr: Expr = .Label { name: intern(mut r.b, label), parameters: list, body: value }
+    add_expr(mut r.b, expr, place_at(r, whole))?
+}
+
+/// A label has the variables that are bound around it since its definition or outer label, and it has
+/// a name of its own there.
+priv fn finish_label(mut r: Resolver, label: str, parameters: Vec<Local.Id>, location: syntax.Location)
+    fails { Error }
+{
+    let given: Set<Local.Id> = Set.new()
+    for id in parameters {
+        let name = r.b.spec.name(.Local(id))
+        if !given.insert(id) {
+            fail refuse(r, .LabelParameterRepeated { label: label.clone(), name }, location)
+        }
+    }
+    let last = r.labels.len() - 1
+    for group in r.labels[last].bound.clone() {
+        for id in group {
+            let name = r.b.spec.name(.Local(id))
+            if !given.remove(id) { fail refuse(r, .LabelParameterMissing { label: label.clone(), name }, location) }
+        }
+    }
+    for id in parameters {
+        let name = r.b.spec.name(.Local(id))
+        if given.contains(id) { fail refuse(r, .LabelParameterNotBound { label: label.clone(), name }, location) }
+    }
+    if !r.labels[last].names.insert(label.clone()) {
+        fail refuse(r, .LabelRedefined { label: label.clone() }, location)
+    }
+}

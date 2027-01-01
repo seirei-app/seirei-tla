@@ -1,0 +1,234 @@
+namespace sema
+
+/// A value of the small language that `evaluate` knows.
+@derive(Eq)
+enum Value {
+    Int(i64)
+    Bool(bool)
+    Tuple(Vec<Value>)
+}
+
+/// The expression reads something that has no value, or that `evaluate` does not know.
+struct Stuck { what: str }
+
+/// The values that `ENABLED` and `\cdot` try for each variable. The fixtures stay below 6.
+const DOMAIN: i64 = 6
+
+struct Evaluator {
+    spec: Spec
+    /// For the values of parameters, which are expressions, because `p'` is not a function of the value
+    /// of `p`.
+    links: Vec<Link>
+    /// Reads a shadow as the value that the variable has in the instance. That is what a substitution
+    /// without shadows does.
+    without_shadows: bool
+}
+
+fn new_evaluator(spec: Spec, without_shadows: bool) -> Evaluator {
+    Evaluator { spec: spec.clone(), links: [Link { parent: 0, binding: .Empty }], without_shadows }
+}
+
+struct States {
+    now: Map<Variable.Id, i64>
+    next: Map<Variable.Id, i64>
+}
+
+fn value_of(mut e: Evaluator, name: str, now: [(str, i64)]) -> Value fails { Stuck, NotFound } {
+    let states = States { now: Map.new(), next: Map.new() }
+    for (variable, value) in now {
+        let .Some(.Variable(id)) = e.spec.find(e.spec.root, variable) else { fail NotFound {} }
+        states.now.insert(id, value)
+    }
+    let .Expr(body) = definition_of(e.spec, definition_named(e.spec, name)?).body else { fail NotFound {} }
+    evaluate(mut e, body, 0, states)?
+}
+
+fn evaluate(mut e: Evaluator, id: Expr.Id, links: u32, states: States) -> Value fails { Stuck } {
+    match expr_of(e.spec, id) {
+        .Integer { digits, .. } => .Int(std.num.parse_i64(e.spec.text(digits)) ?? 0)
+        .Tuple(items) => {
+            let values: Vec<Value> = []
+            for item in e.spec.expr_lists.items(items).to_vec() { values.push(evaluate(mut e, item, links, states)?) }
+            .Tuple(values)
+        }
+        .Conjunction(items) => {
+            for item in e.spec.expr_lists.items(items).to_vec() {
+                if !is_true(mut e, item, links, states)? { return .Bool(false) }
+            }
+            .Bool(true)
+        }
+        .BoxAction { action, subscript } => {
+            .Bool(is_true(mut e, action, links, states)? || stays(mut e, subscript, links, states)?)
+        }
+        .AngleAction { action, subscript } => {
+            .Bool(is_true(mut e, action, links, states)? && !stays(mut e, subscript, links, states)?)
+        }
+        .Apply { operator, arguments } => {
+            let list = e.spec.arguments.items(arguments).to_vec()
+            evaluate_call(mut e, operator, list, links, states)?
+        }
+        // A definition in it that uses a local of its surroundings gets stuck at that local.
+        .Let { body, .. } => evaluate(mut e, body, links, states)?
+        _ => fail Stuck { what: "an expression" }
+    }
+}
+
+fn is_true(mut e: Evaluator, id: Expr.Id, links: u32, states: States) -> bool fails { Stuck } {
+    let .Bool(value) = evaluate(mut e, id, links, states)? else { fail Stuck { what: "not a boolean" } }
+    value
+}
+
+fn primed(states: States) -> States { States { now: states.next.clone(), next: states.next.clone() } }
+
+fn stays(mut e: Evaluator, id: Expr.Id, links: u32, states: States) -> bool fails { Stuck } {
+    evaluate(mut e, id, links, primed(states))? == evaluate(mut e, id, links, states)?
+}
+
+fn operand(arguments: Vec<Argument>, at: u64) -> Expr.Id fails { Stuck } {
+    let .Expr(id) = arguments[at] else { fail Stuck { what: "an operator argument" } }
+    id
+}
+
+fn evaluate_call(mut e: Evaluator, operator: Symbol, arguments: Vec<Argument>, links: u32, states: States) -> Value
+    fails { Stuck }
+{
+    match operator {
+        .Variable(id) => {
+            let variable = e.spec.variables[id.index.to_u64()]
+            if e.without_shadows && variable.owner is .Shadow(instance) {
+                return evaluate(mut e, value_behind(e.spec, instance, variable.place)?, 0, states)?
+            }
+            let .Some(value) = states.now.lookup(id) else { fail Stuck { what: e.spec.text(variable.name) } }
+            .Int(value)
+        }
+        .Local(id) => {
+            let at = links
+            while at != 0 {
+                let found = e.links[at.to_u64()]
+                if found.binding is .Given { from, value: .Expr(value), links: outer } && from == id {
+                    return evaluate(mut e, value, outer, states)?
+                }
+                at = found.parent
+            }
+            fail Stuck { what: "a local" }
+        }
+        .Definition(id) => {
+            let definition = definition_of(e.spec, id)
+            if e.spec.text(definition.name) == "+" {
+                let left = evaluate(mut e, operand(arguments, 0)?, links, states)?
+                let right = evaluate(mut e, operand(arguments, 1)?, links, states)?
+                if left is .Int(a) && right is .Int(b) { return .Int(a + b) }
+                fail Stuck { what: "+" }
+            }
+            let inner: u32 = 0
+            for i in 0..arguments.len() {
+                let from = e.spec.local_lists.items(definition.parameters)[i]
+                e.links.push(Link { parent: inner, binding: .Given { from, value: arguments[i], links, reads: NO_READS } })
+                inner = (e.links.len() - 1).to_u32()
+            }
+            let .Expr(body) = definition.body else { fail Stuck { what: "a sequent" } }
+            evaluate(mut e, body, inner, states)?
+        }
+        .Builtin(builtin) => evaluate_builtin(mut e, builtin, arguments, links, states)?
+        .Constant(_) => fail Stuck { what: "a constant" }
+    }
+}
+
+/// The value that the instance gives to the variable that a shadow stands for.
+fn value_behind(spec: Spec, instance: Instance.Id, declared: Place) -> Expr.Id fails { Stuck } {
+    for substitution in spec.substitutions.items(spec.instances[instance.index.to_u64()].substitutions) {
+        if spec.declared_at(substitution.target) == .Some(declared) && substitution.value is .Expr(id) { return id }
+    }
+    fail Stuck { what: "a shadow" }
+}
+
+fn evaluate_builtin(mut e: Evaluator, builtin: Builtin, arguments: Vec<Argument>, links: u32, states: States) -> Value
+    fails { Stuck }
+{
+    if builtin == .True || builtin == .False { return .Bool(builtin == .True) }
+    let first = operand(arguments, 0)?
+    match builtin {
+        .Prime => return evaluate(mut e, first, links, primed(states))?
+        .Unchanged => return .Bool(stays(mut e, first, links, states)?)
+        .Not => return .Bool(!is_true(mut e, first, links, states)?)
+        .Enabled => {
+            for next in possible_states(e, [first], links) {
+                let step = States { now: states.now.clone(), next: next.clone() }
+                if is_true(mut e, first, links, step)? { return .Bool(true) }
+            }
+            return .Bool(false)
+        }
+        _ => {}
+    }
+    let second = operand(arguments, 1)?
+    match builtin {
+        .And => .Bool(is_true(mut e, first, links, states)? && is_true(mut e, second, links, states)?)
+        .Or => .Bool(is_true(mut e, first, links, states)? || is_true(mut e, second, links, states)?)
+        .Equal | .NotEqual => {
+            let equal = evaluate(mut e, first, links, states)? == evaluate(mut e, second, links, states)?
+            .Bool(equal == (builtin == .Equal))
+        }
+        .Cdot => {
+            for between in possible_states(e, [first, second], links) {
+                let to = States { now: states.now.clone(), next: between.clone() }
+                let from = States { now: between.clone(), next: states.next.clone() }
+                if is_true(mut e, first, links, to)? && is_true(mut e, second, links, from)? { return .Bool(true) }
+            }
+            .Bool(false)
+        }
+        _ => fail Stuck { what: builtin.name() }
+    }
+}
+
+/// Every assignment to the variables that the expressions mention.
+fn possible_states(e: Evaluator, ids: Vec<Expr.Id>, links: u32) -> Vec<Map<Variable.Id, i64>> {
+    let variables: Set<Variable.Id> = Set.new()
+    for id in ids { mentioned(e, .Expr(id), links, mut variables) }
+    let found: Vec<Map<Variable.Id, i64>> = [Map.new()]
+    for id in variables.items() {
+        let larger: Vec<Map<Variable.Id, i64>> = []
+        for state in found {
+            for value in 0i64..DOMAIN {
+                let more = state.clone()
+                more.insert(id, value)
+                larger.push(more)
+            }
+        }
+        found = larger
+    }
+    found
+}
+
+fn mentioned(e: Evaluator, argument: Argument, links: u32, mut variables: Set<Variable.Id>) {
+    let .Expr(id) = argument else { return }
+    let expr = expr_of(e.spec, id)
+    if expr is .Apply { operator, .. } {
+        match operator {
+            .Variable(variable) => {
+                variables.insert(variable)
+                let owner = e.spec.variables[variable.index.to_u64()]
+                if e.without_shadows && owner.owner is .Shadow(instance)
+                    && (try value_behind(e.spec, instance, owner.place)).ok() is .Some(value)
+                {
+                    mentioned(e, .Expr(value), 0, mut variables)
+                }
+            }
+            .Definition(definition) => {
+                if definition_of(e.spec, definition).body is .Expr(body) { mentioned(e, .Expr(body), 0, mut variables) }
+            }
+            .Local(local) => {
+                let at = links
+                while at != 0 {
+                    let found = e.links[at.to_u64()]
+                    if found.binding is .Given { from, value, links: outer } && from == local {
+                        mentioned(e, value, outer, mut variables)
+                        return
+                    }
+                    at = found.parent
+                }
+            }
+            _ => {}
+        }
+    }
+    for child in children(e.spec, expr) { mentioned(e, .Expr(child), links, mut variables) }
+}

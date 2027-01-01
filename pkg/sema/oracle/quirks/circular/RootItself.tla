@@ -1,0 +1,3 @@
+---- MODULE RootItself ----
+EXTENDS RootItself
+====
