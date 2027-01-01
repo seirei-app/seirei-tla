@@ -1,0 +1,105 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/trans.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// The bytes `source[start..end]`. They start right after `--algorithm` or `--fair`.
+@derive(Copy)
+priv struct Region {
+    priv start: u64
+    priv end: u64
+    priv fair: bool
+}
+
+priv fn find_region(source: [u8], trivia: [syntax.Trivia]) -> Option<Region> {
+    for piece in trivia {
+        let end = match piece.kind {
+            .OutsideModule => piece.span.end,
+            .BlockComment => piece.span.end - 2,
+            .Whitespace | .LineComment => continue,
+        }
+        if region_within(source, piece.span.start, end) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+/// Takes the first line with a marker. `--algorithm` wins over an earlier `--fair` in that line.
+priv fn region_within(source: [u8], start: u64, end: u64) -> Option<Region> {
+    let line = start
+    while line < end {
+        let line_end = std.bytes.find_byte2(source, line, end, '\n', '\r')
+        for (marker, fair) in [("--algorithm", false), ("--fair", true)] {
+            let at = std.bytes.find(source, line, line_end, marker)
+            if at < line_end { return .Some(Region { start: at + marker.len(), end, fair }) }
+        }
+        line = line_end + 1
+    }
+    .None
+}
+
+/// A token of the algorithm. A semicolon has the kind of a comma, because TLA+ has none.
+priv struct Lexeme {
+    priv kind: syntax.Token.Kind
+    priv text: str
+    priv position: syntax.Position
+}
+
+priv struct Lexemes {
+    priv list: Vec<Lexeme>
+    /// Where the region ends.
+    priv end: syntax.Position
+    /// Why there are no lexemes after the last one. The prose after an algorithm often has text that
+    /// is not TLA+, so this matters only to a parser that needs another lexeme.
+    priv error: Option<Error>
+}
+
+/// Lexes the region in a copy that is a module and that has every lexeme in its column.
+priv fn lex_region(source: [u8], algorithm: Region) -> Lexemes {
+    let start = position_at(source, algorithm.start)
+    let copy = std.bytes.Bytes.new()
+    copy.push_str("----MODULE")
+    for _ in 0..start.line { copy.push_byte('\n') }
+    for _ in 1..start.column { copy.push_byte(' ') }
+    let shift = copy.len()
+    for byte in source[algorithm.start..algorithm.end] { copy.push_byte(if byte == ';' { ',' } else { byte }) }
+
+    let lexemes = Lexemes { list: [], end: position_at(source, algorithm.end), error: .None }
+    let end = copy.len()
+    loop {
+        match try syntax.lex(copy.view_of()[..end]) {
+            .Ok(lexed) => {
+                for token in lexed.tokens.view_of()[1..] {
+                    let from = token.span.start - shift + algorithm.start
+                    let to = token.span.end - shift + algorithm.start
+                    lexemes.list.push(Lexeme {
+                        kind: token.kind
+                        text: std.text.from_utf8_lossy(source[from..to])
+                        position: line_before(token.position)
+                    })
+                }
+                break
+            },
+            .Err(error) => {
+                if lexemes.error.is_none() {
+                    lexemes.error = .Some(error_at(line_before(error.position), .Lexical(error.kind)))
+                }
+                end = error.span.start
+            },
+        }
+    }
+    lexemes
+}
+
+/// The copy in `lex_region` has one line more than the source.
+priv fn line_before(position: syntax.Position) -> syntax.Position {
+    syntax.Position { line: position.line - 1, column: position.column }
+}
+
+/// The lexer counts the columns, because tabs and wide characters make that hard. It gives the place
+/// of the module that this puts at `offset`, and nothing before a module is an error.
+priv fn position_at(source: [u8], offset: u64) -> syntax.Position {
+    let copy = std.bytes.Bytes.new()
+    for byte in source[..offset] { copy.push_byte(if byte == '-' { '_' } else { byte }) }
+    copy.push_str("----MODULE")
+    let lexed = syntax.lex(copy) catch { error => return error.position }
+    lexed.tokens[0].position
+}

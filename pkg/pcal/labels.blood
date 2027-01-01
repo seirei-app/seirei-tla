@@ -1,0 +1,347 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/ParseAlgorithm.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// Adds the labels that are missing to `algorithm`, or refuses it for them. `typed` has the labels
+/// that the author wrote.
+priv fn complete_labels(mut algorithm: Algorithm, move typed: Set<str>) fails { Error } {
+    let has_typed = !typed.is_empty()
+    let labeler = Labeler {
+        root: algorithm.options.label_root.clone()
+        typed
+        next_number: 1
+        added: []
+        procedures: [ProcedureNames {
+            name: procedure.name.text.clone()
+            parameters: [variable.name.text.clone() for variable in procedure.parameters]
+            variables: [variable.name.text.clone() for variable in procedure.variables]
+        } for procedure in algorithm.procedures]
+        procedure: .None
+        allows_return: false
+    }
+    // The order decides the numbers of the added labels.
+    let is_uniprocess = match algorithm.body {
+        .Multiprocess(_) => false,
+        .Uniprocess(_) => true,
+    }
+    if !is_uniprocess { labeler.body(mut algorithm.body)? }
+    labeler.procedures(mut algorithm.procedures)?
+    if is_uniprocess { labeler.body(mut algorithm.body)? }
+
+    let may_add = algorithm.options.labels is .Added || (is_uniprocess && !has_typed)
+    if !may_add && !labeler.added.is_empty() {
+        fail Error { place: labeler.added[0].place, kind: .MissingLabels(labeler.added) }
+    }
+    algorithm.added_labels = labeler.added
+}
+
+priv struct ProcedureNames {
+    priv name: str
+    priv parameters: Vec<str>
+    priv variables: Vec<str>
+}
+
+/// The variables that a step has assigned to. A second assignment to one of them needs a new step.
+///
+/// The label pass of the translator is inexact. It misses some second assignments, and the translator
+/// then fails later. It also counts variables that a `call` or `return` does not change. Its labels
+/// decide the steps of every algorithm that it translates, so both views count here.
+priv struct Assigned {
+    /// What the translator's pass has recorded.
+    priv recorded: Vec<str>
+    /// What the statements really change.
+    priv changed: Vec<str>
+    /// After `while TRUE`, up to the next label. The translator drops the statements there.
+    priv unreachable: bool = false
+    /// Inside such a statement. A label in there does not bring the code back.
+    priv dropped: bool = false
+}
+
+priv fn Assigned.none() -> Assigned { Assigned { recorded: [], changed: [] } }
+
+/// A label starts a new step.
+priv fn Assigned.restart(mut assigned: Assigned) {
+    assigned = Assigned { unreachable: assigned.dropped, dropped: assigned.dropped, ..Assigned.none() }
+}
+
+priv fn Assigned.repeated(assigned: Assigned, more: Assigned) -> Option<str> {
+    if first_common(more.recorded, assigned.recorded) is .Some(name) { return .Some(name) }
+    if assigned.unreachable { .None } else { first_common(more.changed, assigned.changed) }
+}
+
+priv fn Assigned.add(mut assigned: Assigned, more: Assigned) {
+    add_names(mut assigned.recorded, more.recorded)
+    add_names(mut assigned.changed, more.changed)
+}
+
+priv struct Labeler {
+    priv root: str
+    priv typed: Set<str>
+    priv next_number: u64
+    priv added: Vec<MissingLabel>
+    priv procedures: Vec<ProcedureNames>
+    /// The procedure whose recursive calls change its own variables. In the main body it is the last
+    /// procedure of the algorithm, as in the translator, and that affects which labels are added.
+    priv procedure: Option<str>
+    priv allows_return: bool
+}
+
+priv fn Labeler.procedures(mut labeler: Labeler, mut procedures: Vec<Procedure>) fails { Error } {
+    labeler.allows_return = true
+    for procedure in mut procedures {
+        labeler.procedure = .Some(procedure.name.text.clone())
+        labeler.steps(mut procedure.body)?
+    }
+    labeler.allows_return = false
+}
+
+priv fn Labeler.body(mut labeler: Labeler, mut body: Body) fails { Error } {
+    body = match move std.mem.replace(mut body, .Uniprocess([])) {
+        .Uniprocess(statements) => {
+            labeler.steps(mut statements)?
+            .Uniprocess(statements)
+        },
+        .Multiprocess(processes) => {
+            for process in mut processes { labeler.steps(mut process.body)? }
+            .Multiprocess(processes)
+        },
+    }
+}
+
+priv fn Labeler.steps(mut labeler: Labeler, mut statements: Vec<Statement>) fails { Error } {
+    let assigned = Assigned.none()
+    let _ = labeler.sequence(mut statements, .Some(.FirstStatement), false, mut assigned)?
+}
+
+/// `needed` is why the next statement needs a label. `assigned` has the variables that the current
+/// step has assigned to, before the statements and then after them.
+///
+/// Returns whether the statement after these ones starts a step.
+priv fn Labeler.sequence(
+    mut labeler: Labeler,
+    mut statements: Vec<Statement>,
+    move needed: Option<MissingLabel.Rule>,
+    in_with: bool,
+    mut assigned: Assigned,
+) -> bool fails { Error } {
+    let before = assigned.recorded.clone()
+    let was_dropped = assigned.dropped
+    assigned.dropped = assigned.unreachable
+    let has_label = false
+    for statement in mut statements {
+        if in_with { refuse_in_with(statement, needed.is_some())? }
+        if needed is .Some(rule) { labeler.require_label(mut statement, rule.clone()) }
+        if statement.label.is_some() {
+            has_label = true
+            assigned.restart()
+        }
+        needed = labeler.statement(mut statement, in_with, before, mut assigned)?
+        has_label = has_label || statement.label.is_some()
+    }
+    assigned.dropped = was_dropped
+    has_label || needed.is_some()
+}
+
+priv fn refuse_in_with(statement: Statement, follows_jump: bool) fails { Error } {
+    if statement.label is .Some(label) {
+        fail error_at(label.name.position, .LabelInWith(label.name.text.clone()))
+    }
+    if follows_jump { fail Error { place: statement.place, kind: .StatementAfterJumpInWith } }
+    if statement.kind is .While { .. } { fail Error { place: statement.place, kind: .WhileInWith } }
+}
+
+/// `before` is what the translator's pass had recorded when the sequence around the statement started.
+///
+/// Returns why the next statement needs a label.
+priv fn Labeler.statement(
+    mut labeler: Labeler,
+    mut statement: Statement,
+    in_with: bool,
+    before: Vec<str>,
+    mut assigned: Assigned,
+) -> Option<MissingLabel.Rule> fails { Error } {
+    let place = statement.place
+    match move std.mem.replace(mut statement.kind, .Skip) {
+        .Assign(assignments) => {
+            if !assigned.unreachable { refuse_whole_and_part(assignments, place)? }
+            let names = [assignment.variable.text.clone() for assignment in assignments]
+            statement.kind = .Assign(assignments)
+            let more = Assigned { recorded: names.clone(), changed: names }
+            if assigned.repeated(more) is .Some(name) {
+                if in_with { fail Error { place, kind: .AssignedTwiceInWith(name) } }
+                labeler.require_label(mut statement, .AssignedTwice(name))
+                assigned.restart()
+            }
+            assigned.add(more)
+            .None
+        },
+        .If { condition, then, otherwise } => {
+            let after_otherwise = assigned.clone()
+            let then_ends_step = labeler.sequence(mut then, .None, in_with, mut assigned)?
+            let otherwise_ends_step = labeler.sequence(mut otherwise, .None, in_with, mut after_otherwise)?
+            assigned.add(after_otherwise)
+            statement.kind = .If { condition, then, otherwise }
+            after_branch(then_ends_step || otherwise_ends_step)
+        },
+        .Either(clauses) => {
+            let earlier = assigned.clone()
+            assigned.recorded = []
+            assigned.changed = []
+            let ends_step = false
+            for clause in mut clauses {
+                let after = earlier.clone()
+                ends_step = labeler.sequence(mut clause, .None, in_with, mut after)? || ends_step
+                assigned.add(after)
+            }
+            statement.kind = .Either(clauses)
+            after_branch(ends_step)
+        },
+        .While { condition, body } => {
+            labeler.require_label(mut statement, .While)
+            assigned.restart()
+            let in_body = assigned.clone()
+            let _ = labeler.sequence(mut body, .None, false, mut in_body)?
+            let is_endless = is_true(condition)
+            statement.kind = .While { condition, body }
+            assigned.unreachable = assigned.unreachable || is_endless
+            .None
+        },
+        .With { variable, value, body } => {
+            let in_body = Assigned { recorded: [], changed: [], ..assigned.clone() }
+            if in_with { in_body = Assigned { recorded: before.clone(), ..assigned.clone() } }
+            let ends_step = labeler.sequence(mut body, .None, true, mut in_body)?
+            statement.kind = .With { variable, value, body }
+            let Assigned { recorded, changed, .. } = move in_body
+            if !in_with {
+                let own = Assigned { recorded: recorded.clone(), changed: changed.clone() }
+                let around = Assigned { recorded: before.clone(), ..assigned.clone() }
+                if around.repeated(own) is .Some(name) {
+                    labeler.require_label(mut statement, .WithAssignsTwice(name))
+                    assigned.restart()
+                }
+                if first_common(recorded, before).is_some() { recorded = [] }
+            }
+            assigned.recorded = recorded
+            add_names(mut assigned.changed, changed)
+            after_branch(ends_step)
+        },
+        .Call { procedure, arguments, then } => {
+            let returns = then is .Return
+            let more = labeler.jump_changes(.Some(procedure.text.clone()), returns)
+            statement.kind = .Call { procedure, arguments, then }
+            labeler.jump(mut statement, returns, more, in_with, mut assigned)?
+            .Some(.AfterJump)
+        },
+        .Return => {
+            statement.kind = .Return
+            labeler.jump(mut statement, true, labeler.jump_changes(.None, true), in_with, mut assigned)?
+            .Some(.AfterJump)
+        },
+        .Goto(label) => {
+            statement.kind = .Goto(label)
+            .Some(.AfterJump)
+        },
+        .Await(condition) => {
+            statement.kind = .Await(condition)
+            .None
+        },
+        .Assert(condition) => {
+            statement.kind = .Assert(condition)
+            .None
+        },
+        .Print(value) => {
+            statement.kind = .Print(value)
+            .None
+        },
+        .Skip => .None,
+    }
+}
+
+/// `TRUE` or `(TRUE)`
+priv fn is_true(condition: Expression) -> bool {
+    let tokens = condition.tokens
+    (tokens.len() == 1 && tokens[0].text == "TRUE") ||
+        (tokens.len() == 3 && tokens[0].text == "(" && tokens[1].text == "TRUE" && tokens[2].row == 0)
+}
+
+priv fn after_branch(ends_step: bool) -> Option<MissingLabel.Rule> {
+    if ends_step { .Some(.AfterBranch) } else { .None }
+}
+
+/// What a `call` of `callee`, a `return`, or both in one statement assign to.
+priv fn Labeler.jump_changes(labeler: Labeler, callee: Option<str>, returns: bool) -> Assigned {
+    let recorded: Vec<str> = ["stack"]
+    let changed: Vec<str> = ["stack"]
+    let records_all = returns || callee == labeler.procedure
+    for procedure in labeler.procedures {
+        let is_callee = callee is .Some(name) && name == procedure.name
+        let is_current = returns && labeler.procedure is .Some(name) && name == procedure.name
+        if records_all {
+            recorded.append_cloned(procedure.parameters)
+            recorded.append_cloned(procedure.variables)
+        }
+        // `call q(); return` restores the variables of the current procedure but not its parameters.
+        if is_callee || (is_current && callee.is_none()) { changed.append_cloned(procedure.parameters) }
+        if is_callee || is_current { changed.append_cloned(procedure.variables) }
+    }
+    Assigned { recorded, changed }
+}
+
+priv fn Labeler.jump(
+    mut labeler: Labeler,
+    mut statement: Statement,
+    returns: bool,
+    more: Assigned,
+    in_with: bool,
+    mut assigned: Assigned,
+) fails { Error } {
+    if returns && !labeler.allows_return { fail Error { place: statement.place, kind: .ReturnOutsideProcedure } }
+    if assigned.repeated(more) is .Some(name) {
+        if in_with { fail Error { place: statement.place, kind: .JumpAfterAssignmentInWith(name) } }
+        labeler.require_label(mut statement, .JumpAssignsTwice(name))
+        assigned.restart()
+    }
+    assigned.add(more)
+}
+
+/// `x[1] := 1 || x[2] := 2` changes two parts of `x`. An assignment to the whole `x` allows no other
+/// one beside it, and a label cannot help.
+priv fn refuse_whole_and_part(assignments: [Assignment], place: Place) fails { Error } {
+    for whole in assignments {
+        if whole.subscript.is_some() { continue }
+        let count: u64 = 0
+        for other in assignments {
+            if other.variable.text == whole.variable.text { count += 1 }
+        }
+        if count > 1 { fail Error { place, kind: .AssignedTwiceInStatement(whole.variable.text.clone()) } }
+    }
+}
+
+priv fn Labeler.require_label(mut labeler: Labeler, mut statement: Statement, move rule: MissingLabel.Rule) {
+    if statement.label.is_some() { return }
+    let name = labeler.free_name()
+    let place = statement.place
+    statement.label = .Some(Label { name: Name { text: name.clone(), position: place.position }, fairness: .Inherited })
+    labeler.added.push(MissingLabel { name, place, rule })
+}
+
+priv fn Labeler.free_name(mut labeler: Labeler) -> str {
+    loop {
+        let name = "${labeler.root}${labeler.next_number}"
+        labeler.next_number += 1
+        if !labeler.typed.contains(name) { return name }
+    }
+}
+
+priv fn first_common(names: Vec<str>, others: Vec<str>) -> Option<str> {
+    for name in names {
+        if others.contains(name) { return .Some(name.clone()) }
+    }
+    .None
+}
+
+priv fn add_names(mut names: Vec<str>, more: Vec<str>) {
+    for name in more {
+        if !names.contains(name) { names.push(name.clone()) }
+    }
+}

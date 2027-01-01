@@ -1,0 +1,155 @@
+namespace pcal
+
+/// The tree without positions, so that an algorithm prints the same in both syntaxes. The rows of an
+/// expression keep their layout.
+priv fn print_tree(algorithm: Algorithm) -> str {
+    let printer = Printer { text: "" }
+    printer.line(0, "${if algorithm.fair { "fair " } else { "" }}algorithm ${algorithm.name.text}")
+    printer.variables(0, "variable", algorithm.variables)
+    if algorithm.definitions is .Some(units) { printer.expression(0, "define", units) }
+    for procedure in algorithm.procedures {
+        printer.line(0, "procedure ${procedure.name.text}")
+        printer.variables(1, "parameter", procedure.parameters)
+        printer.variables(1, "variable", procedure.variables)
+        printer.statements(1, procedure.body)
+    }
+    match algorithm.body {
+        .Uniprocess(statements) => {
+            printer.line(0, "body")
+            printer.statements(1, statements)
+        },
+        .Multiprocess(processes) => for process in processes {
+            let fairness = match process.fairness {
+                .Unfair => "",
+                .Weak => "fair ",
+                .Strong => "fair+ ",
+            }
+            printer.binding(0, "${fairness}process ${process.name.text}", process.identifier)
+            printer.variables(1, "variable", process.variables)
+            printer.statements(1, process.body)
+        },
+    }
+    printer.text
+}
+
+priv struct Printer { priv text: str }
+
+priv fn Printer.line(mut printer: Printer, depth: u64, text: str) {
+    if !printer.text.is_empty() { printer.text.push("\n") }
+    for _ in 0..depth { printer.text.push("  ") }
+    printer.text.push(text)
+}
+
+/// Every row starts under the first one.
+priv fn Printer.expression(mut printer: Printer, depth: u64, title: str, expression: Expression) {
+    printer.line(depth, "$title ")
+    let margin = depth * 2 + title.len() + 1
+    let row: u64 = 0
+    let column: u64 = 0
+    for token in expression.tokens {
+        while row < token.row {
+            row += 1
+            column = 0
+            printer.text.push("\n")
+            for _ in 0..margin { printer.text.push(" ") }
+        }
+        for _ in column..token.column { printer.text.push(" ") }
+        printer.text.push(token.text)
+        column = end_column(token)
+    }
+}
+
+priv fn Printer.binding(mut printer: Printer, depth: u64, title: str, binding: Binding) {
+    let sign = match binding.kind {
+        .Equal => "=",
+        .In => "\\in",
+    }
+    printer.expression(depth, "$title $sign", binding.expression)
+}
+
+priv fn Printer.variables(mut printer: Printer, depth: u64, title: str, variables: Vec<Variable>) {
+    for variable in variables {
+        let text = "$title ${variable.name.text}"
+        if variable.initial is .Some(binding) { printer.binding(depth, text, binding) } else { printer.line(depth, text) }
+    }
+}
+
+priv fn Printer.block(mut printer: Printer, depth: u64, title: str, statements: Vec<Statement>) {
+    printer.line(depth, title)
+    printer.statements(depth + 1, statements)
+}
+
+priv fn Printer.statements(mut printer: Printer, depth: u64, statements: Vec<Statement>) {
+    for statement in statements {
+        if statement.label is .Some(label) {
+            let sign = match label.fairness {
+                .Inherited => "",
+                .Strong => "+",
+                .Unfair => "-",
+            }
+            printer.line(depth, "${label.name.text}:$sign")
+        }
+        printer.kind(depth, statement.kind)
+    }
+}
+
+priv fn Printer.kind(mut printer: Printer, depth: u64, kind: Statement.Kind) {
+    match kind {
+        .Assign(assignments) => {
+            for index in 0..assignments.len() {
+                let assignment = assignments[index]
+                printer.line(depth, "${if index == 0 { "" } else { "|| " }}${assignment.variable.text}")
+                if assignment.subscript is .Some(subscript) { printer.expression(depth + 1, "at", subscript) }
+                printer.expression(depth + 1, ":=", assignment.value)
+            }
+        },
+        .If { condition, then, otherwise } => {
+            printer.expression(depth, "if", condition)
+            printer.statements(depth + 1, then)
+            printer.block(depth, "else", otherwise)
+        },
+        .Either(clauses) => {
+            for index in 0..clauses.len() {
+                printer.block(depth, if index == 0 { "either" } else { "or" }, clauses[index])
+            }
+        },
+        .While { condition, body } => {
+            printer.expression(depth, "while", condition)
+            printer.statements(depth + 1, body)
+        },
+        .With { variable, value, body } => {
+            printer.binding(depth, "with ${variable.text}", value)
+            printer.statements(depth + 1, body)
+        },
+        .Await(condition) => printer.expression(depth, "await", condition),
+        .Assert(condition) => printer.expression(depth, "assert", condition),
+        .Print(value) => printer.expression(depth, "print", value),
+        .Skip => printer.line(depth, "skip"),
+        .Return => printer.line(depth, "return"),
+        .Goto(label) => printer.line(depth, "goto ${label.text}"),
+        .Call { procedure, arguments, then } => {
+            printer.line(depth, "call ${procedure.text}")
+            for argument in arguments { printer.expression(depth + 1, "argument", argument) }
+            match then {
+                .Next => (),
+                .Return => printer.line(depth + 1, "then return"),
+                .Goto(label) => printer.line(depth + 1, "then goto ${label.text}"),
+            }
+        },
+    }
+}
+
+priv fn expect_tree(source: str, want: str) needs { std.test.Asserts } {
+    match try parse(source) {
+        .Ok(.Some(algorithm)) => std.test.assert_eq_str(source, print_tree(algorithm), want),
+        .Ok(.None) => std.test.fail_msg("no algorithm in: $source"),
+        .Err(error) => std.test.fail_msg("$error, in: $source"),
+    }
+}
+
+priv fn expect_refused(source: str, want: str) needs { std.test.Asserts } {
+    match try parse(source) {
+        .Ok(_) => std.test.fail_msg("accepted: $source"),
+        .Err(error) => std.test.assert_eq_str(source, "$error", want),
+    }
+}

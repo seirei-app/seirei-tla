@@ -1,0 +1,163 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/pcal/TLAExpr.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace pcal
+
+/// The rows are the lines of the file, and the leftmost row starts at column 0.
+priv fn expression_of(lexemes: [Lexeme]) -> Expression {
+    let tokens = [Token {
+        kind: lexeme.kind
+        text: lexeme.text.clone()
+        row: lexeme.position.line
+        column: lexeme.position.column
+        position: .Some(lexeme.position)
+    } for lexeme in lexemes]
+    Expression { tokens: move_to_origin(move tokens) }
+}
+
+priv fn move_to_origin(move tokens: Vec<Token>) -> Vec<Token> {
+    let left = std.u64.MAX
+    for token in tokens { left = std.num.min(left, token.column) }
+    let top = tokens[0].row
+    for token in mut tokens {
+        token.row -= top
+        token.column -= left
+    }
+    tokens
+}
+
+/// Replaces every parameter by its argument. An argument of several tokens gets parentheses, unless
+/// the parameter is the whole expression.
+priv fn substitute(expression: Expression, parameters: [str], arguments: [Expression]) -> Expression {
+    let source = expression.tokens
+    let uses = parameter_uses(source, parameters)
+    if source.len() == 1 {
+        return if uses[0] is .Some(parameter) { arguments[parameter].clone() } else { expression.clone() }
+    }
+    let placed: Vec<Token> = []
+    let columns: Vec<u64> = []
+    let shift = Shift { from: 0, to: 0 }
+    let added_rows: u64 = 0
+    for index in 0..source.len() {
+        let token = source[index]
+        if starts_row(source, index) { shift = shift_of_row(source, columns, index) }
+        let row = token.row + added_rows
+        let column = shift.of(token.column)
+        columns.push(column)
+        if uses[index] is .Some(parameter) {
+            place_argument(arguments[parameter], row, column, mut placed)
+        } else {
+            placed.push(Token { row, column, ..token.clone() })
+        }
+        let last = placed[placed.len() - 1]
+        shift = Shift { from: end_column(token), to: end_column(last) }
+        added_rows = last.row - token.row
+    }
+    Expression { tokens: placed }
+}
+
+/// Puts `expression` right after `prefix`, which starts at the origin.
+priv fn prepend(move prefix: Vec<Token>, expression: Expression) -> Expression {
+    let last = prefix[prefix.len() - 1]
+    let row = last.row
+    let column = end_column(last)
+    prefix.append_move(moved_right(expression.tokens, row, column))
+    Expression { tokens: prefix }
+}
+
+/// For each token, the parameter it stands for. A record field is not a parameter, even with the same
+/// name. Like the translator, this takes the last variable of `\E x, p : e` for a field.
+priv fn parameter_uses(tokens: [Token], parameters: [str]) -> Vec<Option<u64>> {
+    let uses: Vec<Option<u64>> = []
+    while uses.len() < tokens.len() {
+        let index = uses.len()
+        let token = tokens[index]
+        let skipped: u64 = if token.text == "." {
+            2
+        } else if (token.text == "[" || token.text == ",") && is_field_end(tokens, index + 2) {
+            3
+        } else {
+            0
+        }
+        if skipped == 0 { uses.push(parameters.find_index { name => name == token.text }) }
+        for _ in 0..skipped {
+            if uses.len() < tokens.len() { uses.push(.None) }
+        }
+    }
+    uses
+}
+
+priv fn is_field_end(tokens: [Token], index: u64) -> bool {
+    index < tokens.len() && (tokens[index].text == ":" || tokens[index].kind is .Punctuation(.MapsTo))
+}
+
+priv fn place_argument(argument: Expression, row: u64, column: u64, mut placed: Vec<Token>) {
+    if is_single(argument) {
+        placed.push(Token { row, column, ..argument.tokens[0].clone() })
+        return
+    }
+    placed.push(parenthesis("(", .LeftParen, row, column))
+    placed.append_move(moved_right(argument.tokens, row, column + 1))
+    let last = placed[placed.len() - 1]
+    placed.push(parenthesis(")", .RightParen, last.row, end_column(last)))
+}
+
+/// The translator splits a decimal number into three tokens, and so gives it parentheses.
+priv fn is_single(expression: Expression) -> bool {
+    expression.tokens.len() == 1 && !(expression.tokens[0].kind is .Decimal)
+}
+
+priv fn parenthesis(text: str, punctuation: syntax.Punctuation, row: u64, column: u64) -> Token {
+    Token { kind: .Punctuation(punctuation), text: text.clone(), row, column, position: .None }
+}
+
+/// Moves the first row to `row` and `column`. Every other row follows its anchor.
+priv fn moved_right(tokens: [Token], row: u64, column: u64) -> Vec<Token> {
+    let moved: Vec<Token> = []
+    let columns: Vec<u64> = []
+    let shift = Shift { from: 0, to: column }
+    for index in 0..tokens.len() {
+        let token = tokens[index]
+        if index > 0 && starts_row(tokens, index) { shift = shift_of_row(tokens, columns, index) }
+        columns.push(shift.of(token.column))
+        moved.push(Token { row: token.row + row, column: shift.of(token.column), ..token.clone() })
+    }
+    moved
+}
+
+/// What was at column `from` of a row is now at column `to`, and the rest of the row moves with it.
+@derive(Copy)
+priv struct Shift {
+    priv from: u64
+    priv to: u64
+}
+
+priv fn Shift.of(shift: Shift, column: u64) -> u64 { shift.to + (column - shift.from) }
+
+priv fn starts_row(tokens: [Token], index: u64) -> bool {
+    index == 0 || tokens[index - 1].row != tokens[index].row
+}
+
+/// A row moves with its anchor. That is the last token above it that starts at or left of the row, and
+/// for the item of a junction list it is an earlier item. A row without an anchor does not move.
+/// `columns` has the new column of every token above the row.
+priv fn shift_of_row(tokens: [Token], columns: [u64], start: u64) -> Shift {
+    let above = start
+    while above > 0 {
+        above -= 1
+        if tokens[above].column <= tokens[start].column {
+            return Shift { from: tokens[above].column, to: columns[above] }
+        }
+    }
+    Shift { from: 0, to: 0 }
+}
+
+/// A column is a UTF-16 unit of Java, as in `syntax.Position`.
+priv fn end_column(token: Token) -> u64 {
+    let end = token.column
+    let bytes: [u8] = token.text
+    for byte in bytes {
+        if byte < 0x80 || byte >= 0xc0 { end += 1 }
+        if byte >= 0xf0 { end += 1 }
+    }
+    end
+}

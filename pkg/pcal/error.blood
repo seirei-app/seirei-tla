@@ -1,0 +1,150 @@
+namespace pcal
+
+/// Why an algorithm was refused, and where.
+@derive(Eq)
+pub struct Error {
+    pub place: Place
+    pub kind: Error.Kind
+}
+
+@derive(Eq)
+pub enum Error.Kind {
+    /// The TLA+ lexer refused the module or the algorithm.
+    Lexical(syntax.Error.Kind)
+    /// `found` is `.None` at the end of the comment, or of the text around a module, that holds the
+    /// algorithm.
+    UnexpectedToken { expected: str, found: Option<str> }
+    /// Blames a bracket that nothing closes before the expression ends, or the one that opens the
+    /// options.
+    UnclosedBracket(str)
+    /// Blames a `\A` or `\E` that has no `:` before the expression ends.
+    UnfinishedQuantifier(str)
+    /// Statements nested more than 500 deep.
+    TooDeep
+    /// A body without a statement. Holds the construct, such as `while`.
+    EmptyBody(str)
+    /// An `either` without `or`.
+    EitherWithoutOr
+    /// `Done` or `Error`
+    ReservedLabel(str)
+    LabelInMacro(str)
+    /// `a: { b: skip }`. Blames the inner label.
+    LabeledTwice(str)
+    /// Never empty. The first one is at `place`.
+    MissingLabels(Vec<MissingLabel>)
+    LabelInWith(str)
+    WhileInWith
+    /// A statement after a `call`, `return` or `goto` that is inside the same `with`.
+    StatementAfterJumpInWith
+    AssignedTwiceInWith(str)
+    /// A `call` or `return` after an assignment to a variable that it changes, or that the translator
+    /// counts as changed.
+    JumpAfterAssignmentInWith(str)
+    /// `x := 1 || x := 2`, or `x := 1 || x[1] := 2`.
+    AssignedTwiceInStatement(str)
+    ReturnOutsideProcedure
+    UndefinedMacro(str)
+    RepeatedMacro(str)
+    RepeatedParameter(str)
+    WrongArgumentCount { macro_name: str, expected: u64, found: u64 }
+    /// A macro assigns to a parameter, and the argument does not start with a variable.
+    AssignmentToArgument(str)
+    /// An option that changes the translation in a way that is not supported.
+    UnsupportedOption(str)
+    UnknownOption(str)
+    /// The value that an option needs is missing or malformed.
+    InvalidOptionValue(str)
+    /// A second fairness option.
+    ConflictingOption(str)
+}
+
+priv fn error_at(position: syntax.Position, move kind: Error.Kind) -> Error {
+    Error { place: Place { position, macro_call: .None }, kind }
+}
+
+/// `MissingLabels` gives one line for each label. Every other error is one line.
+impl std.Show for Error {
+    fn show(x: Self, mut s: str) {
+        if x.kind is .MissingLabels(missing) {
+            for index in 0..missing.len() {
+                if index > 0 { s.push("\n") }
+                push_place(mut s, missing[index].place)
+                s.push("this statement needs a label, because ")
+                push_rule(mut s, missing[index].rule)
+            }
+            return
+        }
+        push_place(mut s, x.place)
+        push_kind(mut s, x.kind)
+    }
+}
+
+priv fn push_place(mut s: str, place: Place) {
+    s.push("${place.position.line}:${place.position.column}: ")
+    if place.macro_call is .Some(call) { s.push("in the macro called at ${call.line}:${call.column}: ") }
+}
+
+priv fn push_rule(mut s: str, rule: MissingLabel.Rule) {
+    match rule {
+        .FirstStatement => s.push("it is the first one of its body"),
+        .While => s.push("it is a `while`"),
+        .AfterJump => s.push("it follows a `call`, `return` or `goto`"),
+        .AfterBranch => s.push("it follows an `if`, `either` or `with` that has a label, `call`, `return` or `goto` inside"),
+        .AssignedTwice(name) => s.push("its step has already assigned to `$name`"),
+        .WithAssignsTwice(name) => s.push("it is a `with` that assigns to `$name`, and so does a statement before it"),
+        .JumpAssignsTwice(name) => s.push("it is a `call` or `return`, and its step has already assigned to `$name`"),
+    }
+}
+
+priv fn push_kind(mut s: str, kind: Error.Kind) {
+    match kind {
+        .Lexical(cause) => s.push(lexical_message(cause)),
+        .UnexpectedToken { expected, found } => match found {
+            .Some(text) => s.push("expected $expected, found `$text`"),
+            .None => s.push("expected $expected, found the end of the text that holds the algorithm"),
+        },
+        .UnclosedBracket(text) => s.push("nothing closes this `$text`"),
+        .UnfinishedQuantifier(text) => s.push("this `$text` has no `:` before the expression ends"),
+        .TooDeep => s.push("statements cannot be nested more than 500 deep"),
+        .EmptyBody(construct) => s.push("this `$construct` has a body without a statement"),
+        .EitherWithoutOr => s.push("this `either` has no `or`"),
+        .ReservedLabel(name) => s.push("`$name` cannot be a label, because the translation defines it"),
+        .LabelInMacro(name) => s.push("the label `$name` is inside a macro"),
+        .LabeledTwice(name) => s.push("the label `$name` is on a statement that already has one"),
+        .MissingLabels(_) => (),
+        .LabelInWith(name) => s.push("the label `$name` is inside a `with`"),
+        .WhileInWith => s.push("a `while` cannot be inside a `with`"),
+        .StatementAfterJumpInWith => {
+            s.push("a statement cannot follow a `call`, `return` or `goto` inside a `with`")
+        },
+        .AssignedTwiceInWith(name) => s.push("this is the second assignment to `$name` inside a `with`"),
+        .JumpAfterAssignmentInWith(name) => {
+            s.push("a `call` or `return` cannot follow an assignment to `$name` inside a `with`")
+        },
+        .AssignedTwiceInStatement(name) => s.push("this statement assigns to the whole of `$name` and to `$name` again"),
+        .ReturnOutsideProcedure => s.push("a `return` cannot be outside a procedure"),
+        .UndefinedMacro(name) => s.push("the macro `$name` is not defined before this call"),
+        .RepeatedMacro(name) => s.push("the macro `$name` is already defined"),
+        .RepeatedParameter(name) => s.push("the macro already has a parameter `$name`"),
+        .WrongArgumentCount { macro_name, expected, found } => {
+            s.push("wrong number of arguments for the macro `$macro_name`, expected $expected, found $found")
+        },
+        .AssignmentToArgument(name) => {
+            s.push("this assigns to the parameter `$name`, so its argument must be a variable, with or without a subscript")
+        },
+        .UnsupportedOption(text) => s.push("the PlusCal option `$text` is not supported"),
+        .UnknownOption(text) => s.push("the PlusCal option `$text` does not exist in a file"),
+        .InvalidOptionValue(text) => s.push("the PlusCal option `$text` has a missing or invalid value"),
+        .ConflictingOption(text) => s.push("the PlusCal option `$text` follows another fairness option"),
+    }
+}
+
+priv fn lexical_message(cause: syntax.Error.Kind) -> str {
+    match cause {
+        .UnterminatedComment => "this comment has no closing `*)`",
+        .UnterminatedString => "this string has no closing quote on its line",
+        .InvalidEscape => "this escape is not valid in a string",
+        .InvalidUtf8 => "the file is not valid UTF-8 here",
+        .UnexpectedCharacter => "this character cannot start a token",
+    }
+}

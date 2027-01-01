@@ -1,0 +1,67 @@
+namespace pcal
+
+priv fn with_options(text: str) -> str {
+    "---- MODULE M ----\n\\* PlusCal options $text\n(* --algorithm A { { skip } } *)\n===="
+}
+
+priv fn expect_options(source: str, caller: Options, want: Options) needs { std.test.Asserts } {
+    match try parse(source, caller) {
+        .Ok(.Some(algorithm)) => std.test.assert_eq_str(source, "${algorithm.options}", "$want"),
+        .Ok(.None) => std.test.fail_msg("no algorithm in: $source"),
+        .Err(error) => std.test.fail_msg("$error, in: $source"),
+    }
+}
+
+test "every option in the file, with and without a dash" {
+    let all = Options { labels: .Added, label_root: "s_1", fairness: .Strong, termination: true, done_disjunct: false }
+    expect_options(with_options("(label, labelRoot s_1 sf termination,noDoneDisjunct)"), Options {}, all)
+    expect_options(with_options("(-label -labelRoot s_1, -sf,-termination -noDoneDisjunct)"), Options {}, all)
+    expect_options(with_options("(\n label\n)"), Options {}, Options { labels: .Added })
+    expect_options(with_options("()"), all, all)
+    for (word, fairness) in [("nof", Options.Fairness.None), ("wf", .Weak), ("sf", .Strong), ("wfNext", .WeakNext)] {
+        expect_options(with_options("($word)"), Options {}, Options { fairness })
+        expect_options(with_options("(-$word)"), Options { fairness: .Weak }, Options { fairness })
+    }
+}
+
+test "termination implies weak fairness unless there is another choice" {
+    expect_options(with_options("(termination)"), Options {}, Options { termination: true, fairness: .Weak })
+    expect_options(with_options("(termination nof)"), Options {}, Options { termination: true, fairness: .None })
+    expect_options(with_options("(termination)"), Options { fairness: .Strong }, Options { termination: true, fairness: .Strong })
+    expect_options("--algorithm A { { skip } }", Options { termination: true }, Options { termination: true, fairness: .Weak })
+}
+
+test "options that only change the output files are fine" {
+    expect_options(with_options("(-noold -nocfg -lineWidth 60 version 1.6, -version 1.9)"), Options {}, Options {})
+}
+
+test "the options can be anywhere, and prose about them is not an option" {
+    let algorithm = "--algorithm A { { skip } }"
+    expect_options("PlusCal\n options (label)\n$algorithm", Options {}, Options { labels: .Added })
+    expect_options("$algorithm PlusCal options(label) PlusCal options (sf)", Options {}, Options { labels: .Added })
+    expect_options("The PlusCal options are below. PlusCal options (label) $algorithm", Options {}, Options {})
+    expect_options("PlusCal has optional parts. PlusCal options (label) $algorithm", Options {}, Options { labels: .Added })
+    expect_options("(PlusCal options (label)) $algorithm", Options {}, Options {})
+}
+
+test "a fairness option applies to a process without its own" {
+    let processes = "PlusCal options (sf) --algorithm A { process (p = 1) { a: skip } fair process (q = 1) { b: skip } }"
+    expect_tree(processes, "algorithm A\nfair+ process p = 1\n  a:\n  skip\nfair process q = 1\n  b:\n  skip")
+}
+
+test "option errors" {
+    expect_refused(with_options("(label foo)"), "2:27: the PlusCal option `foo` does not exist in a file")
+    for word in ["reportLabels", "-reportLabels", "nocfg", "noold", "lineWidth", "-help", "--label"] {
+        expect_refused(with_options("($word)"), "2:21: the PlusCal option `$word` does not exist in a file")
+    }
+    for text in ["labelRoot", "labelRoot 1a", "labelRoot a.b", "version", "version x", "version 9.9", "version 1.6666", "-lineWidth", "-lineWidth 59"] {
+        let word = if text.contains(" ") { text.split(" ")[0].clone() } else { text.clone() }
+        expect_refused(with_options("($text)"), "2:21: the PlusCal option `$word` has a missing or invalid value")
+    }
+    expect_refused(with_options("(version 1.5)"), "2:21: the PlusCal option `version 1.5` is not supported")
+    expect_refused(with_options("(version 1.12)"), "2:21: the PlusCal option `version 1.12` is not supported")
+    expect_refused(with_options("(-spec PlusCal)"), "2:21: the PlusCal option `-spec` is not supported")
+    expect_refused(with_options("(myspec PlusCal)"), "2:21: the PlusCal option `myspec` is not supported")
+    expect_refused(with_options("(wf -sf)"), "2:24: the PlusCal option `-sf` follows another fairness option")
+    expect_refused("--algorithm A { { skip } } PlusCal options (label", "1:44: nothing closes this `(`")
+}

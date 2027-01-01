@@ -1,0 +1,9 @@
+/// This manifest keeps the comparison out of `pcal`, because it needs files that a plain
+/// `blood test` does not have.
+Package {
+    name: "pcal"
+    src: "."
+    deps: [Dep { name: "syntax", caps: [] }]
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+}

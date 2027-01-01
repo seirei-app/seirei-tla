@@ -1,0 +1,75 @@
+namespace pcal
+
+priv const BODY: str = "algorithm A { { a: skip } }"
+
+priv fn in_comment(text: str) -> str { "---- MODULE M ----\nEXTENDS Integers\n(* $text *)\nx == 1\n====\n" }
+
+priv fn name_of(source: str) -> str fails { Error } {
+    if parse(source)? is .Some(algorithm) { algorithm.name.text.clone() } else { "" }
+}
+
+test "a file without an algorithm" {
+    for source in ["", "---- MODULE M ----\n====\n", in_comment("-algorithm A"), "---- MODULE M ----\n\\* --algorithm A\nx == \"--algorithm\"\n===="] {
+        std.test.assert_eq_str(source, name_of(source)?, "")
+    }
+}
+
+test "the algorithm can be in a comment, or before or after the module" {
+    for source in [in_comment("--$BODY"), "--$BODY\n---- MODULE M ----\n====", "---- MODULE M ----\n====\n(* --$BODY *)", "text * -----$BODY text"] {
+        std.test.assert_eq_str(source, name_of(source)?, "A")
+    }
+}
+
+test "the first line with a marker has the algorithm, and --algorithm wins in a line" {
+    let second = "algorithm B { { skip } }"
+    std.test.assert_eq_str("two comments", name_of(in_comment("--$BODY *) (* --$second"))?, "A")
+    std.test.assert_eq_str("two lines", name_of(in_comment("--fair $BODY\n--$second"))?, "A")
+    std.test.assert_eq_str("one line", name_of(in_comment("--fair is prose, --$second"))?, "B")
+    expect_refused("--fair process p", "1:8: expected `algorithm`, found `process`")
+    expect_refused("--fair\nis prose\n--$BODY", "2:1: expected `algorithm`, found `is`")
+}
+
+test "the algorithm ends with its comment" {
+    expect_refused(in_comment("--algorithm A { { skip }"), "3:29: expected `}`, found the end of the text that holds the algorithm")
+}
+
+test "nothing after the algorithm matters" {
+    for prose in ["It's \"open", "é ¿ \\q", "\"\\q\"", "end algorithm (", "1 ==== 2"] {
+        std.test.assert_eq_str(prose, name_of("--$BODY $prose")?, "A")
+    }
+    std.test.assert_eq_str("in a comment", name_of(in_comment("--$BODY It's \"open (* a *)"))?, "A")
+}
+
+test "an error of the lexer counts only inside the algorithm" {
+    expect_refused("--algorithm A { { x := 1 ¿ 2 } }", "1:26: this character cannot start a token")
+    expect_refused("--algorithm A {\n { x := \"a\n } }", "2:9: this string has no closing quote on its line")
+    expect_refused("--algorithm A { { print \"\\q\" } }", "1:26: this escape is not valid in a string")
+    expect_refused("--algorithm A { { skip (* } }", "1:24: this comment has no closing `*)`")
+    expect_refused("---- MODULE M ----\n(* --$BODY *)\nx == \"a\n====", "3:6: this string has no closing quote on its line")
+}
+
+test "comments and strings do not change the algorithm" {
+    expect_tree("--algorithm A { (* a; (* b *) *) { \\* c; }
+ a: print \"; (* end\" (* ; *) } }", "algorithm A\nbody\n  a:\n  print \"; (* end\"")
+}
+
+test "a module inside the algorithm is not a silent end" {
+    expect_refused("--algorithm A { {\n==== } }", "2:1: expected a statement, found `====`")
+    expect_refused("--algorithm A { { x := 1\n---- } }", "2:1: expected the end of the expression, found `----`")
+}
+
+test "positions count tabs, wide characters and every kind of line break" {
+    let places: Vec<(str, u64, u64)> = [
+        ("\t--algorithm A {\t{ skip } }", 1, 27),
+        ("--algorithm A {\n\t{ skip } }", 2, 11),
+        ("\r\n\r--algorithm A { { skip } }", 3, 19),
+        ("é 𝒙 --algorithm A { (* é𝒙 *) { skip } }", 1, 34),
+        ("- ---- - --algorithm A { { skip } }", 1, 28),
+    ]
+    for (source, line, column) in places {
+        let .Some(algorithm) = parse(source)? else { return std.test.fail_msg("no algorithm in: $source") }
+        let position = algorithm.added_labels[0].place.position
+        let want = syntax.Position { line, column }
+        std.test.assert_eq_str(source, "$position", "$want")
+    }
+}
