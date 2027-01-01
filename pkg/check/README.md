@@ -28,7 +28,7 @@ provide { std.sys.Host, eval.World.Live, MyListener } {
 
 A state outside of a constraint is generated, but it is not distinct and nothing is explored from it. An action constraint cuts a step in the same way.
 
-`run` refuses a model with a temporal property, `VIEW`, `SYMMETRY`, `_PERIODIC` or `_POSSIBLE`. The event has the code 2156 and names the construct, and the status is 255. Fairness in the specification matters only for a temporal property.
+`run` refuses a model with a temporal property, `VIEW`, `SYMMETRY`, `_PERIODIC` or `_POSSIBLE`. The event has the code 2156 and names the construct, and the status is 255. Fairness in the specification matters only for a temporal property, and `_RL_REWARD` only for a simulation, so neither changes anything here.
 
 ## How a run ends
 
@@ -39,10 +39,10 @@ A state outside of a constraint is generated, but it is not distinct and nothing
 | 11 | Deadlock |
 | 12 | Invariant |
 | 13 | Property of the initial states, or action property |
-| 14 | `Assert` in the next-state relation |
-| 75 | Another error in the initial predicate, the next-state relation, a constraint or an action property. Also a next state without a value for some variable, and a state without a fingerprint. |
+| 14 | `Assert` in the next-state relation, or in a constraint or an action property of a step |
+| 75 | Another error there, and every error in an initial state. Also a next state without a value for some variable, and a state without a fingerprint. |
 | 76 | Error in an invariant |
-| 255 | Error of an operator that TLC has in Java, such as `Head(1)`, in the next-state relation. Also an initial state without a value for some variable, and everything that is refused. |
+| 255 | Error of an operator that TLC has in Java, such as `Head(1)`, in the same places as 14. Also an initial state without a value for some variable, and everything that is refused. |
 
 After an evaluation error TLC generates the next states of the same state again, to learn which expressions were around it. That second pass decides the status, and it can add distinct states. So an error in an invariant is a 76 if the state is known by then, and a 75 if a constraint cuts the state. `replay` does the same.
 
