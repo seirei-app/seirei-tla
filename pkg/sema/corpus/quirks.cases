@@ -9923,6 +9923,72 @@ level	RootPartOfVariable	P	1	-	;n=3,y=3;;;x;
 level	RootPartOfVariable	Whole	1	-	;;;;x;x
 module	Parts	other
 module	RootPartOfVariable	other
+parts/RootPartWithArguments.tla	ok	oracle/quirks/parts/RootPartWithArguments.tla	oracle/quirks/parts	3060
+PartsGiven:3:11	variable	u	PartsGiven:2:10
+PartsGiven:3:13	builtin	=
+PartsGiven:3:18	builtin	\land
+PartsGiven:3:21	local	p	PartsGiven:3:4
+PartsGiven:4:28	variable	u	PartsGiven:2:10
+PartsGiven:4:30	builtin	=
+PartsGiven:4:32	local	i	PartsGiven:4:12
+PartsGiven:4:35	builtin	\land
+PartsGiven:4:38	builtin	TRUE
+PartsGivenOuter:3:36	variable	y	PartsGivenOuter:2:10
+PartsGivenOuter:4:10	builtin	=
+PartsGivenOuter:4:15	builtin	\land
+PartsGivenOuter:4:18	definition	J!Op	PartsGiven:3:1
+PartsGivenOuter:4:18	selection	J!Op	PartsGiven:3:11
+PartsGivenOuter:4:23	builtin	TRUE
+PartsGivenOuter:4:8	variable	y	PartsGivenOuter:2:10
+PartsGivenOuter:5:10	definition	J!Many	PartsGiven:4:1
+PartsGivenOuter:5:10	selection	J!Many	PartsGiven:4:27
+PartsGivenOuter:5:21	builtin	\land
+PartsGivenOuter:5:25	variable	y	PartsGivenOuter:2:10
+PartsGivenOuter:5:27	builtin	=
+PartsGivenOuter:6:11	variable	y	PartsGivenOuter:2:10
+PartsGivenOuter:6:13	builtin	=
+PartsGivenOuter:6:18	builtin	\land
+PartsGivenOuter:6:21	definition	J!Many	PartsGiven:4:1
+PartsGivenOuter:6:21	selection	J!Many	PartsGiven:4:18
+RootPartWithArguments:10:7	definition	Bound	PartsGivenOuter:5:1
+RootPartWithArguments:10:7	selection	Bound	PartsGivenOuter:5:10
+RootPartWithArguments:11:7	definition	Whole	PartsGivenOuter:6:1
+RootPartWithArguments:11:7	selection	Whole	PartsGivenOuter:6:21
+RootPartWithArguments:12:7	definition	N!Whole	PartsGivenOuter:6:1
+RootPartWithArguments:12:7	selection	N!Whole	PartsGivenOuter:6:21
+RootPartWithArguments:6:41	variable	a	RootPartWithArguments:5:10
+RootPartWithArguments:7:7	definition	N!Ob	PartsGivenOuter:4:1
+RootPartWithArguments:7:7	selection	N!Ob	PartsGivenOuter:4:18
+RootPartWithArguments:8:7	definition	N!Bound	PartsGivenOuter:5:1
+RootPartWithArguments:8:7	selection	N!Bound	PartsGivenOuter:5:10
+RootPartWithArguments:9:7	definition	Ob	PartsGivenOuter:4:1
+RootPartWithArguments:9:7	selection	Ob	PartsGivenOuter:4:18
+level	PartsGiven	Many	1	-	u;i=3,u=2;;;u;
+level	PartsGiven	Op	1	3,1,1,,	u;u=2;;;u;
+level	PartsGivenOuter	Bound	1	-	y;y=1;;;y;
+level	PartsGivenOuter	J!Many	1	-	y;i=3,y=1;;;y;
+level	PartsGivenOuter	J!Op	1	3,1,1,,	y;y=1;;;y;
+level	PartsGivenOuter	Ob	1	-	y;y=1;;;y;
+level	PartsGivenOuter	Whole	1	-	y;y=2;;;y;
+level	RootPartWithArguments	Bound	1	-	y;y=1;;;y;
+level	RootPartWithArguments	E1	1	-	a;a=1;;;a;
+level	RootPartWithArguments	E2	1	-	a;a=1;;;a;
+level	RootPartWithArguments	E3	1	-	y;y=1;;;y;
+level	RootPartWithArguments	E4	1	-	y;y=1;;;y;
+level	RootPartWithArguments	E5	0	-	-
+level	RootPartWithArguments	E6	0	-	-
+level	RootPartWithArguments	J!Many	1	-	y;i=3,y=1;;;y;
+level	RootPartWithArguments	J!Op	1	3,1,1,,	y;y=1;;;y;
+level	RootPartWithArguments	N!Bound	1	-	a;a=1;;;a;
+level	RootPartWithArguments	N!J!Many	1	-	a;a=1,i=3;;;a;
+level	RootPartWithArguments	N!J!Op	1	3,1,1,,	a;a=1;;;a;
+level	RootPartWithArguments	N!Ob	1	-	a;a=1;;;a;
+level	RootPartWithArguments	N!Whole	1	-	a;a=1;;;a;
+level	RootPartWithArguments	Ob	1	-	y;y=1;;;y;
+level	RootPartWithArguments	Whole	1	-	y;y=2;;;y;
+module	PartsGiven	other
+module	PartsGivenOuter	other
+module	RootPartWithArguments	other
 proofs/RootArgumentsInDefinitionClause.tla	4003,4005,4200	oracle/quirks/proofs/RootArgumentsInDefinitionClause.tla	oracle/quirks/proofs	158
 4003	RootArgumentsInDefinitionClause:4:3-4:16	proof
 4005	RootArgumentsInDefinitionClause:4:10-4:10	proof

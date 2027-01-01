@@ -1089,10 +1089,10 @@ priv fn without_layers(mut b: Builder, id: Expr.Id, passed: u64) -> Expr.Id fail
 /// Where a selected expression starts. One that another path selected starts where that path does.
 priv fn place_of_target(b: Builder, target: Target, place: Place) -> Place {
     let .Expr { id, layers } = target else { return place }
-    if b.selections.get_view(id.index) is .Some(all) && layers < all.len()
-        && all[all.len() - 1 - layers] is .Whole(path)
-    {
-        return path
+    if b.selections.get_view(id.index) is .Some(all) && layers < all.len() {
+        if all[all.len() - 1 - layers] is .Whole(path) { return path }
+        // The path gave arguments to what it selected, and the call is at its own place.
+        if !b.substituted.contains(id.index) { return place_of(b.spec, id) }
     }
     b.substituted.lookup(id.index) ?? b.instance_parts.lookup(id.index) ?? place_of(b.spec, id)
 }

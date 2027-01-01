@@ -136,6 +136,7 @@ The other operators of those modules are evaluated from their text. Temporal for
 | The next-state relation is only a variable, as in `Next == b` | A Java class cast | One action |
 | An operator that TLC has in Java as the parameter of an action | `<Java Method: ...>` | `<Operator +>` |
 | An expression with an effect that replaces a constant or a variable of an instance, as in `INSTANCE M WITH c <- RandomElement(S)` | A value in `M` that reads `c` twice evaluates it once | It is evaluated at each place that reads `c` |
+| A definition with an effect that an operator of the same instance uses, as `P == PrintT(c)` and `Q == P /\ P` with `INSTANCE M WITH c <- 1` | `I!Q` evaluates `P` each time | `I!P` has no variables, so its value is found once and used again. The values are the same. |
 | The order of variables in a printed state | That of a Java hash table | That of the root module |
 
 Without `prepare`, a message can differ too. An argument outside of the domain of a constant function reads `In applying the function` while that function is not built, and `Attempted to apply function` once it is. TLC builds such functions before it starts, and here that depends on what the arena evaluated before.

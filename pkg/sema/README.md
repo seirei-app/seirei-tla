@@ -107,6 +107,7 @@ An instance has no shadows when nothing that its module exports can bind a state
 | `A(u(_)) == LET I == INSTANCE M IN ...` where `M` declares a variable `u` | Accepted, with `u` left without its argument | `ImplicitOperator` |
 | `F!:` inside the definition of a `RECURSIVE` function `F` | A tree that contains itself | `BadSelection` |
 | `INSTANCE Outer WITH x <- e`, where `Outer` has an `INSTANCE Inner` of its inner module, and only `Inner` mentions `x` | `x` stays | `x` becomes `e` |
+| A `LAMBDA` that ignores its parameter and comes through two instances to an operator parameter under `ENABLED`, and a path that selects a part with that parameter | The argument of the operator parameter can have any level | It can have any level, and also at most the level of a state. We found no specification that only one of the two refuses because of this. |
 | Something above the [limits](#limits) | Accepted up to the memory of the JVM | `TooDeep` or `TooLarge` |
 
 The differences of the [parser](../syntax/README.md) apply too.

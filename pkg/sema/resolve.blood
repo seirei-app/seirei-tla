@@ -765,9 +765,9 @@ priv fn make_shadows(mut b: Builder, instance: Instance.Id, substitutions: Vec<S
     let takes_actions = std.slice.any(exports, { id => binding.contains(id) && takes_values(b.spec, id, binding) })
     for substitution in substitutions {
         let .Variable(id) = substitution.target else { continue }
-        if value_variable(b.spec, substitution) is .Some(value) && (uses.lookup(value) ?? 0) == 1 {
-            if value == id || !takes_actions { continue }
-        }
+        // This holds for `x <- x` too, where both modules extend the one that declares `x`.
+        let is_apart = value_variable(b.spec, substitution) is .Some(value) && (uses.lookup(value) ?? 0) == 1
+        if is_apart && !takes_actions { continue }
         let variable = b.spec.variables[id.index.to_u64()]
         let name = "${b.spec.text(variable.name)}$$${instance.index}"
         let shadow = Variable.Id { index: b.spec.variables.len().to_u32() }

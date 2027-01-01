@@ -106,6 +106,43 @@ test "uses of an instance inside of each other have the values of the module exp
     }
 }
 
+/// A fixture without its first and last line, and with each `from` in it replaced by `to`.
+fn fixture_body(name: str, changes: [(str, str)]) -> str needs { std.sys.Fs }
+    fails { checkout.Outside, std.sys.IoError, std.Malformed, NotFound, Refused }
+{
+    let text = std.sys.Fs.read_text(checkout.file("pkg/sema/oracle/quirks/enabled/$name.tla")?)?
+    for (from, to) in changes {
+        if !text.contains(from) { fail Refused { message: "$name has no $from" } }
+        text = text.replace(from, to)
+    }
+    text[text.find("\n")? + 1..text.find("\n====")?].clone()
+}
+
+/// `EXTENDS` only includes the text of a module, so it is the same whether `Uses` declares its variable or extends the
+/// module that the root extends too. Then the variable stands for itself in the instance, and still has to be another
+/// one where an operator binds it.
+test "uses of an instance have the same values if the module and the root extend the one with the variable" {
+    provide { std.sys.Host } {
+        let uses = [("EXTENDS Naturals\nVARIABLE u", "EXTENDS Naturals, Shared"), ("u'", "x'"), (" u = ", " x = "), ("(u = ", "(x = "), ("WF_u", "WF_x")]
+        let roots = [("EXTENDS Naturals, TLC\nVARIABLE x", "EXTENDS Naturals, TLC, Shared"), ("I == INSTANCE Uses WITH u <- x", "I == INSTANCE Uses"), ("WITH u <- ", "WITH x <- ")]
+        let modules = [
+            ("RootUses", fixture_body("RootUses", roots)?), ("Uses", fixture_body("Uses", uses)?)
+            ("UsesOuter", fixture_body("UsesOuter", [("WITH u <- ", "WITH x <- ")])?), ("Shared", fixture_body("Shared", [])?)
+        ]
+        let root = lab(modules)?
+        allow_composition(mut root.program)
+        for case in USE_CASES {
+            for (name, wanted) in [("${case}Yes", "TRUE"), ("${case}No", "FALSE")] {
+                for x: i32 in 0..3 {
+                    let found = root.value_in(name, [x])?
+                    if found != wanted { dbg("$name at $x: $found") }
+                    assert found == wanted
+                }
+            }
+        }
+    }
+}
+
 /// The value of `E` when `x` is 1, in a module that instantiates `Inner` as `I`.
 fn instance_value(substitution: str, inner: str, expression: str) -> str fails { Refused } {
     let root = "EXTENDS Integers\nVARIABLE x\nI == INSTANCE Inner WITH $substitution\nE == $expression"
