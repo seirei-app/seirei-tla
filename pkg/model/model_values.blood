@@ -1,0 +1,23 @@
+namespace model
+
+/// The model values of a configuration, in the order in which TLC reads them. TLC numbers them in this order, and its
+/// binary format has only the number.
+pub fn model_values(settings: config.Config) -> Vec<str> {
+    let found: Vec<str> = []
+    for definition in settings.constants {
+        if definition.meaning is .Value { arguments, value: result } {
+            for argument in arguments { add_model_values(argument, mut found) }
+            add_model_values(result, mut found)
+        }
+    }
+    found
+}
+
+/// The parser limits how deep sets are inside each other.
+priv fn add_model_values(from: config.Value, mut found: Vec<str>) {
+    match from {
+        .ModelValue(name) => if !found.contains(name) { found.push(name.clone()) }
+        .Set(elements) => for element in elements { add_model_values(element, mut found) }
+        _ => {}
+    }
+}

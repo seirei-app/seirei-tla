@@ -32,6 +32,9 @@ priv linear struct Run {
     /// The states are generated another time after an error.
     priv replaying: bool
     priv traces: Vec<Trace>
+    /// See `Options.load_traces`.
+    priv loaded: Vec<Result<Loaded, str>>
+    priv dump: Dumper
     /// The bytes of the state at hand. It is a field only to use its memory again.
     priv bytes: std.bytes.Bytes
 }
@@ -214,11 +217,13 @@ priv fn is_without_order(error: eval.Error) -> bool {
     }
 }
 
-/// The fingerprint of a state. Like TLC this sorts the values of the state for good.
+/// The fingerprint of a state. Like TLC this sorts the values of the state for good. The level only counts while the search
+/// follows a loaded behavior.
 priv fn fingerprint(
     mut run: Run
     mut bound: model.Model
     state: value.Value
+    level: u64
 ) -> u64 needs { eval.World } fails { Failure } {
     let normal = eval.normalize(bound.program, mut bound.arena, state) catch {
         error => {
@@ -227,6 +232,7 @@ priv fn fingerprint(
         }
     }
     run.bytes.clear()
+    if level_mark(run, level)? is .Some(mark) { run.bytes.push_u64_le(mark.to_u64()) }
     provide { value.Predicates.None } {
         store.encode(mut bound.arena, items_of(bound, normal), bound.strings, mut run.bytes) catch {
             _ => fail Failure { kind: .NoFingerprint, text: "A state has no normal form.", calls: [] }

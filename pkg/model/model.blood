@@ -36,6 +36,8 @@ pub struct Model {
     pub periodic: Option<Part>
     pub rl_reward: Option<Part>
     pub check_deadlock: bool
+    /// See `model_values`.
+    pub model_values: Vec<str>
     pub warnings: Vec<Warning>
 }
 

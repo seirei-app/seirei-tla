@@ -9,8 +9,8 @@ namespace check
 /// How the initial states came to an end.
 priv enum InitialEnd {
     Done
-    /// A violation was reported.
-    Violated(u32)
+    /// A violation was reported, in the state `at`.
+    Violated { code: u32, at: Found }
     /// `at` is the state at hand, if messages name it.
     Failed { failure: Failure, at: Option<Found> }
 }
@@ -37,12 +37,13 @@ priv fn compute_initial(
                 let eval.Error.Kind.Incomplete { state, .. } = error.kind else {
                     return .Failed { failure: failure_of(mut bound, error), at: .None }
                 }
+                let at = Found { state, level: 1, print: 0, at: .None, complete: false }
                 if failed.is_none() {
                     report_problem(INITIAL_STATE, failure_of(mut bound, error).text)?
                     run.tally.initial += 1
-                    return .Violated(INITIAL_STATE)
+                    return .Violated { code: INITIAL_STATE, at }
                 }
-                Found { state, level: 1, print: 0, at: .None, complete: false }
+                at
             }
         }
         let count = run.tally.initial
@@ -62,7 +63,7 @@ priv fn compute_initial(
             }
             std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
         }
-        if violated is .Some(code) { return .Violated(code) }
+        if violated is .Some(code) { return .Violated { code, at: found } }
     }
     failed ?? .Done
 }
@@ -75,11 +76,12 @@ priv fn admit_initial(
 ) -> Option<u32> needs { Board, eval.World, Listener, std.sys.Fs } fails { Failure, std.sys.IoError } {
     let is_new = true
     if is_inside(mut run, mut bound, .None, found)? {
-        let print = fingerprint(mut run, mut bound, found.state)?
+        let print = fingerprint(mut run, mut bound, found.state, found.level)?
         is_new = run.seen.insert(0, print)?
         if is_new {
             run.tally.distinct += 1
             let at = run.states.record(.None, print)?
+            dump_initial(mut run, mut bound, Found { print, ..found })?
             run.enqueue(mut bound, Found { at: .Some(at), print, ..found })?
         }
     }
@@ -110,6 +112,7 @@ priv fn is_inside(
     for i in 0..run.formulas.constraints.len() {
         if !holds(mut run, mut bound, run.formulas.constraints[i], found, .None)? { return false }
     }
+    if !run.loaded.is_empty() && !follows_loaded(run, mut bound, found)? { return false }
     let .Some(before) = from else { return true }
     for i in 0..run.formulas.action_constraints.len() {
         if !holds(mut run, mut bound, run.formulas.action_constraints[i], before, .Some(found))? { return false }

@@ -1,0 +1,158 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/CounterExample.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/_TLCTrace.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/StandardModules/_TLCTrace.tla
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/StandardModules/_JsonTrace.tla
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the record and the postconditions that write it only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// A file with a behavior.
+pub struct TraceFile {
+    pub path: str
+    pub format: TraceFile.Format
+    /// Says nothing when the file is written. TLC does that for the file beside a trace exploration specification.
+    pub is_silent: bool = false
+    /// How many postconditions of the model come before it. TLC writes the file as one of the postconditions, in the order
+    /// of the command line, and the first one that fails ends them.
+    pub after: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum TraceFile.Format {
+    Json
+    /// The format in which TLC writes values for itself, compressed with gzip.
+    Tlc
+}
+
+/// The postcondition that TLC has for a file of the format.
+priv fn TraceFile.Format.operator(format: TraceFile.Format) -> str {
+    match format {
+        .Json => "_JsonTrace"
+        .Tlc => "_TLCTrace"
+    }
+}
+
+/// A behavior that violates something, as `CounterExample` of `TLCExt` has it.
+priv struct Counterexample {
+    /// The fields of each state, and the action that led to it.
+    priv states: Vec<(Fields, Option<u64>)>
+}
+
+/// Writes the files that come right before postcondition `place`. Gives `NO_ERROR`, or the code of the first one that
+/// failed.
+priv fn write_trace_files(
+    run: Run
+    mut bound: model.Model
+    behavior: Counterexample
+    place: u64
+) -> u32 needs { eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    for file in run.options.trace_files {
+        if std.num.min(file.after, bound.postconditions.len()) != place { continue }
+        if (try write_trace_file(run, mut bound, behavior, file)) is .Err(failure) {
+            let title = "Evaluating postcondition ${file.format.operator()} failed."
+            report_problem(POSTCONDITION_FAILED, "$title\nCannot write the behavior to ${file.path}: ${failure.text}")?
+            return POSTCONDITION_FAILED
+        }
+        if file.is_silent { continue }
+        let text = "CounterExample written: ${file.path}"
+        let printed = try value.print(mut bound.arena, text_value(mut bound.arena, bound.strings, text), bound.strings)
+        eval.World.print(value.wrap(printed.ok() ?? text, value.DEFAULT_WIDTH))?
+    }
+    NO_ERROR
+}
+
+priv fn write_trace_file(
+    run: Run
+    mut bound: model.Model
+    behavior: Counterexample
+    file: TraceFile
+) needs { eval.World, std.sys.Fs } fails { Failure } {
+    let whole = counterexample_value(run, mut bound, behavior)?
+    let bytes = provide { value.Predicates.None } {
+        match file.format {
+            .Json => {
+                let text = formats.to_json(mut bound.arena, whole, bound.strings) catch { e => fail unwritable(mut bound, e) }
+                let bytes: Vec<u8> = []
+                bytes.append_copy(std.bytes.of_str(text))
+                bytes
+            }
+            .Tlc => formats.to_binary(mut bound.arena, whole, bound.strings, bound.model_values) catch {
+                e => fail unwritable(mut bound, e)
+            }
+        }
+    }
+    // Only the operator for JSON makes the folder of its file.
+    let folder = std.path.parent(file.path) ?? ""
+    if file.format == .Json && folder != "" {
+        std.sys.Fs.make_dir_all(folder) catch { e => fail plain_failure(std.sys.IoKind.message(e.kind)) }
+    }
+    write_file(file.path, bytes) catch { e => fail plain_failure(std.sys.IoKind.message(e.kind)) }
+}
+
+priv fn unwritable(mut bound: model.Model, error: formats.Unwritable) -> Failure {
+    plain_failure(error.message(mut bound.arena, bound.strings))
+}
+
+/// Writes a file that everybody can read.
+priv fn write_file(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+}
+
+/// `[counterexample |-> CounterExample, vars |-> vars]`, where `vars` are the fields of all states.
+priv fn counterexample_value(
+    run: Run
+    mut bound: model.Model
+    behavior: Counterexample
+) -> value.Value needs { eval.World } fails { Failure } {
+    let names: Vec<value.Value> = []
+    let states: Vec<value.Value> = []
+    let steps: Vec<value.Value> = []
+    for i in 0..behavior.states.len() {
+        let (shown, action) = behavior.states[i]
+        let fields: Vec<(str, value.Value)> = []
+        for (name, held) in shown.items {
+            let .Some(known) = held else { fail plain_failure("The variable $name has no value.") }
+            build_lazy_parts(mut bound, known)?
+            fields.push((name.clone(), known))
+            names.push(text_value(mut bound.arena, bound.strings, name))
+        }
+        let state = record(mut bound.arena, bound.strings, fields)
+        states.push(bound.arena.tuple([bound.arena.int(i.to_i32() + 1), state]))
+        if i == 0 { continue }
+        let made = if action is .Some(at) { described_action(bound, run.actions[at]) } else { unknown_action() }
+        steps.push(bound.arena.tuple([states[i - 1], described_value(mut bound.arena, bound.strings, made), states[i]]))
+    }
+    let graph = record(mut bound.arena, bound.strings, [
+        ("action", bound.arena.set(steps)), ("state", bound.arena.set(states))
+    ])
+    record(mut bound.arena, bound.strings, [("counterexample", graph), ("vars", bound.arena.set(names))])
+}
+
+/// Builds the sets and functions in `v` that are not built yet, so that nothing needs an evaluator afterwards. It leaves
+/// the other parts in the order in which they are written.
+priv fn build_lazy_parts(mut bound: model.Model, v: value.Value) needs { eval.World } fails { Failure } {
+    let waiting = [v].to_vec()
+    while waiting.try_pop() is .Some(part) {
+        if bound.arena.is_open_function(part) || bound.arena.view(part) is .Lazy { .. } {
+            eval.sort(bound.program, mut bound.arena, part) catch { error => fail failure_of(mut bound, error) }
+            continue
+        }
+        match bound.arena.view(part) {
+            .Set { len } | .Tuple { len } | .Record { len } | .Range { len, .. } => {
+                for i in 0..len { waiting.push(bound.arena.item(part, i)) }
+            }
+            .Function { len } => {
+                for i in 0..len {
+                    waiting.push(bound.arena.key(part, i))
+                    waiting.push(bound.arena.item(part, i))
+                }
+            }
+            _ => {}
+        }
+    }
+}

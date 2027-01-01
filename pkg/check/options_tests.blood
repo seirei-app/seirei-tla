@@ -1,0 +1,100 @@
+// What the new options do where TLC has no answer, or another one on purpose.
+namespace check
+
+const COUNTER: str = "VARIABLE x\nInit == x \\in {0, 1}\nNext == x < 3 /\\ x' = x + 1\nSmall == x < 2\nNowhere == FALSE /\\ x = 0"
+
+/// What a run with these options reports, and the files that it leaves in `/out` and in its folder.
+fn run_with_files(settings: str, options: Options, files: [(str, str)]) -> str fails { Broken } {
+    provide { std.sys.MemFs, Notes.Live, Noted, Quiet } {
+        try {
+            std.sys.Fs.make_dir_all("/spec")?
+            std.sys.Fs.make_dir_all("/out")?
+            std.sys.write_text("/spec/M.tla", "---- MODULE M ----\nEXTENDS Integers\n$COUNTER\n====\n")?
+            for (path, text) in files { std.sys.write_text(path, text)? }
+            let spec = sema.load("/spec/M.tla", []) catch { e => fail Broken { reason: "sema: $e" } }
+            let parsed = config.parse(std.bytes.of_str(settings)) catch { e => fail Broken { reason: "config: $e" } }
+            let bound = model.bind(move spec, parsed) catch { e => fail Broken { reason: "model: $e" } }
+            let answer = match try run(mut bound, options) {
+                .Ok(summary) => "${summary.status}"
+                .Err(error) => "cannot use ${error.path}"
+            }
+            let left: Vec<str> = []
+            for folder in ["/out", options.folder.clone()] {
+                if !std.sys.Fs.exists(folder)? { continue }
+                for entry in std.sys.Fs.list(folder)? { left.push("$folder/${entry.name}") }
+            }
+            "$answer\n${Notes.all()}files: ${std.text.join(left, " ")}"
+        } catch {
+            Broken { reason } => fail Broken { reason }
+            std.sys.IoError { path, .. } => fail Broken { reason: "file system: $path" }
+        }
+    }
+}
+
+const PLAIN: str = "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\n"
+
+fn loading(path: str, format: TraceFile.Format) -> Options {
+    Options { load_traces: [TraceFile { path: path.clone(), format }], ..DEFAULT }
+}
+
+test "a dump in the folder of the run stays there alone" {
+    let options = Options { dump: .Some(Dump { path: "$METADIR/states.dot", format: .Dot(DotOptions { snapshot: true }) }), ..DEFAULT }
+    let answer = run_with_files(PLAIN, options, [])?
+    assert answer.starts_with("0\n")
+    assert answer.ends_with("files: /run/states/states.dot /run/states/states_snapshot.dot")
+}
+
+test "a dump that cannot be written ends the run with its path" {
+    let options = Options { dump: .Some(Dump { path: "/nowhere/states.dump", format: .Plain }), ..DEFAULT }
+    assert run_with_files(PLAIN, options, [])?.starts_with("cannot use /nowhere/states.dump\n")
+}
+
+test "a dump after a violation in an initial state is whole" {
+    let options = Options { dump: .Some(Dump { path: "/out/states.dot", format: .Dot(DotOptions {}) }), ..DEFAULT }
+    let answer = run_with_files("INIT Init\nNEXT Next\nINVARIANT Nowhere\n", options, [])?
+    assert answer.starts_with("12\n") && answer.ends_with("files: /out/states.dot")
+}
+
+test "the ending of a dump is added once" {
+    assert dump_path("a", .Plain) == "a.dump" && dump_path("a.dump", .Plain) == "a.dump"
+    assert dump_path("a.dump", .Dot(DotOptions {})) == "a.dump.dot" && dump_path("b.dot", .Dot(DotOptions {})) == "b.dot"
+}
+
+test "a broken behavior never passes, also when there is no state to compare" {
+    let nothing = "INIT Nowhere\nNEXT Next\n"
+    let answer = run_with_files(nothing, loading("/out/a.json", .Json), [("/out/a.json", "{")])?
+    assert answer.starts_with("255\n1000 Cannot read a behavior from /out/a.json: this is not JSON")
+    for (path, format) in [("/out/b.json", TraceFile.Format.Json), ("/out/b.bin", TraceFile.Format.Tlc)] {
+        let missing = run_with_files(PLAIN, loading(path, format), [])?
+        assert missing.starts_with("75\n") && missing.contains("Cannot read a behavior from $path")
+        assert run_with_files(nothing, loading(path, format), [])?.starts_with("255\n")
+    }
+}
+
+test "a part of a behavior that no state would meet is refused too" {
+    for text in [
+        "{\"counterexample\":{\"state\":[[1,{\"x\":0}],7],\"action\":[]},\"vars\":[\"x\"]}"
+        "{\"counterexample\":{\"state\":{\"a\":1},\"action\":[]},\"vars\":[\"x\"]}"
+        "{\"counterexample\":{\"state\":[[\"a\",{\"x\":0}]],\"action\":[]},\"vars\":[\"x\"]}"
+        "{\"counterexample\":{\"state\":[],\"action\":[]},\"vars\":[1]}"
+        "{\"counterexample\":{\"state\":[],\"action\":[]},\"vars\":{}}"
+        "[]"
+    ] {
+        let answer = run_with_files(PLAIN, loading("/out/a.json", .Json), [("/out/a.json", text.clone())])?
+        assert answer.starts_with("75\n")
+    }
+}
+
+test "a file for a behavior that cannot be written fails a postcondition, and no file is left" {
+    let options = Options { trace_files: [TraceFile { path: "/nowhere/a.bin", format: .Tlc }, TraceFile { path: "/out/b.json", format: .Json }], ..DEFAULT }
+    let answer = run_with_files("INIT Init\nNEXT Next\nINVARIANT Small\n", options, [])?
+    assert answer.starts_with("12\n")
+    assert answer.contains("2405 Evaluating postcondition _TLCTrace failed. | Cannot write the behavior to /nowhere/a.bin: ")
+    assert answer.ends_with("files: ")
+}
+
+test "a silent file says nothing" {
+    let options = Options { trace_files: [TraceFile { path: "/out/a.bin", format: .Tlc, is_silent: true }], ..DEFAULT }
+    let answer = run_with_files("INIT Init\nNEXT Next\nINVARIANT Small\n", options, [])?
+    assert !answer.contains("CounterExample") && answer.ends_with("files: /out/a.bin")
+}

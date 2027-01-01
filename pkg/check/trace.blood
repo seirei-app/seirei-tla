@@ -102,6 +102,8 @@ priv fn print_step(
     shown: Fields
     previous: Option<Fields>
 ) needs { eval.World, Listener } fails { Failure, std.sys.IoError } {
+    // TLC shows the fingerprint too, which fails if a loaded behavior says nothing about what comes after its end.
+    level_mark(run, number)?
     let text = print_fields(mut bound, shown, if run.options.only_changes { previous } else { .None })?
     let action = if step.action is .Some(i) { run.labels[i].clone() } else { "<Initial predicate>" }
     Listener.report(.BehaviorState { number, action, state: text })?
@@ -157,7 +159,7 @@ priv fn initial_by_fingerprint(
         run.look(0, 0)
         let next = search.next(bound.program, mut bound.arena) catch { error => fail failure_of(mut bound, error) }
         let .Some(state) = next else { break }
-        if result.is_none() && fingerprint(mut run, mut bound, state)? == print {
+        if result.is_none() && fingerprint(mut run, mut bound, state, 1)? == print {
             result = .Some(Found { state, level: 1, print, at: .None, complete: true })
         }
     }
@@ -174,7 +176,7 @@ priv fn step_by_fingerprint(
     for i in 0..run.actions.len() {
         for reached in states_of(mut run, mut bound, run.actions[i], from)? {
             let found = reached.found
-            if found.complete && fingerprint(mut run, mut bound, found.state)? == print {
+            if found.complete && fingerprint(mut run, mut bound, found.state, found.level)? == print {
                 return Step { found: Found { print, ..found }, action: .Some(i) }
             }
         }
@@ -230,24 +232,27 @@ priv fn step_to(
 }
 
 /// Checks the postconditions after a violation. What they give does not change how the run ends, but they can print.
-/// Before that TLC builds the behavior another time, and evaluates the ALIAS in each state of it.
+/// Before that TLC builds the behavior another time, and evaluates the ALIAS in each state of it. Only the behavior of the
+/// first error, where `is_first`, goes to files.
 priv fn recheck_postconditions(
     mut run: Run
     mut bound: model.Model
     from: Found
     next: Option<Found>
+    is_first: bool
 ) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    let behavior = Counterexample { states: [] }
     try {
         let steps = behavior_to(mut run, mut bound, from, next)?
         for i in 0..steps.len() {
             let after = if i + 1 < steps.len() { steps[i + 1].found } else { steps[i].found }
-            let _ = alias(mut run, mut bound, steps[i].found, after)?
+            behavior.states.push((alias(mut run, mut bound, steps[i].found, after)?, steps[i].action))
         }
     } catch {
         Failure { .. } => return
         std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
     }
-    let _ = check_postconditions(mut run, mut bound)?
+    let _ = check_postconditions(mut run, mut bound, if is_first { .Some(behavior) } else { .None })?
 }
 
 priv fn behavior_to(
@@ -272,12 +277,19 @@ priv fn behavior_to(
     steps
 }
 
-/// Gives the code of the first postcondition that does not hold, or `NO_ERROR`.
+/// Gives the code of the first postcondition that does not hold, or `NO_ERROR`. `behavior` goes to the files of
+/// `Options.trace_files`, each of which is a postcondition for TLC.
 priv fn check_postconditions(
     mut run: Run
     mut bound: model.Model
-) -> u32 needs { Board, eval.World, Listener } fails { std.sys.IoError } {
-    for i in 0..bound.postconditions.len() {
+    behavior: Option<Counterexample>
+) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    for i in 0..=bound.postconditions.len() {
+        if behavior is .Some(known) {
+            let code = write_trace_files(run, mut bound, known, i)?
+            if code != NO_ERROR { return code }
+        }
+        if i == bound.postconditions.len() { break }
         let formula = formula_of(bound.postconditions[i])
         let title = "${bound.postconditions[i].name} at ${eval.place_text(bound.program, formula.place)}"
         run.look(0, 0)

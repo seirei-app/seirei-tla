@@ -1,0 +1,192 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/StandardModules/_TLCTrace.tla
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/StandardModules/_JsonTrace.tla
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/_TLCTrace.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the constraint and the view for a loaded trace only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// A behavior from a file, which a search follows. Its values were made before `Run.mark`, so they stay.
+priv struct Loaded {
+    priv format: TraceFile.Format
+    /// The number and the variables of each state, in the order of the file.
+    priv states: Vec<(i32, value.Value)>
+    /// The variables that the specification has too, in TLC's order: the place among the variables of the root, and the name.
+    priv variables: Vec<(u32, value.Value)>
+    /// The level that a level after the last state stands for, as it closes a lasso.
+    priv lasso: Result<i32, str>
+}
+
+/// Reads the files of `Options.load_traces`. A file that cannot be used is an error in the first state that is looked at,
+/// as in TLC.
+priv fn load_traces(
+    options: Options
+    mut bound: model.Model
+) -> Vec<Result<Loaded, str>> needs { eval.World, std.sys.Fs } {
+    let loaded: Vec<Result<Loaded, str>> = []
+    for file in options.load_traces {
+        loaded.push(match try load_trace(file, mut bound) {
+            .Ok(one) => .Ok(one)
+            .Err(failure) => .Err("Cannot read a behavior from ${file.path}: ${failure.text}")
+        })
+    }
+    loaded
+}
+
+priv fn load_trace(
+    file: TraceFile
+    mut bound: model.Model
+) -> Loaded needs { eval.World, std.sys.Fs } fails { Failure } {
+    let bytes = std.sys.Fs.read(file.path) catch { e => fail plain_failure(std.sys.IoKind.message(e.kind)) }
+    let result = match file.format {
+        .Json => try formats.from_json(mut bound.arena, bound.strings, bytes) { text => eval.World.number(text) }
+        .Tlc => try formats.from_binary(mut bound.arena, bound.strings, bytes, bound.model_values) { text => eval.World.number(text) }
+    }
+    let whole = match result {
+        .Ok(found) => found
+        .Err(e) => fail plain_failure("${e.reason}, at ${e.place}")
+    }
+    let graph = field_of(mut bound, whole, "counterexample")?
+    let listed = field_of(mut bound, graph, "state")?
+    let states: Vec<(i32, value.Value)> = []
+    for pair in members_of(bound, listed, "state")? {
+        let .Tuple { len } = bound.arena.view(pair) else { fail plain_failure("An element of state is no pair.") }
+        if len < 2 { fail plain_failure("An element of state is no pair.") }
+        let .Int { value: level } = bound.arena.view(bound.arena.item(pair, 0)) else {
+            fail plain_failure("An element of state has no number.")
+        }
+        states.push((level, bound.arena.item(pair, 1)))
+    }
+    let names = field_of(mut bound, whole, "vars")?
+    let members = members_of(bound, names, "vars")?
+    let variables = shared_variables(mut bound, members)?
+    let lasso: Result<i32, str> = match try lasso_of(mut bound, graph) {
+        .Ok(level) => .Ok(level)
+        .Err(failure) => .Err("Cannot use the behavior in ${file.path}: ${failure.text}")
+    }
+    Loaded { format: file.format, states, variables, lasso }
+}
+
+priv fn field_of(mut bound: model.Model, holder: value.Value, name: str) -> value.Value fails { Failure } {
+    if bound.arena.view(holder) is .Record { len } {
+        for i in 0..len {
+            if bound.arena.text(bound.arena.field(holder, i), bound.strings) == name { return bound.arena.item(holder, i) }
+        }
+    }
+    let shown = (try value.print(mut bound.arena, holder, bound.strings)).ok() ?? ""
+    fail plain_failure("Attempted to access nonexistent field '$name' of record\n$shown")
+}
+
+/// The elements of a set, or what JSON makes of one, a tuple.
+priv fn members_of(bound: model.Model, holder: value.Value, name: str) -> Vec<value.Value> fails { Failure } {
+    match bound.arena.view(holder) {
+        .Set { len } | .Tuple { len } => [bound.arena.item(holder, i) for i in 0..len]
+        _ => fail plain_failure("The field $name is no list.")
+    }
+}
+
+priv fn shared_variables(
+    mut bound: model.Model
+    names: Vec<value.Value>
+) -> Vec<(u32, value.Value)> fails { Failure } {
+    let set = bound.arena.set(names)
+    let sorted = provide { value.Predicates.None } { (try value.sorted_elements(mut bound.arena, set)).ok() }
+    let .Some(.Some(ordered)) = sorted else { fail plain_failure("The names in vars do not compare.") }
+    let variables = bound.spec.modules[bound.spec.root.index.to_u64()].variables
+    let found: Vec<(u32, value.Value)> = []
+    for name in ordered {
+        let .Str { name: text } = bound.arena.view(name) else { fail plain_failure("The field vars holds something other than names.") }
+        for i in 0..variables.len() {
+            if bound.spec.name(.Variable(variables[i])) == bound.arena.text(text, bound.strings) { found.push((i.to_u32(), name)) }
+        }
+    }
+    found
+}
+
+/// The level where the edge ends that closes a lasso, or 0 if the behavior has none.
+priv fn lasso_of(mut bound: model.Model, graph: value.Value) -> i32 fails { Failure } {
+    let edges = field_of(mut bound, graph, "action")?
+    for edge in members_of(bound, edges, "action")? {
+        let from = level_at(bound, edge, 0)?
+        let to = level_at(bound, edge, 2)?
+        if to <= from { return to }
+    }
+    0
+}
+
+priv fn level_at(bound: model.Model, edge: value.Value, at: u32) -> i32 fails { Failure } {
+    if bound.arena.view(edge) is .Tuple { len: 3 } {
+        let state = bound.arena.item(edge, at)
+        if bound.arena.view(state) is .Tuple { len } && len > 0 && bound.arena.view(bound.arena.item(state, 0)) is .Int { value: level } {
+            return level
+        }
+    }
+    fail plain_failure("An element of action is no step between two states.")
+}
+
+/// The state that the file has for a level. JSON has the place in the list, and TLC's format a set of numbered states.
+priv fn states_at(loaded: Loaded, level: u64) -> Vec<value.Value> {
+    match loaded.format {
+        .Json => if level >= 1 && level <= loaded.states.len() { [loaded.states[level - 1].1] } else { [] }
+        .Tlc => [state for (number, state) in loaded.states if number.to_i64() == level.to_i64()]
+    }
+}
+
+/// Whether `found` agrees with every loaded behavior. Where a behavior has no state for the level, every state does.
+priv fn follows_loaded(run: Run, mut bound: model.Model, found: Found) -> bool needs { eval.World } fails { Failure } {
+    for one in run.loaded { if !agrees_with(one, mut bound, found)? { return false } }
+    true
+}
+
+priv fn agrees_with(one: Result<Loaded, str>, mut bound: model.Model, found: Found) -> bool needs { eval.World } fails { Failure } {
+    let loaded = match one {
+        .Ok(known) => known
+        .Err(text) => fail plain_failure(text)
+    }
+    for state in states_at(loaded, found.level) {
+        for (slot, name) in loaded.variables {
+            let wanted = variable_in(mut bound, state, name)?
+            let held = bound.arena.item(found.state, slot)
+            if !(eval.equal(bound.program, mut bound.arena, held, wanted) catch { error => fail failure_of(mut bound, error) }) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Where TLC has the constraint for a loaded behavior.
+priv fn constraint_place(format: TraceFile.Format) -> str {
+    match format {
+        .Json => "line 41, col 5 to line 66, col 53 of module _JsonTrace"
+        .Tlc => "line 56, col 5 to line 75, col 49 of module _TLCTrace"
+    }
+}
+
+priv fn variable_in(mut bound: model.Model, state: value.Value, name: value.Value) -> value.Value fails { Failure } {
+    let .Str { name: text } = bound.arena.view(name) else { fail plain_failure("A variable has no name.") }
+    field_of(mut bound, state, bound.arena.text(text, bound.strings).to_owned())?
+}
+
+/// What makes states of different levels differ while a search follows a behavior, or nothing if it follows none. As in
+/// TLC only the first file counts.
+priv fn level_mark(run: Run, level: u64) -> Option<i64> fails { Failure } {
+    if run.loaded.is_empty() { return .None }
+    let loaded = match run.loaded[0] {
+        .Ok(known) => known
+        .Err(text) => fail plain_failure(text)
+    }
+    if !states_at(loaded, level).is_empty() { return .Some(level.to_i64()) }
+    match loaded.lasso {
+        .Ok(target) => .Some(target.to_i64())
+        .Err(text) => fail plain_failure(text)
+    }
+}
+
+/// The first file that could not be used. A search that never looks at a state does not meet it, and must not pass.
+priv fn loading_error(run: Run) -> Option<str> {
+    for one in run.loaded { if one is .Err(text) { return .Some(text.clone()) } }
+    .None
+}

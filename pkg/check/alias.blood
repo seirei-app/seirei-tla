@@ -45,14 +45,34 @@ priv fn alias(
     let .Some(part) = bound.alias else { return plain }
     run.look(now.level, next.level)
     let root = eval.Root.Definition(part.formula)
-    let found = eval.evaluate_step(bound.program, mut bound.arena, root, now.state, next.state) catch {
-        error => {
+    let result = try eval.evaluate_step(bound.program, mut bound.arena, root, now.state, next.state)
+    fields_of_alias(mut bound, plain, result)?
+}
+
+/// The ALIAS in a state alone. One that needs the next state fails there, as in TLC.
+priv fn state_alias(mut run: Run, mut bound: model.Model, now: Found) -> Fields needs { Board, eval.World } fails { Failure } {
+    let plain = plain_fields(bound, now)
+    let .Some(part) = bound.alias else { return plain }
+    run.look(now.level, now.level + 1)
+    let result = try eval.evaluate(bound.program, mut bound.arena, .Definition(part.formula), .Some(now.state))
+    fields_of_alias(mut bound, plain, result)?
+}
+
+priv fn fields_of_alias(
+    mut bound: model.Model
+    plain: Fields
+    result: Result<value.Value, eval.Error>
+) -> Fields needs { eval.World } fails { Failure } {
+    let found = match result {
+        .Ok(known) => known
+        .Err(error) => {
             let text = failure_of(mut bound, error).text
-            plain.items.push((ALIAS_ERROR_FIELD.clone(), .Some(text_value(mut bound.arena, bound.strings, text))))
-            return plain
+            let items = plain.items.clone()
+            items.push((ALIAS_ERROR_FIELD.clone(), .Some(text_value(mut bound.arena, bound.strings, text))))
+            return Fields { items, is_alias: false }
         }
     }
-    let .Some(items) = fields_of(mut bound, found)? else { return plain }
+    let .Some(items) = fields_of(mut bound, found)? else { return Fields { items: plain.items.clone(), is_alias: false } }
     Fields { items, is_alias: true }
 }
 

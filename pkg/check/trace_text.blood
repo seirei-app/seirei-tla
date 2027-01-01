@@ -1,0 +1,23 @@
+namespace check
+
+/// Whether the behavior ends with a state that lacks a value for some variable. `texts` does not have that state.
+pub fn Trace.ends_incomplete(t: Trace) -> bool { t.last_is_incomplete }
+
+/// The variables of each state in the order of the root module, with their values as TLA+ expressions on one line.
+///
+/// `bound` is the model of the run that gave the behavior.
+pub fn Trace.texts(t: Trace, mut bound: model.Model) -> Vec<Vec<(str, str)>> needs { eval.World } fails { std.Malformed } {
+    let states: Vec<Vec<(str, str)>> = []
+    for bytes in t.states {
+        let state = read_state(mut bound, bytes)?
+        let found = Found { state, level: 1, print: 0, at: .None, complete: true }
+        let texts: Vec<(str, str)> = []
+        for (name, held) in plain_fields(bound, found).items {
+            let .Some(known) = held else { fail std.Malformed { at: states.len() } }
+            let text = eval.print(bound.program, mut bound.arena, known, bound.strings) catch { _ => fail std.Malformed { at: states.len() } }
+            texts.push((name.clone(), text))
+        }
+        states.push(texts)
+    }
+    states
+}

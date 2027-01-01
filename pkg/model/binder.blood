@@ -156,6 +156,7 @@ priv fn finish(move b: Binder) -> Model fails { Error } {
         periodic: parts.periodic
         rl_reward: parts.rl_reward
         check_deadlock: b.settings.check_deadlock ?? true
+        model_values: model_values(b.settings)
         warnings: parts.warnings
     }
 }
