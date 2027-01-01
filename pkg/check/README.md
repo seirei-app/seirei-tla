@@ -127,6 +127,7 @@ These are not in the corpus:
 | A warning about an `EXCEPT` outside the domain, and the other warnings of an evaluation | Printed | Nothing |
 | An error in `A` of `[A]_v` or `<<A>>_v` in a step that does not change `v` | It can evaluate `A` there | Nothing evaluates it |
 | An error in a predicate of a temporal property that another predicate next to it makes irrelevant | Its tableau can leave the predicate out in such a state | It is an error, because each predicate is evaluated in each state |
+| The warning that a violation by stuttering may come from missing fairness | It depends on the disjunct of the negated formula that was found | It depends on the whole property. So a property that joins several parts can have the warning where TLC has none, or the other way around. |
 | An action below another temporal operator than `[]<>` or `<>[]`, and `<=>` between temporal formulas | Refused, 2214 and 2213 | Checked |
 | `RandomElement` in a constant definition | Starts from the seed | Starts from 0, because `model` evaluates those before it knows a seed |
 

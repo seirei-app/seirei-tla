@@ -46,8 +46,11 @@ priv fn surely_violates(claims: Claims, property: u64, states: [u64]) -> bool {
 
 priv fn random_state_property(mut random: std.rand.Rng, mut claims: Claims) -> u64 {
     let property = random_claim(mut random, mut claims, 3)
-    for node in mut claims.nodes {
-        if node is .Action(_) || node is .Fair(_) { node = .State(random.below(3)) }
+    // Only the states of a beginning are known here, so an action or a fairness condition in it decides nothing.
+    if random.below(2) == 0 {
+        for node in mut claims.nodes {
+            if node is .Action(_) || node is .Fair(_) { node = .State(random.below(3)) }
+        }
     }
     if random.below(2) == 0 { claim(mut claims, .Always(property)) } else { property }
 }
@@ -145,7 +148,7 @@ priv fn search_for(write: (mut Claims) -> u64) -> Option<Prefixes> fails { TooLa
     Automaton.new(formulas, made[property], Limits.DEFAULT)?.prefixes()
 }
 
-test "only a formula over states without fairness has a search for beginnings" {
+test "a formula that only a whole behaviour or a step can violate has no search for beginnings" {
     assert search_for({ claims => never(mut claims, .State(P)) })? is .Some(_)
     assert search_for({ claims => never(mut claims, .Action(A)) })? is .None
     assert search_for({ claims => property_claim(mut claims, .Reaches) })? is .None
@@ -156,6 +159,30 @@ test "only a formula over states without fairness has a search for beginnings" {
         claim(mut claims, .Implies(fair, absent))
     })?
     assert under_fairness is .None
+    let under_recurrence = search_for({ claims =>
+        let often = property_claim(mut claims, .Recurs)
+        let absent = never(mut claims, .State(P))
+        claim(mut claims, .Implies(often, absent))
+    })?
+    assert under_recurrence is .None
+}
+
+test "a beginning is found in the part of a formula that needs no step" {
+    for needs_fairness in [false, true] {
+        let search = search_for({ claims =>
+            let absent = never(mut claims, .State(P))
+            let other = if needs_fairness {
+                claim(mut claims, .Fair(Condition { strong: false, enabled: READY_A, action: A }))
+            } else {
+                never(mut claims, .Action(A))
+            }
+            claim(mut claims, .All([absent, other]))
+        })?
+        let .Some(prefixes) = search else { fail NotFound {} }
+        prefixes.add_initial(0)
+        assert prefixes.explore(0, [], [1]) is .None
+        assert prefixes.explore(1, [StatePredicate { id: P }], []) == .Some([0, 1])
+    }
 }
 
 test "the search for beginnings gives up at the limit of the product" {

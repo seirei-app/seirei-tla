@@ -5,7 +5,8 @@ namespace temporal
 pub struct Automaton {
     priv tableau: Tableau
     priv goals: Vec<Goal>
-    priv fairness_count: u64
+    /// How many of the goals the formula itself asks of every violation.
+    priv cycle_conditions: u64
     /// A graph has to declare this many predicates of each kind.
     priv state_predicates: u64
     priv action_predicates: u64
@@ -18,12 +19,12 @@ pub struct Automaton {
 /// `implies(all([weak_fair(e, a), strong_fair(f, b)]), property)`. Conditions in that place do not
 /// make the automaton larger.
 pub fn Automaton.new(formulas: Formulas, formula: Formula, limits: Limits) -> Automaton fails { TooLarge } {
-    let Violation { terms, conjuncts, fairness } = violation_of(formulas, formula)
+    let Violation { terms, conjuncts, fairness, recurring } = violation_of(formulas, formula)
     let tableau = build_tableau(terms, conjuncts, limits.tableau)?
     let automaton = Automaton {
-        goals: goals_of(tableau, fairness)
+        goals: goals_of(tableau, fairness, recurring)
         tableau
-        fairness_count: fairness.len()
+        cycle_conditions: fairness.len() + recurring.len()
         state_predicates: 0
         action_predicates: 0
         product_limit: limits.product

@@ -26,7 +26,7 @@ A case is a `.cfg`. A line `\* MODULE Other` names its module. Without it, the m
 | `Registers*` | 8 | Registers that `ASSUME`, `Init` and `Next` write. Printing a trace writes them again. |
 | `Exit*` | 17 | `TLCSet("exit", TRUE)` in each place |
 | `Values*` | 71 | How a value is written after it went through the queue of states |
-| `Live*` | 127 | Temporal properties and fairness. The next table divides them. |
+| `Live*` | 137 | Temporal properties and fairness. The next table divides them. |
 
 In `Errors*` the configuration replaces the operator `Bad`, and the error comes when `x` is 2. The last part of the name is the class, and the part before it is the place. Recursion without end is not a case, because its message depends on the size of the Java stack.
 
@@ -39,6 +39,8 @@ In `Errors*` the configuration replaces the operator `Bad`, and the error comes 
 | `LiveForms*` | 25 | 0, 13 | `[]`, `<>`, `~>`, `WF_`, `SF_`, `[]<><<A>>_v`, `<>[][A]_v`, `\A` and `\E` over constant sets, `IF`, `LET`, labels, `ENABLED`, recursive operators and nesting. Most are violated by stuttering, and hold in the case of the same name with `Fair`. |
 | `LiveSafety*` | 5 | 12, 13 | `[]P` and `[][A]_v` are violated by a behavior that is not fair, also as a conjunct of a temporal property |
 | `LivePrefix*` | 11 | 0, 11, 12, 13 | A finite beginning violates the property. Without fairness the search ends there with 12, and with fairness it ends with 13 and a lasso. |
+| `LiveMixed*` | 6 | 12, 13 | A finite beginning violates one part of a property whose other part needs steps or a cycle |
+| `LiveMany*` | 4 | 0, 13 | Fourteen conditions `[]<>p`, as an assumption, as a premise and as the negation of a property |
 | `LiveSpec*` | 10 | 0, 13 | Temporal conjuncts of the `SPECIFICATION` other than `WF_` and `SF_`, conjuncts that no behavior meets, and fairness without a property |
 | `LiveConstant*` | 6 | 0, 12, 13, 77 | Formulas that their constants decide. Only some of them are a tautology for TLC (77). |
 | `LiveRefused*` | 5 | 255 | `-+->`, `\EE`, `\AA`, `CASE`, and a bound that is not constant |

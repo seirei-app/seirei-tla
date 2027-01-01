@@ -4,6 +4,8 @@ priv struct Violation {
     priv terms: Terms
     priv conjuncts: Vec<u64>
     priv fairness: Vec<Fairness>
+    /// What has to come back again and again.
+    priv recurring: Vec<Literal>
 }
 
 priv struct Terms { priv known: Map<Term, ()> }
@@ -38,7 +40,7 @@ priv struct Demand { priv holds: bool, priv fails: bool }
 priv fn violation_of(formulas: Formulas, formula: Formula) -> Violation {
     let terms = Terms { known: Map.new() }
     let polars = normalise(formulas, formula, mut terms)
-    let violation = Violation { terms, conjuncts: [], fairness: [] }
+    let violation = Violation { terms, conjuncts: [], fairness: [], recurring: [] }
     let demands = Vec.filled(formula.index + 1, Demand { holds: false, fails: false })
     demands[formula.index].fails = true
     let at = formula.index + 1
@@ -48,7 +50,37 @@ priv fn violation_of(formulas: Formulas, formula: Formula) -> Violation {
         if demand.holds { split_true(formulas, at, polars, mut demands, mut violation) }
         if demand.fails { split_false(formulas, at, polars, mut demands, mut violation) }
     }
+    violation.take_cycle_conditions()
     violation
+}
+
+/// Takes what only a cycle decides out of the conjuncts, because each of them would double the automaton. `[]<>p` with a
+/// literal `p` becomes a condition on the cycle, as fairness is. `<>[]p /\ <>[]q` becomes `<>[](p /\ q)`.
+priv fn Violation.take_cycle_conditions(mut violation: Violation) {
+    let kept: Vec<u64> = []
+    let lasting: Vec<u64> = []
+    for conjunct in violation.conjuncts {
+        let term = violation.terms.known.keys_view()[conjunct]
+        if term is .Always(inner) && recurring_literal(violation.terms, inner) is .Some(literal) {
+            violation.recurring.push(literal)
+        } else if term is .Eventually(inner) && violation.terms.known.keys_view()[inner] is .Always(part) {
+            lasting.push(part)
+        } else {
+            kept.push(conjunct)
+        }
+    }
+    if !lasting.is_empty() {
+        let together = violation.terms.all(lasting)
+        kept.push(violation.terms.forever_after(together))
+    }
+    violation.conjuncts = kept
+    violation.recurring = sorted_set(std.mem.take(mut violation.recurring))
+}
+
+/// `p` if the term is `<>p`.
+priv fn recurring_literal(terms: Terms, term: u64) -> Option<Literal> {
+    let .Eventually(part) = terms.known.keys_view()[term] else { return .None }
+    if terms.known.keys_view()[part] is .Literal(literal) { .Some(literal) } else { .None }
 }
 
 priv fn split_true(formulas: Formulas, at: u64, polars: [Polar], mut demands: Vec<Demand>, mut violation: Violation) {

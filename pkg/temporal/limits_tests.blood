@@ -78,3 +78,39 @@ test "the limit counts every step between the same two states" {
     assert refusal(graph, formulas, reached, Limits { product: 50, ..Limits.DEFAULT }) == .Some(TooLarge { part: .Graph, limit: 50 })
     assert refusal(graph, formulas, reached, Limits.DEFAULT) is .None
 }
+
+/// A ring of `count` states, where state `n` has the label `n` and the step out of it has the action `n`.
+priv fn ring(count: u64) -> Graph {
+    let graph = Graph.new(count, count)
+    let states = [graph.add_state([StatePredicate { id }]) for id in 0..count]
+    graph.add_initial(states[0])
+    for id in 0..count { graph.add_step(states[id], states[(id + 1) % count], [ActionPredicate { id }]) }
+    graph
+}
+
+test "many conditions that have to come back again and again do not make the automaton larger" {
+    let count: u64 = 200
+    let graph = ring(count)
+    for uses_steps in [false, true] {
+        let formulas = Formulas.new()
+        let often: Vec<Formula> = []
+        for id in 0..count {
+            let fact = if uses_steps { formulas.action(ActionPredicate { id }) } else { formulas.state(StatePredicate { id }) }
+            let once = formulas.eventually(fact)
+            often.push(formulas.always(once))
+        }
+        let all = formulas.all(often)
+        let never = formulas.not(all)
+        let .Some(lasso) = find_violation(graph, formulas, never)? else { fail NotFound {} }
+        assert lasso.cycle.len() == count && !holds(graph, formulas, never, lasso)
+        let last = often.len() - 1
+        let without_last = formulas.all(often.slice(0, last))
+        let claim = formulas.implies(without_last, often[last])
+        assert find_violation(graph, formulas, claim)? is .None
+        // A behaviour that avoids each label from some point on. The ring has none.
+        let avoided = [formulas.not(one) for one in often]
+        let avoids_all = formulas.all(avoided)
+        let meets_one = formulas.not(avoids_all)
+        assert find_violation(graph, formulas, meets_one)?.is_some() == uses_steps
+    }
+}

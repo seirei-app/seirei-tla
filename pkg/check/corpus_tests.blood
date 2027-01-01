@@ -37,9 +37,9 @@ test "facts, registers and an early exit are those of TLC" { provide { std.sys.H
 
 test "values are written as in TLC after they were in the queue" { provide { std.sys.Host } { replay_groups(["Values"], 130)? } }
 
-test "temporal properties have the verdicts of TLC" { provide { std.sys.Host } { replay_groups(["LiveForms", "LiveSpec", "LiveConstant", "LiveRefused", "LivePair", "LiveRefines", "LiveInstance", "LiveNoSpec"], 110)? } }
+test "temporal properties have the verdicts of TLC" { provide { std.sys.Host } { replay_groups(["LiveForms", "LiveSpec", "LiveConstant", "LiveRefused", "LivePair", "LiveRefines", "LiveInstance", "LiveNoSpec", "LiveMany"], 118)? } }
 
-test "finite beginnings, constraints and other violations go with temporal properties as in TLC" { provide { std.sys.Host } { replay_groups(["LiveSafety", "LivePrefix", "LiveDeadlock", "LiveCut", "LiveNames", "LiveContinue"], 60)? } }
+test "finite beginnings, constraints and other violations go with temporal properties as in TLC" { provide { std.sys.Host } { replay_groups(["LiveSafety", "LivePrefix", "LiveDeadlock", "LiveCut", "LiveNames", "LiveContinue", "LiveMixed"], 72)? } }
 
 test "errors, behaviors and an early exit go with temporal properties as in TLC" { provide { std.sys.Host } { replay_groups(["LiveErrors", "LiveTrace", "LivePost", "LiveExit", "LivePrints"], 60)? } }
 

@@ -49,7 +49,8 @@ if automaton.prefixes() is .Some(prefixes) {
 
 - Add the initial states first. Then explore each state once, in any order.
 - `explore` answers with a shortest beginning among the explored states as soon as there is one.
-- There is no such search when the formula has a fairness condition or an action predicate, or when only a whole behaviour can violate it. Then `prefixes` is `.None`.
+- It looks only at states. A violation that an action predicate decides is left to `find`, also when another part of the formula needs no step.
+- There is no such search when only a whole behaviour or a step can violate the formula, or when it has a premise such as fairness that only a cycle decides. Then `prefixes` is `.None`.
 - It finds only a beginning that shows the violation by itself. `<>p /\ []~p` is false in every behaviour, but each half needs the whole behaviour, so `explore` never answers for it. `find` does.
 - `.None` from `explore` never means that the formula holds. Only `find` says that.
 
@@ -65,7 +66,7 @@ if automaton.prefixes() is .Some(prefixes) {
 
 ## Cost and limits
 
-The search visits pairs of a state and a node of an automaton for the negated formula. That automaton can grow exponentially with the formula. Fairness does not make it grow when it is a premise of the whole formula, as in `implies(all([fair, ...]), property)`.
+The search visits pairs of a state and a node of an automaton for the negated formula. That automaton can grow exponentially with the formula. Fairness and `[]<>p` do not make it grow when they are premises of the whole formula, as in `implies(all([fair, ...]), property)`, and neither do `<>[]p` there and a property that is a disjunction of `<>[]p`. That needs a `p` that is a predicate or its negation for `[]<>p`, and any `p` for `<>[]p`.
 
 `Limits` bounds both parts. A search that needs more fails with `TooLarge`, which names the part and the limit. It never answers from an incomplete search. The limits count work and not time, so the same search fails or succeeds on every computer.
 
@@ -86,10 +87,10 @@ The lasso is not always the shortest one, but its cycle does not repeat itself a
 
 ## How it works
 
-1. **Split.** The search looks for a behaviour that satisfies the negated formula. Fairness conditions that must hold as whole conjuncts leave the formula here. The rest goes to negation normal form, where `[][]f` is `[]f`, `<><>f` is `<>f`, `<>[]<>f` is `[]<>f` and `[]<>[]f` is `<>[]f`. So nested signs cost nothing.
+1. **Split.** The search looks for a behaviour that satisfies the negated formula. Fairness conditions and `[]<>p` with a literal `p` leave the formula here if they must hold as whole conjuncts, and all conjuncts `<>[]p`, `<>[]q` become one `<>[](p /\ q)`. The rest goes to negation normal form, where `[][]f` is `[]f`, `<><>f` is `<>f`, `<>[]<>f` is `[]<>f` and `[]<>[]f` is `<>[]f`. So nested signs cost nothing.
 2. **Tableau.** A node is a sorted set of terms that must all hold from the present on. An edge has a guard for the current state and step, the next node, and the `<>` terms that it postpones. A run is accepted when no `<>` term is postponed forever.
 3. **Product.** Breadth-first search pairs graph states with tableau nodes. An edge takes 12 bytes, because it stores no source: the edges of a node lie together, so a binary search finds it.
-4. **Fair cycle.** Tarjan's algorithm splits the product into components. A component is fair when its edges fulfil every postponed `<>` term and every fairness condition.
+4. **Fair cycle.** Tarjan's algorithm splits the product into components. A component is fair when its edges fulfil every postponed `<>` term and every condition that left the formula in the first step.
 
 Two reductions keep the tableau small, and each needs an argument:
 

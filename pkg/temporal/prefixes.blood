@@ -25,7 +25,7 @@ pub struct Prefixes {
 @derive(Copy, Eq)
 priv enum Progress { Searching, Found, GaveUp }
 
-/// The part of a tableau that decides finite beginnings. Its guards have no actions.
+/// The part of a tableau that decides finite beginnings: the edges whose guards have no actions.
 priv struct Rules {
     priv rule_starts: Vec<u64>
     priv rules: Vec<Rule>
@@ -41,19 +41,23 @@ priv struct PrefixPlace { priv state: u32, priv node: u32 }
 @derive(Copy)
 priv struct Span { priv start: u32, priv end: u32 }
 
-/// `.None` if only a whole behaviour can violate the formula, or if the search would have to look at
-/// steps: the automaton has no node without obligations, a fairness condition, or an action in a guard.
+/// `.None` if only a whole behaviour or a step can violate the formula: each violation has to meet a condition
+/// on its cycle, or no edges without actions lead to the node without obligations.
 pub fn Automaton.prefixes(automaton: Automaton) -> Option<Prefixes> {
     let tableau = automaton.tableau
-    if automaton.fairness_count > 0 { return .None }
-    if tableau.edges.view_of().any({ edge => !edge.action_guard.is_empty() }) { return .None }
+    if automaton.cycle_conditions > 0 { return .None }
     let end = tableau.end?
-    .Some(Prefixes {
-        rules: Rules {
-            rule_starts: tableau.edge_starts.clone()
-            rules: [Rule { guard: edge.state_guard.clone(), next: edge.next.to_u32() } for edge in tableau.edges]
-            end: end.to_u32()
+    let rules = Rules { rule_starts: [0], rules: [], end: end.to_u32() }
+    for node in 0..tableau.edge_starts.len() - 1 {
+        for at in tableau.leaving(node) {
+            let edge = tableau.edges[at]
+            if edge.action_guard.is_empty() { rules.rules.push(Rule { guard: edge.state_guard.clone(), next: edge.next.to_u32() }) }
         }
+        rules.rule_starts.push(rules.rules.len())
+    }
+    if !rules.can_end() { return .None }
+    .Some(Prefixes {
+        rules
         labels: new_labels(automaton.state_predicates)
         explored: []
         targets: []
@@ -153,6 +157,20 @@ priv fn Prefixes.spread_from(mut prefixes: Prefixes, origin: u64) fails { TooLar
             }
         }
     }
+}
+
+/// Whether the rules lead from the first node to the end.
+priv fn Rules.can_end(rules: Rules) -> bool {
+    let reached: Set<u32> = Set.new()
+    reached.insert(0)
+    let at: u64 = 0
+    while at < reached.len() {
+        let node = reached.items_view()[at]
+        if node == rules.end { return true }
+        for rule in rules.leaving(node) { reached.insert(rules.rules[rule].next) }
+        at += 1
+    }
+    false
 }
 
 priv fn Rules.leaving(rules: Rules, node: u32) -> std.Range {

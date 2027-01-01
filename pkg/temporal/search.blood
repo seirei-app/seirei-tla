@@ -11,6 +11,7 @@ priv struct Space {
 priv enum Goal {
     Fulfil(u64)
     Fair(Fairness)
+    Recur(Literal)
 }
 
 priv struct Zone { priv id: u32, priv nodes: Vec<u32> }
@@ -29,11 +30,12 @@ priv struct FairComponent {
 
 fn FairComponent.contains(component: FairComponent, node: u64) -> bool { component.marks[node] == component.id }
 
-priv fn goals_of(tableau: Tableau, fairness: [Fairness]) -> Vec<Goal> {
+priv fn goals_of(tableau: Tableau, fairness: [Fairness], recurring: [Literal]) -> Vec<Goal> {
     let postponed: Vec<u64> = []
     for edge in tableau.edges { postponed.append_copy(edge.postponed) }
     let goals: Vec<Goal> = [.Fulfil(term) for term in sorted_set(postponed)]
     for condition in fairness { goals.push(.Fair(condition)) }
+    for literal in recurring { goals.push(.Recur(literal)) }
     goals
 }
 
@@ -45,6 +47,8 @@ fn Space.meets(space: Space, node: u64, edge: u64, goal: Goal) -> bool {
             space.graph.takes(step.unpack(), fairness.action)
                 || (fairness.strength == .Weak && !space.is_enabled(node, fairness))
         }
+        .Recur(.State(fact)) => space.graph.holds(space.product.state(node), fact.predicate) == fact.holds
+        .Recur(.Action(fact)) => space.graph.takes(step.unpack(), fact.predicate) == fact.holds
     }
 }
 
