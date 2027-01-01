@@ -37,7 +37,7 @@ priv fn Expansion.statements(expansion: Expansion, statements: Vec<Statement>) -
     let expanded: Vec<Statement> = []
     for statement in statements {
         let place = Place { position: statement.place.position, macro_call: .Some(expansion.call) }
-        expanded.push(Statement { label: .None, place, kind: expansion.kind(statement.kind, place)? })
+        expanded.push(Statement { label: .None, kind: expansion.kind(statement.kind, place)?, place, ..statement.clone() })
     }
     expanded
 }

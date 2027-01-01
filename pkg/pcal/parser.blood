@@ -449,9 +449,14 @@ priv fn Parser.statement(mut parser: Parser, mut into: Vec<Statement>) fails { E
         parser.macro_call(mut into)?
     } else {
         let place = Place { position: parser.position(), macro_call: .None }
+        let opening: Option<syntax.Position> = if parser.c_syntax && parser.at("with") && parser.has_text(1, "(") {
+            .Some(parser.lexemes.list[parser.next + 1].position)
+        } else {
+            .None
+        }
         parser.enter(1, place.position)?
         let kind = parser.statement_kind()?
-        into.push(Statement { label: .None, place, kind })
+        into.push(Statement { label: .None, place, kind, translator_position: opening })
         parser.depth -= 1
     }
     let .Some(name) = labeled else { return }

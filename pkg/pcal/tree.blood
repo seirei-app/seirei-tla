@@ -124,6 +124,9 @@ pub struct Statement {
     pub label: Option<Label>
     pub place: Place
     pub kind: Statement.Kind
+    /// Where the translator says that the statement is, if that is not `place.position`. In the
+    /// c-syntax it gives a `with` the place of the parenthesis after that word.
+    pub translator_position: Option<syntax.Position> = .None
 }
 
 @derive(Eq, Show)
