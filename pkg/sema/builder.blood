@@ -268,7 +268,9 @@ priv fn visit_children(spec: Spec, expr: Expr, visit: Expr.Id -> ()) {
     }
 }
 
-priv fn children(spec: Spec, expr: Expr) -> Vec<Expr.Id> {
+/// The expressions right below `expr`, in the order of the text. The body of a `LAMBDA` is one of them, and the
+/// bodies of the definitions of a `LET` are not.
+pub fn children(spec: Spec, expr: Expr) -> Vec<Expr.Id> {
     let found: Vec<Expr.Id> = []
     visit_children(spec, expr, { id => found.push(id) })
     found

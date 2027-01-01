@@ -466,7 +466,8 @@ priv fn resolve_assumption(
     }
     let id = Assumption.Id { index: r.b.spec.assumptions.len().to_u32() }
     let place = place_at(r, location)
-    r.b.spec.assumptions.push(Assumption { definition, body: expr, place })
+    let axiom = spelling(r, location).starts_with("AXIOM")
+    r.b.spec.assumptions.push(Assumption { definition, body: expr, axiom, place })
     r.b.spec.modules[r.module.index.to_u64()].assumptions.push(id)
     add_unit(mut r, .Assumption(id))
 }

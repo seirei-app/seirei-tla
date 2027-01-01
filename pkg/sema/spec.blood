@@ -288,6 +288,8 @@ pub struct Substitution {
 pub struct Assumption {
     pub definition: Option<Definition.Id>
     pub body: Expr.Id
+    /// Whether the text says `AXIOM`. TLC checks an `ASSUME` or an `ASSUMPTION`, and takes an axiom for granted.
+    pub axiom: bool
     pub place: Place
 }
 

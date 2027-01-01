@@ -101,3 +101,14 @@ test "find sees the names of a module, an outer module and the language" {
         assert inner is .Some(id) && spec.find(id, "In").is_some() && spec.find(id, "x").is_some()
     }
 }
+
+test "only an assumption that is written with `AXIOM` is an axiom" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "EXTENDS Helper\nASSUME TRUE\nASSUMPTION AXIOMS == TRUE\nAXIOM TRUE\n  AXIOM Named == TRUE")
+            ("Helper", "AXIOM FALSE")
+        ])?
+        let root = spec.modules[spec.root.index.to_u64()]
+        assert [spec.assumptions[id.index.to_u64()].axiom for id in root.assumptions] == [true, false, false, true, true]
+    }
+}
