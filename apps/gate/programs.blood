@@ -12,19 +12,32 @@ pub fn programs(files: [SourceFile]) -> Vec<Program> {
     let found: Vec<Program> = []
     for file in files {
         let .Some(text) = file.text else { continue }
-        let parts = file.path.split("/")
-        if parts.len() != 3 || parts[2] != "package.blood" { continue }
-        if parts[0] != "apps" && parts[0] != "pkg" { continue }
+        let .Some(folder) = package_folder(file.path) else { continue }
         let .Some(name) = root_field(text, "name") else { continue }
         match root_field(text, "entry") {
             .Some(entry) => found.push(Program { name, entry }),
-            .None => if parts[0] == "apps" {
+            .None => if folder.starts_with("apps/") {
                 let entry = "${name.replace("-", "_")}.main"
                 found.push(Program { name, entry })
             },
         }
     }
     found
+}
+
+pub fn package_folders(files: [SourceFile]) -> Vec<str> {
+    let found: Vec<str> = []
+    for file in files {
+        if package_folder(file.path) is .Some(folder) { found.push(folder) }
+    }
+    found
+}
+
+priv fn package_folder(path: str) -> Option<str> {
+    let parts = path.split("/")
+    if parts.len() != 3 || parts[2] != "package.blood" { return .None }
+    if parts[0] != "apps" && parts[0] != "pkg" { return .None }
+    .Some("${parts[0]}/${parts[1]}")
 }
 
 priv fn root_field(text: str, field: str) -> Option<str> {

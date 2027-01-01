@@ -1,6 +1,7 @@
 Package {
     name: "gate"
     entry: "gate.main"
+    deps: [Dep { name: "checkout", caps: [] }]
     caps: [.Fs, .Process, .Stdio]
     test_caps: [.Env]
 }

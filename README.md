@@ -22,7 +22,13 @@ One command runs every check. Run it from the repository before you push:
 blood run gate.main
 ```
 
-It runs `blood check`, `blood lint`, the repository rules, `blood test`, and a release build of every program, in that order. It stops at the first step that fails and exits with status 1. The gate checks your working tree, not the commits that you push.
+It runs `blood check`, `blood lint`, the repository rules, `blood test`, `blood test` again from other folders, and a release build of every program, in that order. It stops at the first step that fails and exits with status 1. The gate checks your working tree, not the commits that you push.
+
+The suite must pass from any folder of the repository. The gate runs it from the root, from every package folder, and from one folder outside all packages. A test or a program that reads a file of the repository finds it with `checkout.file`, which takes the path below the root:
+
+```blood
+let corpus = checkout.file("pkg/syntax/corpus")?
+```
 
 To refuse a push that fails the gate, turn on the pre-push hook once per clone:
 

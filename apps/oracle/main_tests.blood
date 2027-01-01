@@ -20,10 +20,10 @@ priv fn pinned(path: str) -> Artifact needs { std.sys.Fs } fails { std.sys.IoErr
     Artifact { name: "input", sha256, source: .Local { path: path.clone() } }
 }
 
-priv fn world(dir: str, java_version: str) -> World needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+priv fn world(dir: str, java_version: str) -> World needs { std.sys.Fs, std.sys.Process } fails { Refused, checkout.Outside, std.sys.IoError } {
     let specs = "$dir/$EXAMPLES_ROOT/specifications/DieHard"
     let library = "$dir/$TLAPM_ROOT/library"
-    let fixtures = package_file("fixtures")?
+    let fixtures = checkout.file("apps/oracle/fixtures")?
     for made in [specs.clone(), library.clone(), "$dir/tmp"] { std.sys.Fs.make_dir_all(made)? }
     std.sys.write_text("$specs/manifest.json", DIE_HARD_MANIFEST)?
     for name in ["DieHard.tla", "DieHard.cfg", "Wrong.cfg"] { std.sys.write_text("$specs/$name", "spec\n")? }
@@ -123,7 +123,7 @@ test "a second command is classified by what it does" {
         let t = std.r#test.TempDir.with_prefix("oracle-test-")?
         defer std.r#test.TempDir.close_quiet(move t)
         let w = world(t.path(), "21.0.13")?
-        let checker = package_file("fake/checker.sh")?
+        let checker = checkout.file("apps/oracle/fake/checker.sh")?
         let same = against(w, "DieHard.cfg", ["sh", checker.clone(), "same"])?
         assert same.code == 0
         assert same.out.contains("1 agree")
@@ -162,7 +162,7 @@ test "a second command gets the documented arguments, directory and libraries" {
             test "$$1 $$2 $$3" = "-config $$(pwd)/specifications/DieHard/DieHard.cfg $$(pwd)/specifications/DieHard/DieHard.tla" || exit 93
             test -f "$$2" && test -f "$$3" || exit 94
             test -f "$${TLA_LIBRARY%%:*}/TLAPS.tla" && test -f "$${TLA_LIBRARY##*:}/Empty.tla" || exit 95
-            exec sh '${package_file("fake/checker.sh")?}' same
+            exec sh '${checkout.file("apps/oracle/fake/checker.sh")?}' same
             """)?
         let ran = against(w, "DieHard.cfg", ["sh", "${w.dir}/checker.sh", "own-argument"])?
         assert ran.out.contains("1 agree")

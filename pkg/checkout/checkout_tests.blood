@@ -1,0 +1,18 @@
+namespace checkout
+
+test "the root is the nearest folder above that holds a workspace" {
+    provide { std.sys.MemFs } {
+        for dir in ["/repo/apps/oracle", "/repo/pkg/fpset", "/repo/worktrees/inner/pkg/fpset", "/elsewhere"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        for root in ["/repo", "/repo/worktrees/inner"] { std.sys.write_text("$root/workspace.blood", "")? }
+        for start in ["/repo", "/repo/apps/oracle", "/repo/pkg/fpset", "/repo/worktrees"] {
+            assert root_above(start)? == "/repo"
+        }
+        for start in ["/repo/worktrees/inner", "/repo/worktrees/inner/pkg/fpset"] {
+            assert root_above(start)? == "/repo/worktrees/inner"
+        }
+        let outside = try { root_above("/elsewhere")? } catch { Outside { reason } => reason, _ => ? }
+        assert outside == "no workspace.blood in /elsewhere or in any folder above it"
+    }
+}

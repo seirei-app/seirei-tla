@@ -79,6 +79,7 @@ pub fn run(args: Vec<str>, pins: Pins) -> u8 needs { std.sys.Env, std.sys.Fs, st
         }
     } catch {
         Refused { reason } => { std.sys.Stdio.eprintln("oracle: $reason"); 2 },
+        checkout.Outside { reason } => { std.sys.Stdio.eprintln("oracle: $reason"); 2 },
         std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("oracle: $path: ${std.sys.IoKind.message(kind)}"); 2 },
         cli.Usage { message, usage, code, kind } => cli.report(cli.Usage { message, usage, code, kind }),
     }
@@ -102,14 +103,14 @@ priv fn pins_for(pins: Pins, toolchain: Toolchain) -> Pins needs { std.sys.Fs } 
 priv enum Second { Nothing, Oracle, Command { argv: Vec<str> } }
 
 priv fn startup(pins: Pins, toolchain: Toolchain, runs: u32) -> u8
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, checkout.Outside, std.sys.IoError }
 {
     let scratch = std.r#test.TempDir.with_prefix("seirei-oracle-")?
     defer std.r#test.TempDir.close_quiet(move scratch)
     let setup = prepare(pins, absolute_if_file(toolchain.java)?, scratch.path())?
     let engine = oracle_engine(setup, "oracle")?
-    let module = package_file("startup/Startup.tla")?
-    let config = package_file("startup/Startup.cfg")?
+    let module = checkout.file("apps/oracle/startup/Startup.tla")?
+    let config = checkout.file("apps/oracle/startup/Startup.cfg")?
     let times: Vec<u64> = []
     for i in 0..runs {
         let output = std.sys.Process.run_status(check_command(engine, module, config, "${setup.dir}/states/$i", STARTUP_TIMEOUT_S))?

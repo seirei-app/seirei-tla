@@ -1,14 +1,14 @@
 namespace oracle
 
-priv fn recorded(name: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
-    std.sys.Fs.read_text(package_file("fixtures/$name.out")?)?
+priv fn recorded(name: str) -> str needs { std.sys.Fs } fails { checkout.Outside, std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(checkout.file("apps/oracle/fixtures/$name.out")?)?
 }
 
 priv fn exited(code: u8, stdout: str) -> std.sys.Output {
     std.sys.Output { status: .Code { code }, stdout: stdout.clone(), stderr: "" }
 }
 
-priv fn finished(name: str, code: u8) -> Outcome needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn finished(name: str, code: u8) -> Outcome needs { std.sys.Fs } fails { checkout.Outside, std.sys.IoError, std.Malformed } {
     outcome_of(exited(code, recorded(name)?))
 }
 

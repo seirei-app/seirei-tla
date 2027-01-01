@@ -1,0 +1,24 @@
+namespace checkout
+
+/// The current directory is not in a checkout.
+pub struct Outside { pub reason: str }
+
+/// The absolute path of a repository file, from its path below the root.
+pub fn file(path: str) -> str needs { std.sys.Fs } fails { Outside, std.sys.IoError } {
+    std.path.join(root()?, path)
+}
+
+/// The root of the nearest checkout that holds the current directory.
+pub fn root() -> str needs { std.sys.Fs } fails { Outside, std.sys.IoError } {
+    root_above(std.sys.Fs.resolve(".")?)?
+}
+
+priv fn root_above(start: str) -> str needs { std.sys.Fs } fails { Outside, std.sys.IoError } {
+    let dir = start.clone()
+    while !std.sys.Fs.exists(std.path.join(dir, "workspace.blood"))? {
+        dir = std.path.parent(dir) catch {
+            NotFound {} => fail Outside { reason: "no workspace.blood in $start or in any folder above it" },
+        }
+    }
+    dir
+}
