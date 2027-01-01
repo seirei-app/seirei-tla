@@ -7,7 +7,7 @@ oracle/record.sh path/to/tla2tools.jar           # records again
 oracle/record.sh --check path/to/tla2tools.jar   # fails if TLC says something else
 ```
 
-Each takes two to three minutes. `--only TEXT` takes only the cases with `TEXT` in their name.
+Each takes about three minutes. `--only TEXT` takes only the cases with `TEXT` in their name.
 
 ## Cases
 
@@ -53,7 +53,7 @@ Lines outside of messages are what `Print` and `PrintT` wrote. Lines before the 
 oracle/compare.sh path/to/tla2tools.jar corpus -- path/to/checker check
 ```
 
-This runs the checker with and without `-continue` on every case, with the arguments above, and compares each answer with the recorded one. It uses TLC itself for a case without a record, and for `--self` instead of a checker. It runs 3 cases at once unless `--jobs` says otherwise. Each run works on a copy of the models without the answers, and has 60 seconds (`--timeout`).
+This runs the checker with and without `-continue` on every case, with the arguments above, and compares each answer with the recorded one. No JVM starts for a case that has a record. It uses TLC itself for a case without a record, and for `--self` instead of a checker. It runs 3 cases at once unless `--jobs` says otherwise. Each run works on a copy of the models without the answers, and has 60 seconds (`--timeout`).
 
 | Result | Meaning |
 |---|---|
