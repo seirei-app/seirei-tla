@@ -1,0 +1,409 @@
+namespace store
+
+/// What a test does to a store. `Add` records a state and queues it.
+priv enum Op {
+    Add { parent: u64, fingerprint: u64, state: Vec<u8> }
+    Take
+}
+
+/// The contents of a store as plain lists. The queue names its records by index.
+priv struct Model {
+    queue: Vec<(u64, Vec<u8>)>
+    paths: Vec<Vec<u64>>
+}
+
+priv fn empty_model() -> Model { Model { queue: [], paths: [] } }
+
+priv fn draw_op(mut t: std.Tape, adds: u64, takes: u64, longest: u64) -> Op {
+    if t.pick(adds + takes) >= adds { return .Take }
+    .Add { parent: t.pick(1000), fingerprint: t.pick_any(), state: t.bytes(longest) }
+}
+
+/// The record that `parent` stands for in a trace of this length. Some states are initial.
+priv fn parent_of(parent: u64, records: u64) -> Option<u64> {
+    if parent % 10 == 0 || records == 0 { .None } else { .Some(parent % records) }
+}
+
+priv fn imagine(mut m: Model, op: Op) {
+    match op {
+        .Add { parent, fingerprint, state } => {
+            let path = match parent_of(parent, m.paths.len()) {
+                .Some(at) => m.paths[at].clone(),
+                .None => [],
+            }
+            path.push(fingerprint)
+            m.queue.push((m.paths.len(), state.clone()))
+            m.paths.push(path)
+        }
+        .Take => if !m.queue.is_empty() { let _ = try m.queue.remove(0) },
+    }
+}
+
+/// Does `op` to a store that holds what `m` says, and tells whether the store gave the right answer.
+priv fn perform(mut s: Store, m: Model, op: Op) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    match op {
+        .Add { parent, fingerprint, state } => {
+            let from: Option<Position> = match parent_of(parent, m.paths.len()) {
+                .Some(index) => .Some(Position { index }),
+                .None => .None,
+            }
+            let at = s.record(from, fingerprint)?
+            s.push(at, state)?
+            true
+        }
+        .Take => takes_first(mut s, m.queue, m.paths)?,
+    }
+}
+
+priv fn takes_first(
+    mut s: Store,
+    queue: [(u64, Vec<u8>)],
+    paths: [Vec<u64>],
+) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    let state = std.bytes.Bytes.new()
+    state.push_str("old")
+    let .Some(at) = s.pop(mut state)? else { return queue.is_empty() }
+    !queue.is_empty() && std.bytes.eq(state, queue[0].1) && s.path(at)? == paths[queue[0].0]
+}
+
+/// Whether the store holds exactly what `m` says. Empties the queue.
+priv fn drains_to(mut s: Store, m: Model) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    for i in 0..m.queue.len() {
+        if s.len() != m.queue.len() - i || !takes_first(mut s, m.queue.view_of()[i..m.queue.len()], m.paths)? { return false }
+    }
+    if s.len() != 0 || !takes_first(mut s, [], m.paths)? { return false }
+    for index in 0..m.paths.len() { if s.path(Position { index })? != m.paths[index] { return false } }
+    record_count(s.trace) == m.paths.len()
+}
+
+priv fn discard(move s: Store) needs { std.sys.Fs } { let _ = try s.close() }
+
+/// Whether the store that opens in `dir` holds exactly what `m` says.
+priv fn opens_to(dir: str, memory: u64, m: Model) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    let s = Store.open(dir, memory)?
+    defer discard(move s)
+    drains_to(mut s, m)?
+}
+
+priv fn pages(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [entry.name.clone() for entry in std.sys.Fs.list(dir)? if entry.name.ends_with(".page")]
+}
+
+test "the store acts like a list under random use, commits and reopening" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    provide { std.sys.MemFs } {
+        for memory in [0u64, 300, 2000, 1 << 20] {
+            let dir = "/$memory"
+            let model = empty_model()
+            let committed = empty_model()
+            let spilled = false
+            for _ in 0..12 {
+                let s = Store.open(dir, memory)?
+                defer discard(move s)
+                let (adds, takes) = [(3u64, 1u64), (1, 1), (1, 3)][t.pick(3)]
+                for _ in 0..t.pick(150) {
+                    let op = draw_op(mut t, adds, takes, 60)
+                    assert perform(mut s, model, op)?
+                    imagine(mut model, op)
+                    assert s.len() == model.queue.len()
+                    if !spilled && pages(dir)?.len() > 2 { spilled = true }
+                    if t.pick(40) == 0 {
+                        s.commit()?
+                        committed = model.clone()
+                    }
+                }
+                model = committed.clone()
+            }
+            assert spilled || memory > 0
+            assert opens_to(dir, memory, committed)?
+        }
+    }
+}
+
+test "the queue keeps its order with ten times its memory on disk" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let memory: u64 = 4096
+        let s = Store.open(dir.path(), memory)?
+        defer discard(move s)
+        let count: u64 = 4000
+        for i in 0..count {
+            let at = s.record(.None, i)?
+            s.push(at, std.bytes.of_str("state $i"))?
+        }
+        let on_disk: u64 = 0
+        for page in pages(dir.path())? { on_disk += std.sys.Fs.stat(std.path.join(dir.path(), page))?.len }
+        assert on_disk >= 10 * memory
+        let state = std.bytes.Bytes.new()
+        for i in 0..count {
+            let at = s.pop(mut state)?
+            assert state.to_str()? == "state $i"
+            assert at is .Some(p) && s.path(p)? == [i]
+        }
+        assert s.pop(mut state)?.is_none() && s.len() == 0
+    }
+}
+
+test "a state larger than the memory limit passes through" {
+    provide { std.sys.MemFs } {
+        let model = empty_model()
+        for size in [3u64, 10_000, 0, 20_000, 20_000, 5] {
+            imagine(mut model, .Add { parent: 1, fingerprint: size, state: Vec.filled(size, 7) })
+        }
+        let s = Store.open("/s", 100)?
+        defer discard(move s)
+        for i in 0..model.queue.len() {
+            let from: Option<Position> = if i == 0 { .None } else { .Some(Position { index: 1 % i }) }
+            let at = s.record(from, model.queue[i].1.len())?
+            s.push(at, model.queue[i].1)?
+        }
+        s.commit()?
+        assert drains_to(mut s, model)?
+        assert opens_to("/s", 100, model)?
+    }
+}
+
+test "a queue that fits in memory writes no page, and a commit leaves no used page" {
+    provide { std.sys.MemFs } {
+        let s = Store.open("/s", 1 << 16)?
+        defer discard(move s)
+        let state = std.bytes.Bytes.new()
+        for i in 0u64..2000 {
+            let at = s.record(.None, i)?
+            s.push(at, b"small")?
+            s.push(at, b"small")?
+            let _ = s.pop(mut state)?
+            if i % 50 == 0 { while s.pop(mut state)?.is_some() {} }
+        }
+        assert pages("/s")?.is_empty()
+        s.commit()?
+        assert !pages("/s")?.is_empty()
+        while s.pop(mut state)?.is_some() {}
+        assert !pages("/s")?.is_empty()
+        s.commit()?
+        assert pages("/s")?.is_empty()
+    }
+}
+
+test "opening removes what a crash left and nothing else" {
+    provide { std.sys.MemFs } {
+        if true {
+            let s = Store.open("/s", 0)?
+            defer discard(move s)
+            let at = s.record(.None, 1)?
+            s.push(at, b"kept")?
+            s.commit()?
+        }
+        let kept = ["1.page", "manifest", "trace", "01.page", "x.page", "notes", ".x.blood-tmp-1-1", ".page.blood-tmp-1-1"]
+        let stale = ["0.page", "2.page", "77.page", ".manifest.blood-tmp-0-0", ".trace.blood-tmp-0-0", ".2.page.blood-tmp-9-9"]
+        for name in kept { if !std.sys.Fs.exists("/s/$name")? { std.sys.Fs.write("/s/$name", [1])? } }
+        for name in stale { std.sys.Fs.write("/s/$name", [1])? }
+        assert opens_to("/s", 0, Model { queue: [(0, b"kept".to_vec())], paths: [[1]] })?
+        for name in kept { assert std.sys.Fs.exists("/s/$name")? }
+        for name in stale { assert !std.sys.Fs.exists("/s/$name")? }
+    }
+}
+
+/// The states after one step of the two jugs that hold 5 and 3.
+priv fn pour(big: i32, small: i32) -> Vec<(i32, i32)> {
+    let to_small = std.num.min(big, 3 - small)
+    let to_big = std.num.min(small, 5 - big)
+    [(5, small), (big, 3), (0, small), (big, 0), (big - to_small, small + to_small), (big + to_big, small - to_big)]
+}
+
+/// The two jugs as a state, its bytes in `out`, and its fingerprint.
+priv fn seen_as(
+    mut a: value.Arena,
+    strings: value.Strings,
+    fp: fpset.Fp64,
+    jugs: (i32, i32),
+    mut out: std.bytes.Bytes,
+) -> u64 fails { value.Error } {
+    out.clear()
+    let state = [a.int(jugs.0), a.int(jugs.1)]
+    provide { value.Predicates.None } { encode(mut a, state, strings, mut out)? }
+    fp.of(out)
+}
+
+test "running the model again along the fingerprints gives the shortest way back" {
+    let fp = fpset.Fp64.new(0)?
+    let a = value.Arena.new()
+    let strings = value.Strings.new()
+    let bytes = std.bytes.Bytes.new()
+    provide { std.sys.MemFs } {
+        let s = Store.open("/s", 100)?
+        defer discard(move s)
+        let first = seen_as(mut a, strings, fp, (0, 0), mut bytes)?
+        let seen: Set<u64> = Set.new()
+        let _ = seen.insert(first)
+        let root = s.record(.None, first)?
+        s.push(root, bytes)?
+        let goal: Option<Position> = .None
+        while goal.is_none() && s.pop(mut bytes)? is .Some(at) {
+            let state = decode(mut a, mut strings, bytes)?
+            let .Int { value: big } = a.view(state[0]) else { break }
+            let .Int { value: small } = a.view(state[1]) else { break }
+            if big == 4 {
+                goal = .Some(at)
+                break
+            }
+            for next in pour(big, small) {
+                let key = seen_as(mut a, strings, fp, next, mut bytes)?
+                if seen.insert(key) {
+                    let child = s.record(.Some(at), key)?
+                    s.push(child, bytes)?
+                }
+            }
+        }
+        let .Some(end) = goal else { assert false; return }
+        let path = s.path(end)?
+        assert path.len() == 7 && path[0] == first
+        let jugs: (i32, i32) = (0, 0)
+        for i in 1..path.len() {
+            let taken: Option<(i32, i32)> = .None
+            for next in pour(jugs.0, jugs.1) {
+                if seen_as(mut a, strings, fp, next, mut bytes)? == path[i] { taken = .Some(next) }
+            }
+            assert taken.is_some()
+            jugs = taken ?? jugs
+        }
+        assert jugs.0 == 4
+    }
+}
+
+test "a long trace reads back from the file and from memory" {
+    let count: u64 = 20_000
+    let expected = [i * i for i in 0..count]
+    let end = Position { index: count - 1 }
+    provide { std.sys.MemFs } {
+        if true {
+            let s = Store.open("/s", 100)?
+            defer discard(move s)
+            let last: Option<Position> = .None
+            for fingerprint in expected { last = .Some(s.record(last, fingerprint)?) }
+            assert last is .Some(at) && at == end
+            assert s.path(end)? == expected
+            s.commit()?
+        }
+        let s = Store.open("/s", 100)?
+        defer discard(move s)
+        assert s.path(end)? == expected
+    }
+}
+
+/// A store with a commit whose queue takes several pages.
+priv fn fill(dir: str) -> Model needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    let t = std.tape.fresh(1)
+    let m = empty_model()
+    let s = Store.open(dir, 200)?
+    defer discard(move s)
+    for _ in 0..20 {
+        let op = draw_op(mut t, 1, 0, 30)
+        let _ = perform(mut s, m, op)?
+        imagine(mut m, op)
+    }
+    s.commit()?
+    m
+}
+
+/// Whether using the store in `dir` finds the damage in the file `name`.
+priv fn finds_damage(dir: str, name: str, m: Model) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let wrong = "$dir/$name"
+    try { opens_to(dir, 200, m)? } catch {
+        Damaged { path } => return path == wrong,
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+    }
+    false
+}
+
+test "a changed or shortened file is damaged and never read" {
+    provide { std.sys.MemFs } {
+        let model = fill("/s")?
+        let names = pages("/s")?
+        assert names.len() > 3
+        names.push("manifest")
+        for name in names {
+            let path = "/s/$name"
+            let good = std.sys.Fs.read(path)?
+            for at in 0..good.len() {
+                let bad = good.clone()
+                bad[at] = bad[at] ^ 0x10
+                std.sys.Fs.write(path, bad)?
+                assert finds_damage("/s", name, model)?
+                std.sys.Fs.write(path, good.slice(0, at))?
+                assert finds_damage("/s", name, model)?
+            }
+            std.sys.Fs.write(path, good)?
+        }
+        let trace = std.sys.Fs.read("/s/trace")?
+        std.sys.Fs.write("/s/trace", trace.slice(0, trace.len() - 1))?
+        assert finds_damage("/s", "trace", model)?
+        // The first record gets itself as its parent, and then a later one.
+        for parent in [1u8, 9] {
+            let looping = trace.clone()
+            looping[0] = parent
+            std.sys.Fs.write("/s/trace", looping)?
+            assert finds_damage("/s", "trace", model)?
+        }
+        std.sys.Fs.write("/s/trace", trace)?
+        assert opens_to("/s", 200, model)?
+    }
+}
+
+/// The file with the word at `at` replaced and its checksum made right again.
+priv fn with_word(file: Vec<u8>, at: u64, word: u64) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_bytes(file.view_of()[0..at])
+    bytes.push_u64_le(word)
+    bytes.push_bytes(file.view_of()[at + 8..file.len() - 8])
+    bytes.push_u64_le(std.hash.xxh64(bytes.view_of(), 0))
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+test "a manifest that makes no sense is damaged though its checksum is right" {
+    provide { std.sys.MemFs } {
+        let model = fill("/s")?
+        let good = std.sys.Fs.read("/s/manifest")?
+        let tail = std.bytes.load_u64_le(good, 24)
+        for (at, word, name) in [
+            (0u64, 2u64, "manifest"),
+            (8, 0, "manifest"),
+            (8, tail + 1, "manifest"),
+            (16, 1, "1.page"),
+            (40, 0, "1.page"),
+            (40, 1 << 40, "trace"),
+        ] {
+            std.sys.Fs.write("/s/manifest", with_word(good, at, word))?
+            assert finds_damage("/s", name, model)?
+        }
+        std.sys.Fs.write("/s/manifest", good)?
+        assert opens_to("/s", 200, model)?
+    }
+}
+
+test "commits that find the queue empty leave no page" {
+    provide { std.sys.MemFs } {
+        let s = Store.open("/s", 100)?
+        defer discard(move s)
+        let state = std.bytes.Bytes.new()
+        let at = s.record(.None, 1)?
+        for round in 0u64..8 {
+            for _ in 0..2 { s.push(at, b"state")? }
+            if round % 3 == 1 { s.commit()? }
+            assert s.pop(mut state)?.is_some()
+            if round % 3 != 2 { s.commit()? }
+            assert s.pop(mut state)?.is_some()
+            s.commit()?
+            assert pages("/s")?.is_empty()
+        }
+    }
+}
+
+test "a page is not taken for another one" {
+    provide { std.sys.MemFs } {
+        let model = fill("/s")?
+        std.sys.Fs.write("/s/2.page", std.sys.Fs.read("/s/3.page")?)?
+        assert finds_damage("/s", "2.page", model)?
+    }
+}

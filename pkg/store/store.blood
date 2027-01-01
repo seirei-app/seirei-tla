@@ -1,0 +1,185 @@
+namespace store
+
+/// The queue of states to explore and the trace of the states found, in one directory.
+///
+/// `commit` makes both durable at one moment. After a crash, `open` goes back to the last commit, never
+/// to a mix of two. In between, the queue only writes files when it outgrows its memory.
+///
+/// A directory belongs to one store at a time. Nothing checks that.
+pub linear struct Store {
+    priv dir: str
+    priv queue: Queue
+    priv trace: Trace
+}
+
+/// The file at `path` is not what a commit left there.
+@derive(Eq)
+pub struct Damaged {
+    pub path: str
+}
+
+/// What a commit covers. The file has the version, these in this order, and a checksum.
+@derive(Copy)
+priv struct Manifest {
+    /// The first page with an entry that waits, and where that entry begins.
+    head: u64
+    offset: u64
+    /// The page after the last one.
+    tail: u64
+    queued: u64
+    records: u64
+}
+
+priv const VERSION: u64 = 1
+priv const MANIFEST_BYTES: u64 = 48
+priv const TEMP_MARK: str = ".blood-tmp-"
+
+/// Opens the store in `dir` as the last commit left it, or an empty one if there is no commit. `dir` is
+/// created if it is missing, but not the directory it is in.
+///
+/// The queue keeps up to `memory` bytes of states in memory, and more only for a state that is larger
+/// than half of that.
+pub fn Store.open(dir: str, memory: u64) -> Store needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    let from = if std.sys.Fs.exists(manifest_path(dir))? { read_manifest(dir)? } else { start(dir)? }
+    let queue = open_queue(dir, memory, from)?
+    let trace = open_trace(dir, from.records)?
+    errdefer close_trace(move trace)
+    remove_leftovers(dir, from)?
+    Store { dir: dir.clone(), queue, trace }
+}
+
+/// Notes a state that was found from the one at `parent`, or an initial state. A failure adds nothing.
+pub fn Store.record(
+    mut s: Store,
+    parent: Option<Position>,
+    fingerprint: u64,
+) -> Position needs { std.sys.Fs } fails { std.sys.IoError }
+requires is_root_or_known(s, parent)
+{
+    add_record(mut s.trace, parent, fingerprint)?
+}
+
+/// Appends a state to the queue, as the bytes that `encode` gives. A failure adds nothing.
+pub fn Store.push(mut s: Store, at: Position, state: [u8]) needs { std.sys.Fs } fails { std.sys.IoError }
+requires is_known(s, at)
+{
+    push_entry(mut s.queue, s.dir, at, state)?
+}
+
+/// Takes the state that waited longest and replaces the content of `state` with it. A failure takes
+/// nothing.
+pub fn Store.pop(mut s: Store, mut state: std.bytes.Bytes) -> Option<Position> needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    pop_entry(mut s.queue, s.dir, record_count(s.trace), mut state)?
+}
+
+/// How many states wait.
+pub fn Store.len(s: Store) -> u64 { s.queue.len }
+
+/// The fingerprints on the way from an initial state to the one at `at`.
+pub fn Store.path(s: Store, at: Position) -> Vec<u64> needs { std.sys.Fs } fails { std.sys.IoError, Damaged }
+requires is_known(s, at)
+{
+    trace_back(s.trace, at)?
+}
+
+/// Makes everything so far survive a crash. After a failure the store goes on as before and this can be
+/// tried again. A crash then leads back to the last commit or to the one that failed.
+pub fn Store.commit(mut s: Store) needs { std.sys.Fs } fails { std.sys.IoError } {
+    seal_queue(mut s.queue, s.dir)?
+    write_tail(mut s.trace)?
+    let used = is_front_used(s.queue)
+    let to = Manifest {
+        head: if used { s.queue.front.id + 1 } else { s.queue.front.id }
+        offset: if used { 0 } else { s.queue.at }
+        tail: s.queue.back.id
+        queued: s.queue.len
+        records: record_count(s.trace)
+    }
+    write_manifest(s.dir, to)?
+    drop_pages(mut s.queue, s.dir, to.head)
+}
+
+/// Closes the store without a commit. What came after the last one is lost.
+pub fn Store.close(move s: Store) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let Store { trace, .. } = move s
+    let Trace { file, .. } = move trace
+    std.sys.Fs.close(move file)?
+}
+
+priv fn close_trace(move trace: Trace) needs { std.sys.Fs } {
+    let Trace { file, .. } = move trace
+    std.sys.Fs.close_quiet(move file)
+}
+
+priv fn is_known(s: Store, at: Position) -> bool { at.index < record_count(s.trace) }
+
+priv fn is_root_or_known(s: Store, parent: Option<Position>) -> bool {
+    match parent {
+        .Some(at) => is_known(s, at),
+        .None => true,
+    }
+}
+
+priv fn manifest_path(dir: str) -> str { std.path.join(dir, "manifest") }
+
+/// Prepares an empty store. The names of the directory and of the trace have to be durable before a
+/// commit relies on them.
+priv fn start(dir: str) -> Manifest needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.create_dir(dir) catch { e => if !(e.kind is .Exists) { fail e } }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(dir) ?? dir))?
+    std.sys.Fs.write_durable(trace_path(dir), [], .Stable)?
+    Manifest { head: 1, offset: 0, tail: 1, queued: 0, records: 0 }
+}
+
+priv fn write_manifest(dir: str, m: Manifest) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    for word in [VERSION, m.head, m.offset, m.tail, m.queued, m.records] { bytes.push_u64_le(word) }
+    bytes.push_u64_le(std.hash.xxh64(bytes.view_of(), 0))
+    std.sys.Fs.write_durable(manifest_path(dir), bytes.view_of(), .Stable)?
+}
+
+priv fn read_manifest(dir: str) -> Manifest needs { std.sys.Fs } fails { std.sys.IoError, Damaged } {
+    let path = manifest_path(dir)
+    let bytes = std.bytes.Bytes.new()
+    std.sys.Fs.read_into(path, mut bytes)?
+    if !cut_checksum(mut bytes, 0) || bytes.len() != MANIFEST_BYTES || std.bytes.load_u64_le(bytes, 0) != VERSION {
+        fail Damaged { path }
+    }
+    let m = Manifest {
+        head: std.bytes.load_u64_le(bytes, 8)
+        offset: std.bytes.load_u64_le(bytes, 16)
+        tail: std.bytes.load_u64_le(bytes, 24)
+        queued: std.bytes.load_u64_le(bytes, 32)
+        records: std.bytes.load_u64_le(bytes, 40)
+    }
+    if m.head == 0 || m.head > m.tail { fail Damaged { path } }
+    m
+}
+
+/// Removes the pages outside of the commit, and what `write_durable` left half done.
+priv fn remove_leftovers(dir: str, from: Manifest) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(dir)? {
+        let name = entry.name
+        let stale = match page_id(name) {
+            .Some(id) => id < from.head || id >= from.tail,
+            .None => is_temp(name),
+        }
+        if stale { std.sys.Fs.remove(std.path.join(dir, name))? }
+    }
+}
+
+/// The id of the page that a file of this name holds.
+priv fn page_id(name: str) -> Option<u64> {
+    if !name.ends_with(".page") { return .None }
+    let id = std.num.parse_u64(name[0..name.len() - 5]) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    if name == "$id.page" { .Some(id) } else { .None }
+}
+
+/// Whether `write_durable` gives this name to a file of the store before it is complete.
+priv fn is_temp(name: str) -> bool {
+    if !name.starts_with(".") { return false }
+    let end = name.find(TEMP_MARK) catch { NotFound {} => return false }
+    if end == 0 { return false }
+    let leaf = name[1..end]
+    leaf == "manifest" || leaf == "trace" || page_id(leaf).is_some()
+}
