@@ -9,13 +9,17 @@ pub struct Error {
 
 @derive(Eq)
 pub enum Error.Kind {
-    /// The TLA+ lexer refused the module or the algorithm.
+    /// The file is not UTF-8, or the algorithm has text that is not TLA+.
     Lexical(syntax.Error.Kind)
-    /// `found` is `.None` at the end of the comment, or of the text around a module, that holds the
-    /// algorithm.
+    /// A string in the algorithm with a character that the translator does not accept there.
+    InvalidString
+    /// Text that TLA+ or the translator does not take for one token, such as `\hFF`.
+    UnknownToken(str)
+    /// `BEGIN TRANSLATION` without `END TRANSLATION`.
+    UnendedTranslation
+    /// `found` is `.None` at the end of the comment that holds the algorithm, or of the file.
     UnexpectedToken { expected: str, found: Option<str> }
-    /// Blames a bracket that nothing closes before the expression ends, or the one that opens the
-    /// options.
+    /// Blames a bracket that nothing closes before the expression ends.
     UnclosedBracket(str)
     /// Blames a `\A` or `\E` that has no `:` before the expression ends.
     UnfinishedQuantifier(str)
@@ -40,8 +44,6 @@ pub enum Error.Kind {
     /// A `call` or `return` after an assignment to a variable that it changes, or that the translator
     /// counts as changed.
     JumpAfterAssignmentInWith(str)
-    /// `x := 1 || x := 2`, or `x := 1 || x[1] := 2`.
-    AssignedTwiceInStatement(str)
     ReturnOutsideProcedure
     UndefinedMacro(str)
     RepeatedMacro(str)
@@ -49,13 +51,13 @@ pub enum Error.Kind {
     WrongArgumentCount { macro_name: str, expected: u64, found: u64 }
     /// A macro assigns to a parameter, and the argument does not start with a variable.
     AssignmentToArgument(str)
-    /// An option that changes the translation in a way that is not supported.
-    UnsupportedOption(str)
-    UnknownOption(str)
-    /// The value that an option needs is missing or malformed.
-    InvalidOptionValue(str)
-    /// A second fairness option.
-    ConflictingOption(str)
+    /// An argument that is shorter than its parameter moves a line of the macro to the left.
+    LineMovedLeft
+    /// The label of a call of a macro that has no statements. The translator drops it.
+    LabelOnEmptyMacro(str)
+    /// An option in the file that starts another translator. Every other mistake in the options gives a
+    /// `Warning`.
+    UnsupportedOption { option: str, reason: str }
 }
 
 priv fn error_at(position: syntax.Position, move kind: Error.Kind) -> Error {
@@ -99,6 +101,9 @@ priv fn push_rule(mut s: str, rule: MissingLabel.Rule) {
 priv fn push_kind(mut s: str, kind: Error.Kind) {
     match kind {
         .Lexical(cause) => s.push(lexical_message(cause)),
+        .InvalidString => s.push("a string in an algorithm can have only printable ASCII characters"),
+        .UnknownToken(text) => s.push("`$text` is not a token that PlusCal and TLA+ have"),
+        .UnendedTranslation => s.push("this `BEGIN TRANSLATION` has no `END TRANSLATION` after it"),
         .UnexpectedToken { expected, found } => match found {
             .Some(text) => s.push("expected $expected, found `$text`"),
             .None => s.push("expected $expected, found the end of the text that holds the algorithm"),
@@ -121,7 +126,6 @@ priv fn push_kind(mut s: str, kind: Error.Kind) {
         .JumpAfterAssignmentInWith(name) => {
             s.push("a `call` or `return` cannot follow an assignment to `$name` inside a `with`")
         },
-        .AssignedTwiceInStatement(name) => s.push("this statement assigns to the whole of `$name` and to `$name` again"),
         .ReturnOutsideProcedure => s.push("a `return` cannot be outside a procedure"),
         .UndefinedMacro(name) => s.push("the macro `$name` is not defined before this call"),
         .RepeatedMacro(name) => s.push("the macro `$name` is already defined"),
@@ -132,10 +136,11 @@ priv fn push_kind(mut s: str, kind: Error.Kind) {
         .AssignmentToArgument(name) => {
             s.push("this assigns to the parameter `$name`, so its argument must be a variable, with or without a subscript")
         },
-        .UnsupportedOption(text) => s.push("the PlusCal option `$text` is not supported"),
-        .UnknownOption(text) => s.push("the PlusCal option `$text` does not exist in a file"),
-        .InvalidOptionValue(text) => s.push("the PlusCal option `$text` has a missing or invalid value"),
-        .ConflictingOption(text) => s.push("the PlusCal option `$text` follows another fairness option"),
+        .LineMovedLeft => {
+            s.push("a shorter argument moves a later line of this statement to the left, so start that line further left")
+        },
+        .LabelOnEmptyMacro(name) => s.push("the label `$name` has no statement, because this macro is empty"),
+        .UnsupportedOption { option, reason } => push_unsupported(mut s, option, reason),
     }
 }
 

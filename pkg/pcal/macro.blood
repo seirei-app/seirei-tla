@@ -50,7 +50,7 @@ priv fn Expansion.kind(expansion: Expansion, kind: Statement.Kind, place: Place)
             .Assign(expanded)
         },
         .If { condition, then, otherwise } => .If {
-            condition: expansion.expression(condition)
+            condition: expansion.expression(condition, place)?
             then: expansion.statements(then)?
             otherwise: expansion.statements(otherwise)?
         },
@@ -60,21 +60,21 @@ priv fn Expansion.kind(expansion: Expansion, kind: Statement.Kind, place: Place)
             .Either(expanded)
         },
         .While { condition, body } => .While {
-            condition: expansion.expression(condition)
+            condition: expansion.expression(condition, place)?
             body: expansion.statements(body)?
         },
         .With { variable, value, body } => .With {
             variable: variable.clone()
-            value: Binding { kind: value.kind, expression: expansion.expression(value.expression) }
+            value: Binding { kind: value.kind, expression: expansion.expression(value.expression, place)? }
             body: expansion.statements(body)?
         },
-        .Await(condition) => .Await(expansion.expression(condition)),
-        .Assert(condition) => .Assert(expansion.expression(condition)),
-        .Print(value) => .Print(expansion.expression(value)),
-        .Call { procedure, arguments, then } => .Call {
-            procedure: procedure.clone()
-            arguments: [expansion.expression(argument) for argument in arguments]
-            then: then.clone()
+        .Await(condition) => .Await(expansion.expression(condition, place)?),
+        .Assert(condition) => .Assert(expansion.expression(condition, place)?),
+        .Print(value) => .Print(expansion.expression(value, place)?),
+        .Call { procedure, arguments, then } => {
+            let expanded: Vec<Expression> = []
+            for argument in arguments { expanded.push(expansion.expression(argument, place)?) }
+            .Call { procedure: procedure.clone(), arguments: expanded, then: then.clone() }
         },
         .Skip => .Skip,
         .Return => .Return,
@@ -82,16 +82,18 @@ priv fn Expansion.kind(expansion: Expansion, kind: Statement.Kind, place: Place)
     }
 }
 
-priv fn Expansion.expression(expansion: Expansion, expression: Expression) -> Expression {
-    substitute(expression, expansion.parameters, expansion.arguments)
+priv fn Expansion.expression(expansion: Expansion, expression: Expression, place: Place) -> Expression fails { Error } {
+    substitute(expression, expansion.parameters, expansion.arguments) catch {
+        MovedLeft {} => fail Error { place, kind: .LineMovedLeft }
+    }
 }
 
 /// An argument such as `x[1]` turns `p[2] := 3` into `x[1][2] := 3`.
 priv fn Expansion.assignment(expansion: Expansion, assignment: Assignment, place: Place) -> Assignment fails { Error } {
     let expanded = Assignment {
         variable: assignment.variable.clone()
-        subscript: if assignment.subscript is .Some(subscript) { .Some(expansion.expression(subscript)) } else { .None }
-        value: expansion.expression(assignment.value)
+        subscript: if assignment.subscript is .Some(subscript) { .Some(expansion.expression(subscript, place)?) } else { .None }
+        value: expansion.expression(assignment.value, place)?
     }
     let target = assignment.variable.text
     let .Some(parameter) = expansion.parameters.find_index({ name => name == target }) else { return expanded }

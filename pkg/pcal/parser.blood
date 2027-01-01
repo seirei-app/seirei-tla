@@ -69,27 +69,33 @@ priv const DECLARATIONS_END: [str; 7] = ["begin", "{", "procedure", "process", "
 
 priv const MAX_DEPTH: u64 = 500
 
-/// Parses the first PlusCal algorithm in a block comment of a module, or in the text around the module.
-/// Gives `.None` when there is none.
+/// Parses the first PlusCal algorithm of a file. Gives `.None` when there is none.
 ///
 /// An option in the file wins over the same one in `options`.
 pub fn parse(source: [u8], options: Options = Options {}) -> Option<Algorithm> fails { Error } {
-    let lexed = syntax.lex(source) catch { error => fail error_at(error.position, .Lexical(error.kind)) }
-    let .Some(found) = find_region(source, lexed.trivia) else { return .None }
-    let effective = options_in_file(source, options)?
+    parse_document(read_document(source, Settings { options: options.clone() })?)?
+}
+
+priv fn parse_document(document: Document) -> Option<Algorithm> fails { Error } {
+    let .Some(start) = document.start else { return .None }
     let parser = Parser {
-        lexemes: lex_region(source, found)
+        lexemes: lex_algorithm(document, start)?
         next: 0
         c_syntax: false
         macros: []
+        parameters: []
         in_macro: false
         labels: Set.new()
+        gotos: .Unused
+        calls: []
+        warnings: document.warnings.clone()
         depth: 0
         deepest: 0
         open_braces: 0
     }
-    let algorithm = parser.algorithm(found.fair, effective)?
+    let algorithm = parser.algorithm(start.fair, document.settings.options.clone())?
     complete_labels(mut algorithm, move parser.labels)?
+    algorithm.translation = document.translation
     .Some(algorithm)
 }
 
@@ -100,9 +106,15 @@ priv struct Parser {
     /// False for the p-syntax.
     priv c_syntax: bool
     priv macros: Vec<Macro>
+    /// The parameters of the macro around the next lexeme.
+    priv parameters: Vec<str>
     priv in_macro: bool
     /// The labels that the author wrote.
     priv labels: Set<str>
+    priv gotos: Gotos
+    /// The procedures that the text has called since the start of the last procedure or process.
+    priv calls: Vec<str>
+    priv warnings: Vec<Warning>
     /// How many statements are open, with those of macro bodies.
     priv depth: u64
     /// The highest `depth` in the macro or algorithm so far.
@@ -110,23 +122,29 @@ priv struct Parser {
     priv open_braces: u64
 }
 
-priv fn Parser.has_text(parser: Parser, ahead: u64, text: str) -> bool {
-    parser.lexemes.list.get_view(parser.next + ahead) is .Some(lexeme) && lexeme.text == text
+/// Whether the lexeme is `word` outside an expression, where a string counts without its quotes.
+priv fn Parser.has_word(parser: Parser, ahead: u64, word: str) -> bool {
+    parser.lexemes.list.get_view(parser.next + ahead) is .Some(lexeme) && lexeme.word == word
 }
 
-priv fn Parser.at(parser: Parser, text: str) -> bool { parser.has_text(0, text) }
+priv fn Parser.at(parser: Parser, word: str) -> bool { parser.has_word(0, word) }
 
-priv fn Parser.at_any(parser: Parser, texts: [str]) -> bool {
-    parser.lexemes.list.get_view(parser.next) is .Some(lexeme) && has(texts, lexeme.text)
+priv fn Parser.at_any(parser: Parser, words: [str]) -> bool {
+    parser.lexemes.list.get_view(parser.next) is .Some(lexeme) && has(words, lexeme.word)
+}
+
+/// Whether the lexeme is `text` in the file.
+priv fn Parser.has_text(parser: Parser, ahead: u64, text: str) -> bool {
+    parser.lexemes.list.get_view(parser.next + ahead) is .Some(lexeme) && lexeme.text == text
 }
 
 priv fn Parser.at_operator(parser: Parser, operator: syntax.Operator) -> bool {
     parser.lexemes.list.get_view(parser.next) is .Some(lexeme) && lexeme.kind == .Operator(operator)
 }
 
-/// The next text, or an empty one at the end.
+/// The next word, or an empty one at the end.
 priv fn Parser.word(parser: Parser) -> str {
-    if parser.lexemes.list.get_view(parser.next) is .Some(lexeme) { lexeme.text.clone() } else { "" }
+    if parser.lexemes.list.get_view(parser.next) is .Some(lexeme) { lexeme.word.clone() } else { "" }
 }
 
 priv fn Parser.position(parser: Parser) -> syntax.Position {
@@ -166,25 +184,30 @@ priv fn Parser.close(mut parser: Parser, construct: str) fails { Error } {
     }
 }
 
-/// Upstream takes any token as a name. The translation then has a name that TLA+ refuses.
-priv fn Parser.identifier(mut parser: Parser, expected: str) -> Name fails { Error } {
+/// A name that the translation does not have. So like the translator, this takes any token.
+priv fn Parser.any_name(mut parser: Parser, expected: str) -> Name fails { Error } {
     let .Some(lexeme) = parser.lexemes.list.get_view(parser.next) else { fail parser.unexpected(expected) }
-    if !is_variable(lexeme.kind, lexeme.text) { fail parser.unexpected(expected) }
-    let name = Name { text: lexeme.text.clone(), position: lexeme.position }
+    let name = Name { text: lexeme.word.clone(), position: lexeme.position }
     parser.advance()
     name
 }
 
-/// An identifier that no rule of the grammar takes for a keyword.
+/// A name that the translation has. The translator takes any token here too, and then TLA+ refuses a
+/// number, an operator or a reserved word. The words of PlusCal are not reserved in TLA+.
 priv fn Parser.name(mut parser: Parser, expected: str) -> Name fails { Error } {
-    if parser.at_any(EXPRESSION_ENDS) || parser.at_any(STATEMENT_WORDS) || parser.at("macro") {
-        fail parser.unexpected(expected)
-    }
-    parser.identifier(expected)?
+    let .Some(lexeme) = parser.lexemes.list.get_view(parser.next) else { fail parser.unexpected(expected) }
+    let fits = if lexeme.kind is .String { is_quoted_name(lexeme.word) } else { is_variable(lexeme.kind, lexeme.text) }
+    if !fits { fail parser.unexpected(expected) }
+    parser.any_name(expected)?
 }
 
 priv fn is_variable(kind: syntax.Token.Kind, text: str) -> bool {
     kind is .Identifier && !has(["TRUE", "FALSE", "BOOLEAN", "STRING"], text)
+}
+
+priv fn is_quoted_name(word: str) -> bool {
+    let lexed = syntax.lex("----MODULE $word") catch { syntax.Error { .. } => return false }
+    word.trim() == word && lexed.tokens.len() == 2 && is_variable(lexed.tokens[1].kind, word)
 }
 
 priv fn has(texts: [str], text: str) -> bool {
@@ -196,7 +219,7 @@ priv fn has(texts: [str], text: str) -> bool {
 
 priv fn Parser.algorithm(mut parser: Parser, fair: bool, move options: Options) -> Algorithm fails { Error } {
     if fair { parser.expect("algorithm")? }
-    let name = parser.identifier("the name of the algorithm")?
+    let name = parser.any_name("the name of the algorithm")?
     if parser.at("{") {
         parser.c_syntax = true
         parser.advance()
@@ -206,13 +229,54 @@ priv fn Parser.algorithm(mut parser: Parser, fair: bool, move options: Options) 
     while parser.at("macro") { parser.macro_definition()? }
     let procedures: Vec<Procedure> = []
     while parser.at("procedure") { procedures.push(parser.procedure()?) }
-    let body: Body = if parser.at("process") || parser.at("fair") {
+    let body: Body = if parser.at_process() {
         .Multiprocess(parser.processes(options.fairness)?)
     } else {
-        .Uniprocess(parser.main_body()?)
+        parser.uniprocess_fairness(fair, name, mut options)
+        let statements = parser.main_body()?
+        // The translator adds the calls of the main body to those of the last procedure.
+        if procedures.len() > 0 { procedures[procedures.len() - 1].calls = parser.calls.clone() }
+        .Uniprocess(statements)
     }
     parser.close("algorithm")?
-    Algorithm { name, fair, options, variables, definitions, procedures, body, added_labels: [] }
+    let gotos = parser.gotos
+    Algorithm {
+        name
+        fair
+        options
+        variables
+        definitions
+        procedures
+        body
+        added_labels: []
+        gotos
+        warnings: parser.warnings.clone()
+    }
+}
+
+priv fn Parser.at_process(parser: Parser) -> bool {
+    let ahead: u64 = if !parser.at("fair") { 0 } else if parser.has_word(1, "+") { 2 } else { 1 }
+    parser.has_word(ahead, "process")
+}
+
+/// An algorithm without processes has only weak fairness. In version 1.5, `fair` is before its body.
+priv fn Parser.uniprocess_fairness(mut parser: Parser, fair: bool, name: Name, mut options: Options) {
+    if options.version == 1500 && parser.at("fair") {
+        parser.advance()
+        if parser.at("+") { parser.advance() }
+        options.fairness = .Weak
+    }
+    if !fair { return }
+    let ignored: Option<str> = match options.fairness {
+        .Strong => .Some("sf"),
+        .None => .Some("nof"),
+        .Unset | .Weak | .WeakNext => .None,
+    }
+    if ignored is .Some(option) {
+        let text = "the option `$option` has no effect on this `--fair algorithm`, which is weakly fair"
+        parser.warnings.push(Warning { position: name.position, text })
+    }
+    options.fairness = .Weak
 }
 
 /// The variables of a procedure cannot have `\in`.
@@ -262,15 +326,16 @@ priv fn Parser.definitions(mut parser: Parser) -> Option<Expression> fails { Err
 priv fn Parser.macro_definition(mut parser: Parser) fails { Error } {
     let position = parser.position()
     parser.advance()
-    let name = parser.name("the name of the macro")?
+    let name = parser.any_name("the name of the macro")?
     if parser.macros.find_index({ other => other.name.text == name.text }).is_some() {
         fail error_at(name.position, .RepeatedMacro(name.text))
     }
     let parameters = parser.macro_parameters()?
+    parser.parameters = parameters.clone()
     parser.in_macro = true
     parser.deepest = 0
     let body = parser.body("macro", position)?
-    if body.is_empty() { fail error_at(position, .EmptyBody("macro")) }
+    parser.parameters.clear()
     parser.in_macro = false
     parser.close("macro")?
     if parser.at(";") { parser.advance() }
@@ -282,7 +347,7 @@ priv fn Parser.macro_parameters(mut parser: Parser) -> Vec<str> fails { Error } 
     parser.expect("(")?
     while !parser.at(")") {
         if !parameters.is_empty() { parser.expect(",")? }
-        let parameter = parser.name("a parameter")?
+        let parameter = parser.any_name("a parameter")?
         if parameters.contains(parameter.text) {
             fail error_at(parameter.position, .RepeatedParameter(parameter.text))
         }
@@ -295,7 +360,8 @@ priv fn Parser.macro_parameters(mut parser: Parser) -> Vec<str> fails { Error } 
 priv fn Parser.procedure(mut parser: Parser) -> Procedure fails { Error } {
     let position = parser.position()
     parser.advance()
-    let name = parser.identifier("the name of the procedure")?
+    let name = parser.name("the name of the procedure")?
+    parser.calls.clear()
     let parameters: Vec<Variable> = []
     parser.expect("(")?
     while !parser.at(")") {
@@ -307,7 +373,7 @@ priv fn Parser.procedure(mut parser: Parser) -> Procedure fails { Error } {
     let body = parser.body("procedure", position)?
     parser.close("procedure")?
     if parser.at(";") { parser.advance() }
-    Procedure { position, name, parameters, variables, body }
+    Procedure { position, name, parameters, variables, body, calls: parser.calls.clone() }
 }
 
 priv fn Parser.processes(mut parser: Parser, default: Options.Fairness) -> Vec<Process> fails { Error } {
@@ -332,14 +398,15 @@ priv fn Parser.process(mut parser: Parser, fairness: Fairness) -> Process fails 
     let position = parser.position()
     parser.expect("process")?
     if parser.c_syntax { parser.expect("(")? }
-    let name = parser.identifier("the name of the process")?
+    let name = parser.name("the name of the process")?
     let identifier = parser.binding()?
+    parser.calls.clear()
     if parser.c_syntax { parser.expect(")")? }
     let variables = parser.variables(true)?
     let body = parser.body("process", position)?
     parser.close("process")?
     if parser.at(";") { parser.advance() }
-    Process { position, name, identifier, fairness, variables, body }
+    Process { position, name, identifier, fairness, variables, body, calls: parser.calls.clone() }
 }
 
 priv fn Parser.main_body(mut parser: Parser) -> Vec<Statement> fails { Error } {
@@ -362,7 +429,7 @@ priv fn Parser.sequence(mut parser: Parser, mut into: Vec<Statement>) fails { Er
         let position = parser.position()
         let count = into.len()
         parser.statement(mut into)?
-        if into.len() == count { fail error_at(position, .EmptyBody("{")) }
+        if parser.c_syntax && into.len() == count { fail error_at(position, .EmptyBody("{")) }
     }
 }
 
@@ -370,10 +437,12 @@ priv fn Parser.at_sequence_end(parser: Parser) -> bool {
     if parser.c_syntax { parser.at("}") } else { parser.at_any(CLAUSE_WORDS) }
 }
 
-/// Adds one statement, or all those of a macro call or a block in braces. Only `{}` adds none.
+/// Adds one statement, or all those of a macro call or a block in braces. Only `{}` and the call of an
+/// empty macro add none.
 priv fn Parser.statement(mut parser: Parser, mut into: Vec<Statement>) fails { Error } {
     let first = into.len()
     let label = parser.label()?
+    let labeled: Option<Name> = if label is .Some(own) { .Some(own.name.clone()) } else { .None }
     if parser.c_syntax && parser.at("{") {
         parser.block(mut into)?
     } else if parser.has_text(1, "(") && !parser.at_any(STATEMENT_WORDS) {
@@ -385,7 +454,11 @@ priv fn Parser.statement(mut parser: Parser, mut into: Vec<Statement>) fails { E
         into.push(Statement { label: .None, place, kind })
         parser.depth -= 1
     }
-    if label.is_none() || into.len() == first { return }
+    let .Some(name) = labeled else { return }
+    if into.len() == first {
+        if parser.c_syntax { return }
+        fail error_at(name.position, .LabelOnEmptyMacro(name.text))
+    }
     if into[first].label is .Some(inner) {
         fail error_at(inner.name.position, .LabeledTwice(inner.name.text.clone()))
     }
@@ -410,7 +483,7 @@ priv fn Parser.block(mut parser: Parser, mut into: Vec<Statement>) fails { Error
 
 priv fn Parser.label(mut parser: Parser) -> Option<Label> fails { Error } {
     if !parser.has_text(1, ":") || parser.at_any(STATEMENT_WORDS) || parser.at_any(CLAUSE_WORDS) { return .None }
-    let name = parser.identifier("a label")?
+    let name = parser.name("a label")?
     if parser.in_macro { fail error_at(name.position, .LabelInMacro(name.text)) }
     if name.text == "Done" || name.text == "Error" { fail error_at(name.position, .ReservedLabel(name.text)) }
     parser.advance()
@@ -439,7 +512,11 @@ priv fn Parser.statement_kind(mut parser: Parser) -> Statement.Kind fails { Erro
         "print" => .Print(parser.last_expression()?),
         "assert" => .Assert(parser.last_expression()?),
         "call" => parser.call_statement()?,
-        "goto" => .Goto(parser.goto_target()?),
+        "goto" => {
+            let target = parser.goto_target()?
+            parser.note_goto(target.text)
+            .Goto(target)
+        },
         "return" => {
             parser.semicolon()?
             .Return
@@ -465,6 +542,11 @@ priv fn Parser.condition(mut parser: Parser, end: str) -> Expression fails { Err
     let condition = parser.expression()?
     parser.expect(if parser.c_syntax { ")" } else { end })?
     condition
+}
+
+/// `decisive` is the name that the translator compares with `Done`.
+priv fn Parser.note_goto(mut parser: Parser, decisive: str) {
+    if decisive == "Done" { parser.gotos = .Done } else if parser.gotos is .Unused { parser.gotos = .Labels }
 }
 
 /// One statement in the c-syntax, or statements up to `end`, `else`, `elsif` or `or` in the p-syntax.
@@ -540,7 +622,10 @@ priv fn Parser.either_statement(mut parser: Parser, position: syntax.Position) -
 
 priv fn Parser.while_statement(mut parser: Parser, position: syntax.Position) -> Statement.Kind fails { Error } {
     let condition = parser.condition("do")?
-    let body = parser.required_branch("while", position)?
+    let start = parser.next
+    let body = parser.branch()?
+    // Calls of empty macros are enough for a body. Only the p-syntax has empty macros.
+    if parser.next == start || (parser.c_syntax && body.is_empty()) { fail error_at(position, .EmptyBody("while")) }
     parser.end_statement("while")?
     .While { condition, body }
 }
@@ -588,10 +673,12 @@ priv fn Parser.assign(mut parser: Parser) -> Statement.Kind fails { Error } {
     .Assign(assignments)
 }
 
-/// Upstream takes anything between the variable and `:=` for a subscript. Its translation of
+/// The translator takes anything between the variable and `:=` for a subscript. Its translation of
 /// `x y := 2` is not TLA+, so this wants a subscript to look like one.
 priv fn Parser.assignment(mut parser: Parser, expected: str) -> Assignment fails { Error } {
-    let variable = parser.name(expected)?
+    // The call of the macro replaces a parameter, so that can be any token.
+    let is_parameter = parser.at_any(parser.parameters)
+    let variable = if is_parameter { parser.any_name(expected)? } else { parser.name(expected)? }
     let has_subscript = parser.at("[") || parser.at(".")
     let subscript: Option<Expression> = if has_subscript { .Some(parser.expression()?) } else { .None }
     if !parser.at_operator(.Assign) { fail parser.unexpected("`:=`") }
@@ -600,9 +687,10 @@ priv fn Parser.assignment(mut parser: Parser, expected: str) -> Assignment fails
 }
 
 priv fn Parser.call_statement(mut parser: Parser) -> Statement.Kind fails { Error } {
-    let procedure = parser.identifier("the name of a procedure")?
+    let procedure = parser.name("the name of a procedure")?
     let arguments = parser.arguments()?
     parser.semicolon()?
+    if !parser.calls.contains(procedure.text) { parser.calls.push(procedure.text.clone()) }
     let then: AfterCall = .Next
     if parser.at("return") {
         parser.advance()
@@ -611,12 +699,14 @@ priv fn Parser.call_statement(mut parser: Parser) -> Statement.Kind fails { Erro
     } else if parser.at("goto") {
         parser.advance()
         then = .Goto(parser.goto_target()?)
+        // The translator looks at the name of the procedure here, and not at the label.
+        parser.note_goto(procedure.text)
     }
     .Call { procedure, arguments, then }
 }
 
 priv fn Parser.goto_target(mut parser: Parser) -> Name fails { Error } {
-    let label = parser.identifier("a label")?
+    let label = parser.name("a label")?
     parser.semicolon()?
     label
 }
@@ -624,18 +714,18 @@ priv fn Parser.goto_target(mut parser: Parser) -> Name fails { Error } {
 priv fn Parser.arguments(mut parser: Parser) -> Vec<Expression> fails { Error } {
     let arguments: Vec<Expression> = []
     parser.expect("(")?
-    while !parser.at(")") {
+    while !parser.has_text(0, ")") {
         arguments.push(parser.expression()?)
         if parser.at(")") { break }
         parser.expect(",")?
-        if parser.at(")") { fail parser.unexpected("an expression") }
+        if parser.has_text(0, ")") { fail parser.unexpected("an expression") }
     }
     parser.advance()
     arguments
 }
 
 priv fn Parser.macro_call(mut parser: Parser, mut into: Vec<Statement>) fails { Error } {
-    let name = parser.name("a statement")?
+    let name = parser.any_name("a statement")?
     let arguments = parser.arguments()?
     parser.semicolon()?
     let .Some(index) = parser.macros.find_index({ other => other.name.text == name.text }) else {
@@ -695,7 +785,8 @@ priv fn Parser.skip_expression(mut parser: Parser, is_define: bool) fails { Erro
 }
 
 priv fn Parser.at_expression_end(parser: Parser) -> bool {
-    parser.at(";") || parser.at_any(EXPRESSION_ENDS) || parser.at_operator(.Assign) || parser.at_operator(.BarBar)
+    parser.lexemes.list.get_view(parser.next) is .Some(lexeme) &&
+        (lexeme.text == ";" || has(EXPRESSION_ENDS, lexeme.text) || lexeme.kind is .Operator(.Assign | .BarBar))
 }
 
 /// Whether the next word can be a record field or a bound variable, as in `r.end`.

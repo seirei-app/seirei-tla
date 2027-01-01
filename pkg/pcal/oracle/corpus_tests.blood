@@ -8,16 +8,12 @@ priv struct Dump {
     /// The number of the generated algorithm that this file and one other print, or `-`.
     priv pair: str
     priv fault: str
-    /// `trimmed` when the text after the algorithm was left out, and `patched` when the translator
-    /// was changed to accept a line that moves to the left.
-    priv mode: str
-    /// The verdict of the whole translator.
-    priv translated: str
-    /// The same with `-label`.
-    priv translated_with_labels: str
-    /// The verdict of the translator's parser alone.
+    /// What the whole translator and then SANY make of a file that the translator's parser accepts.
+    /// `valid` when both accept it.
+    priv judged: str
+    /// The verdict of the translator's parser.
     priv parsed: str
-    /// Why we can be stricter than the parser, separated by `; `.
+    /// What a file has for which we can refuse a valid translation, separated by `; `.
     priv rules: str
     /// The tree of an accepted file, or the `added` lines of one that is refused for its labels.
     priv tree: str
@@ -28,7 +24,7 @@ priv fn read_dump(path: str) -> Dump needs { std.sys.Fs } fails { std.sys.IoErro
     let text = std.sys.Fs.read_text(path)?
     let lines: Vec<str> = []
     let start: u64 = 0
-    while lines.len() < 10 {
+    while lines.len() < 8 {
         let end = text.find_from("\n", start)?
         lines.push(text[start..end].clone())
         start = end + 1
@@ -40,37 +36,27 @@ priv fn read_dump(path: str) -> Dump needs { std.sys.Fs } fails { std.sys.IoErro
         arguments: lines[2].clone()
         pair: lines[3].clone()
         fault: lines[4].clone()
-        mode: lines[5].clone()
-        translated: lines[6].clone()
-        translated_with_labels: lines[7].clone()
-        parsed: lines[8].clone()
-        rules: lines[9].clone()
+        judged: lines[5].clone()
+        parsed: lines[6].clone()
+        rules: lines[7].clone()
         tree: text[start..tree_end].clone()
         places: text[tree_end + 7..text.len()].clone()
     }
 }
 
-priv fn options_of(arguments: str) -> Options {
-    let options = Options {}
-    let is_root = false
-    for argument in arguments.split(" ") {
-        if is_root {
-            options.label_root = argument.clone()
-            is_root = false
-            continue
-        }
-        match argument {
-            "" => (),
-            "-label" => { options.labels = .Added },
-            "-wf" => { options.fairness = .Weak },
-            "-sf" => { options.fairness = .Strong },
-            "-wfNext" => { options.fairness = .WeakNext },
-            "-nof" => { options.fairness = .None },
-            "-labelRoot" => { is_root = true },
-            _ => assert argument == "a known argument",
-        }
-    }
-    options
+priv enum Refusal {
+    Flags(OptionError)
+    File(Error)
+}
+
+/// What we make of one file.
+priv fn parse_with(source: [u8], arguments: str) -> (Option<Algorithm>, Settings) fails { Refusal } {
+    let flags: Vec<str> = if arguments == "" { [] } else { arguments.split(" ") }
+    let settings = parse_flags(flags) catch { error => fail .Flags(error) }
+    let document = read_document(source, move settings) catch { error => fail .File(error) }
+    let final_settings = document.settings.clone()
+    let algorithm = parse_document(document) catch { error => fail .File(error) }
+    (algorithm, final_settings)
 }
 
 /// The outcome of one file. `rule` names a difference that the design allows.
@@ -81,93 +67,43 @@ priv enum Judgement {
     Different(str)
 }
 
-priv fn judge(dump: Dump, ours: Result<Option<Algorithm>, Error>, shown: Dumper) -> Judgement {
+priv fn judge(dump: Dump, ours: Result<Option<Algorithm>, Refusal>, shown: Dumper) -> Judgement {
     match ours {
         .Ok(.None) => if dump.parsed == "no algorithm" { .BothAccept } else { .Different("we found no algorithm") },
-        .Ok(.Some(algorithm)) => judge_accepted(dump, algorithm, shown),
-        .Err(error) => judge_refused(dump, error),
+        .Ok(.Some(_)) => {
+            if dump.parsed != "accepted" { return .Different("we accept") }
+            if shown.out != dump.tree { return .Different("the trees differ") }
+            if shown.places != dump.places { return .Different("the places of the tokens differ") }
+            .BothAccept
+        },
+        .Err(.Flags(_)) => {
+            if dump.parsed.starts_with("refused arguments: ") { .BothRefuse } else { .Different("we refuse the arguments") }
+        },
+        .Err(.File(error)) => judge_refused(dump, error),
     }
-}
-
-priv fn judge_accepted(dump: Dump, algorithm: Algorithm, shown: Dumper) -> Judgement {
-    if dump.parsed != "accepted" { return .Different("we accept") }
-    for rule in dump.rules.split("; ") {
-        if rule.starts_with("option: ") || rule == "empty macro" {
-            return .Different("we accept despite the rule `$rule`")
-        }
-    }
-    if dump.translated.starts_with("refused: `return' statement not in procedure") {
-        return .Different("we accept a `return` outside a procedure")
-    }
-    let gap = dump.translated.starts_with("refused: Multiple assignment")
-    if gap && dump.rules.contains("statement assigns twice") {
-        return .Different("we accept a statement that assigns twice to a whole variable")
-    }
-    if shown.out == dump.tree {
-        if gap { return .Different("we accept a second assignment in one step") }
-        if shown.places != dump.places { return .Different("the places of the tokens differ") }
-        return .BothAccept
-    }
-    let extra = labels_only_in(algorithm.added_labels, dump.tree)
-    if gap && !extra.is_empty() && without_added(shown.out) == without_added(dump.tree) {
-        return .Allowed("we add a label where the translator assigns twice")
-    }
-    .Different("the trees differ")
 }
 
 priv fn judge_refused(dump: Dump, error: Error) -> Judgement {
-    if !dump.parsed.starts_with("crashed: ") && stricter_rule(dump.rules, error.kind) is .Some(rule) { return .Allowed(rule) }
-    let gap = dump.translated_with_labels.starts_with("refused: Multiple assignment")
-    if gap && dump.rules.contains("statement assigns twice") && !(error.kind is .MissingLabels(_)) {
-        return .Allowed("we refuse a statement that assigns twice to a whole variable, as the translator does later")
-    }
-    if gap && error.kind is .AssignedTwiceInWith(_) | .JumpAfterAssignmentInWith(_) {
-        return .Allowed("we refuse a `with` where the translator assigns twice")
-    }
-    if error.kind is .ReturnOutsideProcedure
-        && dump.translated_with_labels.starts_with("refused: `return' statement ")
-        && dump.translated_with_labels.contains("not in ") {
-        return .Allowed("we refuse a `return` outside a procedure, as the translator does later")
-    }
-    if dump.parsed == "accepted" && error.kind is .JumpAfterAssignmentInWith(_)
-        && dump.translated_with_labels.contains(" called with wrong number of arguments") {
-        return .Allowed("both refuse, for different reasons")
-    }
-    if dump.rules.contains("subscript") && error.kind is .UnexpectedToken { expected, .. } && expected == "`:=`" {
-        return .Allowed("we refuse a subscript that starts with neither `[` nor `.`, whose translation is not TLA+")
-    }
     if dump.parsed == "accepted" {
-        if gap && error.kind is .MissingLabels(missing) && !labels_only_in(missing, dump.tree).is_empty() {
-            return .Allowed("we miss a label where the translator assigns twice")
-        }
-        return .Different("we refuse and the translator accepts")
+        return if kept_difference(dump, error) is .Some(rule) { .Allowed(rule) } else { .Different("we refuse and the translator accepts") }
     }
     if dump.parsed.starts_with("refused: Missing label") {
         let .MissingLabels(missing) = error.kind else {
-            // With the labels, the translator also finds something else to refuse.
-            if dump.translated_with_labels.starts_with("refused: ") { return .Allowed("both refuse, for different reasons") }
-            return .Different("we refuse, and the translator only misses labels")
+            return if is_about_validity(error.kind) || error.kind is .LabelOnEmptyMacro(_) { .Allowed(OTHER_REASON) } else { .Different("we refuse, and the translator only misses labels") }
         }
-        if show_missing(missing) == dump.tree { return .BothRefuse }
-        if gap && !labels_only_in(missing, dump.tree).is_empty() {
-            return .Allowed("we miss one more label where the translator assigns twice")
-        }
-        return .Different("the missing labels differ")
+        return if show_missing(missing) == dump.tree { .BothRefuse } else { .Different("the missing labels differ") }
     }
     if dump.parsed.starts_with("refused: ") {
-        return if explains(dump.parsed, error.kind) {
-            let place = "${error.place.position.line}:${error.place.position.column}"
-            if blames_same_token(error.kind) && blamed(dump.parsed) != place {
-                // Its label pass misses a repeat in a nested `with`, and can find a later one.
-                if error.kind is .AssignedTwiceInWith(_) { return .Allowed(EARLIER_REPEAT) }
-                .Different("the places of the errors differ")
-            } else {
-                .BothRefuse
-            }
-        } else {
-            // A file with one fault can also break another rule, and the two check in another order.
-            .Allowed("both refuse, for different reasons")
+        // A file with one fault can also break another rule, and the two check in another order.
+        if !explains(dump.parsed, error.kind) { return .Allowed(OTHER_REASON) }
+        let position = error.place.position
+        if error.kind is .Lexical(.UnterminatedString) | .UnendedTranslation {
+            return if dump.parsed.ends_with(" line ${position.line}") { .BothRefuse } else { .Different("the lines of the errors differ") }
         }
+        if blames_same_token(error.kind) && blamed(dump.parsed) != show_position(position) {
+            return .Different("the places of the errors differ")
+        }
+        return .BothRefuse
     }
     if dump.parsed.starts_with("crashed: ") && error.kind is .RepeatedParameter(_) {
         return .Allowed("we refuse a repeated macro parameter, which crashes the translator")
@@ -175,22 +111,47 @@ priv fn judge_refused(dump: Dump, error: Error) -> Judgement {
     .Different("we refuse, and the translator does neither")
 }
 
-/// `rules` has what the Java side found in the file on its own, so our error alone proves nothing.
-priv fn stricter_rule(rules: str, kind: Error.Kind) -> Option<str> {
-    for rule in rules.split("; ") {
-        if rule.starts_with("option: ") {
-            if kind is .UnsupportedOption(_) | .UnknownOption(_) | .InvalidOptionValue(_) | .ConflictingOption(_) {
-                return .Some("we refuse an option that the translator reports and then ignores, or that we do not support")
-            }
-        } else if rule == "empty macro" {
-            if kind is .EmptyBody(construct) && construct == "macro" { return .Some("we refuse an empty macro") }
-        } else if rule == "name" {
-            if kind is .UnexpectedToken { expected, .. } && (expected.starts_with("a ") || expected.starts_with("the name of ")) {
-                return .Some("we refuse a name that is not an identifier")
-            }
-        }
+priv const OTHER_REASON: str = "both refuse, for different reasons"
+
+/// Why we can refuse a file that the translator's parser accepts.
+priv fn kept_difference(dump: Dump, error: Error) -> Option<str> {
+    match error.kind {
+        .UnsupportedOption { .. } if dump.rules.contains("translation by a specification") => {
+            .Some("we refuse an option that starts another translator")
+        },
+        .LabelOnEmptyMacro(_) if dump.rules.contains("lost label") => .Some("we refuse a label that the translator drops"),
+        .RepeatedParameter(_) if dump.rules.contains("repeated parameter") => {
+            .Some("we refuse a repeated macro parameter, also where the translator ignores it")
+        },
+        _ if !is_about_validity(error.kind) => .None,
+        _ if dump.judged != "valid" => .Some("we refuse a file whose translation is not TLA+"),
+        _ if is_in_uncalled_macro(dump.rules, error.place.position.line) => {
+            .Some("we refuse a mistake in a macro that nothing calls")
+        },
+        _ => .None,
     }
-    .None
+}
+
+priv fn is_in_uncalled_macro(rules: str, line: u64) -> bool {
+    for rule in rules.split("; ") {
+        let words = rule.split(" ")
+        if !rule.starts_with("uncalled macro ") { continue }
+        if line >= (std.num.parse_u64(words[2]) ?? 0) && line <= (std.num.parse_u64(words[3]) ?? 0) { return true }
+    }
+    false
+}
+
+/// The refusals whose only reason is that the translation would not be TLA+.
+priv fn is_about_validity(kind: Error.Kind) -> bool {
+    match kind {
+        // Also an algorithm that does not end before its comment or the file does.
+        .UnexpectedToken { expected, found } => {
+            found.is_none() || expected.starts_with("a ") || expected.starts_with("the name of ") || expected == "`:=`"
+        },
+        .UnknownToken(_) | .EmptyBody(_) | .AssignmentToArgument(_) => true,
+        .Lexical(.UnexpectedCharacter) => true,
+        _ => false,
+    }
 }
 
 /// Whether our error is the one that the translator's message describes.
@@ -218,7 +179,13 @@ priv fn explains(message: str, kind: Error.Kind) -> bool {
         .ReturnOutsideProcedure => message.contains("return statement not in a procedure"),
         .UnclosedBracket(_) => message.contains("Expression with an unmatched"),
         .UnfinishedQuantifier(_) => message.contains("but no following `:`"),
-        .Lexical(_) => message.contains("Unterminated string") || message.contains("Illegal"),
+        .Lexical(.UnterminatedString) => message.contains("Unterminated string"),
+        .Lexical(.UnterminatedComment) => message.contains("Premature end") || message.contains("Unknown error"),
+        .Lexical(.InvalidUtf8) => message.contains("Error reading file"),
+        .Lexical(_) | .UnknownToken(_) => message.contains("Illegal lexeme") || message.contains("Illegal character following"),
+        .InvalidString => message.contains("Illegal character in string"),
+        .UnendedTranslation => message.contains("No line containing END TRANSLATION"),
+        .LineMovedLeft => message.contains("anchor has moved to left"),
         .UnexpectedToken { .. } => {
             message.contains("Expected ") || message.contains("Missing `;'") || message.contains("Extra (unmatching)")
                 || message.contains("Empty ") || message.contains("Bad assignment") || message.contains("Unknown error")
@@ -228,13 +195,11 @@ priv fn explains(message: str, kind: Error.Kind) -> bool {
     }
 }
 
-priv const EARLIER_REPEAT: str = "both refuse a second assignment in a `with`, at different ones"
-
 /// The errors for which the translator names the place that we name. For the others it names the next
 /// token, or the statement around the mistake.
 priv fn blames_same_token(kind: Error.Kind) -> bool {
     kind is .WhileInWith | .StatementAfterJumpInWith | .AssignedTwiceInWith(_) | .JumpAfterAssignmentInWith(_)
-        | .LabelInMacro(_) | .ReservedLabel(_) | .UndefinedMacro(_) | .WrongArgumentCount { .. }
+        | .InvalidString | .UnknownToken(_) | .Lexical(.UnexpectedCharacter) | .LabelInMacro(_) | .ReservedLabel(_) | .UndefinedMacro(_) | .WrongArgumentCount { .. }
 }
 
 /// The first `line 3, column 7` of a message, as `3:7`.
@@ -262,43 +227,14 @@ priv fn show_missing(labels: [MissingLabel]) -> str {
     out
 }
 
-/// The labels at places where the translator adds none.
-priv fn labels_only_in(labels: [MissingLabel], tree: str) -> Vec<MissingLabel> {
-    let theirs: Set<str> = Set.new()
-    for line in tree.lines() {
-        if line.starts_with("added ") {
-            let _ = theirs.insert(line[(line.find(" at ") ?? 0) + 1..].clone())
-        }
-    }
-    let result: Vec<MissingLabel> = []
-    for label in labels {
-        if !theirs.contains(show_place(label.place)) { result.push(label.clone()) }
-    }
-    result
-}
-
-/// The tree without the labels that are not in the file.
-priv fn without_added(tree: str) -> str {
-    let names: Set<str> = Set.new()
-    let lines = tree.lines()
-    for line in lines {
-        if line.starts_with("added ") { let _ = names.insert(line.split(" ")[1].clone()) }
-    }
-    let out = ""
-    for line in lines {
-        let words = line.trim().split(" ")
-        if line.starts_with("added ") || (words[0] == "label" && names.contains(words[1])) { continue }
-        out.push("$line\n")
-    }
-    out
-}
-
 /// The tree without the places in the file and the layout of the expressions, because the two
 /// syntaxes put them elsewhere.
 priv fn without_places(tree: str) -> str {
     let out = ""
     for line in tree.lines() {
         for word in line.split(" ") {
+            // A tab in a string is not always the same number of spaces.
+            if word.is_empty() { continue }
             let bytes: [u8] = word
             let start: u64 = 0
             while start < bytes.len() && bytes[start] >= '0' && bytes[start] <= '9' { start += 1 }
@@ -369,7 +305,7 @@ priv fn Dumper.binding(mut dumper: Dumper, binding: Binding) -> str {
 
 priv fn show_position(position: syntax.Position) -> str { "${position.line}:${position.column}" }
 
-priv fn Dumper.algorithm(mut dumper: Dumper, algorithm: Algorithm) {
+priv fn Dumper.algorithm(mut dumper: Dumper, algorithm: Algorithm, settings: Settings) {
     dumper.line(0, "algorithm ${algorithm.name.text}")
     if algorithm.fair { dumper.line(0, "fair") }
     let fairness = match algorithm.options.fairness {
@@ -384,8 +320,13 @@ priv fn Dumper.algorithm(mut dumper: Dumper, algorithm: Algorithm) {
     if algorithm.options.labels is .Added { options.push(" label") }
     if algorithm.options.termination { options.push(" termination") }
     if !algorithm.options.done_disjunct { options.push(" noDoneDisjunct") }
-    dumper.line(0, "$options ${algorithm.options.label_root}")
-    dumper.names.push(algorithm.name.clone())
+    if settings.reports_labels { options.push(" reportLabels") }
+    if !settings.writes_config { options.push(" nocfg") }
+    if !settings.keeps_old { options.push(" noold") }
+    dumper.line(
+        0
+        "$options ${algorithm.options.label_root} width ${algorithm.options.line_width} version ${algorithm.options.version}"
+    )
     dumper.variables(0, "variable", algorithm.variables)
     if algorithm.definitions is .Some(definitions) {
         let text = dumper.expression(definitions)
@@ -394,6 +335,7 @@ priv fn Dumper.algorithm(mut dumper: Dumper, algorithm: Algorithm) {
     for procedure in algorithm.procedures {
         dumper.line(0, "procedure ${show_position(procedure.position)} ${procedure.name.text}")
         dumper.names.push(procedure.name.clone())
+        dumper.line(1, "calls ${std.text.join(procedure.calls, " ")}")
         dumper.variables(1, "parameter", procedure.parameters)
         dumper.variables(1, "variable", procedure.variables)
         dumper.statements(1, procedure.body)
@@ -411,6 +353,7 @@ priv fn Dumper.algorithm(mut dumper: Dumper, algorithm: Algorithm) {
             }
             dumper.line(0, "process ${show_position(process.position)} ${process.name.text} $fairness")
             dumper.names.push(process.name.clone())
+            dumper.line(1, "calls ${std.text.join(process.calls, " ")}")
             let identifier = dumper.binding(process.identifier)
             dumper.line(1, identifier)
             dumper.variables(1, "variable", process.variables)
@@ -418,6 +361,15 @@ priv fn Dumper.algorithm(mut dumper: Dumper, algorithm: Algorithm) {
         },
     }
     dumper.out.push(show_missing(algorithm.added_labels))
+    if algorithm.translation is .Some(markers) { dumper.line(0, "translation ${markers.begin}:${markers.end}") }
+    dumper.line(0, match algorithm.gotos {
+        .Unused => "gotos unused",
+        .Labels => "gotos labels",
+        .Done => "gotos done",
+    })
+    for warning in algorithm.warnings {
+        dumper.line(0, if warning.text.contains("--fair algorithm") { "warning fairness" } else { "warning options" })
+    }
 }
 
 priv fn Dumper.variables(mut dumper: Dumper, depth: u64, kind: str, variables: [Variable]) {
@@ -516,8 +468,7 @@ priv fn Dumper.statement(mut dumper: Dumper, depth: u64, statement: Statement) {
 
 /// The translator does not say where most names are, so this looks them up in the file. It skips a
 /// line whose columns are not its bytes, and gives the number of names that it found.
-priv fn misplaced_name(source: str, names: [Name], added: [MissingLabel], mut found: u64) -> Option<Name> {
-    let lines = source.replace("\r\n", "\n").split("\n")
+priv fn misplaced_name(lines: [str], names: [Name], added: [MissingLabel], mut found: u64) -> Option<Name> {
     for name in names {
         if std.slice.find_index(added, { label => label.name == name.text }).is_some() { continue }
         if name.position.line == 0 || name.position.line > lines.len() { return .Some(name.clone()) }
@@ -525,7 +476,8 @@ priv fn misplaced_name(source: str, names: [Name], added: [MissingLabel], mut fo
         let is_plain = std.slice.find_index(bytes, { byte => byte == '\t' || byte >= 128 }).is_none()
         if !is_plain { continue }
         if name.position.column == 0 || name.position.column > bytes.len() { return .Some(name.clone()) }
-        if !bytes[name.position.column - 1..].starts_with(name.text) { return .Some(name.clone()) }
+        let rest = bytes[name.position.column - 1..]
+        if !rest.starts_with(name.text) && !rest.starts_with("\"${name.text}\"") { return .Some(name.clone()) }
         found += 1
     }
     .None
@@ -541,30 +493,16 @@ priv fn mistaken_kind(kinds: Map<str, syntax.Token.Kind>) -> Option<str> fails {
     .None
 }
 
-/// What `PcalTrees.java verify` reads. It gives the labels to the whole translator.
-priv fn label_request(dump: Dump, labels: [MissingLabel]) -> str {
-    let extra: Set<str> = Set.new()
-    for label in labels_only_in(labels, dump.tree) { let _ = extra.insert(show_place(label.place)) }
-    let out = "${dump.path}\n${dump.arguments}\n"
-    for label in labels {
-        let call = match label.place.macro_call {
-            .Some(position) => "@${show_position(position)}",
-            .None => "",
-        }
-        let whose = if extra.contains(show_place(label.place)) { "extra" } else { "both" }
-        out.push("${label.name} ${show_position(label.place.position)}$call $whose\n")
-    }
-    out
-}
-
 priv fn problem_note(dump: Dump, ours: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("note: ${file_name(dump.path)} (${dump.fault}): ${dump.parsed} --- ours $ours")
 }
 
 /// The lines of a tree that the generated files must have.
-priv const COVERED: [str; 21] = [
+priv const COVERED: [str; 23] = [
+    "calls",
     "define",
     "procedure",
+    "translation",
     "parameter",
     "variable",
     "process",
@@ -591,8 +529,6 @@ test "algorithms match the PlusCal translator" {
     provide { std.sys.Host } {
         let root = std.os.env("SEIREI_PCAL_OUT")?
         let dumps = std.path.join(root, "dumps")
-        let requests = std.path.join(root, "labelled")
-        std.sys.Fs.make_dir_all(requests)?
         let tally: Map<str, u64> = Map.new()
         let rules: Map<str, u64> = Map.new()
         let faults: Map<str, u64> = Map.new()
@@ -609,36 +545,39 @@ test "algorithms match the PlusCal translator" {
         for entry in entries {
             let dump = read_dump(std.path.join(dumps, entry))?
             let source = std.sys.Fs.read(dump.path)?
-            let ours = try parse(source, options_of(dump.arguments))
+            let result = try parse_with(source, dump.arguments)
             let dumper = Dumper.new()
             let labels: Vec<MissingLabel> = []
             let half = ""
-            match ours {
-                .Ok(.None) => dumper.out.push("no algorithm\n"),
-                .Ok(.Some(algorithm)) => {
-                    dumper.algorithm(algorithm)
+            let ours: Result<Option<Algorithm>, Refusal> = match move result {
+                .Ok((.None, _)) => {
+                    dumper.out.push("no algorithm\n")
+                    .Ok(.None)
+                },
+                .Ok((.Some(algorithm), settings)) => {
+                    dumper.algorithm(algorithm, settings)
                     labels = algorithm.added_labels.clone()
                     half = without_places(dumper.out)
+                    .Ok(.Some(algorithm))
                 },
-                .Err(error) => {
+                .Err(.Flags(error)) => {
+                    dumper.out.push("refused arguments: $error\n")
+                    .Err(.Flags(error))
+                },
+                .Err(.File(error)) => {
                     dumper.out.push("refused: $error\n")
                     if error.kind is .MissingLabels(missing) {
                         labels = missing.clone()
                         half = without_places(show_missing(missing))
                     }
+                    .Err(.File(error))
                 },
             }
 
             count(mut tally, "${dump.set} files")
             if dump.fault != "-" { count(mut faults, "${dump.fault}: ${if ours.is_ok() { "accepted" } else { "refused" }}") }
-            if dump.mode.contains("patched") {
-                count(mut rules, "the translator refuses a line that moves to the left, compared without that check")
-            }
-            if dump.mode.contains("trimmed") {
-                count(mut rules, "the translator refuses an open quote after the algorithm, compared without that text")
-            }
             let problem = ""
-            if misplaced_name(source.to_str()?, dumper.names, labels, mut names) is .Some(name) {
+            if misplaced_name(lines_of(source) ?? [], dumper.names, labels, mut names) is .Some(name) {
                 problem = "the name ${name.text} is not at ${show_position(name.position)}"
             }
             match judge(dump, ours, dumper) {
@@ -651,6 +590,7 @@ test "algorithms match the PlusCal translator" {
                             let word = text.split(" ")[0]
                             if has(COVERED, word) && text != word { count(mut lines, word) }
                             if line.contains(" in macro called at ") { count(mut lines, "added in macro") }
+                            if text.starts_with("warning ") || text.starts_with("gotos ") { count(mut lines, text) }
                             if text == "then return" { count(mut lines, text) }
                             if text.starts_with("then goto ") { count(mut lines, "then goto") }
                         }
@@ -668,9 +608,6 @@ test "algorithms match the PlusCal translator" {
                     problem = what
                 },
             }
-            if !labels.is_empty() && !dump.mode.contains("trimmed") {
-                std.sys.write_text(std.path.join(requests, entry), label_request(dump, labels))?
-            }
             if dump.pair != "-" && half != "" {
                 if halves.remove(dump.pair) is .Some(other) {
                     pairs += 1
@@ -683,17 +620,17 @@ test "algorithms match the PlusCal translator" {
                 count(mut differences, problem)
                 let ours_line = if ours.is_err() { dumper.out.split("\n")[0].clone() } else { "accepted" }
                 std.sys.Stdio.eprintln(
-                    "difference: ${file_name(dump.path)} (${dump.arguments}): $problem --- translator ${dump.parsed}, then ${dump.translated} --- ours $ours_line"
+                    "difference: ${file_name(dump.path)} (${dump.arguments}): $problem --- translator ${dump.parsed}, then ${dump.judged} --- ours $ours_line"
                 )
                 if total(differences, problem) <= 3 {
                     std.sys.Stdio.eprintln(
-                        "$entry ${dump.path} (${dump.arguments}): $problem\n--- translator ${dump.parsed}\n--- and then ${dump.translated}\n${dump.tree}--- ours\n${dumper.out}"
+                        "$entry ${dump.path} (${dump.arguments}): $problem\n--- translator ${dump.parsed}\n--- and then ${dump.judged}\n${dump.tree}--- ours\n${dumper.out}"
                     )
                 }
             }
         }
 
-        for set in ["examples", "translator", "structure", "generated"] {
+        for set in ["examples", "translator", "structure", "cases", "generated"] {
             std.sys.Stdio.eprintln(
                 "$set: ${total(tally, "$set files")} files, ${total(tally, "$set accepted")} accepted by both with the same tree, ${total(tally, "$set refused")} refused by both, ${total(tally, "$set allowed")} allowed differences, ${total(tally, "$set different")} differences"
             )
@@ -710,22 +647,23 @@ test "algorithms match the PlusCal translator" {
         assert mistaken.is_none()
         assert total(tally, "examples accepted") == 35
         assert total(tally, "structure accepted") == 4
-        // `FairSeq.tla` and `FairSeq2.tla` need the rules of version 1.5.
-        assert total(tally, "translator accepted") == 83
-        assert total(tally, "translator allowed") == 2
+        assert total(tally, "translator accepted") == 85
+        assert total(tally, "cases files") >= 75
         let generated = total(tally, "generated files")
         assert generated >= 2400
         assert total(tally, "generated accepted") > generated / 3
         assert total(tally, "generated refused") > generated / 4
-        assert total(tally, "generated allowed") < generated / 6
+        assert total(tally, "generated allowed") < generated / 12
         assert pairs > generated / 6
         assert tokens > generated
         assert names > generated
-        assert total(rules, "both refuse, for different reasons") < generated / 50
-        assert total(rules, EARLIER_REPEAT) < generated / 200
+        assert total(rules, OTHER_REASON) < generated / 50
         // Each kind of fault that the generator has must be in some file.
-        assert faults.len() >= 28
+        assert faults.len() >= 32
         for line in COVERED { assert total(lines, line) > generated / 100 }
-        for line in ["added in macro", "then return", "then goto"] { assert total(lines, line) > generated / 100 }
+        for line in ["added in macro", "then return", "then goto", "gotos done", "gotos labels"] {
+            assert total(lines, line) > generated / 100
+        }
+        for line in ["warning options", "warning fairness"] { assert total(lines, line) > generated / 400 }
     }
 }

@@ -4,19 +4,33 @@ priv fn with_options(text: str) -> str {
     "---- MODULE M ----\n\\* PlusCal options $text\n(* --algorithm A { { skip } } *)\n===="
 }
 
+/// Also fails when there is a warning.
 priv fn expect_options(source: str, caller: Options, want: Options) needs { std.test.Asserts } {
+    expect_warning(source, caller, want, "")
+}
+
+priv fn expect_warning(source: str, caller: Options, want: Options, warning: str) needs { std.test.Asserts } {
     match try parse(source, caller) {
-        .Ok(.Some(algorithm)) => std.test.assert_eq_str(source, "${algorithm.options}", "$want"),
+        .Ok(.Some(algorithm)) => {
+            std.test.assert_eq_str(source, "${algorithm.options}", "$want")
+            std.test.assert_eq_str(source, show_warnings(algorithm.warnings), warning)
+        },
         .Ok(.None) => std.test.fail_msg("no algorithm in: $source"),
         .Err(error) => std.test.fail_msg("$error, in: $source"),
     }
 }
 
+priv fn show_warnings(warnings: [Warning]) -> str {
+    let lines = ["${warning.position.line}:${warning.position.column}: ${warning.text}" for warning in warnings]
+    std.text.join(lines, "\n")
+}
+
 test "every option in the file, with and without a dash" {
-    let all = Options { labels: .Added, label_root: "s_1", fairness: .Strong, termination: true, done_disjunct: false }
-    expect_options(with_options("(label, labelRoot s_1 sf termination,noDoneDisjunct)"), Options {}, all)
-    expect_options(with_options("(-label -labelRoot s_1, -sf,-termination -noDoneDisjunct)"), Options {}, all)
+    let all = Options { labels: .Added, label_root: "s_1", fairness: .Strong, termination: true, done_disjunct: false, version: 1500 }
+    expect_options(with_options("(label, labelRoot s_1 sf termination,noDoneDisjunct version 1.5)"), Options {}, all)
+    expect_options(with_options("(-label -labelRoot s_1, -sf,-termination -noDoneDisjunct, -version 1.5)"), Options {}, all)
     expect_options(with_options("(\n label\n)"), Options {}, Options { labels: .Added })
+    expect_options(with_options("(\tlabel\t)"), Options {}, Options { labels: .Added })
     expect_options(with_options("()"), all, all)
     for (word, fairness) in [("nof", Options.Fairness.None), ("wf", .Weak), ("sf", .Strong), ("wfNext", .WeakNext)] {
         expect_options(with_options("($word)"), Options {}, Options { fairness })
@@ -31,17 +45,36 @@ test "termination implies weak fairness unless there is another choice" {
     expect_options("--algorithm A { { skip } }", Options { termination: true }, Options { termination: true, fairness: .Weak })
 }
 
-test "options that only change the output files are fine" {
-    expect_options(with_options("(-noold -nocfg -lineWidth 60 version 1.6, -version 1.9)"), Options {}, Options {})
+priv fn settings_of(source: str) -> Settings fails { Error } { read_document(source, Settings {})?.settings.clone() }
+
+test "options in the file that only concern other files" {
+    let settings = settings_of(with_options("(-noold -nocfg -lineWidth 60)"))?
+    assert settings == Settings { options: Options { line_width: 60 }, writes_config: false, keeps_old: false }
+}
+
+test "versions" {
+    let versions: Vec<(str, u64)> = [("1.0", 1000), ("1.499", 1499), ("1.5", 1500), ("1.50", 1500), ("1", 1000), (".9", 900), ("1.9.0", 1900), ("1.903", 1903)]
+    for (text, version) in versions { expect_options(with_options("(version $text)"), Options {}, Options { version }) }
+    // These two are older than 1.5 for the translator, although the second one is its own version.
+    expect_options(with_options("(version 1.11)"), Options {}, Options { version: 1110 })
+    expect_options(with_options("(version 1.12)"), Options {}, Options { version: 1120 })
+    for text in ["", "x", "1.6666", "1,5", "1.904", "2", "99999999999999999999999"] { assert (version_number(text) ?? 1904) > 1903 }
 }
 
 test "the options can be anywhere, and prose about them is not an option" {
     let algorithm = "--algorithm A { { skip } }"
     expect_options("PlusCal\n options (label)\n$algorithm", Options {}, Options { labels: .Added })
     expect_options("$algorithm PlusCal options(label) PlusCal options (sf)", Options {}, Options { labels: .Added })
-    expect_options("The PlusCal options are below. PlusCal options (label) $algorithm", Options {}, Options {})
     expect_options("PlusCal has optional parts. PlusCal options (label) $algorithm", Options {}, Options { labels: .Added })
+    expect_options("PlusCal options1 (sf) PlusCal options (label) $algorithm", Options {}, Options { labels: .Added })
+    expect_options("PlusCal optionsé (sf) PlusCal_ options (sf) $algorithm", Options {}, Options {})
+    expect_options("PlusCal2 options (label) $algorithm", Options {}, Options { labels: .Added })
     expect_options("(PlusCal options (label)) $algorithm", Options {}, Options {})
+    let missing = "no option is read, because `PlusCal options` has no `(` after it"
+    expect_warning("The PlusCal options are below. PlusCal options (label) $algorithm", Options {}, Options {}, "1:13: $missing")
+    expect_warning("PlusCal options— (label) $algorithm", Options {}, Options {}, "1:9: $missing")
+    expect_warning("$algorithm\nPlusCal options", Options {}, Options {}, "2:9: $missing")
+    expect_warning("$algorithm\n PlusCal options (label", Options {}, Options {}, "2:18: no option is read, because nothing closes this `(`")
 }
 
 test "a fairness option applies to a process without its own" {
@@ -49,19 +82,77 @@ test "a fairness option applies to a process without its own" {
     expect_tree(processes, "algorithm A\nfair+ process p = 1\n  a:\n  skip\nfair process q = 1\n  b:\n  skip")
 }
 
-test "option errors" {
-    expect_refused(with_options("(label foo)"), "2:27: the PlusCal option `foo` does not exist in a file")
-    for word in ["reportLabels", "-reportLabels", "nocfg", "noold", "lineWidth", "-help", "--label"] {
-        expect_refused(with_options("($word)"), "2:21: the PlusCal option `$word` does not exist in a file")
+test "a wrong option ends the options, and the algorithm is still translated" {
+    let rest = "so the options from here on are ignored"
+    let label = Options { labels: .Added }
+    expect_warning(with_options("(label foo sf)"), Options {}, label, "2:27: the option `foo` does not exist, $rest")
+    expect_warning(with_options("(label wf -sf)"), Options {}, Options { fairness: .Weak, ..label.clone() }, "2:30: the option `-sf` follows another fairness option, $rest")
+    // Without the rest, the rule that termination implies fairness does not count either.
+    expect_warning(with_options("(termination foo)"), Options {}, Options { termination: true }, "2:33: the option `foo` does not exist, $rest")
+    expect_warning(with_options("(foo, spec Other)"), Options {}, Options {}, "2:21: the option `foo` does not exist, $rest")
+    for word in ["reportLabels", "-reportLabels", "nocfg", "noold", "lineWidth", "-help", "--label", "-unixEOL", "-debug", "-writeAST", "-spec2"] {
+        expect_warning(with_options("($word)"), Options {}, Options {}, "2:21: the option `$word` does not exist, $rest")
     }
-    for text in ["labelRoot", "labelRoot 1a", "labelRoot a.b", "version", "version x", "version 9.9", "version 1.6666", "-lineWidth", "-lineWidth 59"] {
-        let word = if text.contains(" ") { text.split(" ")[0].clone() } else { text.clone() }
-        expect_refused(with_options("($text)"), "2:21: the PlusCal option `$word` has a missing or invalid value")
+    for text in ["labelRoot", "labelRoot 1a", "labelRoot a.b"] {
+        let expected = "a name that starts with a letter and has only letters, digits and `_`"
+        expect_warning(with_options("($text)"), Options {}, Options {}, "2:21: the option `labelRoot` needs $expected, $rest")
     }
-    expect_refused(with_options("(version 1.5)"), "2:21: the PlusCal option `version 1.5` is not supported")
-    expect_refused(with_options("(version 1.12)"), "2:21: the PlusCal option `version 1.12` is not supported")
-    expect_refused(with_options("(-spec PlusCal)"), "2:21: the PlusCal option `-spec` is not supported")
-    expect_refused(with_options("(myspec PlusCal)"), "2:21: the PlusCal option `myspec` is not supported")
-    expect_refused(with_options("(wf -sf)"), "2:24: the PlusCal option `-sf` follows another fairness option")
-    expect_refused("--algorithm A { { skip } } PlusCal options (label", "1:44: nothing closes this `(`")
+    for text in ["-lineWidth", "-lineWidth 59", "-lineWidth 2147483648"] {
+        expect_warning(with_options("($text)"), Options {}, Options {}, "2:21: the option `-lineWidth` needs a number from 60, $rest")
+    }
+    expect_warning(with_options("(version 1.904)"), Options {}, Options {}, "2:21: the option `version` needs a version up to 1.903, such as `1.8`, $rest")
+}
+
+test "an option in the file that starts another translator is refused" {
+    let reason = "because it runs a translator written in TLA+, which covers neither processes nor procedures"
+    for word in ["spec", "-spec", "myspec", "-myspec"] {
+        expect_refused(with_options("(label $word PlusCal)"), "2:27: the option `$word` is not supported, $reason")
+    }
+}
+
+priv fn expect_flags(flags: [str], want: Settings) needs { std.test.Asserts } {
+    match try parse_flags(flags) {
+        .Ok(settings) => std.test.assert_eq_str(std.text.join(flags.to_vec(), " "), "$settings", "$want"),
+        .Err(error) => std.test.fail_msg("$error"),
+    }
+}
+
+test "the flags of a command line" {
+    expect_flags([], Settings {})
+    expect_flags(["-label", "-labelRoot", "s_1", "-sf", "-noDoneDisjunct", "-version", "1.5", "-lineWidth", "+100"], Settings {
+        options: Options { labels: .Added, label_root: "s_1", fairness: .Strong, done_disjunct: false, version: 1500, line_width: 100 }
+    })
+    expect_flags(["-nocfg", "-noold", "-unixEOL"], Settings { writes_config: false, keeps_old: false })
+    expect_flags(["-reportLabels"], Settings { options: Options { labels: .Added }, reports_labels: true })
+    expect_flags(["-termination"], Settings { options: Options { termination: true, fairness: .Weak } })
+    expect_flags(["-termination", "-nof"], Settings { options: Options { termination: true, fairness: .None } })
+    for (flag, fairness) in [("-nof", Options.Fairness.None), ("-wf", .Weak), ("-sf", .Strong), ("-wfNext", .WeakNext)] {
+        expect_flags([flag.clone()], Settings { options: Options { fairness } })
+    }
+}
+
+test "an option in the file wins over a flag" {
+    let flags = parse_flags(["-sf", "-termination", "-version", "1.5"])?
+    expect_options(with_options("(wf, version 1.8)"), flags.options, Options { fairness: .Weak, termination: true, version: 1800 })
+}
+
+priv fn expect_bad_flags(flags: [str], want: str) needs { std.test.Asserts } {
+    match try parse_flags(flags) {
+        .Ok(_) => std.test.fail_msg("accepted: $want"),
+        .Err(error) => std.test.assert_eq_str("flags", "$error", want),
+    }
+}
+
+test "wrong flags" {
+    expect_bad_flags(["label"], "the option `label` does not exist")
+    expect_bad_flags(["-label", "--wf"], "the option `--wf` does not exist")
+    expect_bad_flags(["-wf", "-sf"], "the option `-sf` follows another fairness option")
+    expect_bad_flags(["-lineWidth"], "the option `-lineWidth` needs a number from 60")
+    expect_bad_flags(["-version", "2"], "the option `-version` needs a version up to 1.903, such as `1.8`")
+    for flag in ["-spec", "-myspec", "-spec2", "-myspec2"] {
+        let reason = "it runs a translator written in TLA+, which covers neither processes nor procedures"
+        expect_bad_flags([flag.clone(), "PlusCal"], "the option `$flag` is not supported, because $reason")
+    }
+    expect_bad_flags(["-writeAST"], "the option `-writeAST` is not supported, because it writes the syntax tree of `pcal.trans` in place of a translation")
+    expect_bad_flags(["-debug"], "the option `-debug` is not supported, because it only adds places to the syntax tree of `pcal.trans`")
 }

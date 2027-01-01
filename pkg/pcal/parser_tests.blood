@@ -255,10 +255,10 @@ test "a body needs a statement" {
     expect_refused("--algorithm A begin\n while x do end while; end algorithm", "2:2: this `while` has a body without a statement")
     expect_refused("--algorithm A begin\n with x = 1 do end with; end algorithm", "2:2: this `with` has a body without a statement")
     expect_refused("--algorithm A begin\n either skip; or end either; end algorithm", "2:2: this `either` has a body without a statement")
-    expect_refused("--algorithm A\n macro m() begin end macro; begin m(); end algorithm", "2:2: this `macro` has a body without a statement")
     expect_refused("--algorithm A {\n {}}", "2:2: this `algorithm` has a body without a statement")
     expect_refused("--algorithm A { {\n if (x) {} }}", "2:2: this `if` has a body without a statement")
     expect_refused("--algorithm A { { skip;\n {} }}", "2:2: this `{` has a body without a statement")
+    expect_refused("--algorithm A { {\n while (x) {} }}", "2:2: this `while` has a body without a statement")
     expect_refused("--algorithm A { {\n either skip }}", "2:2: this `either` has no `or`")
 }
 
@@ -303,14 +303,54 @@ test "Unicode operators" {
     )
 }
 
-test "names and subscripts must look like ones" {
-    expect_refused("--algorithm 1 { { skip } }", "1:13: expected the name of the algorithm, found `1`")
-    expect_refused("--algorithm A { variable end = 1; { skip } }", "1:26: expected a variable, found `end`")
-    expect_refused("--algorithm A { { goto \"Done\" } }", "1:24: expected a label, found `\"Done\"`")
+/// The translator accepts all of these, and TLA+ then refuses the translation.
+test "a name that the translation has must be a name of TLA+" {
+    expect_refused("--algorithm A { variable 1 = 1; { skip } }", "1:26: expected a variable, found `1`")
+    expect_refused("--algorithm A { variable LAMBDA = 1; { skip } }", "1:26: expected a variable, found `LAMBDA`")
+    expect_refused("--algorithm A { procedure 1() { skip } { skip } }", "1:27: expected the name of the procedure, found `1`")
+    expect_refused("--algorithm A { process (+ = 1) { skip } }", "1:26: expected the name of the process, found `+`")
+    expect_refused("--algorithm A { { 1: skip } }", "1:19: expected a label, found `1`")
+    expect_refused("--algorithm A { { with (\"a b\" = 1) skip } }", "1:25: expected a variable, found `\"a b\"`")
+    for text in ["", " x", "x ", "x y", "1", "TRUE", "IF", "é"] { assert !is_quoted_name(text) }
+}
+
+/// TLA+ does not reserve the words of PlusCal.
+test "a variable can have a word of PlusCal as its name" {
+    expect_tree("--algorithm A { variables end = 1, skip; { a: with (if = 1) x := \"if\" } }", "algorithm A
+variable end = 1
+variable skip
+body
+  a:
+  with if = 1
+    x
+      := \"if\"")
+    expect_refused("--algorithm A { { x := end } }", "1:24: expected an expression, found `end`")
+}
+
+test "a name that is not in the translation can be any token" {
+    expect_tree("--algorithm 1 { macro LAMBDA(2, +) { 2 := 2 + 1 } { a: LAMBDA(x, 3) } }", "algorithm 1
+body
+  a:
+  x
+    := x 3 1")
+}
+
+/// The translator drops the quotes of a string outside an expression.
+test "a string outside an expression is the word in it" {
+    expect_tree("--algorithm \"A b\" { { \"a\": \"x\" := \"x\"; \"goto\" \"Done\"; } }", "algorithm A b
+body
+  a:
+  x
+    := \"x\"
+  goto Done")
+    expect_tree("--algorithm A { { a: call p(\")\") } }", "algorithm A\nbody\n  a:\n  call p\n    argument \")\"")
+}
+
+test "subscripts must look like ones" {
     expect_refused("--algorithm A { { x y := 2 } }", "1:21: expected `:=`, found `y`")
     expect_refused("--algorithm A { { x + 1 := 2 } }", "1:21: expected `:=`, found `+`")
     expect_refused("--algorithm A { { TRUE := 2 } }", "1:19: expected a statement, found `TRUE`")
-    expect_refused("--algorithm A { { or: skip } }", "1:19: expected a statement, found `or`")
+    expect_refused("--algorithm A { { or: skip } }", "1:21: expected `:=`, found `:`")
     expect_refused("--algorithm A { procedure p(a \\in S) { p: return } { skip } }", "1:31: expected `,`, found `\\in`")
     expect_refused("--algorithm A { { call p(1,) } }", "1:28: expected an expression, found `)`")
 }
@@ -320,6 +360,77 @@ test "the end of the algorithm must fit its syntax" {
     expect_refused("--algorithm A begin skip; end if", "1:31: expected `algorithm`, found `if`")
     expect_refused("--algorithm A { { skip }", "1:25: expected `}`, found the end of the text that holds the algorithm")
     expect_refused("--algorithm A { process (p = 1) { a: skip } variable x; }", "1:45: expected `}`, found `variable`")
+}
+
+priv fn parsed(source: str, options: Options = Options {}) -> Algorithm fails { Error } {
+    if parse(source, options)? is .Some(algorithm) { return algorithm }
+    fail error_at(syntax.Position { line: 0, column: 0 }, .WhileInWith)
+}
+
+test "what the algorithm jumps to" {
+    let sources: Vec<(str, Gotos)> = [
+        ("{ a: skip }", .Unused),
+        ("{ a: goto a }", .Labels),
+        ("{ a: goto Done; b: goto a }", .Done),
+        ("macro m() { goto Done } { a: skip }", .Done),
+        ("{ a: call p(); goto Done }", .Labels),
+        ("{ a: call Done(); goto a }", .Done),
+    ]
+    for (body, want) in sources {
+        let algorithm = parsed("--algorithm A { $body }")?
+        std.test.assert_eq_str(body, "${algorithm.gotos}", "$want")
+    }
+}
+
+/// The checksum of the translation has these lists.
+test "the procedures that a text calls" {
+    let bodies = "macro m() { call r() } procedure p() { a: call q(); b: call p(); c: call q() } procedure q() { d: skip }"
+    let uniprocess = parsed("--algorithm A { $bodies { e: m(); f: call p() } }")?
+    assert uniprocess.procedures[0].calls == ["q", "p"]
+    // The calls of the main body count for the last procedure.
+    assert uniprocess.procedures[1].calls == ["p"]
+    let .Multiprocess(processes) = parsed("--algorithm A { $bodies process (x = 1) { e: call p() } process (y = 2) { f: m() } }")?.body else {
+        return std.test.fail_msg("no processes")
+    }
+    assert processes[0].calls == ["p"]
+    assert processes[1].calls.is_empty()
+}
+
+test "an algorithm without processes that is fair is weakly fair" {
+    let source = "--fair algorithm A { { a: skip } }"
+    for (given, warns) in [(Options.Fairness.Unset, false), (.Weak, false), (.WeakNext, false), (.Strong, true), (.None, true)] {
+        let algorithm = parsed(source, Options { fairness: given })?
+        assert algorithm.options.fairness is .Weak
+        assert algorithm.warnings.is_empty() != warns
+    }
+    let warning = parsed(source, Options { fairness: .Strong })?.warnings[0]
+    std.test.assert_eq_str("text", warning.text, "the option `sf` has no effect on this `--fair algorithm`, which is weakly fair")
+    assert warning.position == syntax.Position { line: 1, column: 18 }
+    let processes = parsed("--fair algorithm A { process (p = 1) { a: skip } }", Options { fairness: .Strong })?
+    assert processes.options.fairness is .Strong
+    assert processes.warnings.is_empty()
+}
+
+test "only version 1.5 has fair before the body" {
+    for body in ["fair { a: skip }", "fair+ { a: skip }"] {
+        let source = "--algorithm A { variable x; $body }"
+        assert parsed(source, Options { version: 1500 })?.options.fairness is .Weak
+        for version in [1499u64, 1501, 1903] { assert (try parse(source, Options { version })).is_err() }
+    }
+    let .Multiprocess(processes) = parsed("--algorithm A { fair+ process (p = 1) { a: skip } }", Options { version: 1500 })?.body else {
+        return std.test.fail_msg("no processes")
+    }
+    assert processes[0].fairness is .Strong
+}
+
+/// The translator splits them, and its checksum counts tokens.
+test "a decimal number and a double colon are several tokens" {
+    let .Uniprocess(statements) = parsed("--algorithm A { { a: await l:: 1.50 } }")?.body else { return std.test.fail_msg("no body") }
+    let .Await(expression) = statements[0].kind else { return std.test.fail_msg("no await") }
+    let texts = [token.text.clone() for token in expression.tokens]
+    assert texts == ["l", ":", ":", "1", ".", "50"]
+    let columns = [token.column for token in expression.tokens]
+    assert columns == [0, 1, 2, 4, 5, 6]
 }
 
 priv fn nested(count: u64, open: str, middle: str, close: str) -> str {

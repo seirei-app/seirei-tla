@@ -30,11 +30,38 @@ test "the junction list of a macro stays aligned around longer arguments" {
                  \/ y = 3")
 }
 
-/// The translator refuses this with "anchor has moved to left".
-test "a row moves left with its anchor after a shorter argument" {
-    expect_expansion("long", r"    await long => /\ x
-                  /\ y", "m(z)", r"await z => /\ x
-             /\ y")
+priv fn moves_left(body: str, call: str) -> bool {
+    match try parse("--algorithm A { macro m(long, p) {\n$body }\n{ a: $call } }") {
+        .Ok(_) => false,
+        .Err(error) => error.kind is .LineMovedLeft,
+    }
+}
+
+test "a shorter argument cannot move a later row to the left" {
+    let list = r"  await long => /\ x
+                /\ y"
+    expect_refused("--algorithm A { macro m(long, p) {\n$list }\n{ a: m(z, 1) } }", "2:3: in the macro called at 4:6: a shorter argument moves a later line of this statement to the left, so start that line further left")
+    assert moves_left(list, "m(z, 1)")
+    assert !moves_left(list, "m(size, 1)")
+    assert !moves_left(list, "m(longer, 1)")
+    // The second argument moves the row back to the right, which is too late.
+    let both = r"  await long + p => /\ x
+                    /\ y"
+    assert moves_left(both, "m(z, 1 + 2)")
+    // The anchor of the row is before the argument.
+    assert !moves_left(r"  await /\ long
+        /\ y", "m(z, 1)")
+}
+
+test "the call of an empty macro is nothing" {
+    let start = "--algorithm A variable x; macro m() begin end macro;"
+    let tree = "algorithm A\nvariable x\nbody\n  a:\n  "
+    expect_tree("$start begin m(); a: skip; m(); await x; end algorithm", "${tree}skip\n  await x")
+    expect_tree("$start begin a: if x then skip; else m(); end if; end algorithm", "${tree}if x\n    skip\n  else")
+    expect_tree("$start begin a: while x do m(); end while; end algorithm", "${tree}while x")
+    expect_refused("$start\nbegin a: m(); skip; end algorithm", "2:7: the label `a` has no statement, because this macro is empty")
+    expect_refused("$start\nbegin a: either m(); or skip; end either; end algorithm", "2:10: this `either` has a body without a statement")
+    expect_refused("$start\nbegin a: with v = 1 do m(); end with; end algorithm", "2:10: this `with` has a body without a statement")
 }
 
 test "an argument that is a whole expression has no parentheses" {
@@ -43,8 +70,8 @@ test "an argument that is a whole expression has no parentheses" {
         /\ x = 2")
 }
 
-test "only an argument of one token has no parentheses, and the translator makes three of a decimal" {
-    expect_expansion("p, q", "    await p > q", "m(1.5, 2)", "await (1.5) > 2")
+test "only an argument of one token has no parentheses, and a decimal has three" {
+    expect_expansion("p, q", "    await p   > q", "m(1.5, 2)", "await (1.5)   > 2")
     expect_expansion("p", "    await p", "m(1.5)", "await 1.5")
 }
 

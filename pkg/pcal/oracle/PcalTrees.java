@@ -1,9 +1,11 @@
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,16 +28,17 @@ import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
-import javax.tools.ToolProvider;
 import pcal.AST;
 import pcal.PCalLocation;
 import pcal.ParseAlgorithm;
 import pcal.PcalCharReader;
 import pcal.PcalParams;
+import pcal.PcalTLAGen;
 import pcal.TLAExpr;
 import pcal.TLAToken;
 import pcal.TLAtoPCalMapping;
 import pcal.exception.ParseAlgorithmException;
+import tla2sany.parser.TLAplusParser;
 import util.ToolIO;
 
 /** Writes what the PlusCal translator makes of each file, for corpus_tests.blood to compare. */
@@ -46,36 +49,31 @@ public class PcalTrees {
   static Path sources;
   static Path dumps;
 
-  /** `trailing` is the text that the generator put after the end of the algorithm. */
-  record Input(String set, Path path, List<String> arguments, String pair, String fault, String trailing) {
-    Input(String set, Path path) { this(set, path, List.of(), "-", "-", ""); }
+  record Input(String set, Path path, List<String> arguments, String pair, String fault) {
+    Input(String set, Path path) { this(set, path, List.of(), "-", "-"); }
   }
 
   /**
-   * `dump OUT TLAPLUS_CHECKOUT EXAMPLES ALGORITHMS` writes one dump for each file of every set, and
-   * `files OUT TLAPLUS_CHECKOUT FILE...` one for each file. `verify OUT TLAPLUS_CHECKOUT` reads what
-   * the comparison wrote about labels.
+   * `dump OUT TLAPLUS_CHECKOUT EXAMPLES ALGORITHMS FIRST...` writes one dump for each file of every set.
+   * It generates `ALGORITHMS` algorithms from each `FIRST` on. `files OUT FILE...` writes one dump for
+   * each file.
    */
   public static void main(String[] args) throws Exception {
     Path out = Path.of(args[1]);
-    Path translator = Path.of(args[2]).resolve("tlatools/org.lamport.tlatools");
-    patch(translator.resolve("src/pcal"), Files.createDirectories(out.resolve("patched")));
-    if (args[0].equals("verify")) {
-      verify(out);
-      return;
-    }
     sources = Files.createDirectories(out.resolve("sources"));
     dumps = Files.createDirectories(out.resolve("dumps"));
     List<Input> inputs = new ArrayList<>();
     if (args[0].equals("files")) {
-      for (String file : Arrays.asList(args).subList(3, args.length)) {
+      for (String file : Arrays.asList(args).subList(2, args.length)) {
         inputs.add(new Input("files", Path.of(file)));
       }
     } else {
+      Path translator = Path.of(args[2]).resolve("tlatools/org.lamport.tlatools");
       collect(inputs, "examples", Path.of(args[3]));
       collect(inputs, "translator", translator.resolve("test-model/pcal"));
       structure(inputs, translator.resolve("test/pcal/parser/corpus/structure.txt"));
-      generate(inputs, Integer.parseInt(args[4]), Integer.parseInt(args[5]));
+      cases(inputs);
+      for (int i = 5; i < args.length; i++) generate(inputs, Integer.parseInt(args[i]), Integer.parseInt(args[4]));
     }
 
     ExecutorService pool = workers();
@@ -123,216 +121,138 @@ public class PcalTrees {
     }
   }
 
+  /** Files that the generator does not make, each with its arguments. */
+  static final String[][] CASES = {
+      {"", ""},
+      {"", "\n\n"},
+      {"", "---- MODULE M ----\n\\* -algorithm A\n===="},
+      {"", "---- MODULE M ----\n\\* --algorithm A\n(* { variable x = 1; { skip } } *)\n===="},
+      {"", "\\* --algorithm A { variable x = 1;\n  { x := 2 } } *) rest"},
+      {"", "x == \"--algorithm A { { skip } }\""},
+      {"", "--fair process p"},
+      {"", "--fair\n\n  algorithm A { { skip } }"},
+      {"", "--fair is prose, --algorithm A { { skip } }"},
+      {"", "--algorithm A { { skip } } \"open"},
+      {"", "--algorithm A { { skip } } *) \"open"},
+      {"", "--algorithm A { { skip } } \\* \"open"},
+      {"", "--algorithm A { { skip } }\n \"a\\\" open"},
+      {"", "--algorithm A { { skip } }\n \"a\\\\\" closed"},
+      {"", "--algorithm A { { skip (* } }"},
+      {"", "--algorithm A { { skip (* \" *) } }"},
+      {"", "--algorithm A { { print \"(*\"; print \"\\\\* x\"; print \"*)\" } }"},
+      {"", "--algorithm A { { print \"a\tb\"; print\t\"\t\" } }"},
+      {"", "\t\t--algorithm\tA\t{\t{ await /\\ x\n\t\t\t\t/\\ y } }"},
+      {"", "--algorithm A { { print 1; skip \f} }"},
+      {"", "\ud835\udc99 --algorithm A { { skip } }"},
+      {"", "\ud835\udc99\ud835\udc99\ud835\udc99 --algorithm Foo { { await /\\ x\n /\\ y } }"},
+      {"", "\ud835\udc99\ud835\udc99\ud835\udc99 --algorithm\n A { { skip } }"},
+      {"", "(* BEGIN TRANSLATION *)\n(* END TRANSLATION *)\n--algorithm A { { skip } }"},
+      {"", "--algorithm A { { print 1 +\n\\* BEGIN TRANSLATION\njunk ( \" \n\n\\* END TRANSLATION\n  2; skip } }"},
+      {"", "\\* BEGIN TRANSLATION\n--algorithm A { { skip } }\n\\* END TRANSLATION"},
+      {"", "\\* BEGIN TRANSLATION\n--algorithm A { { skip } }"},
+      {"", "\\* BEGIN TRANSLATION\n\\* BEGIN TRANSLATION\n\\* END TRANSLATION\n--algorithm A { { b: skip } }\n\\* END TRANSLATION"},
+      {"", "\\* END TRANSLATION\n--algorithm A { { b: skip } }"},
+      {"", "the TRANSLATION, BEGIN TRANSLATION\n--algorithm A { { b: skip } }"},
+      {"", "\\* BEGIN\tTRANSLATION\nPlusCal options (sf)\n\\* ENDTRANSLATION\n--algorithm A { { b: skip } }"},
+      {"", "PlusCal options (version 1.5) --algorithm A { fair { b: skip } }"},
+      {"", "PlusCal options (version 1.5) --algorithm A { fair + { b: skip } }"},
+      {"", "PlusCal options (version 1.5, sf) --fair algorithm A fair begin b: skip; end algorithm"},
+      {"-version 1.5", "--algorithm A { variable x = 1; fair+ { b: skip } }"},
+      {"-version 1.5", "--algorithm A { fair+ process (p = 1) { b: skip } }"},
+      {"-version 1.5", "--algorithm A { fair fair { b: skip } }"},
+      {"-version 1.499", "--algorithm A { fair { b: skip } }"},
+      {"", "--algorithm A { fair { b: skip } }"},
+      {"-version 1.12", "--algorithm A { { b: skip } }"},
+      {"-version 1.904", "--algorithm A { { b: skip } }"},
+      {"-version .", "--algorithm A { { b: skip } }"},
+      {"-version 1.5.0", "--algorithm A { fair { b: skip } }"},
+      {"-version 1.55555", "--algorithm A { { b: skip } }"},
+      {"-sf", "--fair algorithm A { { b: skip } }"},
+      {"-nof", "--fair algorithm A { { b: skip } }"},
+      {"-wfNext", "--fair algorithm A { { b: skip } }"},
+      {"-sf", "--fair algorithm A { process (p = 1) { b: skip } }"},
+      {"-termination", "--algorithm A { { b: skip } }"},
+      {"-termination", "PlusCal options (nof) --algorithm A { { b: skip } }"},
+      {"", "PlusCal options (termination, wrong) --algorithm A { { b: skip } }"},
+      {"-termination", "PlusCal options (wrong) --algorithm A { { b: skip } }"},
+      {"-sf", "PlusCal options (wf) --algorithm A { { b: skip } }"},
+      {"-sf", "PlusCal options (label wf -sf termination) --algorithm A { { b: skip } }"},
+      {"-wf -sf", "--algorithm A { { b: skip } }"},
+      {"-nof -termination", "--algorithm A { { b: skip } }"},
+      {"wf", "--algorithm A { { b: skip } }"},
+      {"-wrong", "--algorithm A { { b: skip } }"},
+      {"-labelRoot", "--algorithm A { { b: skip } }"},
+      {"-labelRoot 1a", "--algorithm A { { b: skip } }"},
+      {"-lineWidth 59", "--algorithm A { { b: skip } }"},
+      {"-lineWidth +99", "--algorithm A { { b: skip } }"},
+      {"-lineWidth 2147483648", "--algorithm A { { b: skip } }"},
+      {"-nocfg -noold -reportLabels -unixEOL -noDoneDisjunct -lineWidth 100 -labelRoot z_9 -version 1.8", "--algorithm A { { skip } }"},
+      {"", "--algorithm A { procedure p() { a: call p(); b: call q(1); return } procedure q(x) { c: return } { d: call q(2); e: call p(); goto Done } }"},
+      {"", "--algorithm A { macro m() { goto Done; } procedure p() { a: return } { d: skip } }"},
+      {"", "--algorithm A { macro m() { goto x; } procedure Done() { a: return } { d: call Done(); goto d } }"},
+      {"", "--algorithm A { procedure p() { a: return } { d: call p(); goto Done } }"},
+      {"-label", "--algorithm A { macro m() { call q(1) } procedure p() { a: m(); return } procedure q(x) { c: return } process (r = 1) { d: m(); call p(); call p() } process (s = 2) { e: skip } }"},
+      {"", "--algorithm A { procedure p() { a: return } { d: while (TRUE) skip; return } }"},
+      {"", "--algorithm A { variable x; { d: x := 1 || x := 2 } }"},
+      {"", "--algorithm A { { print f(\")\"); call p(\")\") } }"},
+      {"", "--algorithm A { macro m(a) { a := a } { m(\")\") } }"},
+      {"", "--algorithm A { { \"skip\" \";\" \"print\" 1 \"}\" }"},
+  };
+
+  static void cases(List<Input> inputs) throws IOException {
+    for (int i = 0; i < CASES.length; i++) {
+      Path path = Files.writeString(sources.resolve("case-%03d.tla".formatted(i)), CASES[i][1]);
+      inputs.add(new Input("cases", path, CASES[i][0].isEmpty() ? List.of() : List.of(CASES[i][0].split(" ")), "-", "-"));
+    }
+    byte[][] malformed = {{(byte) 0xff}, {'-', '-', 'a', '\n', (byte) 0xc3}, {(byte) 0xed, (byte) 0xa0, (byte) 0x80}, {(byte) 0xef, (byte) 0xbb, (byte) 0xbf}};
+    for (int i = 0; i < malformed.length; i++) {
+      inputs.add(new Input("cases", Files.write(sources.resolve("bytes-" + i + ".tla"), malformed[i])));
+    }
+  }
+
   static void generate(List<Input> inputs, int first, int algorithms) throws IOException {
     for (int i = first; i < first + algorithms; i++) {
       Generator generator = new Generator(new Random(SEED * 1_000_003 + i));
-      List<String> arguments = generator.arguments();
       String[] texts = generator.pair();
+      List<String> arguments = generator.arguments();
       for (int syntax = 0; syntax < 2; syntax++) {
         Path path = sources.resolve("generated-%05d-%s.tla".formatted(i, syntax == 0 ? "p" : "c"));
         Files.writeString(path, texts[syntax]);
-        inputs.add(new Input("generated", path, arguments, generator.comparable ? String.valueOf(i) : "-", generator.fault,
-            generator.trailing[syntax]));
+        inputs.add(new Input("generated", path, arguments, generator.comparable ? String.valueOf(i) : "-", generator.fault));
       }
     }
   }
 
   static String dump(Input input) throws Exception {
-    List<String> lines = Files.readAllLines(input.path);
-    List<String> labelled = new ArrayList<>(input.arguments);
-    if (!labelled.contains("-label")) labelled.add("-label");
-    boolean patched = false;
-    boolean trimmed = false;
-    String parsed = parse(patched, lines, input.arguments);
-    if (parsed.startsWith("refused: Unterminated string") && !input.trailing.isEmpty()) {
-      trimmed = true;
-      lines = Files.readString(input.path).replace("\r\n", "\n").replace(input.trailing, "").lines().toList();
-      parsed = parse(patched, lines, input.arguments);
+    List<String> lines = null;
+    try {
+      lines = Files.readAllLines(input.path);
+    } catch (MalformedInputException e) {
+      // `trans.runMe` reports this before it starts.
     }
-    if (parsed.startsWith("refused: TLAExpr.renormalize() found anchor has moved to left")) {
-      patched = true;
-      parsed = parse(patched, lines, input.arguments);
-    }
-    if (parsed.startsWith("refused: Missing label")) {
-      // Only an accepted file has a tree to look for the rules in.
-      String[] parts = parsed.split("\n", 3);
-      parsed = parts[0] + "\n" + parse(patched, lines, labelled).split("\n", 3)[1] + "\n" + parts[2];
-    }
-    // This option starts TLC, which writes files into the current directory.
-    boolean runs = !parsed.contains(Worker.BY_SPECIFICATION);
+    String parsed = lines == null ? "refused: Error reading file\n\nplaces\n" : run("parse", lines, input.arguments);
+    boolean judges = parsed.startsWith("accepted\n") && !parsed.split("\n", 3)[1].contains(Worker.BY_SPECIFICATION);
     return input.set + "\n" + input.path.toAbsolutePath() + "\n"
         + String.join(" ", input.arguments) + "\n" + input.pair + "\n" + input.fault + "\n"
-        + (trimmed ? "trimmed " : "") + (patched ? "patched" : "original") + "\n"
-        + (runs ? translate(patched, lines, input.arguments) : "not run") + "\n"
-        + (runs ? translate(patched, lines, labelled) : "not run") + "\n"
-        + parsed;
+        + (judges ? run("judge", lines, input.arguments) : "not run") + "\n" + parsed;
   }
 
-  static String parse(boolean patched, List<String> lines, List<String> arguments) throws Exception {
-    return isolated(patched, "parse", new Class<?>[] {List.class, List.class}, lines, arguments);
-  }
-
-  static String translate(boolean patched, List<String> lines, List<String> arguments) throws Exception {
-    return isolated(patched, "translate", new Class<?>[] {List.class, List.class}, lines, arguments);
-  }
-
-  record Given(String name, String place, boolean extra) {}
-
-  /**
-   * Gives the translator our labels as if the author had typed them. It must then find no missing
-   * label and no second assignment. Without any one of the labels that only we ask for, it must find
-   * one, or else that label is not needed.
-   */
-  static void verify(Path out) throws Exception {
-    ExecutorService pool = workers();
-    List<Future<Verdict>> running = new ArrayList<>();
-    try (Stream<Path> list = Files.list(out.resolve("labelled"))) {
-      for (Path request : list.sorted().toList()) running.add(pool.submit(() -> verifyFile(request)));
-    }
-    Map<String, Integer> results = new TreeMap<>();
-    int failed = 0;
-    int needed = 0;
-    int succeeded = 0;
-    for (Future<Verdict> each : running) {
-      Verdict verdict = each.get();
-      results.merge(verdict.result, 1, Integer::sum);
-      verdict.failures.forEach(System.out::println);
-      failed += verdict.failures.size();
-      needed += verdict.needed;
-      if (verdict.succeeded) succeeded++;
-    }
-    results.forEach((result, count) -> System.out.println("verify: " + result + ": " + count + " files"));
-    System.out.println("verify: " + needed + " labels that only we ask for are needed, " + failed + " failures");
-    if (failed > 0 || needed == 0 || succeeded < running.size() * 3 / 4) System.exit(1);
-  }
-
-  record Verdict(String result, boolean succeeded, int needed, List<String> failures) {}
-
-  static Verdict verifyFile(Path request) throws Exception {
-    List<String> parts = Files.readAllLines(request);
-    List<String> lines = Files.readAllLines(Path.of(parts.get(0)));
-    List<String> arguments = parts.get(1).isEmpty() ? List.of() : List.of(parts.get(1).split(" "));
-    List<Given> labels = new ArrayList<>();
-    for (String line : parts.subList(2, parts.size())) {
-      String[] label = line.split(" ");
-      labels.add(new Given(label[0], label[1], label[2].equals("extra")));
-    }
-    String verdict = withLabels(lines, arguments, labels);
-    List<String> failures = new ArrayList<>();
-    // The translator crashes on some macro arguments, when it maps the translation to the source.
-    boolean crashes = verdict.equals("crashed: NullPointerException: Unmatched Left Paren");
-    if (!crashes && verdict.matches("(refused: (Multiple assignment|Missing label)|crashed|added).*")) {
-      failures.add(parts.get(0) + " with our labels: " + verdict);
-    }
-    String result = "with our labels, " + verdict.replaceAll("\\d+", "N").split("[`/]| to ")[0].strip();
-    boolean succeeded = verdict.equals("succeeded");
-    int needed = 0;
-    for (Given label : labels) {
-      if (!succeeded || !label.extra) continue;
-      List<Given> others = new ArrayList<>(labels);
-      others.remove(label);
-      String without = withLabels(lines, arguments, others);
-      if (without.matches("(refused: (Multiple assignment|Missing label)|added).*")) {
-        needed++;
-      } else {
-        failures.add(parts.get(0) + " without our label at " + label.place + ": " + without);
-      }
-    }
-    return new Verdict(result, succeeded, needed, failures);
-  }
-
-  static String withLabels(List<String> lines, List<String> arguments, List<Given> labels) throws Exception {
-    Map<String, List<String>> given = new HashMap<>();
-    for (Given label : labels) given.computeIfAbsent(label.place, p -> new ArrayList<>()).add(label.name);
-    return isolated(true, "translateWith", new Class<?>[] {List.class, List.class, Map.class}, lines, arguments, given);
-  }
-
-  static final Map<String, byte[]> PATCHED = new ConcurrentHashMap<>();
-
-  /**
-   * Compiles two classes of the translator with a change. The first one stops refusing a macro
-   * expansion that moves a line to the left. The second one takes labels from us.
-   */
-  static void patch(Path source, Path out) throws IOException {
-    Path expression = edit(source, out, "TLAExpr", """
-        if (k < 0)
-                          { throw new TLAExprException(
-                             "TLAExpr.renormalize() found anchor has moved to left.");
-                          } ;""", "");
-    Path parser = edit(source, out, "ParseAlgorithm", """
-        { InnerAddLabels(stmtseq,
-                              true,            // firstLabeled""", """
-        { giveLabels(stmtseq);
-          InnerAddLabels(stmtseq,
-                              true,            // firstLabeled""");
-    String text = Files.readString(parser);
-    Files.writeString(parser, text.substring(0, text.lastIndexOf('}')) + """
-          public static java.util.Map<String, java.util.List<String>> given = new java.util.HashMap<>();
-          public static int matches;
-
-          static void giveLabels(Vector<?> statements) {
-            for (Object each : statements) {
-              AST node = (AST) each;
-              PCalLocation begin = node instanceof AST.With ? node.getOrigin().getBegin() : new PCalLocation(node.line - 1, node.col - 1);
-              String place = begin.getLine() + 1 + ":" + (begin.getColumn() + 1);
-              if (node.macroLine > 0) place += "@" + node.macroLine + ":" + node.macroCol;
-              if (given.containsKey(place)) {
-                matches++;
-                if (node.lbl.isEmpty() && !given.get(place).isEmpty()) {
-                  node.lbl = given.get(place).remove(0);
-                  allLabels.put(node.lbl, "");
-                  hasLabel = true;
-                }
-              }
-              if (node instanceof AST.LabelIf test) {
-                giveLabels(test.unlabThen);
-                giveLabels(test.unlabElse);
-              } else if (node instanceof AST.LabelEither either) {
-                for (Object clause : either.clauses) giveLabels(((AST.Clause) clause).unlabOr);
-              } else if (node instanceof AST.With with) {
-                // All bindings of one `with` have the same place.
-                while (with.Do.get(0) instanceof AST.With inner && inner.getOrigin().getBegin().equals(begin)) with = inner;
-                giveLabels(with.Do);
-              } else if (node instanceof AST.While loop) {
-                giveLabels(loop.unlabDo);
-              }
-            }
-          }
-        }
-        """);
-    ByteArrayOutputStream messages = new ByteArrayOutputStream();
-    int status = ToolProvider.getSystemJavaCompiler().run(null, messages, messages, "-nowarn", "-encoding", "UTF-8",
-        "-cp", System.getProperty("java.class.path"), "-d", out.toString(), expression.toString(), parser.toString());
-    if (status != 0) throw new IllegalStateException(messages.toString());
-    for (String name : List.of("TLAExpr", "ParseAlgorithm")) {
-      PATCHED.put("pcal." + name, Files.readAllBytes(out.resolve("pcal/" + name + ".class")));
-    }
-  }
-
-  static Path edit(Path source, Path out, String name, String from, String to) throws IOException {
-    String text = Files.readString(source.resolve(name + ".java"));
-    Matcher found = Pattern.compile(Pattern.quote(from).replaceAll("\\s+", "\\\\E\\\\s+\\\\Q")).matcher(text);
-    if (!found.find()) throw new IllegalStateException(name + " does not have the code to change");
-    return Files.writeString(out.resolve(name + ".java"), text.substring(0, found.start()) + to + text.substring(found.end()));
+  static String run(String method, List<String> lines, List<String> arguments) throws Exception {
+    return isolated(method, new Class<?>[] {List.class, List.class}, lines, arguments);
   }
 
   static final Map<String, byte[]> CLASSES = new ConcurrentHashMap<>();
 
-  /** Loads the translator again, because it keeps its state in static fields. */
+  /** Loads the translator and SANY again, because they keep their state in static fields. */
   static class Isolation extends ClassLoader {
-    final boolean patched;
-
-    Isolation(boolean patched) {
-      super(PcalTrees.class.getClassLoader());
-      this.patched = patched;
-    }
+    Isolation() { super(PcalTrees.class.getClassLoader()); }
 
     @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
       synchronized (getClassLoadingLock(name)) {
         Class<?> loaded = findLoadedClass(name);
         if (loaded != null) return loaded;
-        if (!name.matches("(pcal|util|tla2tex)\\..*|PcalTrees\\$Worker")) return super.loadClass(name, resolve);
-        byte[] code = patched && PATCHED.containsKey(name) ? PATCHED.get(name) : CLASSES.computeIfAbsent(name, n -> {
+        if (!name.matches("(pcal|util|tla2tex|tla2sany)\\..*|PcalTrees\\$Worker")) return super.loadClass(name, resolve);
+        byte[] code = CLASSES.computeIfAbsent(name, n -> {
           try (InputStream in = getParent().getResourceAsStream(n.replace('.', '/') + ".class")) {
             return in.readAllBytes();
           } catch (IOException e) {
@@ -344,8 +264,8 @@ public class PcalTrees {
     }
   }
 
-  static String isolated(boolean patched, String method, Class<?>[] types, Object... arguments) throws Exception {
-    Method run = new Isolation(patched).loadClass("PcalTrees$Worker").getMethod(method, types);
+  static String isolated(String method, Class<?>[] types, Object... arguments) throws Exception {
+    Method run = new Isolation().loadClass("PcalTrees$Worker").getMethod(method, types);
     String[] result = {"crashed: no result within " + TIMEOUT_MS + " ms"};
     Throwable[] broken = {null};
     Thread thread = new Thread(null, () -> {
@@ -365,48 +285,51 @@ public class PcalTrees {
   }
 
   /** Runs inside an `Isolation`, so every static field of the translator is new. */
+  @SuppressWarnings("unchecked")
   public static class Worker {
     /** `trans.STATUS_OK`, which is not public. */
     static final int OK = 1;
-    static final String ASSIGNS_TWICE = "statement assigns twice";
-    static final String BY_SPECIFICATION = "option: translation by a specification";
+    static final String BY_SPECIFICATION = "translation by a specification";
 
     static ByteArrayOutputStream log = new ByteArrayOutputStream();
     static Vector<String> lines;
     static StringBuilder out = new StringBuilder();
     static StringBuilder places = new StringBuilder();
+    /** What the comparison has to know about an accepted file to allow that we refuse it. */
     static Set<String> rules = new LinkedHashSet<>();
+    /** The lines of the old translation that are left out after the line `begin`. */
+    static int begin = -1;
+    static int removed;
 
-    static void configure(List<String> arguments) throws Exception {
+    static boolean configure(List<String> arguments) throws Exception {
       ToolIO.out = new PrintStream(log, true, StandardCharsets.UTF_8);
       PcalParams.resetParams();
       String[] all = Stream.concat(arguments.stream(), Stream.of("Input.tla")).toArray(String[]::new);
-      if (!hidden("parseAndProcessArguments", String[].class).invoke(null, (Object) all).equals(OK)) {
-        throw new IllegalStateException("the translator refused the arguments " + arguments);
-      }
+      return hidden("parseAndProcessArguments", String[].class).invoke(null, (Object) all).equals(OK);
     }
 
-    /** The whole of `pcal.trans`, without the files. */
-    public static String translate(List<String> source, List<String> arguments) throws Exception {
+    /** Whether the whole of `pcal.trans` accepts the file, and SANY then accepts the syntax of the result. */
+    public static String judge(List<String> source, List<String> arguments) throws Exception {
       configure(arguments);
+      Object result;
       try {
-        return hidden("performTranslation", List.class).invoke(null, source) != null ? "succeeded" : "refused: " + errors().get(errors().size() - 1);
+        result = hidden("performTranslation", List.class).invoke(null, source);
       } catch (InvocationTargetException e) {
         return crash(e.getCause());
       }
-    }
-
-    /** Only for the patched translator, which has the two fields. */
-    public static String translateWith(List<String> source, List<String> arguments, Map<String, List<String>> given) throws Exception {
-      int wanted = given.values().stream().mapToInt(List::size).sum();
-      ParseAlgorithm.class.getField("given").set(null, given);
-      String verdict = translate(source, arguments);
-      int matches = ParseAlgorithm.class.getField("matches").getInt(null);
-      // Two calls of a macro inside another macro give two statements with the same place.
-      if (matches > wanted) return "unclear, " + matches + " statements have the places of " + wanted + " labels";
-      if (!verdict.equals("succeeded")) return verdict;
-      if (matches < wanted) throw new IllegalStateException("a label has no statement");
-      return ParseAlgorithm.addedLabels.isEmpty() ? verdict : "added " + ParseAlgorithm.addedLabelsLocs;
+      if (result == null) return "refused: " + errors().get(errors().size() - 1);
+      // The markers can be inside a comment, so this takes only what is between them.
+      Method pair = hidden("findTokenPair", Vector.class, int.class, String.class, String.class);
+      Vector<String> written = new Vector<>((List<String>) result);
+      int from = (int) pair.invoke(null, written, 0, PcalParams.BeginXlation1, PcalParams.BeginXlation2);
+      int to = (int) pair.invoke(null, written, from + 1, PcalParams.EndXlation1, PcalParams.EndXlation2);
+      String translation = String.join("\n", written.subList(from + 1, to));
+      byte[] module = ("---- MODULE Input ----\n" + translation + "\n====").getBytes(StandardCharsets.UTF_8);
+      try {
+        return new TLAplusParser(new ByteArrayInputStream(module), "UTF-8").parse() ? "valid" : "not TLA+";
+      } catch (Error e) {
+        return "not TLA+";
+      }
     }
 
     static List<String> errors() {
@@ -427,20 +350,20 @@ public class PcalTrees {
 
     /** The steps of `trans.performTranslation` up to its call of `getAlgorithm`. */
     public static String parse(List<String> source, List<String> arguments) throws Exception {
-      configure(arguments);
+      if (!configure(arguments)) return result("refused arguments: " + errors().get(0), null);
       lines = untabbed(source);
       hidden("processInFileOptions", Vector.class).invoke(null, lines);
-      if (log.size() > 0) rules.add("option: " + errors().get(0));
+      boolean wrongOption = log.size() > 0;
       if (PcalParams.tlcTranslation()) rules.add(BY_SPECIFICATION);
-      if (PcalParams.inputVersionNumber < PcalParams.VersionToNumber("1.6")) rules.add("option: old version");
 
-      // The translator removes these lines. Empty ones keep the positions of what comes later.
       Method pair = hidden("findTokenPair", Vector.class, int.class, String.class, String.class);
-      int begin = (int) pair.invoke(null, lines, 0, PcalParams.BeginXlation1, PcalParams.BeginXlation2);
+      begin = (int) pair.invoke(null, lines, 0, PcalParams.BeginXlation1, PcalParams.BeginXlation2);
+      int end = -1;
       if (begin >= 0) {
-        int end = (int) pair.invoke(null, lines, begin + 1, PcalParams.EndXlation1, PcalParams.EndXlation2);
-        if (end < 0) return result("refused: No line containing END TRANSLATION", null);
-        for (int i = begin + 1; i < end; i++) lines.set(i, " ");
+        end = (int) pair.invoke(null, lines, begin + 1, PcalParams.EndXlation1, PcalParams.EndXlation2);
+        if (end < 0) return result("refused: No line containing END TRANSLATION / line " + (begin + 1), null);
+        removed = end - begin - 1;
+        lines.subList(begin + 1, end).clear();
       }
 
       Object start = hidden("findAlgorithmStart", List.class).invoke(null, lines);
@@ -448,7 +371,6 @@ public class PcalTrees {
       int line = (int) field(start, "line");
       int column = (int) field(start, "columnAfterMarker");
       boolean fair = (boolean) field(start, "fair");
-      String fairness = PcalParams.FairnessOption;
       TLAtoPCalMapping mapping = new TLAtoPCalMapping();
       mapping.algLine = line;
       mapping.algColumn = column;
@@ -459,54 +381,65 @@ public class PcalTrees {
         ast = ParseAlgorithm.getAlgorithm(new PcalCharReader(lines, line, column, lines.size(), 0), fair);
       } catch (ParseAlgorithmException e) {
         String message = oneLine(e.getMessage());
+        boolean labels = message.startsWith("Missing label");
         // The translator adds this place when it prints the message.
         if (e.getPosition() instanceof AST at) {
-          String[] place = (at instanceof AST.With ? withKeyword(at.line, at.col) : at.line + ":" + at.col).split(":");
+          String[] place = (at instanceof AST.With ? keyword(at.line, at.col) : at.line + ":" + at.col).split(":");
           message += " / at line " + place[0] + ", column " + place[1];
         }
-        return result("refused: " + message, message.startsWith("Missing label") ? added() : null);
+        message = Pattern.compile("line (\\d+)").matcher(message)
+            .replaceAll(found -> "line " + inFile(Integer.parseInt(found.group(1))));
+        return result("refused: " + message, labels ? added() : null);
       } catch (Exception | Error e) {
         return result(crash(e), null);
       }
-      algorithm(ast, fair, fairness.isEmpty() ? "unset" : fairness);
+      algorithm(ast, fair);
+      if (begin >= 0) line(0, "translation " + (begin + 1) + ":" + (end + 1));
+      line(0, "gotos " + (ParseAlgorithm.gotoDoneUsed ? "done" : ParseAlgorithm.gotoUsed ? "labels" : "unused"));
+      if (wrongOption) line(0, "warning options");
+      if (log.toString(StandardCharsets.UTF_8).contains("specified for --fair algorithm")) line(0, "warning fairness");
       return result("accepted", out.toString());
     }
+
+    /** The line in the file of a line that the translator counts. Both start at 1. */
+    static int inFile(int line) { return begin >= 0 && line > begin + 1 ? line + removed : line; }
 
     static String result(String verdict, String tree) {
       return verdict + "\n" + String.join("; ", rules) + "\n" + (tree == null ? "" : tree) + "places\n" + places;
     }
 
-    static void algorithm(AST ast, boolean fair, String fairness) {
+    static final Set<String> labels = new HashSet<>();
+
+    static void algorithm(AST ast, boolean fair) throws Exception {
       boolean many = ast instanceof AST.Multiprocess;
       AST.Uniprocess one = many ? null : (AST.Uniprocess) ast;
       AST.Multiprocess multi = many ? (AST.Multiprocess) ast : null;
       TLAExpr definitions = many ? multi.defs : one.defs;
-      line(0, "algorithm " + name(many ? multi.name : one.name));
+      line(0, "algorithm " + (many ? multi.name : one.name));
       if (fair) line(0, "fair");
-      line(0, "fairness " + fairness);
+      line(0, "fairness " + (PcalParams.FairnessOption.isEmpty() ? "unset" : PcalParams.FairnessOption));
       line(0, "options" + (PcalParams.LabelFlag ? " label" : "") + (PcalParams.CheckTermination ? " termination" : "")
-          + (PcalParams.NoDoneDisjunct ? " noDoneDisjunct" : "") + " " + PcalParams.LabelRoot);
+          + (PcalParams.NoDoneDisjunct ? " noDoneDisjunct" : "") + (PcalParams.ReportLabelsFlag ? " reportLabels" : "")
+          + (PcalParams.Nocfg ? " nocfg" : "") + (PcalParams.NoOld ? " noold" : "") + " " + PcalParams.LabelRoot
+          + " width " + PcalTLAGen.wrapColumn + " version " + PcalParams.inputVersionNumber);
       variables(0, "variable", many ? multi.decls : one.decls);
       if (definitions.tokens != null && !definitions.tokens.isEmpty()) line(0, "define " + expression(definitions));
-      Set<String> macros = new HashSet<>();
       for (Object each : many ? multi.macros : one.macros) {
         AST.Macro macro = (AST.Macro) each;
-        name(macro.name);
-        for (Object parameter : macro.params) name((String) parameter);
-        if (macro.body.isEmpty()) rules.add("empty macro");
-        // Looks for names and subscripts in a macro that nothing calls. An assignment there does no harm.
-        int end = out.length();
-        int placesEnd = places.length();
-        statements(0, macro.body, new HashSet<>());
-        rules.remove(ASSIGNS_TWICE);
-        out.setLength(end);
-        places.setLength(placesEnd);
+        if (new HashSet<>(macro.params).size() < macro.params.size()) rules.add("repeated parameter");
+        Matcher uses = Pattern.compile("(?<!\\w)" + Pattern.quote(macro.name) + "\"?\\s*\\(").matcher(String.join("\n", lines));
+        uses.find();
+        if (!uses.find()) {
+          rules.add("uncalled macro " + inFile(macro.getOrigin().getBegin().getLine() + 1) + " " + inFile(macro.getOrigin().getEnd().getLine() + 1));
+        }
       }
+      Set<String> typed = new HashSet<>(ParseAlgorithm.allLabels.keySet());
       Set<Object> signed = new HashSet<>();
       Vector<?> procedures = many ? multi.prcds : one.prcds;
       for (Object each : procedures) {
         AST.Procedure procedure = (AST.Procedure) each;
-        line(0, "procedure " + place(procedure) + " " + name(procedure.name));
+        line(0, "procedure " + place(procedure) + " " + procedure.name);
+        line(1, "calls " + String.join(" ", procedure.proceduresCalled));
         variables(1, "parameter", procedure.params);
         variables(1, "variable", procedure.decls);
         signed.clear();
@@ -516,7 +449,8 @@ public class PcalTrees {
       if (many) {
         for (Object each : multi.procs) {
           AST.Process process = (AST.Process) each;
-          line(0, "process " + place(process) + " " + name(process.name) + " " + AST.FairnessString[process.fairness]);
+          line(0, "process " + place(process) + " " + process.name + " " + AST.FairnessString[process.fairness]);
+          line(1, "calls " + String.join(" ", process.proceduresCalled));
           line(1, binding(process.isEq, process.id));
           variables(1, "variable", process.decls);
           signed.clear();
@@ -530,6 +464,8 @@ public class PcalTrees {
         expectSigns(signed, ParseAlgorithm.plusLabels, ParseAlgorithm.minusLabels);
       }
       out.append(added());
+      typed.removeAll(labels);
+      if (!typed.isEmpty()) rules.add("lost label");
     }
 
     static String added() {
@@ -539,15 +475,20 @@ public class PcalTrees {
             .matcher((String) ParseAlgorithm.addedLabelsLocs.get(i));
         if (!where.matches()) throw new IllegalStateException("an unknown location: " + ParseAlgorithm.addedLabelsLocs.get(i));
         result.append("added ").append(ParseAlgorithm.addedLabels.get(i)).append(" at ")
-            .append(withKeyword(Integer.parseInt(where.group(1)), Integer.parseInt(where.group(2))));
-        if (where.group(3) != null) result.append(" in macro called at ").append(where.group(3)).append(':').append(where.group(4));
+            .append(keywordInFile(Integer.parseInt(where.group(1)), Integer.parseInt(where.group(2))));
+        if (where.group(3) != null) result.append(" in macro called at ").append(inFile(Integer.parseInt(where.group(3)))).append(':').append(where.group(4));
         result.append('\n');
       }
       return result.toString();
     }
 
+    static String keywordInFile(int line, int column) {
+      String[] place = keyword(line, column).split(":");
+      return inFile(Integer.parseInt(place[0])) + ":" + place[1];
+    }
+
     /** In the c-syntax, the translator puts a `with` at its parenthesis. */
-    static String withKeyword(int line, int column) {
+    static String keyword(int line, int column) {
       String before = lines.get(line - 1);
       int at = before.offsetByCodePoints(0, column - 1);
       if (before.charAt(at) != '(') return line + ":" + column;
@@ -562,7 +503,7 @@ public class PcalTrees {
         AST.VarDecl variable = each instanceof AST.PVarDecl ? null : (AST.VarDecl) each;
         AST.PVarDecl parameter = variable == null ? (AST.PVarDecl) each : null;
         TLAExpr value = variable == null ? parameter.val : variable.val;
-        line(depth, kind + " " + place((AST) each) + " " + name(variable == null ? parameter.var : variable.var));
+        line(depth, kind + " " + place((AST) each) + " " + (variable == null ? parameter.var : variable.var));
         // Only an expression from the file has an origin. The default value has none.
         if (value.getOrigin() != null) line(depth + 1, binding(variable == null || variable.isEq, value));
       }
@@ -584,7 +525,8 @@ public class PcalTrees {
         if (each instanceof AST.LabeledStmt step) {
           String sign = ParseAlgorithm.addedLabels.contains(step.label) ? "" : sign(step);
           if (!sign.isEmpty()) signed.add(step.label + sign);
-          line(depth, "label " + name(step.label) + sign);
+          labels.add(step.label);
+          line(depth, "label " + step.label + sign);
           statements(depth, step.stmts, signed);
         } else {
           statement(depth, (AST) each, signed);
@@ -597,8 +539,10 @@ public class PcalTrees {
       PCalLocation begin = step.getOrigin().getBegin();
       int line = begin.getLine();
       String rest = codePoints(lines.get(line), begin.getColumn());
-      if (!rest.startsWith(step.label)) throw new IllegalStateException("no label " + step.label + " at " + begin);
-      rest = rest.substring(step.label.length()).strip();
+      // The label can be a string, and then the translator drops its quotes.
+      String label = rest.startsWith("\"") ? "\"" + step.label + "\"" : step.label;
+      if (!rest.startsWith(label)) throw new IllegalStateException("no label " + step.label + " at " + begin);
+      rest = rest.substring(label.length()).strip();
       while (rest.isEmpty()) rest = lines.get(++line).strip();
       if (!rest.startsWith(":")) throw new IllegalStateException("no colon after label " + step.label);
       rest = rest.substring(1).strip();
@@ -614,7 +558,7 @@ public class PcalTrees {
       } else if (node instanceof AST.Return) {
         line(depth, "return " + place(node));
       } else if (node instanceof AST.Goto jump) {
-        line(depth, "goto " + place(node) + " " + name(jump.to));
+        line(depth, "goto " + place(node) + " " + jump.to);
       } else if (node instanceof AST.When when) {
         line(depth, "await " + place(node) + " " + expression(when.exp));
       } else if (node instanceof AST.Assert check) {
@@ -623,17 +567,10 @@ public class PcalTrees {
         line(depth, "print " + place(node) + " " + expression(print.exp));
       } else if (node instanceof AST.Assign assign) {
         line(depth, "assign " + place(node));
-        Map<String, Boolean> whole = new HashMap<>();
         for (Object each : assign.ass) {
           AST.SingleAssign single = (AST.SingleAssign) each;
-          line(depth + 1, name(single.lhs.var));
-          boolean subscripted = single.lhs.sub.tokens != null && !single.lhs.sub.tokens.isEmpty();
-          if (subscripted) {
-            line(depth + 2, "sub " + expression(single.lhs.sub));
-            if (!Set.of("[", ".").contains(single.lhs.sub.firstToken().string)) rules.add("subscript");
-          }
-          Boolean before = whole.put(single.lhs.var, !subscripted);
-          if (before != null && (before || !subscripted)) rules.add(ASSIGNS_TWICE);
+          line(depth + 1, single.lhs.var);
+          if (single.lhs.sub.tokens != null && !single.lhs.sub.tokens.isEmpty()) line(depth + 2, "sub " + expression(single.lhs.sub));
           line(depth + 2, "value " + expression(single.rhs));
         }
       } else if (node instanceof AST.If test) {
@@ -657,7 +594,7 @@ public class PcalTrees {
         line(depth + 1, "test " + expression(loop.test));
         branch(depth, "do", signed, loop.unlabDo, loop.labDo);
       } else if (node instanceof AST.With with) {
-        line(depth, "with " + origin(node) + " " + name(with.var));
+        line(depth, "with " + origin(node) + " " + with.var);
         line(depth + 1, binding(with.isEq, with.exp));
         branch(depth, "do", signed, with.Do);
       } else if (node instanceof AST.Call call) {
@@ -667,7 +604,7 @@ public class PcalTrees {
         line(depth + 1, "then return");
       } else if (node instanceof AST.CallGoto call) {
         call(depth, node, call.to, call.args);
-        line(depth + 1, "then goto " + name(call.after));
+        line(depth + 1, "then goto " + call.after);
       } else {
         throw new IllegalStateException("an unknown statement: " + node.getClass());
       }
@@ -679,7 +616,7 @@ public class PcalTrees {
     }
 
     static void call(int depth, AST node, String procedure, Vector<?> arguments) {
-      line(depth, "call " + place(node) + " " + name(procedure));
+      line(depth, "call " + place(node) + " " + procedure);
       for (Object argument : arguments) line(depth + 1, "argument " + expression((TLAExpr) argument));
     }
 
@@ -687,30 +624,13 @@ public class PcalTrees {
 
     static String place(AST node) {
       if (node.line <= 0) throw new IllegalStateException("no position in " + node.getClass());
-      return node.line + ":" + node.col;
+      return inFile(node.line) + ":" + node.col;
     }
 
     /** `If` and `Either` lose their line and column, and each binding of a `with` has its own. */
     static String origin(AST node) {
       PCalLocation begin = node.getOrigin().getBegin();
-      return begin.getLine() + 1 + ":" + (begin.getColumn() + 1);
-    }
-
-    static final Set<String> KEYWORDS = Set.of("algorithm", "assert", "await", "begin", "call", "define", "do", "either",
-        "else", "elsif", "end", "fair", "goto", "if", "macro", "or", "print", "procedure", "process", "return", "skip",
-        "then", "variable", "variables", "when", "while", "with");
-
-    static final Set<String> RESERVED = Set.of("ACTION", "ACTIONS", "ASSUME", "ASSUMPTION", "AXIOM", "BY", "CASE", "CHOOSE",
-        "CONSTANT", "CONSTANTS", "COROLLARY", "DEF", "DEFINE", "DEFS", "DOMAIN", "ELSE", "ENABLED", "EXCEPT", "EXTENDS",
-        "HAVE", "HIDE", "IF", "IN", "INSTANCE", "LAMBDA", "LEMMA", "LET", "LOCAL", "MODULE", "NEW", "OBVIOUS", "OMITTED",
-        "ONLY", "OTHER", "PICK", "PROOF", "PROPOSITION", "PROVE", "QED", "RECURSIVE", "SF_", "STATE", "SUBSET", "SUFFICES",
-        "TAKE", "TEMPORAL", "TEMPORALS", "THEN", "THEOREM", "UNCHANGED", "UNION", "USE", "VARIABLE", "VARIABLES", "WF_",
-        "WITH", "WITNESS");
-
-    static String name(String name) {
-      boolean identifier = name.matches("[A-Za-z0-9_]*[A-Za-z][A-Za-z0-9_]*") && !name.matches("[WS]F_.*");
-      if (!identifier || KEYWORDS.contains(name) || RESERVED.contains(name)) rules.add("name");
-      return name;
+      return inFile(begin.getLine() + 1) + ":" + (begin.getColumn() + 1);
     }
 
     static String expression(TLAExpr expression) {
@@ -728,27 +648,15 @@ public class PcalTrees {
           if (!codePoints((String) printed.get(row), column).startsWith(image)) {
             throw new IllegalStateException("row " + row + " prints as " + printed.get(row) + " without " + image + " at " + column);
           }
-          if (i + 2 < tokens.size() && token.type == TLAToken.NUMBER && tokens.get(i + 1).string.equals(".")
-              && tokens.get(i + 2).type == TLAToken.NUMBER && touch(token, tokens.get(i + 1)) && touch(tokens.get(i + 1), tokens.get(i + 2))) {
-            image += "." + tokens.get(i + 2).string;
-            i += 2;
-          }
           text.append(' ').append(row).append(':').append(column).append(':').append(image);
           PCalLocation begin = token.source == null ? null : token.source.getBegin();
-          where.append(' ').append(begin == null ? "-" : begin.getLine() + 1 + ":" + (begin.getColumn() + 1));
+          where.append(' ').append(begin == null ? "-" : inFile(begin.getLine() + 1) + ":" + (begin.getColumn() + 1));
         }
       }
       places.append(where.substring(1)).append('\n');
       return text.substring(1);
     }
 
-    static boolean touch(TLAToken left, TLAToken right) {
-      return left.source != null && right.source != null
-          && left.source.getEnd().getLine() == right.source.getBegin().getLine()
-          && left.source.getEnd().getColumn() == right.source.getBegin().getColumn();
-    }
-
-    @SuppressWarnings("unchecked")
     static Vector<String> untabbed(List<String> source) throws Exception {
       return (Vector<String>) hidden("removeTabs", List.class).invoke(null, source);
     }
@@ -853,17 +761,29 @@ public class PcalTrees {
         "label in macro", "undefined macro", "wrong argument count", "return in the main body", "reserved label", "either without or",
         "repeated macro", "repeated parameter", "assignment to an expression", "unclosed bracket", "extra bracket", "unfinished quantifier",
         "empty then", "empty body", "empty macro", "two labels", "bad option", "drop semicolon", "drop token", "repeat token",
-        "insert token", "swap tokens", "cut", "text after the algorithm"};
+        "insert token", "swap tokens", "cut", "text after the algorithm", "text after the algorithm", "odd token", "odd token", "odd token",
+        "odd name", "odd name", "fair in a uniprocess algorithm", "no end of the translation"};
     static final Set<String> ONE_SYNTAX = Set.of("empty then", "empty body", "empty macro", "two labels", "drop semicolon", "drop token",
         "repeat token", "insert token", "swap tokens", "cut");
+    /** Tokens that TLA+ or the translator does not have, or that the two split in different ways. */
+    static final String[] ODD = {"\\hFF", "\\h12", "\\bFF", "S \\T", "S \\1", "\\inx", "x \\in_y", "\\b12", "\\oFF", "\\o17", "\\o9", "s \\o9", "\\h1F", "\\B101", "1_", "_1", "__", "x---y", "x -- -y", "x === y",
+        "lab:: x = 1", "a \u2237 b", "a \\cong b", "a \u2245 b", "a \\mod b", "x ? y", "x ?? y", "\u00e9", "\"\u00e9\"", "\"a\tb\"", "\u2115", "x\f+\f1", "\"a\fb\"",
+        "x<1>y", "1.5.2", "1.5a", "1.5_", "[]ASSUME", "[x]_y", "\"a\\qb\"", "x $$ y", "x & y", "f(\")\")", "\"end\"", "x<-y", "x-->y", "\ud835\udc99", "a \\/b", "1a", "_a", "x'",
+        "WF_x(y)", "x (+) y", "x (\\X) y", "x ::= y", "x.end", "\\A i \\in S: l:: i", "x := 1", "]_", "`x`", "x\u00a0+ 1", "-.x", "x^#", "\u2194"};
+    static final String[] ODD_NAMES = {"end", "skip", "if", "fair", "algorithm", "1", "007", "LAMBDA", "SUBSET", "TRUE", "\"x\"", "\"a b\"", "\"1\"", "\"\"", "_", "1a", "_a", "\u2115", "+", "pc",
+        "WF_a", "\\b1", "begin", "macro"};
     static final String[] WORDS = {";", ",", "end", "begin", "do", "then", "else", "or", "with", "if", "process", "variable", ":=", "||", "(", ")",
         "{", "}", "[", "]", "<<", ">>", ":", "+", "\\in", "=", "x", "call", "return", "goto", "macro", "define", "\"s\"", "1", "\\A", "skip", "while",
         "fair", "either", "when", "elsif", "algorithm", "procedure", "."};
 
-    final Random random;
+    static final String[] VERSIONS = {"1.0", "1.1", "1.2", "1.4", "1.499", "1.5", "1.11", "1.12", "1.9", "1.903", "0"};
+
+    Random random;
+    final long fileSeed;
     final String fault;
     final boolean comparable;
-    final String[] trailing = {"", ""};
+    /** Puts characters of two UTF-16 units before the marker, which make the translator skip what follows it. */
+    final boolean wide;
     final double labelRate;
     final boolean tabs;
     final boolean wild;
@@ -877,12 +797,18 @@ public class PcalTrees {
     List<Statement> main = new ArrayList<>();
     boolean fairAlgorithm;
     String fileOptions = "";
+    String algorithmName = "Gen";
+    /** Before the body of an algorithm without processes, which only version 1.5 allows. */
+    String bodyFairness = "";
+    String version = "";
     int names;
 
     Generator(Random random) {
       this.random = random;
+      fileSeed = random.nextLong();
       fault = random.nextInt(100) < 38 ? pick(FAULTS) : "-";
-      comparable = !ONE_SYNTAX.contains(fault);
+      wide = chance(3);
+      comparable = !wide && !ONE_SYNTAX.contains(fault);
       labelRate = pick(new Double[] {0.0, 0.0, 0.4, 0.8, 1.0, 1.0, 1.0});
       tabs = chance(20);
       wild = chance(30);
@@ -901,6 +827,11 @@ public class PcalTrees {
       if (chance(50)) result.add("-label");
       if (chance(20)) result.add(pick(new String[] {"-wf", "-sf", "-wfNext", "-nof"}));
       if (chance(10)) result.addAll(List.of("-labelRoot", pick(new String[] {"step", "L", "a_"})));
+      if (chance(30)) result.add(pick(new String[] {"-termination", "-noDoneDisjunct", "-reportLabels", "-nocfg", "-noold", "-unixEOL"}));
+      if (chance(6)) result.addAll(List.of("-version", pick(VERSIONS)));
+      if (chance(6)) result.addAll(List.of("-lineWidth", String.valueOf(60 + random.nextInt(60))));
+      if (!version.isEmpty() && fileOptions.isEmpty()) result.addAll(List.of("-version", version));
+      if (chance(2)) result.add(pick(new String[] {"-wf", "-sf", "label", "-wrong", "-version", "-lineWidth", "-labelRoot", "-version 9.9"}));
       return result;
     }
 
@@ -910,7 +841,7 @@ public class PcalTrees {
       fairAlgorithm = chance(20);
       if (chance(12)) {
         List<String> options = new ArrayList<>(List.of("label", "labelRoot at", "termination", "noDoneDisjunct", "-nocfg", "-noold", "-lineWidth 70",
-            "version 1.6", "version 1.8", "-label", "-termination"));
+            "version 1.6", "version 1.8", "-label", "-termination", "version " + pick(VERSIONS), "version " + pick(VERSIONS)));
         options.add(pick(new String[] {"wf", "-sf", "wfNext", "-nof", "sf"}));
         Collections.shuffle(options, random);
         fileOptions = String.join(chance(50) ? ", " : " ", options.subList(0, 1 + random.nextInt(3)));
@@ -1320,7 +1251,7 @@ public class PcalTrees {
       if (roll < 50 && !readable.isEmpty()) return new Box(pick(readable));
       String name = pick(readable, "x");
       if (roll < 64) return new Box(pick(new String[] {"0", "1", "42", "1.5", "\\b101", "007"}));
-      if (roll < 72) return new Box(pick(new String[] {"\"a\"", "\"\"", "\"end; x\"", "\"(* s *)\"", "\"\\\"q\\\"\"", "\"p\"", "\"a \\\\* b\""}));
+      if (roll < 72) return new Box(pick(new String[] {"\"a\"", "\"\"", "\"end; x\"", "\"(* s *)\"", "\"\\\"q\\\"\"", "\"p\"", "\"a \\\\* b\"", tabs ? "\"a\tb\"" : "\"a  b\"", "\")\""}));
       if (roll < 78) return new Box(pick(new String[] {"TRUE", "FALSE", "Limit", "{}", "<<>>"}));
       if (roll < 86) return new Box(name + "[" + (chance(50) ? "1" : pick(readable, "y")) + "]");
       if (roll < 93) return new Box(name + "." + pick(new String[] {"f", "p", "end", "i", "aLongParameter"}));
@@ -1469,16 +1400,60 @@ public class PcalTrees {
           macros.add(new Unit("MacE"));
           Statement call = new Statement(Kind.MACRO);
           call.names.add("MacE");
-          if (chance(50)) call.label = "gone";
-          insert(anywhere(), call);
+          if (chance(25)) call.label = "gone";
+          if (chance(60)) {
+            insert(anywhere(), call);
+          } else {
+            Statement around = one(pick(new Kind[] {Kind.WHILE, Kind.IF, Kind.WITH}), new Box("TRUE"));
+            around.names.add("w0");
+            around.equal.add(true);
+            around.bodies.add(new ArrayList<>(List.of(chance(50) ? call : new Statement(Kind.SKIP))));
+            if (around.kind == Kind.IF) around.bodies.add(new ArrayList<>(List.of(call)));
+            insert(anywhere(), around);
+          }
         }
         case "two labels" -> {
           Statement statement = pick(anywhere());
           statement.label = "outer";
           statement.twice = true;
         }
+        case "odd token" -> insert(anywhere(), one(pick(new Kind[] {Kind.PRINT, Kind.AWAIT}), new Box(pick(ODD))));
+        case "odd name" -> {
+          String name = pick(ODD_NAMES);
+          switch (random.nextInt(8)) {
+            case 0 -> algorithmName = name;
+            case 1 -> variables.add(random.nextInt(variables.size() + 1), new Declaration(name, true, new Box("1")));
+            case 2, 3 -> {
+              Unit macro = new Unit(chance(50) ? name : "MacO");
+              macro.parameters.add(new Declaration(macro.name.equals("MacO") || chance(30) ? name : "p", true, null));
+              macro.body.add(assign(chance(50) ? macro.parameters.get(0).name : "x"));
+              macro.body.add(one(Kind.PRINT, new Box(macro.parameters.get(0).name)));
+              macros.add(macro);
+              Statement call = one(Kind.MACRO, new Box("y"));
+              call.names.add(macro.name);
+              insert(anywhere(), call);
+            }
+            case 4 -> {
+              Statement jump = jump();
+              jump.names.set(0, pick(new String[] {"\"Done\"", "\"a1\"", "Done", name}));
+              insert(anywhere(), jump);
+            }
+            case 5 -> insert(anywhere(), assign(name));
+            case 6 -> pick(anywhere()).label = name;
+            default -> procedures.add(new Unit(name));
+          }
+          if (!procedures.isEmpty() && procedures.get(procedures.size() - 1).body.isEmpty()) {
+            procedures.get(procedures.size() - 1).body.add(new Statement(Kind.RETURN));
+          }
+        }
+        case "fair in a uniprocess algorithm" -> {
+          bodyFairness = pick(new String[] {"fair", "fair+", "fair +"});
+          version = pick(new String[] {"1.5", "1.5", "1.50", "1.4", "1.6", "1.5.0", ""});
+        }
         case "bad option" -> fileOptions = pick(new String[] {"wrong", "nocfg", "wf, sf", "-lineWidth 10", "labelRoot", "labelRoot 1a", "version 1.4", "version 9.9",
-            "version", "spec Other", "reportLabels", "-reportLabels", "-myspec Other"});
+            "version", "spec Other", "reportLabels", "-reportLabels", "-myspec Other",
+            "label, wrong, sf", "termination wrong", "sf, version, label", "-debug", "-unixEOL", "-spec", "wrong, spec Other", "labelRoot b-", "-lineWidth +70, sf", "-lineWidth",
+            "version 1.9999", "version 1..8", "version .", "version 1.9.0", "--label", "(label)", "label) sf ("});
         default -> {}
       }
     }
@@ -1525,7 +1500,7 @@ public class PcalTrees {
     void algorithmText() {
       text(0, fairAlgorithm ? "--fair" : "--algorithm");
       if (fairAlgorithm) more("algorithm");
-      more("Gen");
+      more(algorithmName);
       if (braces) more("{");
       declarations(0, variables, definitions != null || macros.isEmpty() && (!braces || !procedures.isEmpty() || !processes.isEmpty()));
       if (definitions != null) {
@@ -1556,6 +1531,7 @@ public class PcalTrees {
         unit(each, "process");
       }
       if (processes.isEmpty()) {
+        if (!bodyFairness.isEmpty()) text(0, bodyFairness);
         text(0, braces ? "{" : "begin");
         statements(main, 1);
         if (braces) text(0, "}");
@@ -1777,23 +1753,49 @@ public class PcalTrees {
     String file() {
       out = new StringBuilder();
       column = 0;
+      // What is around the algorithm is the same for both syntaxes.
+      Random own = random;
+      random = new Random(fileSeed);
       String module = chance(90) ? "---- MODULE Gen ----\nEXTENDS Naturals, Sequences, TLC\n" : "Some text.\n-------- MODULE Gen --------\n";
-      if (!fileOptions.isEmpty()) module += (chance(50) ? "(* PlusCal options (" + fileOptions + ") *)" : "\\* PlusCal options (" + fileOptions + ")") + "\n";
+      if (!fileOptions.isEmpty()) {
+        module += pick(new String[] {"(* PlusCal options (%s) *)", "\\* PlusCal options (%s)", "\\* PlusCal options (%s)", "(* PlusCal\n options\t( %s\n) *)", "PlusCal options(%s)PlusCal options (sf)",
+            "The PlusCal algorithm has options. PlusCal options (%s)"}).formatted(fileOptions) + "\n";
+      } else if (chance(8)) {
+        module += pick(new String[] {"The PlusCal options are below. PlusCal options (sf)", "(PlusCal options (sf))", "PlusCal options", "PlusCal options (label", "PlusCal options1 (sf)", "PlusCal options\u00e9 (sf)",
+            "PlusCal options\u2014(sf)", "PlusCal2 options (sf)", "PlusCal_ options (sf)", "PlusCal_options (sf)", "PlusCal options ()", "PlusCal, options (sf)", "NotPlusCal options (sf)",
+            "PlusCal PlusCal options (sf)"}) + "\n";
+      }
+      String translation = pick(new String[] {"\\* BEGIN TRANSLATION\nVARIABLES x, y\nInit == x = 1\n\\* END TRANSLATION\n", "\\* BEGIN TRANSLATION\n\\* END TRANSLATION\n",
+          "(* BEGIN \t TRANSLATION *) --algorithm\nx == \"open\n(* PlusCal options (sf) --fair *)\n\\* ENDTRANSLATION (chksum(pcal) = \"1\")\n",
+          "\\* BEGIN TRANSLATION and TRANSLATION\na\nb\nc\n  \\* END TRANSLATION\n"}).replace("*) --algorithm", chance(20) ? "*) --algorithm" : "*)");
+      if (fault.equals("no end of the translation")) {
+        translation = pick(new String[] {"\\* BEGIN TRANSLATION\nx == 1\n", "\\* BEGIN THE TRANSLATION\n", "\\* END TRANSLATION\n\\* BEGIN TRANSLATION\n", "\\* TRANSLATION BEGIN TRANSLATION\n", "\t BEGIN TRANSLATION"});
+      }
+      int translationPlace = fault.equals("no end of the translation") || chance(18) ? random.nextInt(8) : 8;
+      if (translationPlace < 3) module += translation;
+      if (chance(8)) module += pick(new String[] {"s == \"open\n", "s == 1 \u00bf 2 `\n", "s == \"a\\q\"\n", "x == (* never closed\n", "a--b --fai r --algorith m\n"});
       write(module);
-      write(pick(new String[] {"(*\n", "(***\n", "(* ", "(*\n  Text \"with it's own; words.\n\n", "(**)\n(*\n(* first *)\n"}));
+      write(chance(4) ? "\\* " : pick(new String[] {"(*\n", "(***\n", "(* ", "(*\n  Text \"with it's own; words.\n\n", "(**)\n(*\n(* first *)\n", "(* \u00e9\u2014 "}));
       if (chance(30)) pad(random.nextInt(20));
+      if (wide) write(pick(new String[] {"\ud835\udc99 ", "\ud835\udc99\ud835\udc99 "}));
+      if (chance(4)) write(pick(new String[] {"text -----", "--fair is not here "}));
+      random = own;
       int style = random.nextInt(4);
-      for (int i = 0; i < pieces.size(); i++) place(pieces.get(i), i == 0 ? null : pieces.get(i - 1), style);
+      int inside = translationPlace == 3 ? 1 + random.nextInt(Math.max(1, pieces.size() - 1)) : -1;
+      for (int i = 0; i < pieces.size(); i++) {
+        if (i == inside) write("\n" + translation);
+        place(pieces.get(i), i == 0 ? null : pieces.get(i - 1), style);
+      }
       if (fault.equals("text after the algorithm")) {
-        trailing[braces ? 1 : 0] = pick(new String[] {" This isn't PlusCal: \"open", "\n ? \\q `text`", "\n end algorithm --algorithm Other begin skip", "\n #### \"a\\q\"", "\n\\"});
-        write(trailing[braces ? 1 : 0]);
+        write(pick(new String[] {" This isn't PlusCal: \"open", "\n ? \\q `text`", "\n end algorithm --algorithm Other begin skip", "\n #### \"a\\q\"", "\n\\",
+            " \"closed\" \u00e9 \ud835\udc99", " (* a \"quote in a comment *)", " \\* a \"quote behind this"}));
       }
       write(chance(50) ? "\n*)\n" : " *)\n");
-      if (chance(10)) write("\\* BEGIN TRANSLATION\nVARIABLES x, y\nInit == x = 1\n\\* END TRANSLATION\n");
+      if (translationPlace > 3 && translationPlace < 8) write(translation);
       write("====\n");
       if (chance(5)) write("(* --algorithm Later begin skip; end algorithm *)\n");
       String result = out.toString();
-      return chance(5) ? result.replace("\n", "\r\n") : result;
+      return chance(5) ? result.replace("\n", "\r\n") : chance(3) ? result.replace("\n", "\r") : result;
     }
 
     void write(String text) {
@@ -1813,7 +1815,9 @@ public class PcalTrees {
       if (before != null) {
         String last = before.box.lines.get(before.box.lines.size() - 1);
         boolean tight = "();,{}".indexOf(last.charAt(last.length() - 1)) >= 0 || "();,{}".indexOf(first.charAt(0)) >= 0;
-        if (chance(3)) write(pick(new String[] {" \\* a comment; \"x\n", " (* one (* two *) *) ", "\n(* a\n   \"b ; *)\n", " \\* end if (* x *)\n"}));
+        if (chance(3)) write(pick(new String[] {" \\* a comment; \"x\n", " (* one (* two *) *) ", "\n(* a\n   \"b ; *)\n", " \\* end if (* x *)\n",
+            " (* \u00e9 \ud835\udc99\t*) "}));
+        if (chance(1) && chance(20)) write(" \\* \ud835\udc99 *) \"\n");
         if (newLine) {
           write(chance(6) ? "\n\n" : "\n");
           pad(style == 0 ? 2 * piece.depth : style == 1 ? 4 * piece.depth + 1 : random.nextInt(14));
