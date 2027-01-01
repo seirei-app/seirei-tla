@@ -309,6 +309,18 @@ priv fn Lexemes.add(mut lexemes: Lexemes, text: str, kind: syntax.Token.Kind, po
     }
     let column = position.column
     for (part, part_kind) in parts {
+        let count = lexemes.list.len()
+        // The translator has one token for the `\o9` in `s \o9`, and its checksum counts tokens.
+        if count > 0 && part_kind is .Integer(.Decimal) {
+            let last = lexemes.list[count - 1]
+            let touches = last.row == row && last.position.column + last.text.len() == column
+            if touches && last.text == "\\o" {
+                lexemes.list[count - 1].text.push(part)
+                lexemes.list[count - 1].word.push(part)
+                column += part.len()
+                continue
+            }
+        }
         lexemes.list.push(Lexeme {
             kind: part_kind
             text: part.clone()
@@ -340,7 +352,11 @@ priv fn refusal(text: str, token: syntax.Token) -> Option<Error.Kind> {
         .Punctuation(.Define) => found[0] == '=' && next == '=',
         .Punctuation(.Underscore) => next == '_' || is_digit(next),
         .Decimal | .Integer(.Decimal) => next == '_',
-        .Operator(.Circ) if found == b"\\o" && is_digit(next) => true,
+        // The translator takes the digits in `s \o9` with the operator, and refuses a name there.
+        .Operator(.Circ) if found == b"\\o" && is_digit(next) => {
+            let after = text.skip_bytes(token.span.end) { byte => is_digit(byte) }
+            after < bytes.len() && is_word(bytes[after])
+        },
         .Integer(_) => is_word(next) || std.slice.any(found[2..]) { byte => is_letter(byte) },
         // The translator takes every letter after a backslash, so it finds no `\` and `T` in `S \T`.
         .Operator(_) | .Punctuation(_) => found[0] == '\\' && is_letter(next) && (found.len() == 1 || is_letter(found[1])),

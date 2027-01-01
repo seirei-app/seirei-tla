@@ -433,6 +433,13 @@ test "a decimal number and a double colon are several tokens" {
     assert columns == [0, 1, 2, 4, 5, 6]
 }
 
+test "a digit right after an operator is a part of it" {
+    let .Uniprocess(statements) = parsed("--algorithm A { { a: await s \\o97.5 } }")?.body else { return std.test.fail_msg("no body") }
+    let .Await(expression) = statements[0].kind else { return std.test.fail_msg("no await") }
+    let texts = [token.text.clone() for token in expression.tokens]
+    assert texts == ["s", "\\o97", ".", "5"]
+}
+
 priv fn nested(count: u64, open: str, middle: str, close: str) -> str {
     let text = "--algorithm A { { a: "
     for _ in 0..count { text.push(open) }

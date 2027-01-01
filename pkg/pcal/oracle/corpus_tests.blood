@@ -115,6 +115,9 @@ priv const OTHER_REASON: str = "both refuse, for different reasons"
 
 /// Why we can refuse a file that the translator's parser accepts.
 priv fn kept_difference(dump: Dump, error: Error) -> Option<str> {
+    if error.kind is .UnexpectedToken { found: .Some(text), .. } && has(["TRUE", "FALSE", "BOOLEAN", "STRING"], text) {
+        return .Some("we refuse a name that only the second pass of SANY refuses")
+    }
     match error.kind {
         .UnsupportedOption { .. } if dump.rules.contains("translation by a specification") => {
             .Some("we refuse an option that starts another translator")
@@ -486,6 +489,8 @@ priv fn misplaced_name(lines: [str], names: [Name], added: [MissingLabel], mut f
 /// A token has the kind that it has when it stands alone in a module.
 priv fn mistaken_kind(kinds: Map<str, syntax.Token.Kind>) -> Option<str> fails { syntax.Error } {
     for (text, kind) in kinds.entries() {
+        // Only the translator has one token for this.
+        if text == "\\o9" { continue }
         let source = "---- MODULE m ----\n$text\n===="
         let lexed = syntax.lex(source)?
         if lexed.tokens.len() != 5 || lexed.tokens[3].kind != kind { return .Some(text.clone()) }
@@ -630,7 +635,7 @@ test "algorithms match the PlusCal translator" {
             }
         }
 
-        for set in ["examples", "translator", "structure", "cases", "generated"] {
+        for set in ["examples", "translator", "structure", "cases", "odd", "generated"] {
             std.sys.Stdio.eprintln(
                 "$set: ${total(tally, "$set files")} files, ${total(tally, "$set accepted")} accepted by both with the same tree, ${total(tally, "$set refused")} refused by both, ${total(tally, "$set allowed")} allowed differences, ${total(tally, "$set different")} differences"
             )

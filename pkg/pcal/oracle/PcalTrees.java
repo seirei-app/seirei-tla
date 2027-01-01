@@ -204,6 +204,28 @@ public class PcalTrees {
       Path path = Files.writeString(sources.resolve("case-%03d.tla".formatted(i)), CASES[i][1]);
       inputs.add(new Input("cases", path, CASES[i][0].isEmpty() ? List.of() : List.of(CASES[i][0].split(" ")), "-", "-"));
     }
+    List<String> texts = new ArrayList<>();
+    for (String token : Generator.ODD) {
+      texts.add("{ variable x = 1; { a: print %s; await x } }".formatted(token));
+      texts.add("{ variable x = 1; { a: x := f(%s, 1) } }".formatted(token));
+    }
+    for (String name : Generator.ODD_NAMES) {
+      for (String form : new String[] {"{ variables %1$s = 1, x = 2; { a: x := 3 } }", "{ variable x = 1; macro %1$s(p) { x := p } { a: %1$s(2) } }",
+          "{ variable x = 1; macro m(%1$s) { x := %1$s + 1 } { a: m(2) } }", "{ variable x = 1; macro m(%1$s) { %1$s := 1 } { a: m(x) } }",
+          "{ variable x = 1; macro m(%1$s) { await x } { a: m(x) } }", "{ variable x = 1; { a: %1$s := 2 } }", "{ variable x = 1; { a: goto %1$s } }",
+          "{ variable x = 1; { %1$s: x := 2 } }", "{ variable x = 1; procedure %1$s() { a: return } { b: call %1$s() } }",
+          "{ variable x = 1; procedure p(%1$s) { a: return } { b: call p(1) } }", "{ variable x = 1; process (%1$s = 1) { a: x := 2 } }",
+          "{ variable x = 1; { a: with (%1$s = 1) x := 2 } }"}) {
+        texts.add(form.formatted(name));
+      }
+      texts.add("begin".equals(name) ? "begin skip; end algorithm" : "{ variable x = 1; { a: x := 2 } }");
+    }
+    for (int i = 0; i < texts.size(); i++) {
+      boolean isName = i >= 2 * Generator.ODD.length && (i - 2 * Generator.ODD.length) % 13 == 12;
+      String name = isName ? Generator.ODD_NAMES[(i - 2 * Generator.ODD.length) / 13] : "A";
+      Path path = Files.writeString(sources.resolve("odd-%03d.tla".formatted(i)), "(* --algorithm " + name + " " + texts.get(i) + " *)\n");
+      inputs.add(new Input("odd", path));
+    }
     byte[][] malformed = {{(byte) 0xff}, {'-', '-', 'a', '\n', (byte) 0xc3}, {(byte) 0xed, (byte) 0xa0, (byte) 0x80}, {(byte) 0xef, (byte) 0xbb, (byte) 0xbf}};
     for (int i = 0; i < malformed.length; i++) {
       inputs.add(new Input("cases", Files.write(sources.resolve("bytes-" + i + ".tla"), malformed[i])));
@@ -427,11 +449,17 @@ public class PcalTrees {
       for (Object each : many ? multi.macros : one.macros) {
         AST.Macro macro = (AST.Macro) each;
         if (new HashSet<>(macro.params).size() < macro.params.size()) rules.add("repeated parameter");
-        Matcher uses = Pattern.compile("(?<!\\w)" + Pattern.quote(macro.name) + "\"?\\s*\\(").matcher(String.join("\n", lines));
-        uses.find();
-        if (!uses.find()) {
-          rules.add("uncalled macro " + inFile(macro.getOrigin().getBegin().getLine() + 1) + " " + inFile(macro.getOrigin().getEnd().getLine() + 1));
-        }
+      }
+      // A macro can only call earlier ones, so this starts at the last one. It looks for a call behind the macro.
+      List<String> rest = new ArrayList<>(lines);
+      for (int i = (many ? multi.macros : one.macros).size() - 1; i >= 0; i--) {
+        AST.Macro macro = (AST.Macro) (many ? multi.macros : one.macros).get(i);
+        int first = macro.getOrigin().getBegin().getLine();
+        int last = macro.getOrigin().getEnd().getLine();
+        Pattern call = Pattern.compile("(?<!\\w)" + Pattern.quote(macro.name) + "\"?\\s*\\(");
+        if (call.matcher(String.join("\n", rest.subList(last, rest.size()))).find()) continue;
+        rules.add("uncalled macro " + inFile(first + 1) + " " + inFile(last + 1));
+        for (int line = first; line < last; line++) rest.set(line, "");
       }
       Set<String> typed = new HashSet<>(ParseAlgorithm.allLabels.keySet());
       Set<Object> signed = new HashSet<>();
@@ -1783,7 +1811,7 @@ public class PcalTrees {
       int style = random.nextInt(4);
       int inside = translationPlace == 3 ? 1 + random.nextInt(Math.max(1, pieces.size() - 1)) : -1;
       for (int i = 0; i < pieces.size(); i++) {
-        if (i == inside) write("\n" + translation);
+        if (i == inside) write("\n" + translation.replace(" --algorithm", ""));
         place(pieces.get(i), i == 0 ? null : pieces.get(i - 1), style);
       }
       if (fault.equals("text after the algorithm")) {
@@ -1817,7 +1845,7 @@ public class PcalTrees {
         boolean tight = "();,{}".indexOf(last.charAt(last.length() - 1)) >= 0 || "();,{}".indexOf(first.charAt(0)) >= 0;
         if (chance(3)) write(pick(new String[] {" \\* a comment; \"x\n", " (* one (* two *) *) ", "\n(* a\n   \"b ; *)\n", " \\* end if (* x *)\n",
             " (* \u00e9 \ud835\udc99\t*) "}));
-        if (chance(1) && chance(20)) write(" \\* \ud835\udc99 *) \"\n");
+        if (random.nextInt(10_000) == 0) write(" \\* \ud835\udc99 *) \"\n");
         if (newLine) {
           write(chance(6) ? "\n\n" : "\n");
           pad(style == 0 ? 2 * piece.depth : style == 1 ? 4 * piece.depth + 1 : random.nextInt(14));

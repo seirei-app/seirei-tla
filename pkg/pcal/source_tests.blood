@@ -63,14 +63,14 @@ test "an error of the lexer counts only inside the algorithm" {
 /// The translator refuses most of these. It accepts the others, and then TLA+ refuses the translation.
 test "a token must be one in PlusCal and in TLA+" {
     for token in [
-        "\\hFF", "\\h1F", "\\bFF", "\\b12", "\\oFF", "\\o9", "\\b101a", "1_", "_1", "__", "1.5_", "===", "\\T", "\\inx", "\\cong", "a∷", "<1>", "[]ASSUME",
+        "\\hFF", "\\h1F", "\\bFF", "\\b12", "\\oFF", "\\o9a", "\\o9_", "\\o18", "\\b101a", "1_", "_1", "__", "1.5_", "===", "\\T", "\\inx", "\\cong", "a∷", "<1>", "[]ASSUME",
     ] {
         let text = if token == "a∷" { "∷" } else { token.clone() }
         expect_refused("--algorithm A { { print $text } }", "1:25: `$text` is not a token that PlusCal and TLA+ have")
     }
     expect_refused("--algorithm A { { print x---y } }", "1:26: `---y` is not a token that PlusCal and TLA+ have")
     expect_refused("--algorithm A { { print é } }", "1:25: this character cannot start a token")
-    for token in ["\\b101", "\\B101", "\\o17", "\\h12", "1a", "_a", "a_", "S \\ T", "S \\1", "x--y", "x -- -y", "a ≅ b", "ℕ", "WF_x", "[a]_b", "\\/ b"] {
+    for token in ["\\b101", "\\B101", "\\o17", "\\h12", "1a", "_a", "a_", "S \\ T", "S \\1", "s \\o9", "x--y", "x -- -y", "a ≅ b", "ℕ", "WF_x", "[a]_b", "\\/ b"] {
         std.test.assert_eq_str(token, name_of("--algorithm A { { print $token } }")?, "A")
     }
 }
