@@ -123,9 +123,20 @@ priv fn cache_dir() -> str needs { std.sys.Env } fails { Refused } {
     std.path.join(base, "seirei-tla/oracle")
 }
 
-pub fn package_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let from_root = from_cwd(std.path.join("apps/oracle", path))?
-    if std.sys.Fs.exists(from_root)? { from_root } else { from_cwd(path)? }
+/// Finds a file of this package from any folder of the repository.
+pub fn package_file(path: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    package_file_from(std.sys.Fs.resolve(".")?, path)?
+}
+
+// Only the nearest workspace counts, so a checkout inside another one never uses the files of the outer one.
+priv fn package_file_from(start: str, path: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let dir = start.clone()
+    while !std.sys.Fs.exists(std.path.join(dir, "workspace.blood"))? {
+        dir = std.path.parent(dir) catch {
+            NotFound {} => fail Refused { reason: "no workspace.blood in $start or in any folder above it" },
+        }
+    }
+    std.path.join(std.path.join(dir, "apps/oracle"), path)
 }
 
 pub fn from_cwd(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
