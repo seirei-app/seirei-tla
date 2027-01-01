@@ -1,0 +1,385 @@
+// Replays the states that TLC 1.8.0 generated for the modules in `actions`. Its README describes the format.
+namespace eval
+
+priv const LEAST_MODULES: u64 = 85
+
+priv const DEFAULT_LIMIT: u64 = 200
+
+/// What TLC says when `\cdot` is not allowed. This package has its own words for that.
+priv const REFUSAL: str = "The current version of TLC does not support action composition."
+
+priv const OWN_REFUSAL: str = "error\tassert\tseirei-tla evaluates the composition of actions, A \\cdot B, only if that is allowed."
+
+/// What one file says. A key is a state and an action, `-` and `-` for the initial states.
+struct Recording {
+    variables: Vec<str>
+    actions: Vec<str>
+    /// The numbers of the states by their text.
+    numbers: Map<str, str>
+    /// What came for each key, in order: a number of a state, or a whole line without the key.
+    events: Map<str, Vec<str>>
+    /// The states that were looked at are those up to this one.
+    last: u64
+    status: str
+    /// The first event that is `incomplete` or `error`.
+    stop: str
+}
+
+/// `SEIREI_EVAL_ACTIONS` names another folder with recordings, as `oracle/compare_actions.sh` makes them.
+@timeout(ms: 600000)
+test "every recorded module has TLC's actions and states" {
+    provide { std.sys.Host } {
+        let other = std.sys.Env.var("SEIREI_EVAL_ACTIONS")
+        let folder = if other is .Some(path) { path.clone() } else { checkout.file("pkg/eval/actions")? }
+        let replay = replay_actions(folder)?
+        for mistake in replay.mistakes { std.sys.Stdio.eprintln(mistake) }
+        std.sys.Stdio.eprintln("${replay.cases} recordings, ${replay.mistakes.len()} mistakes")
+        assert replay.mistakes.is_empty()
+        assert replay.cases >= (if other is .Some(_) { 1 } else { LEAST_MODULES })
+    }
+}
+
+const SMALL_ACTIONS: str = "---- MODULE Small ----
+EXTENDS Integers
+VARIABLES x
+Init == x \\in {2, 1, 2}
+Set(n) == x' = n
+Next == Set(1) \\/ Set(x) \\/ (x = 2 /\\ x' = 1 \\div 0) \\/ (x = 1 /\\ (x' = 3 \\/ TRUE))
+====
+"
+
+const SMALL_STATES: [str; 20] = [
+    "variables\tx",
+    "action\t1\tSet\t(1)\tline 5, col 11 to line 5, col 16 of module Small",
+    "action\t2\tSet\t\tline 6, col 19 to line 6, col 24 of module Small",
+    "action\t3\tNext\t\tline 6, col 30 to line 6, col 51 of module Small",
+    "action\t4\tNext\t\tline 6, col 58 to line 6, col 82 of module Small",
+    "state\t1\t1",
+    "init\t1",
+    "state\t2\t2",
+    "init\t2",
+    "next\t1\t1\t1",
+    "next\t1\t2\t1",
+    "state\t3\t3",
+    "next\t1\t4\t3",
+    "incomplete\t1\t4\tSuccessor state is not completely specified by action Next of the next-state relation. The following variable is not defined: x.%0A",
+    "next\t2\t1\t1",
+    "next\t2\t2\t2",
+    "error\t2\t3\teval\tThe second argument of \\div is 0.",
+    "next\t3\t1\t1",
+    "next\t3\t2\t3",
+    "status\t75",
+]
+
+/// The mistakes of `Small` against its recording with line `changed` replaced.
+fn small_mistakes(changed: u64, line: str) -> Vec<str>
+    fails { std.sys.IoError, std.Malformed, sema.Error, config.Error }
+{
+    let lines = [text.clone() for text in SMALL_STATES]
+    lines[changed] = line.clone()
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/actions")?
+        std.sys.write_text("/actions/Small.tla", SMALL_ACTIONS)?
+        std.sys.write_text("/actions/Small.cfg", "INIT Init\nNEXT Next\n")?
+        std.sys.write_text("/actions/Small.states", std.text.join(lines, "\n"))?
+        replay_actions("/actions")?.mistakes
+    }
+}
+
+test "the replay notices every kind of wrong line" {
+    let none = small_mistakes(0, SMALL_STATES[0])?
+    for mistake in none { dbg(mistake.clone()) }
+    assert none.is_empty()
+    let changes: Vec<(u64, str, str)> = [
+        (0, "variables\ty", "no variable y"), (1, SMALL_STATES[2].replace("2\tSet", "1\tSet"), "action 1"), (4, "", "action 4"),
+        (5, "state\t1\t5", "event 1 of - -"), (8, "init\t1", "event 2 of - -"), (8, "", "event 2 of - -"),
+        (9, "next\t1\t1\t2", "event 1 of 1 1"), (10, "", "event 1 of 1 2"), (12, "", "event 1 of 1 4"),
+        (16, "error\t2\t3\tassert\tThe second argument of \\div is 0.", "event 1 of 2 3"),
+        (16, "error\t2\t3\teval\tother", "event 1 of 2 3"), (13, "incomplete\t1\t4\tother", "event 2 of 1 4"),
+        (SMALL_STATES.len() - 1, "status\t255", "status"), (0, "stat\t75", "no such line"), (0, "status", "too few cells"),
+    ]
+    for (changed, line, wanted) in changes {
+        let found = small_mistakes(changed, line)?
+        let is_noticed = found.len() > 0 && found[0].starts_with("Small.states: $wanted")
+        if !is_noticed { dbg("$line: $found") }
+        assert is_noticed
+    }
+}
+
+fn replay_actions(folder: str) -> Replay
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, sema.Error, config.Error }
+{
+    let replay = Replay { cases: 0, mistakes: [] }
+    for entry in std.sys.Fs.list(folder)? {
+        for (ending, composes) in [(".states", true), (".refused", false)] {
+            if !entry.name.ends_with(ending) { continue }
+            let module = entry.name[0..entry.name.len() - ending.len()].clone()
+            let allowed = composes && module.starts_with("Cdot")
+            provide { World.Recording } { replay_states(folder, module, ending, allowed, mut replay)? }
+        }
+    }
+    replay
+}
+
+fn replay_states(folder: str, module: str, ending: str, composes: bool, mut replay: Replay)
+    needs { std.sys.Fs, World, World.Recorded }
+    fails { std.sys.IoError, std.Malformed, sema.Error, config.Error }
+{
+    let spec = sema.load(std.path.join(folder, "$module.tla"), [])?
+    let source = std.sys.Fs.read(std.path.join(folder, "$module.cfg"))?
+    let settings = config.parse(source)?
+    let strings = value.Strings.new()
+    intern_names(spec, configured_names(settings), mut strings)
+    let arena = value.Arena.new()
+    let constants = configured_constants(spec, settings, mut arena, mut strings)
+    let compiled = try compile(spec, constants, mut arena, strings)
+    replay.cases += 1
+    let .Ok(program) = compiled else {
+        replay.mistakes.push("$module does not compile")
+        return
+    }
+    if composes { allow_composition(mut program) }
+    prepare_search(program, mut arena, strings)
+    let lab = Lab { spec, program, arena, strings }
+    let limit = limit_of(source.to_str()?)
+    let text = std.sys.Fs.read_text(std.path.join(folder, "$module$ending"))?
+    let found = try compare_recording(mut lab, text, limit, composes && module.starts_with("CdotDiffers"))
+    match found {
+        .Ok(mistakes) => { for mistake in mistakes { replay.mistakes.push("$module$ending: $mistake") } }
+        .Err(Refused { message }) => replay.mistakes.push("$module$ending: $message")
+    }
+}
+
+/// `\* LIMIT 5` in the configuration.
+fn limit_of(settings: str) -> u64 {
+    for line in settings.lines() {
+        if line.starts_with("\\* LIMIT ") { return std.num.parse_u64(line[9..].trim()) ?? DEFAULT_LIMIT }
+    }
+    DEFAULT_LIMIT
+}
+
+/// The cells `from..` of a line, with tabs again.
+fn rest_of(cells: [str], from: u64) -> str { std.text.join(cells[from..].to_vec(), "\t") }
+
+fn read_recording(text: str, limit: u64) -> Recording fails { Refused } {
+    let r = Recording {
+        variables: [], actions: [], numbers: Map.new(), events: Map.new(), last: 0, status: "", stop: ""
+    }
+    for line in text.lines() {
+        if line.is_empty() { continue }
+        let cells = line.split("\t")
+        let least: u64 = match cells[0] {
+            "variables" | "status" | "init" => 2
+            "action" => 5
+            "state" => 3
+            "next" | "incomplete" | "printed" => 4
+            "error" => 5
+            _ => fail Refused { message: "no such line: $line" }
+        }
+        if cells.len() < least { fail Refused { message: "too few cells: $line" } }
+        match cells[0] {
+            "variables" => r.variables = cells[1..].to_vec()
+            "action" => r.actions.push(rest_of(cells, 1))
+            "state" => r.numbers.insert(rest_of(cells, 2), cells[1].clone())
+            "status" => r.status = cells[1].clone()
+            "init" => r.add("-\t-", cells[1].clone())
+            "next" => r.add("${cells[1]}\t${cells[2]}", cells[3].clone())
+            "printed" => r.add("${cells[1]}\t${cells[2]}", "printed\t${cells[3]}")
+            _ => {
+                if r.stop == "" { r.stop = cells[0].clone() }
+                r.add("${cells[1]}\t${cells[2]}", "${cells[0]}\t${rest_of(cells, 3)}")
+            }
+        }
+    }
+    // Later states have no lines, and nothing says whether that means no next state.
+    r.last = std.num.min(r.numbers.len(), limit)
+    r
+}
+
+fn Recording.add(mut r: Recording, key: str, event: str) {
+    let list = r.events.lookup(key) ?? []
+    list.push(event.clone())
+    r.events.insert(key.clone(), list)
+}
+
+/// What is wrong here, compared with the recording in `text`.
+fn compare_recording(mut lab: Lab, text: str, limit: u64, differs: bool) -> Vec<str>
+    needs { World, World.Recorded }
+    fails { Refused }
+{
+    let r = read_recording(text, limit)?
+    let mistakes: Vec<str> = []
+    let next = root_named(lab, "Next")?
+    let split = match try {
+        refuse_constant(lab.program, mut lab.arena, next, .Next)?
+        actions(lab.program, mut lab.arena, next)?
+    } {
+        .Ok(list) => list
+        .Err(e) => {
+            lab.check_events(r, "-\t-", with_output(lab.event_of(e)), mut mistakes)
+            return mistakes
+        }
+    }
+    // What the constant definitions and the arguments of actions printed.
+    let started = printed_events()
+    for i in 0..std.num.max(split.len(), r.actions.len()) {
+        let found = if i < split.len() { "${i + 1}\t${lab.action_text(split[i])}" } else { "nothing" }
+        let wanted = if i < r.actions.len() { r.actions[i].clone() } else { "nothing" }
+        if found != wanted { mistakes.push(difference("action ${i + 1}", wanted, found)) }
+    }
+    let slots: Vec<u32> = []
+    for name in r.variables { slots.push(lab.variable_index(name)?) }
+    let values: Map<str, value.Value> = Map.new()
+    let init = initial_states(lab.program, mut lab.arena, [root_named(lab, "Init")?]) catch {
+        _ => fail Refused { message: "Init has no body" }
+    }
+    let (events, status) = lab.events_of(mut init, r, slots, mut values)
+    started.append_move(events)
+    lab.check_events(r, "-\t-", started, mut mistakes)
+    let first_stop = status
+    for from in 1..=r.last {
+        let .Some(state) = values.lookup("$from") else {
+            // Only TLC may reach a state there.
+            if !differs { mistakes.push("state $from never came") }
+            continue
+        }
+        let previous: Vec<str> = []
+        for i in 0..split.len() {
+            let search = next_states(lab.program, mut lab.arena, split[i], state)
+            let (events, status) = lab.events_of(mut search, r, slots, mut values)
+            if first_stop.is_none() { first_stop = status }
+            let name = shown_action(lab.program, split[i])
+            if differs {
+                // The action after `X` is `XMeans`, which says what `X` means in TLA+.
+                if name.ends_with("Means") && distinct(events) != distinct(previous) {
+                    mistakes.push(difference("$name from $from", std.text.join(events, " "), std.text.join(previous, " ")))
+                }
+                previous = events.clone()
+                if !name.ends_with("Means") { continue }
+            }
+            lab.check_events(r, "$from\t${i + 1}", events, mut mistakes)
+        }
+    }
+    if !differs && r.stop == "incomplete" {
+        let found = if first_stop is .Some(.Some(number)) { "$number" } else { "no status" }
+        if found != r.status { mistakes.push(difference("status", r.status, found)) }
+    }
+    mistakes
+}
+
+fn distinct(events: [str]) -> Vec<str> {
+    let list = events.to_vec()
+    list.sort()
+    list.dedup()
+    list
+}
+
+fn difference(what: str, wanted: str, found: str) -> str { "$what\n  TLC:  $wanted\n  here: $found" }
+
+fn Lab.check_events(lab: Lab, r: Recording, key: str, found: [str], mut mistakes: Vec<str>) {
+    let _ = lab
+    let wanted = r.events.lookup(key) ?? []
+    for i in 0..std.num.max(wanted.len(), found.len()) {
+        let left = if i < wanted.len() { wanted[i].clone() } else { "nothing" }
+        let right = if i < found.len() { found[i].clone() } else { "nothing" }
+        if left.contains(REFUSAL) && right.starts_with(OWN_REFUSAL) { continue }
+        if left != right {
+            mistakes.push(difference("event ${i + 1} of ${key.replace("\t", " ")}", left, right))
+            return
+        }
+    }
+}
+
+/// The index of a variable in a state.
+fn Lab.variable_index(lab: Lab, name: str) -> u32 fails { Refused } {
+    let variables = lab.spec.modules[lab.spec.root.index.to_u64()].variables
+    for i in 0..variables.len() {
+        if lab.spec.name(.Variable(variables[i])) == name { return i.to_u32() }
+    }
+    fail Refused { message: "no variable $name" }
+}
+
+/// `To`, `(1,0)` and the place of an action.
+fn Lab.action_text(mut lab: Lab, action: Action) -> str needs { World } {
+    let name = shown_action(lab.program, action)
+    let whole = print_action(lab.program, mut lab.arena, action, lab.strings) catch {
+        e => "$name! ${message(lab.program, mut lab.arena, e, lab.strings)}"
+    }
+    let parameters = whole[name.len()..].clone()
+    "$name\t${escape(parameters)}\t${location(lab.program, action.place)}"
+}
+
+/// Everything that a search gives: numbers of states, and what stops it. The exit status is that of the first
+/// stop. New states go to `values`.
+fn Lab.events_of(
+    mut lab: Lab
+    mut search: Search
+    r: Recording
+    slots: [u32]
+    mut values: Map<str, value.Value>
+) -> (Vec<str>, Option<Option<u8>>) needs { World, World.Recorded } {
+    let events: Vec<str> = []
+    let stop: Option<Option<u8>> = .None
+    while true {
+        match try search.next(lab.program, mut lab.arena) {
+            .Ok(.None) => {
+                events.append_move(printed_events())
+                break
+            }
+            .Ok(.Some(state)) => {
+                let shown = try lab.state_text(state, slots)
+                if shown is .Err(e) {
+                    // TLC cannot sort this state, and fails.
+                    events.append_move(with_output(lab.event_of(e)))
+                    break
+                }
+                events.append_move(printed_events())
+                let text = shown.ok() ?? ""
+                if r.numbers.lookup(text) is .Some(number) {
+                    if !values.contains(number) { values.insert(number.clone(), state) }
+                    events.push(number.clone())
+                } else {
+                    events.push("a new state: $text")
+                }
+            }
+            .Err(e) => {
+                if stop.is_none() { stop = .Some(e.exit_status()) }
+                events.append_move(with_output(lab.event_of(e)))
+                if !(e.kind is .Incomplete { .. }) { break }
+            }
+        }
+    }
+    (events, stop)
+}
+
+/// The text of a state in the recording. This sorts its values.
+fn Lab.state_text(mut lab: Lab, state: value.Value, slots: [u32]) -> str needs { World } fails { Error } {
+    let texts: Vec<str> = []
+    for slot in slots {
+        let item = lab.arena.item(state, slot)
+        sort(lab.program, mut lab.arena, item)?
+        texts.push(escape(print(lab.program, mut lab.arena, item, lab.strings)?))
+    }
+    std.text.join(texts, "\t")
+}
+
+/// What was printed since the last event, if anything was.
+fn printed_events() -> Vec<str> needs { World.Recorded } {
+    let text = World.Recorded.take_output()
+    if text.is_empty() { [] } else { ["printed\t${escape(text)}"] }
+}
+
+/// `event` after what was printed before it.
+fn with_output(event: str) -> Vec<str> needs { World.Recorded } {
+    let events = printed_events()
+    events.push(event.clone())
+    events
+}
+
+/// The line for an error, without its key.
+fn Lab.event_of(mut lab: Lab, e: Error) -> str needs { World } {
+    if e.kind is .Incomplete { .. } { return "incomplete\t${escape(message(lab.program, mut lab.arena, e, lab.strings))}" }
+    let (class, text) = lab.failure(e)
+    "error\t$class\t$text"
+}

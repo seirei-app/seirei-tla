@@ -1,0 +1,273 @@
+variables	f	x
+action	1	Expression		line 16, col 15 to line 16, col 36 of module NextPrimes
+action	2	Defined		line 17, col 12 to line 17, col 26 of module NextPrimes
+action	3	Operator		line 18, col 13 to line 18, col 37 of module NextPrimes
+action	4	OperatorInside		line 19, col 19 to line 19, col 43 of module NextPrimes
+action	5	Conjunction		line 20, col 16 to line 20, col 42 of module NextPrimes
+action	6	DefinedPredicate		line 21, col 21 to line 21, col 54 of module NextPrimes
+action	7	Applied		line 22, col 12 to line 22, col 27 of module NextPrimes
+action	8	AppliedBoth		line 23, col 16 to line 23, col 33 of module NextPrimes
+action	9	AppliedNext		line 24, col 16 to line 24, col 31 of module NextPrimes
+action	10	Tuple		line 25, col 10 to line 25, col 39 of module NextPrimes
+action	11	SetOf		line 26, col 10 to line 26, col 32 of module NextPrimes
+action	12	Quantified		line 27, col 15 to line 27, col 47 of module NextPrimes
+action	13	Chosen		line 28, col 11 to line 28, col 55 of module NextPrimes
+action	14	Let		line 29, col 8 to line 29, col 40 of module NextPrimes
+action	15	LetOutside		line 30, col 15 to line 30, col 45 of module NextPrimes
+action	16	Condition		line 31, col 14 to line 31, col 55 of module NextPrimes
+action	17	Function		line 32, col 13 to line 32, col 66 of module NextPrimes
+action	18	Except		line 33, col 11 to line 33, col 65 of module NextPrimes
+action	19	Given		line 34, col 10 to line 34, col 29 of module NextPrimes
+action	20	Twice		line 35, col 10 to line 35, col 38 of module NextPrimes
+action	21	Mixed		line 36, col 10 to line 36, col 44 of module NextPrimes
+state	1	<<1, 2>>	1
+init	1
+state	2	<<1, 1>>	2
+next	1	1	2
+state	3	<<1, 2>>	2
+next	1	1	3
+state	4	<<1, 1>>	1
+next	1	2	4
+next	1	2	1
+next	1	3	2
+next	1	3	3
+next	1	4	4
+next	1	4	1
+next	1	5	2
+next	1	5	3
+next	1	6	4
+next	1	6	1
+next	1	6	2
+next	1	6	3
+next	1	8	4
+next	1	8	1
+next	1	8	2
+next	1	9	2
+next	1	9	3
+next	1	10	1
+next	1	11	4
+next	1	11	1
+next	1	12	4
+next	1	12	1
+next	1	12	2
+next	1	13	4
+next	1	13	1
+next	1	13	2
+next	1	13	3
+next	1	14	2
+next	1	14	3
+next	1	15	4
+next	1	15	1
+next	1	16	3
+next	1	17	3
+next	1	18	1
+next	1	19	3
+next	1	20	2
+next	1	21	4
+next	2	1	2
+next	2	2	4
+next	2	3	2
+next	2	5	2
+next	2	6	4
+next	2	6	2
+next	2	8	4
+next	2	8	2
+next	2	11	4
+next	2	12	4
+next	2	12	2
+next	2	14	2
+next	2	15	2
+state	5	<<2, 1>>	2
+next	2	17	5
+next	2	18	4
+next	2	19	2
+next	2	20	2
+state	6	<<2, 2>>	1
+next	2	21	6
+next	3	1	2
+next	3	1	3
+next	3	2	4
+next	3	2	1
+next	3	3	2
+next	3	3	3
+next	3	5	2
+next	3	5	3
+next	3	6	4
+next	3	6	1
+next	3	6	2
+next	3	6	3
+next	3	7	1
+next	3	7	3
+next	3	8	4
+next	3	8	1
+next	3	8	2
+next	3	9	2
+next	3	9	3
+next	3	10	1
+next	3	11	4
+next	3	11	1
+next	3	12	4
+next	3	12	1
+next	3	12	2
+next	3	14	2
+next	3	14	3
+next	3	15	2
+next	3	15	3
+next	3	16	3
+next	3	17	5
+next	3	18	2
+next	3	19	3
+next	3	20	2
+next	4	1	2
+next	4	2	4
+next	4	3	2
+next	4	4	4
+next	4	5	2
+next	4	6	4
+next	4	6	2
+next	4	8	4
+next	4	8	2
+next	4	11	4
+next	4	12	4
+next	4	12	2
+next	4	13	4
+next	4	13	2
+next	4	14	2
+next	4	15	4
+next	4	17	3
+next	4	18	4
+next	4	19	2
+next	4	20	2
+next	4	21	4
+state	7	<<2, 1>>	1
+next	5	1	7
+next	5	3	5
+next	5	6	7
+next	5	6	5
+next	5	8	5
+next	5	9	7
+next	5	12	5
+next	5	14	5
+next	5	15	5
+next	5	16	7
+next	5	17	5
+next	5	18	7
+next	5	19	5
+next	5	21	6
+next	6	1	7
+next	6	1	6
+next	6	1	3
+next	6	2	1
+next	6	3	3
+next	6	3	5
+state	8	<<2, 2>>	2
+next	6	3	8
+next	6	4	1
+next	6	4	7
+next	6	4	6
+next	6	5	3
+next	6	6	1
+next	6	6	7
+next	6	6	6
+next	6	6	3
+next	6	6	5
+next	6	6	8
+next	6	7	7
+next	6	7	6
+next	6	7	5
+next	6	7	8
+next	6	8	1
+next	6	8	5
+next	6	9	1
+next	6	9	7
+next	6	9	6
+next	6	9	3
+next	6	9	5
+next	6	9	8
+next	6	10	1
+next	6	10	6
+next	6	11	1
+next	6	12	1
+next	6	12	5
+next	6	13	1
+next	6	13	7
+next	6	13	6
+next	6	13	3
+next	6	13	5
+next	6	13	8
+next	6	14	3
+next	6	14	5
+next	6	14	8
+next	6	15	1
+next	6	15	7
+next	6	15	6
+next	6	16	7
+next	6	16	6
+next	6	16	3
+next	6	16	8
+next	6	17	3
+next	6	18	5
+next	6	19	8
+next	7	1	7
+next	7	1	2
+next	7	2	4
+next	7	3	2
+next	7	3	5
+next	7	4	4
+next	7	4	7
+next	7	5	2
+next	7	6	4
+next	7	6	7
+next	7	6	2
+next	7	6	5
+next	7	7	7
+next	7	7	5
+next	7	8	4
+next	7	8	2
+next	7	8	5
+next	7	9	4
+next	7	9	7
+next	7	11	4
+next	7	12	4
+next	7	12	2
+next	7	12	5
+next	7	13	4
+next	7	13	7
+next	7	13	2
+next	7	13	5
+next	7	14	2
+next	7	14	5
+next	7	15	4
+next	7	15	7
+next	7	16	7
+next	7	17	3
+next	7	18	8
+next	7	19	5
+next	8	1	7
+next	8	1	6
+next	8	3	5
+next	8	3	8
+next	8	6	7
+next	8	6	6
+next	8	6	5
+next	8	6	8
+next	8	7	6
+next	8	7	8
+next	8	8	5
+next	8	9	7
+next	8	9	6
+next	8	9	5
+next	8	9	8
+next	8	10	6
+next	8	12	5
+next	8	14	5
+next	8	14	8
+next	8	15	5
+next	8	15	8
+next	8	16	7
+next	8	16	6
+next	8	16	8
+next	8	17	5
+next	8	18	5
+next	8	19	8
+status	0

@@ -8,7 +8,7 @@ This file lists the projects whose code may be ported into this repository, with
 - Use: the reference for algorithms and behavior. Code ported from it into this repository keeps the notice below. `pkg/syntax/corpus` holds exact copies of its syntax test corpus, `pkg/sema/corpus` of its semantic test corpus, and `pkg/sema/modules` of its standard modules.
 - PlusCal translation: the generator in `pkg/pcal` is ported from `AST.java`, `Changed.java`, `ParseAlgorithm.java`, `PCalTLAGenerator.java`, `PcalCharReader.java`, `PcalFixIDs.java`, `PcalParams.java`, `PcalSymTab.java`, `PcalTLAGen.java`, `PcalTranslate.java`, `TLAExpr.java` and `Validator.java` in `tlatools/org.lamport.tlatools/src/pcal`. The expected translations in `pkg/pcal/generate_tests.blood` are output of that translator.
 - PlusCal files: the code in `pkg/pcal` that puts a translation into its module, writes the files and compares the checksums is ported from `trans.java` and `Validator.java` in the same folder. The expected modules and configurations in `pkg/pcal/translate_tests.blood` and `pkg/pcal/config_tests.blood` are output of that translator.
-- Values and evaluation: `pkg/value` and `pkg/eval` port its values, its evaluator, its Java versions of the standard modules and their messages. `pkg/eval/corpus` holds what it answers for modules of this repository.
+- Values and evaluation: `pkg/value` and `pkg/eval` port its values, its evaluator, its Java versions of the standard modules and their messages. `pkg/eval/corpus` holds what it answers for modules of this repository. `pkg/eval/actions` holds the states that it generates for others, some of them changed from its models in `test-model/cdot`.
 
 ```text
 MIT License

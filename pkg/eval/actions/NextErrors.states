@@ -1,0 +1,103 @@
+variables	x	y
+action	1	Number		line 17, col 11 to line 17, col 43 of module NextErrors
+action	2	Definition		line 18, col 15 to line 18, col 50 of module NextErrors
+action	3	Bound		line 19, col 10 to line 19, col 57 of module NextErrors
+action	4	Argument		line 20, col 13 to line 20, col 38 of module NextErrors
+action	5	LastNumber		line 21, col 15 to line 21, col 47 of module NextErrors
+action	6	LastDefinition		line 22, col 19 to line 22, col 54 of module NextErrors
+action	7	SetValue		line 23, col 13 to line 23, col 47 of module NextErrors
+action	8	Applied		line 24, col 12 to line 24, col 47 of module NextErrors
+action	9	AppliedValue		line 25, col 17 to line 25, col 59 of module NextErrors
+action	10	AppliedOutside		line 26, col 19 to line 26, col 74 of module NextErrors
+action	11	AppliedExcept		line 27, col 18 to line 27, col 95 of module NextErrors
+action	12	If		line 28, col 7 to line 28, col 58 of module NextErrors
+action	13	CaseGuard		line 29, col 14 to line 29, col 72 of module NextErrors
+action	14	Case		line 30, col 9 to line 30, col 71 of module NextErrors
+action	15	Implies		line 31, col 12 to line 31, col 44 of module NextErrors
+action	16	Member		line 32, col 11 to line 32, col 48 of module NextErrors
+action	17	MemberInfinite		line 33, col 19 to line 33, col 58 of module NextErrors
+action	18	SubsetOf		line 34, col 13 to line 34, col 56 of module NextErrors
+action	19	ReadEarly		line 35, col 14 to line 35, col 50 of module NextErrors
+action	20	ReadEarlySum		line 36, col 17 to line 36, col 58 of module NextErrors
+action	21	ReadEarlyPrimed		line 37, col 20 to line 37, col 63 of module NextErrors
+action	22	UnchangedEarly		line 38, col 19 to line 38, col 75 of module NextErrors
+action	23	UnchangedEarlyVariable		line 39, col 27 to line 39, col 75 of module NextErrors
+action	24	UnchangedFails		line 40, col 19 to line 40, col 70 of module NextErrors
+action	25	UnchangedTuple		line 41, col 19 to line 41, col 76 of module NextErrors
+action	26	AngleEarly		line 42, col 15 to line 42, col 63 of module NextErrors
+action	27	BoxNumber		line 43, col 14 to line 43, col 45 of module NextErrors
+action	28	AngleNumber		line 44, col 16 to line 44, col 49 of module NextErrors
+action	29	AfterStates		line 45, col 16 to line 45, col 71 of module NextErrors
+action	30	AfterDisjunct		line 46, col 18 to line 46, col 87 of module NextErrors
+action	31	Cast		line 47, col 9 to line 47, col 50 of module NextErrors
+action	32	CastLess		line 48, col 13 to line 48, col 52 of module NextErrors
+action	33	Overflow		line 49, col 13 to line 49, col 54 of module NextErrors
+action	34	Chosen		line 50, col 11 to line 50, col 72 of module NextErrors
+action	35	Exists		line 51, col 11 to line 51, col 53 of module NextErrors
+action	36	ExistsNumber		line 52, col 17 to line 52, col 57 of module NextErrors
+action	37	Forall		line 53, col 11 to line 53, col 53 of module NextErrors
+action	38	ForallLast		line 54, col 15 to line 54, col 80 of module NextErrors
+action	39	ExistsUnbounded		line 55, col 20 to line 55, col 54 of module NextErrors
+action	40	ForallUnbounded		line 56, col 20 to line 56, col 54 of module NextErrors
+action	41	ChosenUnbounded		line 57, col 20 to line 57, col 65 of module NextErrors
+action	42	Compare		line 58, col 12 to line 58, col 59 of module NextErrors
+action	43	CompareMember		line 59, col 18 to line 59, col 74 of module NextErrors
+action	44	Sort		line 60, col 9 to line 60, col 51 of module NextErrors
+action	45	Recursive		line 61, col 14 to line 61, col 41 of module NextErrors
+action	46	Enabled		line 62, col 12 to line 62, col 66 of module NextErrors
+action	47	LastOr		line 63, col 11 to line 63, col 54 of module NextErrors
+state	1	0	0
+init	1
+error	1	1	assert	The next state relation is not a boolean expression.%0A5
+error	1	2	assert	In computing next states, TLC expected a boolean expression,%0Abut instead found 5.%0Aline 18, col 34 to line 18, col 37 of module NextErrors
+error	1	3	assert	In computing next states, TLC expected a boolean expression,%0Abut instead found 0.%0Aline 19, col 44 to line 19, col 44 of module NextErrors
+error	1	4	assert	The next state relation is not a boolean expression.%0A5
+error	1	5	assert	In computing next states, TLC expected a boolean expression,%0Abut instead found 5.%0A5
+error	1	6	assert	In computing next states, TLC expected a boolean expression,%0Abut instead found 5.%0Aline 22, col 50 to line 22, col 53 of module NextErrors
+error	1	7	assert	In computing next states, TLC expected a boolean expression,%0Abut instead found {1}.%0Aline 23, col 32 to line 23, col 34 of module NextErrors
+error	1	8	assert	In computing next states, a non-function (an integer) was applied as a function.%0Aline 24, col 31 to line 24, col 34 of module NextErrors
+error	1	9	assert	In computing next states, TLC expected a boolean expression,%0Abut didn't find one.%0Aline 25, col 36 to line 25, col 46 of module NextErrors
+error	1	10	assert	In applying the function%0A[i \in 0..1 |-> <expression line 26, col 54 to line 26, col 69 of module NextErrors>],%0Athe first argument is:%0A2which is not in its domain.%0Aline 26, col 38 to line 26, col 70 of module NextErrors
+error	1	11	assert	In evaluation, the identifier x is either undefined or not an operator.%0Aline 27, col 54 to line 27, col 54 of module NextErrors
+error	1	12	assert	In computing next states, a non-boolean expression (an integer) was used as the condition of an IF.line 28, col 26 to line 28, col 57 of module NextErrors
+error	1	13	assert	In computing next states, a non-boolean expression (an integer) was used as a guard condition of a CASE.%0Aline 29, col 43 to line 29, col 50 of module NextErrors
+error	1	14	assert	In computing next states, TLC encountered a CASE with no conditions true.%0Aline 30, col 28 to line 30, col 70 of module NextErrors
+error	1	15	assert	In computing next states of a predicate of the form P => Q, P was%0Aan integer.%0Aline 31, col 31 to line 31, col 43 of module NextErrors
+error	1	16	assert	In computing next states, the right side of \IN is not enumerable.%0Aline 32, col 30 to line 32, col 37 of module NextErrors
+error	1	17	assert	In computing next states, the right side of \IN is not enumerable.%0Aline 33, col 48 to line 33, col 57 of module NextErrors
+error	1	18	assert	Attempted to compute the number of elements in the integer 5.
+error	1	19	assert	In evaluation, the identifier y is either undefined or not an operator.%0Aline 35, col 38 to line 35, col 38 of module NextErrors
+error	1	20	assert	In evaluation, the identifier x is either undefined or not an operator.%0Aline 36, col 36 to line 36, col 36 of module NextErrors
+error	1	21	assert	In evaluation, the identifier x is either undefined or not an operator.%0Aline 37, col 40 to line 37, col 40 of module NextErrors
+error	1	22	assert	In evaluation, the identifier y is either undefined or not an operator.%0Aline 38, col 63 to line 38, col 63 of module NextErrors
+error	1	23	assert	In evaluation, the identifier x is either undefined or not an operator.%0Aline 39, col 57 to line 39, col 57 of module NextErrors
+error	1	24	eval	The second argument of \div is 0.
+error	1	25	eval	The second argument of \div is 0.
+error	1	26	assert	In evaluation, the identifier y is either undefined or not an operator.%0Aline 42, col 50 to line 42, col 50 of module NextErrors
+error	1	27	assert	The next state relation is not a boolean expression.%0A5
+error	1	28	assert	The next state relation is not a boolean expression.%0A5
+error	1	29	eval	The second argument of \div is 0.
+state	2	1	1
+next	1	30	2
+error	1	30	eval	The second argument of \div is 0.
+error	1	31	cast	+
+error	1	32	eval	The second argument of < should be an integer, but instead it is:%0A{1}
+error	1	33	overflow	
+error	1	34	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 50, col 36 to line 50, col 60 of module NextErrors
+error	1	35	assert	TLC encountered the non-enumerable quantifier bound%0ANat%0Aline 51, col 39 to line 51, col 41 of module NextErrors%0AThe set Nat contains infinitely many elements. As a result, TLC cannot evaluate expressions that%0Auniversally (\A) or existentially (\E) quantify over Nat, because this would require checking an%0Ainfinite number of cases. Note that TLC handles set membership like T \subseteq Nat for any finite set T.
+error	1	36	assert	TLC encountered a non-enumerable quantifier bound%0A5.%0A5
+error	1	37	assert	TLC encountered the non-enumerable quantifier bound%0ANat%0Aline 53, col 39 to line 53, col 41 of module NextErrors%0AThe set Nat contains infinitely many elements. As a result, TLC cannot evaluate expressions that%0Auniversally (\A) or existentially (\E) quantify over Nat, because this would require checking an%0Ainfinite number of cases. Note that TLC handles set membership like T \subseteq Nat for any finite set T.
+error	1	38	eval	The second argument of \div is 0.
+error	1	39	assert	TLC attempted to evaluate an unbounded \E.%0AMake sure that the expression is of form \E x \in S: P(x).%0Aline 55, col 39 to line 55, col 53 of module NextErrors
+error	1	40	assert	TLC attempted to evaluate an unbounded \A.%0AMake sure that the expression is of form \A x \in S: P(x).%0Aline 56, col 39 to line 56, col 53 of module NextErrors
+error	1	41	assert	TLC attempted to evaluate an unbounded CHOOSE.%0AMake sure that the expression is of form CHOOSE x \in S: P(x).%0Aline 57, col 40 to line 57, col 51 of module NextErrors
+error	1	42	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+error	1	43	assert	Attempted to check equality of string "a" with non-string:%0A1
+error	1	44	assert	Attempted to compare string "a" with non-string:%0A1
+state	3	2	1
+next	1	45	3
+next	1	45	2
+error	1	45	assert	The next state relation is not a boolean expression.%0A7
+error	1	46	eval	The second argument of \div is 0.
+next	1	47	2
+status	75

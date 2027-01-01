@@ -1,0 +1,44 @@
+variables	x	y	z
+action	1	One	(1)	line 10, col 11 to line 10, col 26 of module NextIncomplete
+action	2	Two		line 11, col 8 to line 11, col 18 of module NextIncomplete
+action	3	None		line 12, col 9 to line 12, col 13 of module NextIncomplete
+action	4	Some		line 13, col 9 to line 13, col 51 of module NextIncomplete
+action	5	Before		line 14, col 12 to line 14, col 37 of module NextIncomplete
+action	6	Before		line 14, col 43 to line 14, col 48 of module NextIncomplete
+action	7	Next		line 16, col 53 to line 16, col 67 of module NextIncomplete
+state	1	0	0	0
+init	1
+incomplete	1	1	Successor state is not completely specified by action One of the next-state relation. The following variable is not defined: z.%0A
+incomplete	1	2	Successor state is not completely specified by action Two of the next-state relation. The following variables are not defined: y, z.%0A
+incomplete	1	2	Successor state is not completely specified by action Two of the next-state relation. The following variables are not defined: y, z.%0A
+incomplete	1	3	Successor state is not completely specified by action None of the next-state relation. The following variables are not defined: x, y, z.%0A
+state	2	1	1	0
+next	1	4	2
+incomplete	1	4	Successor state is not completely specified by action Some of the next-state relation. The following variable is not defined: y.%0A
+state	3	0	0	1
+next	1	5	3
+incomplete	1	6	Successor state is not completely specified by action Before of the next-state relation. The following variables are not defined: y, z.%0A
+incomplete	1	7	Successor state is not completely specified by action Next of the next-state relation. The following variables are not defined: y, z.%0A
+incomplete	2	1	Successor state is not completely specified by action One of the next-state relation. The following variable is not defined: z.%0A
+incomplete	2	2	Successor state is not completely specified by action Two of the next-state relation. The following variables are not defined: y, z.%0A
+incomplete	2	2	Successor state is not completely specified by action Two of the next-state relation. The following variables are not defined: y, z.%0A
+next	2	4	2
+incomplete	2	4	Successor state is not completely specified by action Some of the next-state relation. The following variable is not defined: y.%0A
+next	2	5	3
+incomplete	2	6	Successor state is not completely specified by action Before of the next-state relation. The following variables are not defined: y, z.%0A
+incomplete	2	7	Successor state is not completely specified by action Next of the next-state relation. The following variables are not defined: y, z.%0A
+incomplete	3	1	Successor state is not completely specified by action One of the next-state relation. The following variable is not defined: z.%0A
+incomplete	3	2	Successor state is not completely specified by action Two of the next-state relation. The following variables are not defined: y, z.%0A
+incomplete	3	2	Successor state is not completely specified by action Two of the next-state relation. The following variables are not defined: y, z.%0A
+incomplete	3	3	Successor state is not completely specified by action None of the next-state relation. The following variables are not defined: x, y, z.%0A
+state	4	1	1	1
+next	3	4	4
+next	3	5	3
+incomplete	3	6	Successor state is not completely specified by action Before of the next-state relation. The following variables are not defined: y, z.%0A
+incomplete	4	1	Successor state is not completely specified by action One of the next-state relation. The following variable is not defined: z.%0A
+incomplete	4	2	Successor state is not completely specified by action Two of the next-state relation. The following variables are not defined: y, z.%0A
+incomplete	4	2	Successor state is not completely specified by action Two of the next-state relation. The following variables are not defined: y, z.%0A
+next	4	4	4
+next	4	5	3
+incomplete	4	6	Successor state is not completely specified by action Before of the next-state relation. The following variables are not defined: y, z.%0A
+status	75
