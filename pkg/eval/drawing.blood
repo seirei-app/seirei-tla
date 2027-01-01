@@ -292,7 +292,7 @@ priv fn dot_name(
     p: Program
     mut a: value.Arena
     node: value.Value
-) -> str needs { value.Predicates, World } fails { value.Error } {
+) -> str needs { value.Predicates } fails { value.Error } {
     "${tlc_fingerprint(p, mut a, node, empty_fingerprint(p))?.to_i64()}"
 }
 

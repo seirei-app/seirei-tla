@@ -288,7 +288,7 @@ priv fn random_subsets(
     mut a: value.Arena
     mut m: Machine
     values: [value.Value]
-) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+) -> value.Value needs { value.Predicates } fails { value.Error } {
     let name = "RandomSetOfSubsets"
     let numbers: Vec<i32> = []
     for i in 0..2 {
@@ -314,7 +314,7 @@ priv fn random_subsets_by_text(
     mut a: value.Arena
     mut m: Machine
     values: [value.Value]
-) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+) -> value.Value needs { value.Predicates } fails { value.Error } {
     let name = "RandomSubsetSetProbability"
     let count = integer(a, values[0])
     if !(count is .Some(number) && number >= 0) {
@@ -366,7 +366,7 @@ priv fn toss_subsets(
     count: i32
     probability: f64
     set: value.Value
-) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+) -> value.Value needs { value.Predicates } fails { value.Error } {
     let elements = value.sorted_elements(mut a, set)? ?? []
     let found: Vec<value.Value> = []
     let hashes: Vec<u32> = []

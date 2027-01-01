@@ -50,7 +50,7 @@ priv fn tlc_fingerprint(
     mut a: value.Arena
     v: value.Value
     start: u64
-) -> u64 needs { value.Predicates, World } fails { value.Error } {
+) -> u64 needs { value.Predicates } fails { value.Error } {
     let result = start
     // The pieces that come first are at the end.
     let pieces: Vec<PrintPart> = [.Whole(v)]

@@ -71,7 +71,7 @@ priv fn resume_special(
     operator: Special
     stage: u32
     result: value.Value
-) -> Focus needs { value.Predicates, World } fails { value.Error } {
+) -> Focus needs { value.Predicates } fails { value.Error } {
     if stage == LAST_STAGE { return .Return(result) }
     m.place = place_at(p, task.code)
     let .Special { operands: items, .. } = code_at(p, task.code) else { fail m.refuse(.NotAnExpression) }
@@ -164,7 +164,7 @@ priv fn resume_cache(
     level: sema.Level
     stage: u32
     result: value.Value
-) -> Focus needs { value.Predicates, World } fails { value.Error } {
+) -> Focus needs { value.Predicates } fails { value.Error } {
     let operator = Special.Cache(level)
     if level == .State {
         // Nobody can tell how often it is evaluated if nothing has an effect.
