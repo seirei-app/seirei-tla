@@ -53,7 +53,7 @@ priv fn unmerged_flags(options: CheckOptions) -> Vec<str> {
         ("-dump", options.dump.is_some()), ("-dumpTrace", !options.dumped_traces.is_empty())
         ("-loadTrace", !options.loaded_traces.is_empty()), ("-generateSpecTE", options.trace_spec.forced)
     ]
-    ["The option $name is not supported, because `seirei-tla` does not write or read traces yet." for (name, used) in asked if used]
+    ["The option $name is not supported, because that part of `seirei-tla` is not finished yet." for (name, used) in asked if used]
 }
 
 /// Says what is wrong with the command line, one message for each text.

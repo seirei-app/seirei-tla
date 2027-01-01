@@ -48,7 +48,7 @@ fn run_case(one: Case, models: [(str, str)], format: [str]) -> (Ran, str) fails 
 const UNSTABLE: [str; 6] = ["2185", "2186", "2187", "2200", "2262", "2401"]
 
 /// These say the same in other words, or with a place. Only their code and class count.
-const REWORDED: [str; 10] = ["1000", "2102", "2103", "2147", "2222", "2229", "2253", "2265", "5001", "5006"]
+const REWORDED: [str; 15] = ["1000", "2102", "2103", "2147", "2222", "2229", "2253", "2265", "2227", "5001", "5003", "5004", "5005", "5006", "5007"]
 
 /// The lines of a `-tool` output that have to be the same.
 fn lines_of(output: str) -> Vec<str> {
@@ -108,7 +108,7 @@ test "every recorded answer of TLC comes out the same with -tool" {
         }
         for mistake in mistakes { std.sys.Stdio.eprintln(mistake) }
         assert mistakes.is_empty()
-        assert cases.len() >= 141
+        assert cases.len() >= 157
     }
 }
 

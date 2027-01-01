@@ -55,10 +55,22 @@ priv fn config_path_of(given: Option<str>, file: str) -> str {
 /// The status of TLC for a mistake in a configuration file, also when there is no such file.
 priv const CONFIG_MISTAKE: u8 = 151
 
-/// The codes of TLC for a configuration that it cannot read, and for one where it expected another word.
+/// The code of TLC for a configuration that it cannot read.
 priv const NO_CONFIG: u32 = 5001
 
-priv const MALFORMED_CONFIG: u32 = 5006
+/// The code of TLC for the same mistake.
+priv fn config_code(kind: config.Error.Kind) -> u32 {
+    match kind {
+        .RepeatedKeyword(_) => 5004
+        .ConflictingKeyword(_) => 2227
+        .UnterminatedComment | .UnterminatedString | .EscapeInString | .InvalidUtf8 | .UnexpectedCharacter(_) => 5007
+        .UnexpectedToken { expected: "a name that replaces the constant", .. } => 5005
+        .UnexpectedToken { expected: "a name", found: .None } => 5003
+        .UnexpectedToken { .. } | .NegativeNumber(_) | .NumberNotDecimal(_) | .TooManyOpenSets => 5006
+        // TLC ends with an exception of Java.
+        .NumberTooLarge(_) => check.GENERAL
+    }
+}
 
 /// The file next to the module, with the same name.
 priv fn default_config(file: str) -> str {
@@ -69,7 +81,12 @@ priv fn read_config(path: str) -> config.Config needs { std.sys.Fs } fails { Unf
     let source = std.sys.Fs.read(path) catch {
         e => fail Unfit { message: "$path: ${std.sys.IoKind.message(e.kind)}", code: .Some(NO_CONFIG), status: CONFIG_MISTAKE }
     }
-    config.parse(source) catch { e => fail Unfit { message: "$path:$e", code: .Some(MALFORMED_CONFIG), status: CONFIG_MISTAKE } }
+    config.parse(source) catch {
+        e => {
+            let code = config_code(e.kind)
+            fail Unfit { message: "$path:$e", code: .Some(code), status: if code == check.GENERAL { 255 } else { CONFIG_MISTAKE } }
+        }
+    }
 }
 
 priv fn describe(bound: model.Model) -> str {

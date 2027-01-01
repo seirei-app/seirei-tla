@@ -81,7 +81,7 @@ A trap in BLOOD ends a program at once, with the status 101. So does a signal, s
 | `-dumpTrace` in a format that needs the CommunityModules | Works if it finds them | Ends with 2171 and 150 in any case |
 | `-messagesAsErrors` or `-suppressMessages` with the code of a message that never comes up here, such as 2401 about the garbage collector | Can end the run | Has no effect |
 | The message about a code that is in both lists | It names a code of the parser | It has its number |
-| A mistake in the specification or the configuration | The text of TLC | The same code, and a text with the place |
+| A mistake in the specification or the configuration | The text of TLC | The same code and status, and a text with the place. `model` and `sema` list their own differences. |
 
 ## Tests
 

@@ -7,7 +7,7 @@ What TLC 1.8.0 answers for command lines, recorded from the jar that [`runs.py`]
 ../oracle/record.sh --check path/to/tla2tools.jar   # fails if TLC says something else
 ```
 
-Each takes about 20 seconds and needs a JDK. Set `JAVA` if `java` has no compiler.
+Each takes about 30 seconds and needs a JDK. Set `JAVA` if `java` has no compiler.
 
 ## Cases
 
@@ -23,6 +23,7 @@ Each entry of `cases.json` has a name and the arguments after `-tool -noGenerate
 | `Usage*` | The mistakes in a command line, and which one counts if there are two |
 | `Print*`, `UserFile*`, `MaxSetSize*`, `Seed*` | `-terse`, `-userFile`, `-maxSetSize` and `-seed` |
 | `*Warning*`, `Suppress*`, `Stale*` | `-nowarning`, `-suppressMessages` and `-messagesAsErrors` |
+| `Bad*` | The code for each kind of mistake in a configuration |
 | The others | Mistakes in the files, and flags that change nothing or little |
 
 ## Answers
