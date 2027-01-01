@@ -128,8 +128,6 @@ pub enum Error.Kind {
     /// `USE`, `HIDE` or `BY` with nothing after it.
     EmptyFacts
     UnknownFactModule { name: str }
-    /// A construct that SANY accepts and this package does not.
-    Unsupported { construct: str }
     /// See `MAX_HEIGHT`, `MAX_LET_DEPTH`, `MAX_EXPRS` and `MAX_EXPORTS`.
     TooDeep
     TooLarge
@@ -151,6 +149,8 @@ pub enum Error.Selection {
     NeedsArguments
     /// `F!1` inside the definition of `F`.
     InsideItself
+    /// SANY has no path into what another path selected in a definition of an `INSTANCE`.
+    OfInstance
     /// `!:` takes its place only right after a name.
     MisplacedColon
     /// `!name` after a part that is not a `LET`.
@@ -172,8 +172,8 @@ pub enum Error.Selection {
 /// The code that SANY gives for the same mistake, or `.None` when it has no code for it.
 pub fn Error.Kind.sany_code(kind: Error.Kind) -> Option<u32> {
     match kind {
-        .Syntax(_) | .Unreadable(_) | .Unsupported { .. } | .TooDeep | .TooLarge | .BadSelection(.BadNumber) => .None
-        .OperatorAsExpression { .. } | .ModuleNotYetDefined { .. } => .Some(4003)
+        .Syntax(_) | .Unreadable(_) | .TooDeep | .TooLarge | .BadSelection(.BadNumber) => .None
+        .OperatorAsExpression { .. } | .ModuleNotYetDefined { .. } | .BadSelection(.OfInstance) => .Some(4003)
         .UndefinedOperator { .. } | .OperatorValueExpected { .. } | .ImplicitOperator { .. } | .UnknownLabel { .. }
             | .LabeledSequent | .BadSelection(.NeedsArguments) => .Some(4004)
         .BadSelection(_) | .MixedBoxes => .Some(4005)
@@ -352,7 +352,6 @@ priv fn message(kind: Error.Kind) -> str {
         .DefinitionExpected => "`DEF` takes only the name of a definition"
         .EmptyFacts => "a fact or a definition must follow"
         .UnknownFactModule { name } => "nothing here extends or instantiates module `$name`"
-        .Unsupported { construct } => "not supported: $construct"
         .TooDeep => "the specification is nested too deeply here"
         .TooLarge => "the specification is too large"
     }
@@ -378,6 +377,7 @@ priv fn selection_message(reason: Error.Selection) -> str {
         .WrongArgumentCount => "the number of arguments differs from the number of bound variables"
         .NeedsArguments => "`!@` can only be part of an operator argument"
         .InsideItself => "the operator is not defined yet"
+        .OfInstance => "no path can go into a part that another path selected in an `INSTANCE`"
         .MisplacedColon => "`!:` must follow a name"
         .NoLet => "a name can only select from a `LET` here"
         .CaseNeedsTwo => "a part of a `CASE` needs two numbers, and `OTHER` has no condition"

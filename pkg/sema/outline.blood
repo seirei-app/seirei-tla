@@ -18,13 +18,13 @@ priv struct Outline {
     priv function_names: Map<u32, Local.Id>
     /// The steps that `resolve_step` turned into an expression.
     priv steps: Map<u32, StepKind>
+    /// The expressions that a path selected in the body of a copied definition.
+    priv parts: Map<u32, CopiedPart>
     /// The copies of the definitions in a `LET`.
     priv moved: Map<Definition.Id, Moved>
     /// The definitions that an `INSTANCE` without a name took over with their body, and the copies of a
     /// `LAMBDA` from a `WITH` clause.
     priv remade: Map<Definition.Id, Remade>
-    /// The expressions of each proof and each `USE` or `HIDE`, as first index and end.
-    priv proof_exprs: Vec<(u64, u64)>
     /// `name(x) == body`, for the definitions that `RECURSIVE` declares.
     priv recursive_places: Map<Definition.Id, Place>
     /// `NEW x \in S`
@@ -85,13 +85,28 @@ priv struct SectionMember {
     priv is_read_twice: bool
 }
 
+/// SANY does not copy. It reads the part in the text of its module, and substitutes afterwards.
+priv struct CopiedPart {
+    /// The part in the text.
+    priv source: Expr.Id
+    /// How often it was copied since then. See `Builder.copied`.
+    priv hops: u32
+    /// What happened to it since then, in that order.
+    priv steps: Vec<PartStep>
+}
+
+priv enum PartStep {
+    /// What made this copy.
+    Owner(Definition.Id)
+    /// Locals got other ids.
+    Renamed(Vec<Rename>)
+}
+
 priv struct Moved {
     priv original: Definition.Id
     priv renames: Vec<Rename>
     /// The instance whose values replace something in the copy.
     priv instance: Option<Instance.Id>
-    /// The parameters around the original that the copy has the arguments of.
-    priv given: Vec<Local.Id>
 }
 
 @derive(Copy)
@@ -107,9 +122,8 @@ priv fn new_outline() -> Outline {
     Outline {
         units: [], module_units: [], claims: [], proofs: [], sections: [], let_instances: Map.new()
         added_lets: Set.new(), function_names: Map.new(), sequent_places: Map.new()
-        steps: Map.new(), moved: Map.new(), recursive_places: Map.new(), new_places: Map.new()
+        steps: Map.new(), parts: Map.new(), moved: Map.new(), recursive_places: Map.new(), new_places: Map.new()
         update_places: Map.new(), open_goals: Set.new(), suffices: Set.new(), remade: Map.new()
-        proof_exprs: []
     }
 }
 
@@ -132,6 +146,7 @@ priv fn node_kind(b: Builder, id: Expr.Id) -> NodeKind {
         .AngleAction { .. } => .AngleAction
         .Apply { operator: .Local(local), .. } if local_of(b, local).kind == .At => .Other
         .Apply { operator, .. } => .Application(.Some(operator))
+        .Enters { body: part, .. } | .Replaced { value: part, .. } | .Binds { body: part, .. } => node_kind(b, part)
         _ => .Application(.None)
     }
 }

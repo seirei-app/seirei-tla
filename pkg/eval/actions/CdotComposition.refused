@@ -1,0 +1,39 @@
+variables	x
+action	1	Composed		line 26, col 13 to line 26, col 21 of module CdotComposition
+action	2	ComposedMeans		line 27, col 19 to line 27, col 40 of module CdotComposition
+action	3	ComposedMeans		line 27, col 47 to line 27, col 61 of module CdotComposition
+action	4	Reverse		line 28, col 12 to line 28, col 20 of module CdotComposition
+action	5	ReverseMeans		line 29, col 17 to line 29, col 38 of module CdotComposition
+action	6	Guarded		line 30, col 12 to line 30, col 51 of module CdotComposition
+action	7	GuardedMeans		line 31, col 17 to line 31, col 44 of module CdotComposition
+state	1	0
+init	1
+error	1	1	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+state	2	2
+next	1	2	2
+state	3	4
+next	1	2	3
+error	1	4	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+next	1	6	1
+error	1	6	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+next	1	7	1
+error	2	1	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+error	2	4	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+state	4	5
+next	2	5	4
+next	2	6	2
+error	2	6	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+next	2	7	2
+error	3	1	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+state	5	6
+next	3	3	5
+error	3	4	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+error	3	6	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+next	3	7	3
+error	4	1	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+error	4	4	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+error	4	6	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+error	5	1	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+error	5	4	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+error	5	6	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+status	75

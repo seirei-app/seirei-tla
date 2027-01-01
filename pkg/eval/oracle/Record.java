@@ -13,18 +13,13 @@ import java.util.stream.Collectors;
 
 import tla2sany.semantic.OpDefNode;
 import tlc2.TLCGlobals;
-import tlc2.tool.EvalException;
-import tlc2.tool.FingerprintException;
 import tlc2.tool.StateVec;
 import tlc2.tool.TLCState;
 import tlc2.tool.impl.FastTool;
-import tlc2.tool.impl.TLARegistry;
 import tlc2.util.Context;
 import tlc2.util.FP64;
 import tlc2.util.IdThread;
 import tlc2.value.RandomEnumerableValues;
-import util.WrongInvocationException;
-import util.Assert.TLCRuntimeException;
 import util.InternTable;
 import util.SimpleFilenameToStream;
 import util.ToolIO;
@@ -39,10 +34,6 @@ import util.UniqueString;
  * TLC keeps its intern table and its model values in static fields, so every module needs its own JVM.
  */
 public final class Record {
-  /** How TLC wraps the failure of an operator that it has in Java: the method comes between the first two. */
-  private static final String WRAPPER = "Attempted to apply the operator overridden by the Java method\n";
-  private static final String WRAPPER_END = ",\nbut it produced the following error:\n";
-
   /** The cases that crash TLC or have another message in every run. The format has no class for them. */
   private static final List<String> unanswered = new ArrayList<>();
 
@@ -108,45 +99,17 @@ public final class Record {
     try {
       return "value\t" + escape(tool.eval(definition.getBody(), Context.Empty, state).toString());
     } catch (Throwable e) {
-      Throwable root = e;
-      while (root instanceof FingerprintException && root.getCause() != null) root = root.getCause();
-      return failure(definition, root);
+      Failure failure = Failure.of(e);
+      return switch (failure.kind()) {
+        case "cast", "crash" -> failure.kind() + "\t" + failure.text();
+        case "overflow" -> "overflow";
+        case "unknown" -> {
+          unanswered.add(definition.getName() + ": " + failure.text());
+          yield "";
+        }
+        default -> "error\t" + failure.kind() + "\t" + failure.text();
+      };
     }
-  }
-
-  private static String failure(OpDefNode definition, Throwable root) {
-    String message = String.valueOf(root.getMessage());
-    if (root instanceof StackOverflowError) return "overflow";
-    // TLC refuses to build a set of more than 1,000,000 elements. To a caller this is like `Assert.fail`.
-    boolean isKnown = root instanceof EvalException || root instanceof TLCRuntimeException
-        || root instanceof WrongInvocationException;
-    String method = null;
-    while (message.startsWith(WRAPPER)) {
-      int end = message.indexOf(WRAPPER_END);
-      method = message.substring(WRAPPER.length(), end);
-      message = message.substring(end + WRAPPER_END.length());
-    }
-    if (method != null) {
-      // Where Java has no message, MethodValue puts the stack trace, and EvaluatingValue the name of the class.
-      if (message.startsWith("java.lang.StackOverflowError")) return "overflow";
-      if (message.startsWith("Cannot cast ") || message.matches("(?s)class \\S+ cannot be cast to class .*")) {
-        return "cast\t" + operator(method);
-      }
-      if (message.matches("(?s)(Cannot (invoke|read|load) |Index -?\\d+ out of bounds).*")) return "crash\t" + operator(method);
-    }
-    // TLC prints the identity of a Java object in this one, which differs in every run.
-    if (!isKnown || message.contains("$Enumerator@") || message.contains("<Java Method: ")) {
-      unanswered.add(definition.getName() + ": " + root.getClass().getSimpleName() + ": " + message);
-      return "";
-    }
-    boolean isWrapped = method != null;
-    return (root instanceof EvalException && !isWrapped ? "error\teval\t" : "error\tassert\t") + escape(message);
-  }
-
-  /** `+` for `public static ... tlc2.module.Integers.Plus(...)`. */
-  private static String operator(String method) {
-    String path = method.substring(0, method.indexOf('('));
-    return TLARegistry.mapName(path.substring(path.lastIndexOf('.') + 1));
   }
 
   /** Every text of TLC's intern table, in the order of its numbers. */
@@ -160,7 +123,7 @@ public final class Record {
         .collect(Collectors.joining());
   }
 
-  private static String escape(String text) {
+  static String escape(String text) {
     return text.replace("%", "%25").replace("\t", "%09").replace("\n", "%0A").replace("\r", "%0D");
   }
 }

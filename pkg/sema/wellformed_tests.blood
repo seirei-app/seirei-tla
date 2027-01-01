@@ -1,8 +1,8 @@
 namespace sema
 
 /// Finds what an evaluator could trip over in a resolved specification: a local that nothing around it
-/// binds, a local that two binders share, a call with the wrong number of arguments, or a constant or
-/// variable that an `INSTANCE` should have replaced.
+/// binds, a local that two binders share, a call with the wrong number of arguments, a constant or variable
+/// that an `INSTANCE` should have replaced, or a shadow or a use of an instance in a wrong place.
 fn defect(spec: Spec) -> Option<str> {
     let w = Walker { bound: Set.new(), scopes: Map.new(), in_let: Set.new(), symbols: Map.new(), found: .None }
     let in_lets: Set<Definition.Id> = Set.new()
@@ -88,6 +88,18 @@ fn bind_all(spec: Spec, mut w: Walker, names: syntax.List<Local.Id>, scope: Expr
     for id in spec.local_lists.items(names) { bind_one(spec, mut w, id, scope) }
 }
 
+/// Reports an argument that is a use where the parameter is none, or the other way round.
+fn check_uses(spec: Spec, mut w: Walker, operator: Symbol, arguments: [Argument]) {
+    let parameters: Vec<Local.Id> = []
+    if operator is .Definition(id) { parameters = locals_in(spec, spec.definitions[id.index.to_u64()].parameters) }
+    for i in 0..arguments.len() {
+        let wants = i < parameters.len() && spec.locals[parameters[i].index.to_u64()].kind == .Use
+        let gets = arguments[i] is .Expr(part) && spec.exprs[part.index.to_u64()] is .Apply { operator: .Local(id), .. }
+            && spec.locals[id.index.to_u64()].kind == .Use
+        if wants != gets { report(mut w, "${spec.name(operator)} gets a use in a wrong place") }
+    }
+}
+
 fn bind_one(spec: Spec, mut w: Walker, id: Local.Id, scope: Expr.Id) {
     if w.scopes.lookup(id) is .Some(other) && other != scope {
         report(mut w, "two binders share the local ${spec.name(.Local(id))}")
@@ -120,6 +132,7 @@ fn walk(spec: Spec, mut w: Walker, id: Expr.Id, home: Definition.Id) {
         .Apply { operator, arguments } => {
             use_symbol(spec, mut w, operator, home)
             if spec.arity(operator) != arguments.count { report(mut w, "${spec.name(operator)} has the wrong arity") }
+            check_uses(spec, mut w, operator, spec.arguments.items(arguments))
             for argument in spec.arguments.items(arguments) {
                 match argument {
                     .Expr(part) => walk(spec, mut w, part, home)
@@ -158,6 +171,28 @@ fn walk(spec: Spec, mut w: Walker, id: Expr.Id, home: Definition.Id) {
             }
             return
         }
+        .Enters { use, body } => {
+            walk_use(spec, mut w, use, .None, body)
+            walk(spec, mut w, body, home)
+            w.bound.remove(use)
+            return
+        }
+        .Replaced { shadow, use, .. } => {
+            let .Shadow(instance) = spec.variables[shadow.index.to_u64()].owner else {
+                report(mut w, "${spec.name(.Variable(shadow))} is not a shadow")
+                return
+            }
+            walk_use(spec, mut w, use, .Some(instance), id)
+        }
+        .Binds { instance, use, body } => {
+            walk_use(spec, mut w, use, .Some(instance), id)
+            let binds = match spec.exprs[body.index.to_u64()] {
+                .Apply { operator, .. } => binds_state(operator)
+                .Fairness { .. } | .Binds { .. } => true
+                _ => false
+            }
+            if !binds { report(mut w, "a Binds stands around something that binds no state") }
+        }
         .SetFilter { bound, .. } => names.push(names_of(bound.binder))
         .SetMap { bounds, .. } | .Quantified { bounds, .. } => {
             for bound in spec.bounds.items(bounds) { names.push(names_of(bound.binder)) }
@@ -181,6 +216,14 @@ fn walk(spec: Spec, mut w: Walker, id: Expr.Id, home: Definition.Id) {
     for list in names { release(spec, mut w, list) }
 }
 
+/// Checks a local that stands for a use of `instance`, or binds it in `scope` if there is no instance.
+fn walk_use(spec: Spec, mut w: Walker, id: Local.Id, instance: Option<Instance.Id>, scope: Expr.Id) {
+    if spec.locals[id.index.to_u64()].kind != .Use { report(mut w, "${spec.name(.Local(id))} is not a use") }
+    let .Some(owner) = instance else { return bind_one(spec, mut w, id, scope) }
+    if !w.bound.contains(id) { report(mut w, "the use ${spec.name(.Local(id))} is not bound") }
+    if spec.name(.Local(id)) != "$$${owner.index}" { report(mut w, "a use of another instance") }
+}
+
 /// A constant or a variable that the definitions of a module reach, and that the module cannot name.
 fn foreign_symbol(spec: Spec, w: Walker, module: Module) -> Option<str> {
     let own: Set<Symbol> = Set.new()
@@ -201,9 +244,7 @@ fn foreign_symbol(spec: Spec, w: Walker, module: Module) -> Option<str> {
         if !seen.insert(id) { continue }
         for symbol in w.symbols.lookup(id) ?? [] {
             if symbol is .Definition(used) { pending.push(used) }
-            let is_shadow = symbol is .Variable(variable)
-                && spec.variables[variable.index.to_u64()].owner is .Shadow(_)
-            if (symbol is .Constant(_) | .Variable(_)) && !is_shadow && !own.contains(symbol) {
+            if (symbol is .Constant(_) | .Variable(_)) && !own.contains(symbol) {
                 return .Some("${spec.name(.Definition(id))} in ${module.name} mentions ${spec.name(symbol)}")
             }
         }

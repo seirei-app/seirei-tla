@@ -1,0 +1,308 @@
+// Random actions over two variables with three values each. The states that a search finds have to be those for which
+// the action is true, tried one after the other, and `ENABLED` has to say whether there is one.
+namespace eval
+
+/// Builds the text of an action. `numbers` are the names in scope that are numbers, and `formulas` those that are
+/// actions.
+struct Scribe {
+    tape: std.Tape
+    numbers: Vec<str>
+    formulas: Vec<str>
+    next_name: u64
+}
+
+const OPERATORS: str = "D == 0..2
+Mod(n) == n % 3
+Set(v, n) == v' = n
+Is(p) == p
+Both(P, Q) == P /\\ Q
+Twice(P) == P /\\ P
+Either(P, Q) == P \\/ Q
+Next1(v) == v' = Mod(v + 1)
+Ap(F(_), p) == F(p)
+Step[i \\in Nat] == x' = Mod(i) /\\ y' \\in {i, Mod(x)}
+RECURSIVE Until(_)
+Until(n) == IF n = 0 THEN x' = 0 ELSE x' = n \\/ Until(n - 1)
+Inside == x' \\in D /\\ y' \\in D
+Given(P) == P /\\ Inside
+First(P) == Inside /\\ P"
+
+fn Scribe.pick(mut w: Scribe, count: u64) -> u64 { w.tape.pick(count) }
+
+fn Scribe.fresh(mut w: Scribe) -> str {
+    w.next_name += 1
+    "v${w.next_name}"
+}
+
+/// A number from 0 to 2. Primes can read a variable that has no value yet, so they are rare.
+fn Scribe.number(mut w: Scribe, depth: u64) -> str {
+    if depth == 0 || w.pick(3) == 0 {
+        if !w.numbers.is_empty() && w.pick(2) == 0 { return w.numbers[w.pick(w.numbers.len())].clone() }
+        let leaves = ["0", "1", "2", "x", "y", "x", "y", "x'", "y'"]
+        return leaves[w.pick(leaves.len())].clone()
+    }
+    let d = depth - 1
+    match w.pick(4) {
+        0 => "Mod(${w.number(d)} + ${w.number(d)})"
+        1 => "(IF ${w.test(d)} THEN ${w.number(d)} ELSE ${w.number(d)})"
+        2 => "Mod(x * ${w.number(d)})"
+        _ => {
+            let name = w.fresh()
+            "(CHOOSE $name \\in D : $name = ${w.number(d)})"
+        }
+    }
+}
+
+/// A formula that gives no variable a value.
+fn Scribe.test(mut w: Scribe, depth: u64) -> str {
+    let d = if depth == 0 { 0 } else { depth - 1 }
+    match w.pick(if depth == 0 { 3 } else { 7 }) {
+        0 => "(${w.number(d)} = ${w.number(d)})"
+        1 => "(${w.number(d)} < ${w.number(d)})"
+        2 => "(${w.number(d)} # ${w.number(d)})"
+        3 => "(~${w.test(d)})"
+        4 => "Is(${w.test(d)})"
+        5 => "(${w.test(d)} \\/ ${w.test(d)})"
+        // The states around an inner ENABLED are not those of its action.
+        _ => "(ENABLED Given(${w.action(d)}))"
+    }
+}
+
+fn Scribe.variable(mut w: Scribe) -> str { ["x", "y"][w.pick(2)].clone() }
+
+fn Scribe.set(mut w: Scribe, depth: u64) -> str {
+    match w.pick(4) {
+        0 => "D"
+        1 => "{}"
+        2 => "{${w.number(depth)}}"
+        _ => "{${w.number(depth)}, ${w.number(depth)}}"
+    }
+}
+
+/// An action in which the new name `name` is a number.
+fn Scribe.with_number(mut w: Scribe, name: str, depth: u64) -> str {
+    w.numbers.push(name.clone())
+    let text = w.action(depth)
+    w.numbers.truncate(w.numbers.len() - 1)
+    text
+}
+
+fn Scribe.action(mut w: Scribe, depth: u64) -> str {
+    let d = if depth == 0 { 0 } else { depth - 1 }
+    match w.pick(if depth == 0 { 7 } else { 26 }) {
+        0 | 1 => "(${w.variable()}' = ${w.number(d)})"
+        2 => "(${w.variable()}' \\in ${w.set(d)})"
+        3 => "(UNCHANGED ${["x", "y", "<<x, y>>", "<<y, <<x>>>>", "(x + y)"][w.pick(5)]})"
+        4 => "Set(${w.variable()}, ${w.number(d)})"
+        5 => if w.formulas.is_empty() { "Next1(${w.variable()})" } else { w.formulas[w.pick(w.formulas.len())].clone() }
+        6 => w.test(d)
+        7 | 8 | 9 | 10 => "(${w.action(d)} /\\ ${w.action(d)})"
+        11 | 12 => "(${w.action(d)} \\/ ${w.action(d)})"
+        13 => "(IF ${w.test(d)} THEN ${w.action(d)} ELSE ${w.action(d)})"
+        14 => "(CASE ${w.test(d)} -> ${w.action(d)} [] OTHER -> ${w.action(d)})"
+        15 => "(${w.test(d)} => ${w.action(d)})"
+        16 | 17 => {
+            let set = w.set(d)
+            let name = w.fresh()
+            "(\\E $name \\in $set : ${w.with_number(name, d)})"
+        }
+        18 => {
+            let set = w.set(d)
+            let name = w.fresh()
+            "(\\A $name \\in $set : ${w.with_number(name, d)})"
+        }
+        19 => {
+            let name = w.fresh()
+            let value = w.number(d)
+            "(LET $name == $value IN ${w.with_number(name, d)})"
+        }
+        20 => {
+            let name = w.fresh()
+            let value = w.action(d)
+            w.formulas.push(name.clone())
+            let text = "(LET $name == $value IN ${w.action(d)})"
+            w.formulas.truncate(w.formulas.len() - 1)
+            text
+        }
+        21 => "${["Both", "Either"][w.pick(2)]}(${w.action(d)}, ${w.action(d)})"
+        22 => "Twice(${w.action(d)})"
+        23 => "[${w.action(d)}]_${["x", "y", "<<x, y>>"][w.pick(3)]}"
+        24 => "<<${w.action(d)}>>_${["x", "y", "<<x, y>>"][w.pick(3)]}"
+        _ => ["Step[${w.number(0)}]", "Until(2)", "Ap(UNCHANGED, ${w.variable()})", "Ap(LAMBDA p : p' = 1, x)"][w.pick(4)].clone()
+    }
+}
+
+const ACTIONS: u64 = 12
+
+fn action_lab(mut w: Scribe, extra: str) -> Lab fails { Refused } {
+    let text = "EXTENDS Integers\nVARIABLES x, y\n$OPERATORS\n"
+    for i in 0..ACTIONS {
+        let depth = 1 + w.pick(4)
+        // With the values first, the search only evaluates what is left.
+        let order = if w.pick(4) == 0 { "First" } else { "Given" }
+        text.push("A$i == $order(${w.action(depth)})\nE$i == ENABLED A$i\n")
+    }
+    let lab = lab([("M", "$text$extra")]) catch {
+        Refused { message } => {
+            dbg("$message\n$text")
+            fail Refused { message }
+        }
+    }
+    allow_composition(mut lab.program)
+    lab
+}
+
+/// All states over the domain.
+fn Lab.domain(mut lab: Lab) -> Vec<value.Value> {
+    let states: Vec<value.Value> = []
+    for x: i32 in 0..3 {
+        for y: i32 in 0..3 { states.push(lab.numbers([x, y])) }
+    }
+    states
+}
+
+fn Lab.index_in(lab: Lab, states: [value.Value], state: value.Value) -> Option<u64> {
+    for i in 0..states.len() {
+        if lab.arena.item(states[i], 0) == lab.arena.item(state, 0) && lab.arena.item(states[i], 1) == lab.arena.item(state, 1) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Whether the definition holds in the step to each of `states`, or none if evaluating it fails.
+fn Lab.steps_from(mut lab: Lab, name: str, from: value.Value, states: [value.Value]) -> Option<Vec<bool>> fails { Refused } {
+    let root = root_named(lab, name)?
+    let found: Vec<bool> = []
+    for next in states {
+        let .Ok(holds) = try lab.evaluate_step(root, from, next) else { return .None }
+        found.push(holds == lab.arena.bool(true))
+    }
+    .Some(found)
+}
+
+/// The same by a search for the next states, which has to find them all.
+fn Lab.found_from(mut lab: Lab, name: str, from: value.Value, states: [value.Value]) -> Option<Vec<bool>> fails { Refused } {
+    let root = root_named(lab, name)?
+    let found: Vec<bool> = Vec.filled(states.len(), false)
+    let .Ok(split) = try lab.actions(root) else { return .None }
+    for action in split {
+        let search = next_states(lab.program, mut lab.arena, action, from)
+        while true {
+            match try lab.next(mut search) {
+                .Ok(.Some(state)) => {
+                    let .Some(i) = lab.index_in(states, state) else { fail Refused { message: "a state outside the domain" } }
+                    found[i] = true
+                }
+                .Ok(.None) => break
+                .Err(_) => return .None
+            }
+        }
+    }
+    .Some(found)
+}
+
+/// `blood test enabled_fuzz_tests.blood --seeds START:COUNT` runs others.
+@timeout(ms: 120000)
+test "a search finds the states that satisfy an action, and ENABLED says whether there is one" (seed: u64) {
+    let w = Scribe { tape: std.tape.fresh(seed), numbers: [], formulas: [], next_name: 0 }
+    let lab = action_lab(mut w, "")?
+    let states = lab.domain()
+    let compared: u64 = 0
+    for i in 0..ACTIONS {
+        for from in states {
+            // An action can read a variable that has no value yet. Then the search fails, as in TLC.
+            let .Some(found) = lab.found_from("A$i", from, states)? else { continue }
+            let .Some(wanted) = lab.steps_from("A$i", from, states)? else { continue }
+            if wanted != found { dbg("A$i: $found, and not $wanted") }
+            assert wanted == found
+            let enabled = try lab.evaluate(root_named(lab, "E$i")?, .Some(from))
+            // `ENABLED` tries the parts of `UNCHANGED <<x, y>>` in another order, so it can fail alone.
+            let .Ok(answer) = enabled else { continue }
+            if answer != lab.arena.bool(found.contains(true)) { dbg("E$i differs from $found") }
+            assert answer == lab.arena.bool(found.contains(true))
+            compared += 1
+        }
+    }
+    assert compared > 0
+}
+
+@timeout(ms: 120000)
+test "a composition takes the steps of the first action and then those of the second" (seed: u64) {
+    let w = Scribe { tape: std.tape.fresh(seed), numbers: [], formulas: [], next_name: 0 }
+    let extra = ""
+    for i in 0..ACTIONS - 1 { extra.push("C$i == A$i \\cdot A${i + 1}\n") }
+    let lab = action_lab(mut w, extra)?
+    let states = lab.domain()
+    let compared: u64 = 0
+    for i in 0..ACTIONS - 1 {
+        for from in states {
+            let .Some(first) = lab.found_from("A$i", from, states)? else { continue }
+            let wanted: Vec<bool> = Vec.filled(states.len(), false)
+            let fails = false
+            for middle in 0..states.len() {
+                if !first[middle] { continue }
+                match lab.found_from("A${i + 1}", states[middle], states)? {
+                    .Some(second) => { for k in 0..states.len() { wanted[k] = wanted[k] || second[k] } }
+                    .None => fails = true
+                }
+            }
+            if fails { continue }
+            assert lab.found_from("C$i", from, states)? == .Some(wanted.clone())
+            assert lab.steps_from("C$i", from, states)? == .Some(wanted)
+            compared += 1
+        }
+    }
+    assert compared > 0
+}
+
+
+/// A module, and its instances where the values are no variables, or are one variable for both.
+fn instance_labs(mut w: Scribe) -> (Lab, Lab) fails { Refused } {
+    let text = "EXTENDS Integers\nVARIABLES x, y\n$OPERATORS\n"
+    for i in 0..ACTIONS { text.push("A$i == Given(${w.action(1 + w.pick(3))})\nE$i == ENABLED A$i\n") }
+    for i in 0..ACTIONS - 1 {
+        // The argument is asked as an action and as a condition, in every state between the two actions.
+        let asked = "(p /\\ (IF p THEN TRUE ELSE TRUE) /\\ A${i + 1})"
+        text.push("O$i(p) == A$i \\cdot $asked\nC$i == ENABLED O$i(${w.test(1)})\n")
+        text.push("K$i == ENABLED (O$i(x = ${w.pick(3)}) \\cdot (x = ${w.pick(3)} /\\ y = ${w.pick(3)} /\\ x' = 0 /\\ y' = 0))\n")
+    }
+    let root = "EXTENDS Integers\nVARIABLES a, b\nApart == INSTANCE M WITH x <- a + 0, y <- b + 0\nSame == INSTANCE M WITH x <- a, y <- a"
+    let direct = lab([("M", text.clone())])?
+    let instances = lab([("Root", root), ("M", text)])?
+    allow_composition(mut direct.program)
+    allow_composition(mut instances.program)
+    (direct, instances)
+}
+
+/// `TRUE`, `FALSE` or `error`.
+fn Lab.verdict(mut lab: Lab, name: str, state: value.Value) -> str fails { Refused } {
+    let .Ok(found) = try lab.evaluate(root_named(lab, name)?, .Some(state)) else { return "error" }
+    if found == lab.arena.bool(true) { "TRUE" } else { "FALSE" }
+}
+
+@timeout(ms: 120000)
+test "ENABLED and composition in an instance have the value that they have in the module itself" (seed: u64) {
+    let w = Scribe { tape: std.tape.fresh(seed), numbers: [], formulas: [], next_name: 0 }
+    let (direct, instances) = instance_labs(mut w)?
+    let names = ["E$i" for i in 0..ACTIONS]
+    for i in 0..ACTIONS - 1 {
+        names.push("C$i")
+        names.push("K$i")
+    }
+    for x: i32 in 0..3 {
+        for y: i32 in 0..3 {
+            let state = direct.numbers([x, y])
+            let moved = instances.numbers([x, y])
+            for name in names {
+                let wanted = direct.verdict(name, state)?
+                for instance in ["Apart", "Same"] {
+                    if instance == "Same" && x != y { continue }
+                    let found = instances.verdict("$instance!$name", moved)?
+                    if found != wanted { dbg("$instance!$name at $x, $y: $found, and not $wanted") }
+                    assert found == wanted
+                }
+            }
+        }
+    }
+}

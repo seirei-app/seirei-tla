@@ -14,74 +14,159 @@ struct Stuck { what: str }
 /// The values that `ENABLED` and `\cdot` try for each variable. The fixtures stay below 6.
 const DOMAIN: i64 = 6
 
-struct Evaluator {
-    spec: Spec
-    /// For the values of parameters, which are expressions, because `p'` is not a function of the value
-    /// of `p`.
-    links: Vec<Link>
-    /// Reads a shadow as the value that the variable has in the instance. That is what a substitution
-    /// without shadows does.
-    without_shadows: bool
+/// The argument of one parameter, a use of an instance, or the definitions of a `LET`. An argument is an
+/// expression, because `p'` is not a function of the value of `p`. `frames` holds the frames around the argument,
+/// and `parent` the other ones around this frame.
+@derive(Copy)
+struct Frame {
+    parent: u32
+    from: Option<Local.Id>
+    definitions: syntax.List<Definition.Id>
+    argument: Argument
+    frames: u32
 }
 
-fn new_evaluator(spec: Spec, without_shadows: bool) -> Evaluator {
-    Evaluator { spec: spec.clone(), links: [Link { parent: 0, binding: .Empty }], without_shadows }
+const NO_FRAME: Frame = Frame {
+    parent: 0, from: .None, definitions: syntax.List { start: 0, count: 0 }, argument: .Operator(.Builtin(.True))
+    frames: 0
+}
+
+/// Which variable a name of an instantiated module reads. Only `Exact` is right.
+@derive(Copy, Eq)
+enum ShadowReading {
+    Exact
+    /// The value that the variable has in the instance, as a substitution without shadows does.
+    WithoutShadows
+    /// The shadow of any use of the instance that the state has one for.
+    AnyUse
+}
+
+struct Evaluator {
+    spec: Spec
+    /// Index 0 is the empty list. Nothing takes a frame away, so the index of an `Expr.Enters` tells its use from
+    /// every other one.
+    frames: Vec<Frame>
+    reading: ShadowReading
+}
+
+fn new_evaluator(spec: Spec, reading: ShadowReading) -> Evaluator {
+    Evaluator { spec: spec.clone(), frames: [NO_FRAME], reading }
+}
+
+/// A variable of a state. Each use of an instance has shadows of its own. `use` is 0 for any other variable.
+@derive(Copy, Eq, Hash)
+struct Cell {
+    variable: Variable.Id
+    use: u32
+}
+
+/// A use of an instance, and the instance.
+@derive(Copy, Eq)
+struct Bind {
+    instance: Instance.Id
+    use: u32
 }
 
 struct States {
-    now: Map<Variable.Id, i64>
-    next: Map<Variable.Id, i64>
+    now: Map<Cell, i64>
+    next: Map<Cell, i64>
 }
 
 fn value_of(mut e: Evaluator, name: str, now: [(str, i64)]) -> Value fails { Stuck, NotFound } {
     let states = States { now: Map.new(), next: Map.new() }
     for (variable, value) in now {
         let .Some(.Variable(id)) = e.spec.find(e.spec.root, variable) else { fail NotFound {} }
-        states.now.insert(id, value)
+        states.now.insert(Cell { variable: id, use: 0 }, value)
     }
     let .Expr(body) = definition_of(e.spec, definition_named(e.spec, name)?).body else { fail NotFound {} }
     evaluate(mut e, body, 0, states)?
 }
 
-fn evaluate(mut e: Evaluator, id: Expr.Id, links: u32, states: States) -> Value fails { Stuck } {
+fn evaluate(mut e: Evaluator, id: Expr.Id, frames: u32, states: States) -> Value fails { Stuck } {
     match expr_of(e.spec, id) {
         .Integer { digits, .. } => .Int(std.num.parse_i64(e.spec.text(digits)) ?? 0)
         .Tuple(items) => {
             let values: Vec<Value> = []
-            for item in e.spec.expr_lists.items(items).to_vec() { values.push(evaluate(mut e, item, links, states)?) }
+            for item in e.spec.expr_lists.items(items).to_vec() { values.push(evaluate(mut e, item, frames, states)?) }
             .Tuple(values)
         }
         .Conjunction(items) => {
             for item in e.spec.expr_lists.items(items).to_vec() {
-                if !is_true(mut e, item, links, states)? { return .Bool(false) }
+                if !is_true(mut e, item, frames, states)? { return .Bool(false) }
             }
             .Bool(true)
         }
+        .If { condition, yes, no } => {
+            evaluate(mut e, if is_true(mut e, condition, frames, states)? { yes } else { no }, frames, states)?
+        }
         .BoxAction { action, subscript } => {
-            .Bool(is_true(mut e, action, links, states)? || stays(mut e, subscript, links, states)?)
+            .Bool(is_true(mut e, action, frames, states)? || stays(mut e, subscript, frames, states)?)
         }
         .AngleAction { action, subscript } => {
-            .Bool(is_true(mut e, action, links, states)? && !stays(mut e, subscript, links, states)?)
+            .Bool(is_true(mut e, action, frames, states)? && !stays(mut e, subscript, frames, states)?)
         }
         .Apply { operator, arguments } => {
             let list = e.spec.arguments.items(arguments).to_vec()
-            evaluate_call(mut e, operator, list, links, states)?
+            evaluate_call(mut e, operator, frames, list, frames, states)?
         }
-        // A definition in it that uses a local of its surroundings gets stuck at that local.
-        .Let { body, .. } => evaluate(mut e, body, links, states)?
+        .Let { definitions, body } => {
+            let inner = e.add_frame(Frame { parent: frames, definitions, ..NO_FRAME })
+            evaluate(mut e, body, inner, states)?
+        }
+        .Label { body, .. } => evaluate(mut e, body, frames, states)?
+        .Enters { use, body } => {
+            let inner = e.add_frame(Frame { parent: frames, from: .Some(use), ..NO_FRAME })
+            evaluate(mut e, body, inner, states)?
+        }
+        .Replaced { shadow, use, value } => {
+            let cell = Cell { variable: shadow, use: use_of(e, use, frames) }
+            if e.reading != .WithoutShadows && states.now.lookup(cell) is .Some(known) { return .Int(known) }
+            if e.reading == .AnyUse {
+                for (other, known) in states.now.entries() { if other.variable == shadow { return .Int(known) } }
+            }
+            evaluate(mut e, value, frames, states)?
+        }
+        .Binds { .. } | .Fairness { .. } => evaluate_binding(mut e, id, frames, states)?
         _ => fail Stuck { what: "an expression" }
     }
 }
 
-fn is_true(mut e: Evaluator, id: Expr.Id, links: u32, states: States) -> bool fails { Stuck } {
-    let .Bool(value) = evaluate(mut e, id, links, states)? else { fail Stuck { what: "not a boolean" } }
+/// An operator that binds a state, in any number of `Binds`. A fairness condition `WF_v(A)` has the value of
+/// the `ENABLED <<A>>_v` in its meaning.
+fn evaluate_binding(mut e: Evaluator, id: Expr.Id, frames: u32, states: States) -> Value fails { Stuck } {
+    let binds: Vec<Bind> = []
+    let inner = id
+    while expr_of(e.spec, inner) is .Binds { instance, use, body } {
+        binds.push(Bind { instance, use: use_of(e, use, frames) })
+        inner = body
+    }
+    match expr_of(e.spec, inner) {
+        .Apply { operator: .Builtin(builtin), arguments } => {
+            let list = e.spec.arguments.items(arguments).to_vec()
+            evaluate_builtin(mut e, builtin, list, frames, states, binds)?
+        }
+        .Fairness { action, subscript, .. } => {
+            for next in possible_states(mut e, [action, subscript], frames, binds) {
+                let step = States { now: states.now.clone(), next: next.clone() }
+                if is_true(mut e, action, frames, step)? && !stays(mut e, subscript, frames, step)? {
+                    return .Bool(true)
+                }
+            }
+            .Bool(false)
+        }
+        _ => fail Stuck { what: "a Binds around something else" }
+    }
+}
+
+fn is_true(mut e: Evaluator, id: Expr.Id, frames: u32, states: States) -> bool fails { Stuck } {
+    let .Bool(value) = evaluate(mut e, id, frames, states)? else { fail Stuck { what: "not a boolean" } }
     value
 }
 
 fn primed(states: States) -> States { States { now: states.next.clone(), next: states.next.clone() } }
 
-fn stays(mut e: Evaluator, id: Expr.Id, links: u32, states: States) -> bool fails { Stuck } {
-    evaluate(mut e, id, links, primed(states))? == evaluate(mut e, id, links, states)?
+fn stays(mut e: Evaluator, id: Expr.Id, frames: u32, states: States) -> bool fails { Stuck } {
+    evaluate(mut e, id, frames, primed(states))? == evaluate(mut e, id, frames, states)?
 }
 
 fn operand(arguments: Vec<Argument>, at: u64) -> Expr.Id fails { Stuck } {
@@ -89,72 +174,136 @@ fn operand(arguments: Vec<Argument>, at: u64) -> Expr.Id fails { Stuck } {
     id
 }
 
-fn evaluate_call(mut e: Evaluator, operator: Symbol, arguments: Vec<Argument>, links: u32, states: States) -> Value
-    fails { Stuck }
-{
+fn Evaluator.add_frame(mut e: Evaluator, frame: Frame) -> u32 {
+    e.frames.push(frame)
+    (e.frames.len() - 1).to_u32()
+}
+
+fn frame_of(e: Evaluator, id: Local.Id, frames: u32) -> Option<Frame> {
+    let at = frames
+    while at != 0 {
+        let frame = e.frames[at.to_u64()]
+        if frame.from == .Some(id) { return .Some(frame) }
+        at = frame.parent
+    }
+    .None
+}
+
+/// The index of the frame in which the use began.
+fn use_of(e: Evaluator, id: Local.Id, frames: u32) -> u32 {
+    let at = frames
+    let wanted = id
+    while at != 0 {
+        let frame = e.frames[at.to_u64()]
+        if frame.from != .Some(wanted) {
+            at = frame.parent
+            continue
+        }
+        let .Expr(passed) = frame.argument else { return at }
+        let .Apply { operator: .Local(outer), .. } = expr_of(e.spec, passed) else { return at }
+        wanted = outer
+        at = frame.frames
+    }
+    0
+}
+
+/// The frames that the body of a definition sees: those around its `LET`, or none.
+fn scope_of(e: Evaluator, id: Definition.Id, frames: u32) -> u32 {
+    let at = frames
+    while at != 0 {
+        let frame = e.frames[at.to_u64()]
+        if std.slice.any(e.spec.definition_lists.items(frame.definitions), { one => one == id }) { return at }
+        at = frame.parent
+    }
+    0
+}
+
+/// Gives the arguments to the parameters, inside the scope `parent`.
+fn give(
+    mut e: Evaluator,
+    parameters: syntax.List<Local.Id>,
+    arguments: Vec<Argument>,
+    frames: u32,
+    parent: u32,
+) -> u32 {
+    let inner = parent
+    for i in 0..arguments.len() {
+        let from: Option<Local.Id> = .Some(e.spec.local_lists.items(parameters)[i])
+        let frame = Frame { parent: inner, from, argument: arguments[i], frames, ..NO_FRAME }
+        // An operator parameter that is passed on.
+        if arguments[i] is .Operator(.Local(id)) && frame_of(e, id, frames) is .Some(known) {
+            frame.argument = known.argument
+            frame.frames = known.frames
+        }
+        inner = e.add_frame(frame)
+    }
+    inner
+}
+
+/// `home` holds the frames around the name of the operator, and `frames` those around the arguments.
+fn evaluate_call(
+    mut e: Evaluator,
+    operator: Symbol,
+    home: u32,
+    arguments: Vec<Argument>,
+    frames: u32,
+    states: States,
+) -> Value fails { Stuck } {
     match operator {
         .Variable(id) => {
-            let variable = e.spec.variables[id.index.to_u64()]
-            if e.without_shadows && variable.owner is .Shadow(instance) {
-                return evaluate(mut e, value_behind(e.spec, instance, variable.place)?, 0, states)?
-            }
-            let .Some(value) = states.now.lookup(id) else { fail Stuck { what: e.spec.text(variable.name) } }
+            let cell = Cell { variable: id, use: 0 }
+            let .Some(value) = states.now.lookup(cell) else { fail Stuck { what: e.spec.name(operator) } }
             .Int(value)
         }
         .Local(id) => {
-            let at = links
-            while at != 0 {
-                let found = e.links[at.to_u64()]
-                if found.binding is .Given { from, value: .Expr(value), links: outer } && from == id {
-                    return evaluate(mut e, value, outer, states)?
+            let .Some(frame) = frame_of(e, id, home) else { fail Stuck { what: "a local" } }
+            match frame.argument {
+                .Expr(value) => evaluate(mut e, value, frame.frames, states)?
+                .Operator(symbol) => evaluate_call(mut e, symbol, frame.frames, arguments, frames, states)?
+                .Lambda { parameters, body } => {
+                    let inner = give(mut e, parameters, arguments, frames, frame.frames)
+                    evaluate(mut e, body, inner, states)?
                 }
-                at = found.parent
             }
-            fail Stuck { what: "a local" }
         }
         .Definition(id) => {
             let definition = definition_of(e.spec, id)
-            if e.spec.text(definition.name) == "+" {
-                let left = evaluate(mut e, operand(arguments, 0)?, links, states)?
-                let right = evaluate(mut e, operand(arguments, 1)?, links, states)?
-                if left is .Int(a) && right is .Int(b) { return .Int(a + b) }
-                fail Stuck { what: "+" }
+            if e.spec.text(definition.name) is "+" | "-" {
+                let left = evaluate(mut e, operand(arguments, 0)?, frames, states)?
+                let right = evaluate(mut e, operand(arguments, 1)?, frames, states)?
+                let .Int(a) = left else { fail Stuck { what: "an operand" } }
+                let .Int(b) = right else { fail Stuck { what: "an operand" } }
+                return .Int(if e.spec.text(definition.name) == "+" { a + b } else { a - b })
             }
-            let inner: u32 = 0
-            for i in 0..arguments.len() {
-                let from = e.spec.local_lists.items(definition.parameters)[i]
-                e.links.push(Link { parent: inner, binding: .Given { from, value: arguments[i], links, reads: NO_READS } })
-                inner = (e.links.len() - 1).to_u32()
-            }
+            let scope = scope_of(e, id, home)
+            let inner = give(mut e, definition.parameters, arguments, frames, scope)
             let .Expr(body) = definition.body else { fail Stuck { what: "a sequent" } }
             evaluate(mut e, body, inner, states)?
         }
-        .Builtin(builtin) => evaluate_builtin(mut e, builtin, arguments, links, states)?
+        .Builtin(builtin) => evaluate_builtin(mut e, builtin, arguments, frames, states, [])?
         .Constant(_) => fail Stuck { what: "a constant" }
     }
 }
 
-/// The value that the instance gives to the variable that a shadow stands for.
-fn value_behind(spec: Spec, instance: Instance.Id, declared: Place) -> Expr.Id fails { Stuck } {
-    for substitution in spec.substitutions.items(spec.instances[instance.index.to_u64()].substitutions) {
-        if spec.declared_at(substitution.target) == .Some(declared) && substitution.value is .Expr(id) { return id }
-    }
-    fail Stuck { what: "a shadow" }
-}
-
-fn evaluate_builtin(mut e: Evaluator, builtin: Builtin, arguments: Vec<Argument>, links: u32, states: States) -> Value
-    fails { Stuck }
-{
+/// `binds` names the uses whose shadows are in the states that the operator binds.
+fn evaluate_builtin(
+    mut e: Evaluator,
+    builtin: Builtin,
+    arguments: Vec<Argument>,
+    frames: u32,
+    states: States,
+    binds: Vec<Bind>,
+) -> Value fails { Stuck } {
     if builtin == .True || builtin == .False { return .Bool(builtin == .True) }
     let first = operand(arguments, 0)?
     match builtin {
-        .Prime => return evaluate(mut e, first, links, primed(states))?
-        .Unchanged => return .Bool(stays(mut e, first, links, states)?)
-        .Not => return .Bool(!is_true(mut e, first, links, states)?)
+        .Prime => return evaluate(mut e, first, frames, primed(states))?
+        .Unchanged => return .Bool(stays(mut e, first, frames, states)?)
+        .Not => return .Bool(!is_true(mut e, first, frames, states)?)
         .Enabled => {
-            for next in possible_states(e, [first], links) {
+            for next in possible_states(mut e, [first], frames, binds) {
                 let step = States { now: states.now.clone(), next: next.clone() }
-                if is_true(mut e, first, links, step)? { return .Bool(true) }
+                if is_true(mut e, first, frames, step)? { return .Bool(true) }
             }
             return .Bool(false)
         }
@@ -162,17 +311,18 @@ fn evaluate_builtin(mut e: Evaluator, builtin: Builtin, arguments: Vec<Argument>
     }
     let second = operand(arguments, 1)?
     match builtin {
-        .And => .Bool(is_true(mut e, first, links, states)? && is_true(mut e, second, links, states)?)
-        .Or => .Bool(is_true(mut e, first, links, states)? || is_true(mut e, second, links, states)?)
+        .And => .Bool(is_true(mut e, first, frames, states)? && is_true(mut e, second, frames, states)?)
+        .Or => .Bool(is_true(mut e, first, frames, states)? || is_true(mut e, second, frames, states)?)
+        .Implies => .Bool(!is_true(mut e, first, frames, states)? || is_true(mut e, second, frames, states)?)
         .Equal | .NotEqual => {
-            let equal = evaluate(mut e, first, links, states)? == evaluate(mut e, second, links, states)?
+            let equal = evaluate(mut e, first, frames, states)? == evaluate(mut e, second, frames, states)?
             .Bool(equal == (builtin == .Equal))
         }
         .Cdot => {
-            for between in possible_states(e, [first, second], links) {
+            for between in possible_states(mut e, [first, second], frames, binds) {
                 let to = States { now: states.now.clone(), next: between.clone() }
                 let from = States { now: between.clone(), next: states.next.clone() }
-                if is_true(mut e, first, links, to)? && is_true(mut e, second, links, from)? { return .Bool(true) }
+                if is_true(mut e, first, frames, to)? && is_true(mut e, second, frames, from)? { return .Bool(true) }
             }
             .Bool(false)
         }
@@ -180,13 +330,14 @@ fn evaluate_builtin(mut e: Evaluator, builtin: Builtin, arguments: Vec<Argument>
     }
 }
 
-/// Every assignment to the variables that the expressions mention.
-fn possible_states(e: Evaluator, ids: Vec<Expr.Id>, links: u32) -> Vec<Map<Variable.Id, i64>> {
-    let variables: Set<Variable.Id> = Set.new()
-    for id in ids { mentioned(e, .Expr(id), links, mut variables) }
-    let found: Vec<Map<Variable.Id, i64>> = [Map.new()]
-    for id in variables.items() {
-        let larger: Vec<Map<Variable.Id, i64>> = []
+/// Every assignment to the variables that the expressions mention, and to those shadows among them that
+/// `binds` allows.
+fn possible_states(mut e: Evaluator, ids: Vec<Expr.Id>, frames: u32, binds: Vec<Bind>) -> Vec<Map<Cell, i64>> {
+    let m = Mentioned { cells: Set.new(), seen: Set.new(), binds: binds.clone() }
+    for id in ids { mention(mut e, mut m, id, frames) }
+    let found: Vec<Map<Cell, i64>> = [Map.new()]
+    for id in m.cells.items() {
+        let larger: Vec<Map<Cell, i64>> = []
         for state in found {
             for value in 0i64..DOMAIN {
                 let more = state.clone()
@@ -199,36 +350,68 @@ fn possible_states(e: Evaluator, ids: Vec<Expr.Id>, links: u32) -> Vec<Map<Varia
     found
 }
 
-fn mentioned(e: Evaluator, argument: Argument, links: u32, mut variables: Set<Variable.Id>) {
-    let .Expr(id) = argument else { return }
-    let expr = expr_of(e.spec, id)
-    if expr is .Apply { operator, .. } {
-        match operator {
-            .Variable(variable) => {
-                variables.insert(variable)
-                let owner = e.spec.variables[variable.index.to_u64()]
-                if e.without_shadows && owner.owner is .Shadow(instance)
-                    && (try value_behind(e.spec, instance, owner.place)).ok() is .Some(value)
-                {
-                    mentioned(e, .Expr(value), 0, mut variables)
-                }
-            }
-            .Definition(definition) => {
-                if definition_of(e.spec, definition).body is .Expr(body) { mentioned(e, .Expr(body), 0, mut variables) }
-            }
-            .Local(local) => {
-                let at = links
-                while at != 0 {
-                    let found = e.links[at.to_u64()]
-                    if found.binding is .Given { from, value, links: outer } && from == local {
-                        mentioned(e, value, outer, mut variables)
-                        return
-                    }
-                    at = found.parent
-                }
-            }
-            _ => {}
-        }
-    }
-    for child in children(e.spec, expr) { mentioned(e, .Expr(child), links, mut variables) }
+struct Mentioned {
+    cells: Set<Cell>
+    /// The definitions, each with the uses that it got.
+    seen: Set<str>
+    binds: Vec<Bind>
 }
+
+fn mention(mut e: Evaluator, mut m: Mentioned, id: Expr.Id, frames: u32) {
+    let expr = expr_of(e.spec, id)
+    let inner = frames
+    match expr {
+        .Replaced { shadow, use, .. } if e.reading != .WithoutShadows => {
+            let .Shadow(instance) = e.spec.variables[shadow.index.to_u64()].owner else { return }
+            let own = use_of(e, use, frames)
+            for bind in m.binds {
+                if bind.instance == instance && (bind.use == own || e.reading == .AnyUse) {
+                    m.cells.insert(Cell { variable: shadow, use: bind.use })
+                    return
+                }
+            }
+        }
+        .Enters { use, .. } => inner = e.add_frame(Frame { parent: frames, from: .Some(use), ..NO_FRAME })
+        .Let { definitions, .. } => inner = e.add_frame(Frame { parent: frames, definitions, ..NO_FRAME })
+        .Apply { operator, arguments } => {
+            let list = e.spec.arguments.items(arguments).to_vec()
+            mention_symbol(mut e, mut m, operator, list, frames)
+            for argument in list {
+                if argument is .Operator(symbol) { mention_symbol(mut e, mut m, symbol, [], frames) }
+            }
+        }
+        _ => {}
+    }
+    for child in children(e.spec, expr) { mention(mut e, mut m, child, inner) }
+}
+
+/// The arguments of a definition are mentioned where they stand. Its body only needs to know the uses among them.
+fn mention_symbol(mut e: Evaluator, mut m: Mentioned, symbol: Symbol, arguments: Vec<Argument>, frames: u32) {
+    match symbol {
+        .Variable(id) => { let _ = m.cells.insert(Cell { variable: id, use: 0 }) }
+        .Definition(id) => {
+            let definition = definition_of(e.spec, id)
+            let inner = scope_of(e, id, frames)
+            let key = "${id.index}"
+            for i in 0..arguments.len() {
+                let from = e.spec.local_lists.items(definition.parameters)[i]
+                if local_kind(e.spec, from) != .Use { continue }
+                let frame = Frame { parent: inner, from: .Some(from), argument: arguments[i], frames, ..NO_FRAME }
+                inner = e.add_frame(frame)
+                key.push(" ${use_of(e, from, inner)}")
+            }
+            if m.seen.insert(key) && definition.body is .Expr(body) { mention(mut e, mut m, body, inner) }
+        }
+        .Local(id) => {
+            let .Some(frame) = frame_of(e, id, frames) else { return }
+            match frame.argument {
+                .Expr(part) | .Lambda { body: part, .. } => mention(mut e, mut m, part, frame.frames)
+                .Operator(.Local(_)) => {}
+                .Operator(inner) => mention_symbol(mut e, mut m, inner, [], frame.frames)
+            }
+        }
+        .Constant(_) | .Builtin(_) => {}
+    }
+}
+
+fn local_kind(spec: Spec, id: Local.Id) -> Local.Kind { spec.locals[id.index.to_u64()].kind }

@@ -1,0 +1,332 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, getInitStatesAppl, getNextStatesApplImpl,
+// getNextStatesApplSwitch and enabledApplImpl only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+// What becomes of a goal, by the form of its formula.
+namespace eval
+
+priv fn expand(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+    goal: Goal
+) -> Step needs { Log, value.Predicates, World } fails { Error } {
+    s.machine.place = place_at(p, goal.code)
+    match code_at(p, goal.code) {
+        .Literal(_) => fail mistaken(p, s, goal.code, .NotAFormula)
+        .Given(found) => settle(p, a, s, goal, found)?
+        .Bound { hops } => expand_bound(p, mut a, mut s, goal, a.outer(goal.env, hops))?
+        .Replaced { shadow, value: replacement, .. } => {
+            if has_shadow(p, a, s.machine, goal.now, goal.env, shadow) { return settle_by_value(p, mut a, mut s, goal)? }
+            .Expand(Goal { code: replacement, ..goal })
+        }
+        .Enters { body } => .Expand(Goal { code: body, env: enter_use(mut a, goal.env), ..goal })
+        .Definition { callee, uses, memo } => {
+            if constant_formula(p, mut a, callee.operator, memo, s.frames()) is .Some(found) {
+                return settle(p, a, s, goal, found)?
+            }
+            expand_call(p, mut a, mut s, goal, callee.operator, callee_scope(p, a, goal.env, callee), uses)?
+        }
+        .Call { callee, arguments } => {
+            expand_call(p, mut a, mut s, goal, callee.operator, callee_scope(p, a, goal.env, callee), arguments)?
+        }
+        .CallBound { hops, arguments, .. } => {
+            let .Operator { code, env } = a.binding(a.outer(goal.env, hops)) else {
+                fail refuse(.NotAnExpression, place_at(p, goal.code))
+            }
+            expand_call(p, mut a, mut s, goal, code, env, arguments)?
+        }
+        .Primitive { operator, operands, binds } => {
+            expand_primitive(p, mut a, mut s, goal, operator, operands, binds)?
+        }
+        .Conjunction(items) => expand_items(p, mut s, goal, items)
+        .Disjunction(items) => alternatives(p, a, mut s, goal, items)
+        .Quantified { quantifier, bounds, body } => {
+            expand_quantified(p, mut a, mut s, goal, quantifier, bounds, body)?
+        }
+        .Index { function, argument } => expand_application(p, mut a, mut s, goal, function, argument)?
+        .If { condition, yes, no } => {
+            let found = part_value(p, mut a, mut s, goal, condition, false)?
+            let .Bool { value: answer } = a.view(found) else { fail mistaken(p, s, goal.code, .Guard { found }) }
+            .Expand(Goal { code: if answer { yes } else { no }, ..goal })
+        }
+        .Case { arms, other } => {
+            for arm in p.arms.items(arms) {
+                let found = part_value(p, mut a, mut s, goal, arm.condition, false)?
+                let .Bool { value: answer } = a.view(found) else { fail mistaken(p, s, arm.value, .CaseGuard { found }) }
+                if answer { return .Expand(Goal { code: arm.value, ..goal }) }
+            }
+            let .Some(code) = other else { fail mistaken(p, s, goal.code, .NoCase) }
+            .Expand(Goal { code, ..goal })
+        }
+        .Let { definitions, body } => {
+            let codes = [item_at(p, definitions, i).index for i in 0..definitions.count]
+            // Only under `ENABLED`, TLC keeps the value of such a definition.
+            .Expand(Goal { code: body, env: a.bind_together(goal.env, codes, s.phase == .Enabled), ..goal })
+        }
+        .Refused(.UnboundedChoose) if s.phase == .Enabled => fail mistaken(p, s, goal.code, .UnboundedChoose)
+        .Refused(.UnboundedQuantifier(quantifier)) if s.phase == .Enabled => {
+            fail mistaken(p, s, goal.code, .UnboundedQuantifier(quantifier))
+        }
+        _ => settle_by_value(p, mut a, mut s, goal)?
+    }
+}
+
+/// An argument or a definition of a `LET`, the last binding of `env`. TLC takes the value that it remembers from
+/// the same states, and looks into the formula otherwise. The first gives one state where the second can give more.
+priv fn expand_bound(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+    goal: Goal
+    env: value.Env
+) -> Step needs { value.Predicates } fails { Error } {
+    match a.binding(env) {
+        .Value { value: found } => settle(p, a, s, goal, found)?
+        .Delayed { code, shared, .. } => {
+            s.look_at_goal(goal)
+            if s.phase != .Enabled && shared && a.recall(env, false) is .Some(memory) && suits(p, mut a, s.machine, memory) {
+                return settle(p, a, s, goal, memory.value)?
+            }
+            let entry = s.enter(goal, .None)?
+            let scope = local_scope(p, mut a, env, goal.env)
+            .Expand(Goal { code: CodeId { index: code }, env: scope, entry, ..goal })
+        }
+        .Operator { .. } => fail refuse(.NotAnExpression, place_at(p, goal.code))
+    }
+}
+
+/// The value of a definition that TLC takes for a constant, if it has one without a state. `memo` is there if it really
+/// is a constant. Otherwise only a boolean counts. It was found without looking at a state, so it is right in all of
+/// them, where a function could still look at one later.
+priv fn constant_formula(
+    p: Program
+    mut a: value.Arena
+    operator: u32
+    memo: Option<value.Env>
+    frames: u32
+) -> Option<value.Value> needs { Log, World } {
+    if memo is .Some(env) { return constant_value(p, mut a, env, frames) }
+    let .Some(env) = p.seeming.lookup(operator) else { return .None }
+    let .Some(found) = constant_value(p, mut a, env, frames) else { return .None }
+    if a.view(found) is .Bool { .. } { .Some(found) } else { .None }
+}
+
+/// The value of a constant definition, which `memo` keeps. It has none if evaluating it fails.
+priv fn constant_value(
+    p: Program
+    mut a: value.Arena
+    memo: value.Env
+    frames: u32
+) -> Option<value.Value> needs { Log, World } {
+    match a.binding(memo) {
+        .Value { value: found } => .Some(found)
+        .Operator { .. } => .None
+        .Delayed { code, env, .. } => {
+            let result = try sorted_constant(p, mut a, CodeId { index: code }, env, frames)
+            if result is .Ok(.Some(found)) {
+                a.remember(memo, found)
+                return .Some(found)
+            }
+            a.give_up(memo)
+            .None
+        }
+    }
+}
+
+priv fn expand_call(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+    goal: Goal
+    operator: u32
+    env: value.Env
+    arguments: syntax.List<Argument>
+) -> Step needs { Log, value.Predicates, World } fails { Error } {
+    match p.operators[operator.to_u64()].kind {
+        .Refused(_) => settle_by_value(p, mut a, mut s, goal)?
+        .Primitive(primitive) => {
+            let .CallBound { operands, .. } = code_at(p, goal.code) else { return settle_by_value(p, mut a, mut s, goal)? }
+            expand_primitive(p, mut a, mut s, goal, primitive, operands, NO_BINDS)?
+        }
+        .Body(code) => {
+            let entry = s.enter(goal, .Some(target(p, operator)))?
+            .Expand(Goal { code, env: bind_arguments(p, mut a, env, arguments, goal.env, true), entry, ..goal })
+        }
+    }
+}
+
+priv fn expand_primitive(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+    goal: Goal
+    operator: Primitive
+    operands: syntax.List<CodeId>
+    binds: syntax.List<Bind>
+) -> Step needs { Log, value.Predicates, World } fails { Error } {
+    if operands.count == 0 { return settle_by_value(p, mut a, mut s, goal)? }
+    let first = Goal { code: item_at(p, operands, 0), ..goal }
+    match operator {
+        .And => expand_items(p, mut s, goal, operands)
+        .Or => alternatives(p, a, mut s, goal, operands)
+        .Implies => {
+            let found = part_value(p, mut a, mut s, goal, first.code, false)?
+            let .Bool { value: premise } = a.view(found) else { fail mistaken(p, s, goal.code, .Premise { found }) }
+            if premise { .Expand(Goal { code: item_at(p, operands, 1), ..goal }) } else { .Continue(goal.next) }
+        }
+        .Equal | .In | .SubsetEq => expand_relation(p, mut a, mut s, goal, operator, first.code, item_at(p, operands, 1))?
+        .Unchanged if s.phase != .Initial => .Expand(Goal { kind: .Unchanged, ..first })
+        .Angle if s.phase != .Initial => {
+            let next = s.add_goal(Goal { kind: .Changed, code: item_at(p, operands, 1), ..goal })
+            .Expand(Goal { next, ..first })
+        }
+        .Square if s.phase != .Initial => {
+            s.choose(a, .Last(Goal { kind: .Unchanged, code: item_at(p, operands, 1), ..goal }))
+            .Expand(first)
+        }
+        .Compose => {
+            let frames = s.frames()
+            let middles = try middles_of(p, mut a, mut s.machine, goal.now, first.code, goal.env, binds, frames)
+            s.middles.push(s.checked(p, mut a, move middles)?)
+            s.choose(a, .Middles { goal: Goal { code: item_at(p, operands, 1), ..goal }, next: 0 })
+            .Retry
+        }
+        _ => settle_by_value(p, mut a, mut s, goal)?
+    }
+}
+
+/// Looks into the first of `items`, and keeps the others for after it.
+priv fn expand_items(p: Program, mut s: Search, goal: Goal, items: syntax.List<CodeId>) -> Step {
+    let next = goal.next
+    for i in 1..items.count { next = s.add_goal(Goal { code: item_at(p, items, items.count - i), next, ..goal }) }
+    .Expand(Goal { code: item_at(p, items, 0), next, ..goal })
+}
+
+priv fn alternatives(p: Program, a: value.Arena, mut s: Search, goal: Goal, items: syntax.List<CodeId>) -> Step {
+    if items.count > 1 { s.choose(a, .Items { goal, items, next: 1 }) }
+    .Expand(Goal { code: item_at(p, items, 0), ..goal })
+}
+
+priv fn expand_quantified(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+    goal: Goal
+    quantifier: syntax.Quantifier
+    bounds: syntax.List<Bound>
+    body: CodeId
+) -> Step needs { Log, value.Predicates, World } fails { Error } {
+    let sources: Vec<value.Elements> = []
+    for bound in p.bounds.items(bounds) {
+        let set = part_value(p, mut a, mut s, goal, bound.domain, false)?
+        let found = try sources_of(p, mut a, mut s.machine, bound, set)
+        sources.append_move(s.checked(p, mut a, move found)?)
+    }
+    s.machine.place = place_at(p, goal.code)
+    let wheels = value.Wheels.new()
+    for elements in move sources {
+        let added = try wheels.add(mut a, move elements)
+        s.checked(p, mut a, added)?
+    }
+    s.wheels.push(move wheels)
+    if quantifier == .Exists {
+        s.choose(a, .Rounds(goal))
+        return .Retry
+    }
+    // The body has to hold for the first element, then for the last one, and so on back to the second.
+    let first: Option<value.Env> = .None
+    let next = goal.next
+    while next_scope(p, mut a, mut s, goal)? is .Some(env) {
+        if first.is_none() {
+            first = .Some(env)
+        } else {
+            next = s.add_goal(Goal { code: body, env, next, ..goal })
+        }
+    }
+    s.wheels.truncate(s.wheels.len() - 1)
+    if first is .Some(env) { .Expand(Goal { code: body, env, next, ..goal }) } else { .Continue(goal.next) }
+}
+
+/// `f[e]`. If `f` is not built yet, its body can be an action.
+priv fn expand_application(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+    goal: Goal
+    function: CodeId
+    argument: CodeId
+) -> Step needs { Log, value.Predicates, World } fails { Error } {
+    let called = part_value(p, mut a, mut s, goal, function, s.phase != .Initial)?
+    if !a.is_applicable(called) { fail mistaken(p, s, goal.code, .NotAFunction { found: called }) }
+    let given = part_value(p, mut a, mut s, goal, argument, false)?
+    s.machine.place = place_at(p, goal.code)
+    let task = Task { code: goal.code, env: goal.env, lazy: false }
+    if !a.is_open_function(called) {
+        let found = try value.apply(mut a, called, given)
+        return settle_application(p, a, s, goal, s.checked(p, mut a, found)?)?
+    }
+    if s.phase != .Initial && !is_action(p, mut a, called) {
+        let bindings = a.binding_count()
+        let started = try apply_function(p, mut a, mut s.machine, task, called, given)
+        let focus = s.checked(p, mut a, started)?
+        let found = finish(p, mut a, mut s.machine, focus, bindings)?
+        return settle_application(p, a, s, goal, found)?
+    }
+    let applied = match try value.application(mut a, called, given) {
+        .Ok(known) => known
+        .Err(e) => {
+            if e is .BadArgument { .. } | .NoArgumentList { .. } {
+                fail mistaken(p, s, function, .BadArgument { error: e })
+            }
+            fail reported_failure(p, mut a, mut s.machine, e)
+        }
+    }
+    let .Body { function: number, scope, arguments, rest } = applied else {
+        let .Done { value: found } = applied else { return .Retry }
+        return settle_application(p, a, s, goal, found)?
+    }
+    let index = number / 2
+    let (outer, _, _) = a.open_scope(scope)
+    if rest.is_empty() {
+        let entry = s.enter(goal, .Some(.Function(place_at(p, p.functions[index.to_u64()].code))))?
+        return .Expand(Goal { code: p.functions[index.to_u64()].body, env: bind_all(mut a, outer, arguments), entry, ..goal })
+    }
+    // An `EXCEPT` changes a part of the value, so that is no action.
+    let bindings = a.binding_count()
+    let body = Task { code: p.functions[index.to_u64()].body, env: bind_all(mut a, outer, arguments), lazy: false }
+    s.look_at_goal(goal)
+    let pushed = try s.machine.push(.Body { function: index, place: goal.code, bindings, rest })
+    s.checked(p, mut a, pushed)?
+    s.machine.look_here(true)
+    let found = finish(p, mut a, mut s.machine, .Evaluate(body), bindings)?
+    settle_application(p, a, s, goal, found)?
+}
+
+priv fn settle_application(
+    p: Program
+    a: value.Arena
+    s: Search
+    goal: Goal
+    found: value.Value
+) -> Step fails { Error } {
+    let .Bool { value: answer } = a.view(found) else { fail mistaken(p, s, goal.code, .ValueNotABoolean) }
+    after(goal, answer)
+}
+
+/// Whether the body of `function`, which is not built yet, mentions the next state.
+priv fn is_action(p: Program, mut a: value.Arena, function: value.Value) -> bool {
+    let .Some((number, scope)) = a.open_function(function) else { return false }
+    let (env, _, _) = a.open_scope(scope)
+    let called = p.functions[(number / 2).to_u64()]
+    let names: u32 = 0
+    for bound in p.bounds.items(called.bounds) { names += bound.names }
+    let bindings = a.binding_count()
+    let inner = bind_constants(mut a, env, names)
+    let level = level_of(p, mut a, called.body, inner)
+    a.release(bindings)
+    level >= .Action
+}

@@ -332,6 +332,10 @@ priv struct Rename {
     priv to: Local.Id
 }
 
+priv fn renames_of(from: Vec<Local.Id>, to: Vec<Local.Id>) -> Vec<Rename> {
+    [Rename { from: from[i], to: to[i] } for i in 0..from.len()]
+}
+
 priv fn rename_symbol(renames: Vec<Rename>, symbol: Symbol) -> Symbol {
     if symbol is .Local(id) {
         for rename in renames {

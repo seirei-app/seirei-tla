@@ -68,7 +68,6 @@ priv fn resolve_construct(ast: syntax.Ast, mut r: Resolver, id: syntax.Expr.Id) 
             strength
             subscript: resolve_expr(ast, mut r, subscript)?
             action: resolve_operand(ast, mut r, action)?
-            enabled: .None
         }
         .If { condition, yes, no } => .If {
             condition: resolve_expr(ast, mut r, condition)?

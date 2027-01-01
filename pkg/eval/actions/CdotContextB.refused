@@ -1,0 +1,11 @@
+variables	S	x
+action	1	Composed		line 18, col 13 to line 20, col 54 of module CdotContextB
+action	2	ComposedMeans		line 21, col 18 to line 21, col 54 of module CdotContextB
+state	1	{1, 2}	0
+init	1
+error	1	1	assert	The current version of TLC does not support action composition.  An incomplete implementation can be enabled via the tlc2.tool.impl.Tool.cdot=true java property.
+state	2	{1, 2}	2
+next	1	2	2
+state	3	{1, 2}	3
+next	1	2	3
+status	75

@@ -17,11 +17,69 @@ priv fn start_primitive(
     task: Task
     operator: Primitive
     items: syntax.List<CodeId>
-) -> Focus needs { value.Predicates, World } fails { value.Error } {
+    binds: syntax.List<Bind>
+) -> Focus needs { Log, value.Predicates, World } fails { value.Error } {
     if operator == .And || operator == .Or || operator == .Implies {
         return m.descend(.Left { task, operator, right: item_at(p, items, 1) }, task, item_at(p, items, 0))?
     }
+    if operator is .Prime | .Unchanged | .Square | .Angle | .Enabled | .Compose {
+        return start_action_operator(p, mut a, mut m, task, operator, items, binds)?
+    }
     operands(p, mut a, mut m, task, .Some(operator), items, 0)?
+}
+
+priv fn start_action_operator(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    operator: Primitive
+    items: syntax.List<CodeId>
+    binds: syntax.List<Bind>
+) -> Focus needs { Log, World } fails { value.Error } {
+    let first = item_at(p, items, 0)
+    match operator {
+        .Prime => {
+            m.push(.Primed)?
+            m.look_ahead()
+            .Evaluate(Task { code: first, ..task })
+        }
+        .Unchanged => compare_states(mut m, task, operator, first)?
+        .Square | .Angle => {
+            m.push(.Acted { task, operator, subscript: item_at(p, items, 1) })?
+            .Evaluate(Task { code: first, env: task.env, lazy: false })
+        }
+        .Enabled => .Return(a.bool(enabled(p, mut a, mut m, task, first, binds)?))
+        _ => .Return(a.bool(compose_step(p, mut a, mut m, task, first, item_at(p, items, 1), binds)?))
+    }
+}
+
+/// Evaluates `subscript` in the current state and in the next one.
+priv fn compare_states(
+    mut m: Machine
+    task: Task
+    operator: Primitive
+    subscript: CodeId
+) -> Focus fails { value.Error } {
+    m.push(.Before { task, operator, subscript })?
+    m.look_here(false)
+    .Evaluate(Task { code: subscript, env: task.env, lazy: false })
+}
+
+/// Goes on with `[A]_v` or `<<A>>_v` when `A` has the value `result`.
+priv fn resume_acted(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    operator: Primitive
+    subscript: CodeId
+    result: value.Value
+) -> Focus fails { value.Error } {
+    m.place = place_at(p, task.code)
+    let is_square = operator == .Square
+    if truth(a, mut m, result, if is_square { .Square } else { .Angle })? == is_square { return .Return(result) }
+    compare_states(mut m, task, operator, subscript)?
 }
 
 /// Applies an operator without a body that came in as an argument. Messages name the place of the call.
@@ -31,9 +89,9 @@ priv fn start_primitive_call(
     mut m: Machine
     task: Task
     operator: Primitive
-) -> Focus needs { value.Predicates, World } fails { value.Error } {
+) -> Focus needs { Log, value.Predicates, World } fails { value.Error } {
     let .CallBound { operands: items, .. } = code_at(p, task.code) else { fail m.refuse(.NotAnExpression) }
-    start_primitive(p, mut a, mut m, task, operator, items)?
+    start_primitive(p, mut a, mut m, task, operator, items, NO_BINDS)?
 }
 
 /// Evaluates operand `next`, or finishes `task` when all are there.
@@ -113,6 +171,10 @@ priv fn primitive_value(
     }
 }
 
+/// What an operator of a standard module costs on top of the callbacks for its operands, in the terms of
+/// `value.STACK_BUDGET`. The README tells how it was measured.
+priv const STANDARD_COST: u32 = 6000
+
 priv fn standard_value(
     p: Program
     mut a: value.Arena
@@ -120,6 +182,8 @@ priv fn standard_value(
     operator: Standard
     values: [value.Value]
 ) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    a.enter(STANDARD_COST)?
+    defer a.leave(STANDARD_COST)
     match operator {
         .Seq | .Len | .Concat | .Append | .Head | .Tail | .SubSeq => sequence_value(p, mut a, mut m, operator, values)?
         .IsFiniteSet | .Cardinality => finite_set_value(mut a, mut m, operator, values[0])?

@@ -1,0 +1,70 @@
+namespace seirei_tla
+
+/// Prints what `.States` describes, and gives the exit status.
+priv fn print_states(
+    spec: sema.Spec
+    init: str
+    next: str
+    allow_composition: bool
+) -> u8 needs { eval.World, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(first) = root_of(spec, init) else { return refuse_name(init) }
+    let .Some(relation) = root_of(spec, next) else { return refuse_name(next) }
+    let ready = compiled(spec, allow_composition) catch { Refused { status } => return status }
+    eval.prepare_search(ready.program, mut ready.arena, ready.strings)
+    try {
+        write_steps(ready.program, mut ready.arena, ready.strings, first, relation)?
+        0
+    } catch {
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind },
+        error => ready.report(error),
+    }
+}
+
+priv fn root_of(spec: sema.Spec, name: str) -> Option<eval.Root> {
+    if spec.find(spec.root, name) is .Some(.Definition(id)) { .Some(.Definition(id)) } else { .None }
+}
+
+/// Writes each state as soon as it is there, so that an error comes after the states before it.
+priv fn write_steps(
+    program: eval.Program
+    mut a: value.Arena
+    strings: value.Strings
+    first: eval.Root
+    relation: eval.Root
+) needs { eval.World, std.sys.Stdio } fails { std.sys.IoError, eval.Error } {
+    eval.refuse_constant(program, mut a, first, .Initial)?
+    eval.refuse_constant(program, mut a, relation, .Next)?
+    let actions = eval.actions(program, mut a, relation)?
+    let names: Vec<str> = []
+    for action in actions {
+        let name = eval.print_action(program, mut a, action, strings)?
+        std.sys.Stdio.write_out("action ${names.len() + 1}: $name, ${eval.location(program, action.place)}\n")?
+        names.push(name)
+    }
+    let states: Vec<value.Value> = []
+    let search = eval.initial_states(program, mut a, [first])?
+    while search.next(program, mut a)? is .Some(state) {
+        states.push(state)
+        write_state(program, mut a, strings, "initial state ${states.len()}", state)?
+    }
+    for from in 0..states.len() {
+        if eval.World.is_stopped() { break }
+        for i in 0..actions.len() {
+            let steps = eval.next_states(program, mut a, actions[i], states[from])
+            while steps.next(program, mut a)? is .Some(state) {
+                write_state(program, mut a, strings, "from state ${from + 1} by action ${i + 1}, ${names[i]}", state)?
+            }
+        }
+    }
+}
+
+priv fn write_state(
+    program: eval.Program
+    mut a: value.Arena
+    strings: value.Strings
+    title: str
+    state: value.Value
+) needs { eval.World, std.sys.Stdio } fails { std.sys.IoError, eval.Error } {
+    eval.sort(program, mut a, state)?
+    std.sys.Stdio.write_out("\n$title:\n${eval.print_state(program, mut a, state, strings)?}")?
+}

@@ -12,6 +12,7 @@ layer World.Recording: World, World.Recorded {
     fn number(text: str) -> u32 { numbers.with { mut texts => texts.ensure_str(text, ()).to_u32() } }
     fn stop() {}
     fn is_stopped() -> bool { false }
+    fn has_registers() -> bool { true }
     fn fact(mut a: value.Arena, name: str) -> Option<value.Value> {
         if name == "level" { .Some(a.int(1)) } else { .None }
     }
@@ -86,14 +87,7 @@ fn replay_module(folder: str, module: str, mut replay: Replay)
     let strings = value.Strings.new()
     intern_names(spec, configured_names(settings), mut strings)
     let arena = value.Arena.new()
-    let constants: Vec<(sema.Constant.Id, value.Value)> = []
-    for definition in settings.constants {
-        if definition.meaning is .Value { value: given, .. }
-            && spec.find(spec.root, definition.name.text) is .Some(.Constant(id))
-        {
-            constants.push((id, build(mut arena, mut strings, given)))
-        }
-    }
+    let constants = configured_constants(spec, settings, mut arena, mut strings)
     let compiled = try compile(spec, constants, mut arena, strings)
     let .Ok(program) = compiled else {
         replay.mistakes.push("$module does not compile")
@@ -118,6 +112,23 @@ fn replay_module(folder: str, module: str, mut replay: Replay)
     }
 }
 
+fn configured_constants(
+    spec: sema.Spec
+    settings: config.Config
+    mut a: value.Arena
+    mut strings: value.Strings
+) -> Vec<(sema.Constant.Id, value.Value)> {
+    let constants: Vec<(sema.Constant.Id, value.Value)> = []
+    for definition in settings.constants {
+        if definition.meaning is .Value { value: given, .. }
+            && spec.find(spec.root, definition.name.text) is .Some(.Constant(id))
+        {
+            constants.push((id, build(mut a, mut strings, given)))
+        }
+    }
+    constants
+}
+
 fn build(mut a: value.Arena, mut strings: value.Strings, given: config.Value) -> value.Value {
     match given {
         .Number(number) => a.int(number)
@@ -137,17 +148,11 @@ fn build(mut a: value.Arena, mut strings: value.Strings, given: config.Value) ->
 
 /// The values of the definitions named `Value_`, sorted as TLC sorts constant definitions.
 fn Lab.initial_state(mut lab: Lab) -> Option<value.Value> needs { World } fails { Refused } {
-    if lab.spec.variables.is_empty() { return .None }
+    let variables = lab.spec.modules[lab.spec.root.index.to_u64()].variables.clone()
+    if variables.is_empty() { return .None }
     let values: Vec<value.Value> = []
-    let declared = lab.spec.modules[lab.spec.root.index.to_u64()].variables
-    for i in 0..lab.spec.variables.len() {
-        let variable = lab.spec.variables[i]
-        if !std.slice.any(declared, { id => id.index.to_u64() == i }) {
-            // An `INSTANCE` replaces it, or it is a shadow and only `ENABLED` and `\cdot` give it a value.
-            values.push(lab.arena.bool(false))
-            continue
-        }
-        let name = "Value_${lab.spec.text(variable.name)}"
+    for variable in variables {
+        let name = "Value_${lab.spec.name(.Variable(variable))}"
         let root = root_named(lab, name)?
         let result = evaluate(lab.program, mut lab.arena, root, .None) catch {
             _ => fail Refused { message: "$name fails" }
@@ -176,18 +181,12 @@ fn Lab.evaluated(mut lab: Lab, name: str, state: Option<value.Value>) -> str nee
     }
     match printed {
         .Ok(text) => "value\t${escape(text)}"
-        .Err(e) => match e.kind {
-            .TooDeep => "overflow"
-            .NotAnInteger { operator, .. } => "cast\t$operator"
-            // A null pointer comes up for what is no function at all, and a class cast for a count that is no integer.
-            .NotABag { operator, found, .. } => {
-                let is_cast = lab.arena.is_applicable(found) || operator == "BagUnion"
-                "${if is_cast { "cast" } else { "crash" }}\t$operator"
-            }
-            .NothingToPick { set } if !(lab.arena.view(set) is .Interval { .. }) => "crash\tRandomElement"
-            _ => {
-                let class = if e.undecided(lab.arena) { "eval" } else { "assert" }
-                "error\t$class\t${escape(message(lab.program, mut lab.arena, e, lab.strings))}"
+        .Err(e) => {
+            let (class, text) = lab.failure(e)
+            match class {
+                "overflow" => class
+                "cast" | "crash" => "$class\t$text"
+                _ => "error\t$class\t$text"
             }
         }
     }
@@ -195,4 +194,22 @@ fn Lab.evaluated(mut lab: Lab, name: str, state: Option<value.Value>) -> str nee
 
 fn escape(text: str) -> str {
     text.replace("%", "%25").replace("\t", "%09").replace("\n", "%0A").replace("\r", "%0D")
+}
+
+/// How TLC fails at this error, and the message or the operator, as `oracle/Failure.java` has them.
+fn Lab.failure(mut lab: Lab, e: Error) -> (str, str) needs { World } {
+    match e.kind {
+        .TooDeep => ("overflow", "")
+        .NotAnInteger { operator, .. } => ("cast", operator.clone())
+        // A null pointer comes up for what is no function at all, and a class cast for a count that is no integer.
+        .NotABag { operator, found, .. } => {
+            let is_cast = lab.arena.is_applicable(found) || operator == "BagUnion"
+            (if is_cast { "cast" } else { "crash" }, operator.clone())
+        }
+        .NothingToPick { set } if !(lab.arena.view(set) is .Interval { .. }) => ("crash", "RandomElement")
+        _ => {
+            let class = if e.undecided(lab.arena) { "eval" } else { "assert" }
+            (class, escape(message(lab.program, mut lab.arena, e, lab.strings)))
+        }
+    }
 }

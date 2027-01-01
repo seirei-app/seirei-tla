@@ -190,7 +190,7 @@ priv fn read_register(
     index: value.Value
 ) -> value.Value needs { World } fails { value.Error } {
     if integer(a, index) is .Some(number) && number >= 0 {
-        return a.register(.Number { index: number.to_u32() }) ?? fail m.refuse(.EmptyRegister { register: "$number" })
+        return stored(a, .Number { index: number.to_u32() }) ?? fail m.refuse(.EmptyRegister { register: "$number" })
     }
     let .Str { name } = a.view(index) else {
         fail wrong_operand(mut m, "TLCGet", 1, "a nonnegative integer", index, .OnlyArgument)
@@ -200,7 +200,23 @@ priv fn read_register(
         return World.fact(mut a, text) ?? fail m.refuse(.Unsupported { construct: "TLCGet(\"$text\")" })
     }
     if text.starts_with(JAVA_PROPERTY) { fail m.refuse(.Unsupported { construct: "TLCGet(\"$text\")" }) }
-    a.register(.Named { name }) ?? fail m.refuse(.EmptyRegister { register: text })
+    stored(a, .Named { name }) ?? fail m.refuse(.EmptyRegister { register: text })
+}
+
+priv fn stored(a: value.Arena, register: value.Register) -> Option<value.Value> needs { World } {
+    if World.has_registers() { a.register(register) } else { .None }
+}
+
+/// Without registers TLC meets a null pointer. Only the start of a search is without them, which forgets each error.
+priv fn store(
+    mut a: value.Arena
+    mut m: Machine
+    register: value.Register
+    new: value.Value
+    name: str
+) needs { World } fails { value.Error } {
+    if !World.has_registers() { fail m.refuse(.EmptyRegister { register: name.clone() }) }
+    a.set_register(register, new)
 }
 
 priv fn write_register(
@@ -212,7 +228,7 @@ priv fn write_register(
     let done = a.bool(true)
     let is_true = a.view(values[1]) == (.Bool { value: true })
     if integer(a, values[0]) is .Some(number) && number >= 0 {
-        a.set_register(.Number { index: number.to_u32() }, values[1])
+        store(mut a, mut m, .Number { index: number.to_u32() }, values[1], "$number")?
         return done
     }
     if a.view(values[0]) is .Str { name } {
@@ -222,7 +238,7 @@ priv fn write_register(
             return done
         }
         if text.starts_with(NAMED_REGISTER) {
-            a.set_register(.Named { name }, values[1])
+            store(mut a, mut m, .Named { name }, values[1], text)?
             return done
         }
         // Only `TRUE` makes TLC wait for a key.

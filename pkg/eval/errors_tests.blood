@@ -41,6 +41,8 @@ fn kind_of(definitions: str, expression: str) -> str fails { Refused } {
             .Undefined { name } => "Undefined $name"
             .NotAnExpression => "NotAnExpression"
             .TooDeep => "TooDeep"
+            .NoComposition => "NoComposition"
+            .NoFormula { .. } => "NoFormula"
             _ => "other"
         }
     }
@@ -66,9 +68,10 @@ test "each mistake has its own kind" {
         ("\\A x : x", "UnboundedQuantifier"), ("\\E x : x", "UnboundedQuantifier"), ("[]TRUE", "Temporal []A"),
         ("<>TRUE", "Temporal <>A"), ("TRUE ~> TRUE", "Temporal a ~> b"), ("TRUE -+-> TRUE", "Temporal a -+-> formula"),
         ("WF_v(TRUE)", "Temporal WF"), ("SF_v(TRUE)", "Temporal SF"), ("\\EE x : TRUE", "Temporal \\EE"),
-        ("\\AA x : TRUE", "Temporal \\AA"), ("v'", "Unsupported '"), ("UNCHANGED v", "Unsupported UNCHANGED"),
-        ("ENABLED TRUE", "Unsupported ENABLED"), ("TRUE \\cdot TRUE", "Unsupported \\cdot"),
-        ("[TRUE]_v", "Unsupported [A]_v"), ("<<TRUE>>_v", "Unsupported <<A>>_v"), ("v", "Undefined v"),
+        ("\\AA x : TRUE", "Temporal \\AA"), ("v'", "Undefined v"), ("UNCHANGED v", "Undefined v"),
+        ("ENABLED TRUE", "a value"), ("TRUE \\cdot TRUE", "NoComposition"),
+        ("[TRUE]_v", "a value"), ("[FALSE]_v", "Undefined v"), ("<<TRUE>>_v", "Undefined v"), ("[1]_v", "Square"),
+        ("<<1>>_v", "Angle"), ("v", "Undefined v"),
         ("C", "Undefined C"), ("F(0)", "TooDeep"),
     ]
     for (expression, wanted) in cases {
@@ -125,11 +128,11 @@ test "an error has the exit status of TLC" {
             intern_names(spec, [], mut strings)
             try compile(spec, [], mut arena, strings)
         }
-        assert refused is .Err(e) && e.exit_status() == wanted
+        assert refused is .Err(e) && e.exit_status() == .Some(wanted)
     }
     let lab = lab([("M", "EXTENDS Reals\nE == 1 / 2")])?
     let failed = try lab.evaluate(root_named(lab, "E")?, .None)
-    assert failed is .Err(e) && e.exit_status() == 75 && e.kind is .NotEnumerableChoice { .. }
+    assert failed is .Err(e) && e.exit_status() == .Some(75) && e.kind is .NotEnumerableChoice { .. }
 }
 
 test "numbers that do not fit are refused before anything runs, also where nothing uses them" {
@@ -184,6 +187,8 @@ fn describe_use(lab: Lab, entry: Use) -> str {
         .Lambda(_) => "lambda"
         .Function(_) => "function"
         .Filter(_) => "filter"
+        .Enabled(_) => "ENABLED"
+        .Composition(_) => "composition"
     }
     "$name at ${entry.place.line}"
 }
@@ -206,43 +211,5 @@ test "an error in a filtered set comes with the set" {
         assert e.kind is .Arithmetic(_)
         assert [describe_use(lab, entry) for entry in e.calls] == ["filter at 3"]
         assert e.undecided(lab.arena)
-    }
-}
-
-// SANY accepts these. `pkg/sema` cannot give `ENABLED` its meaning in them, so no specification that holds one may
-// reach the evaluator.
-test "a call that ENABLED would bind in an unsupported way never gets an answer" {
-    let action = "VARIABLES u, v\n"
-    for (root, inner, construct) in [
-        (
-            "VARIABLE x\nI == INSTANCE Inner WITH u <- x, v <- x\nE == I!Can",
-            "${action}RECURSIVE Go(_)\nGo(p) == ENABLED p \\/ Go(p)\nCan == Go(u' = 1)",
-            "the recursive operator `Go` with an argument that `ENABLED` or `\\cdot` binds",
-        ),
-        (
-            "VARIABLE x\nI == INSTANCE Inner WITH u <- x, v <- x\nE == I!Op(LAMBDA a : a' = 1)",
-            "${action}Op(F(_)) == ENABLED (F(u) /\\ v' = 2)",
-            "an operator that primes its parameter, as an argument of `I!Op`",
-        ),
-        (
-            "VARIABLE x\nI == INSTANCE Inner WITH u <- x, v <- x\nE == I!Op(LAMBDA a : a' = 1)",
-            "${action}Op(F(_)) == F(u) \\cdot (v = 2)",
-            "an operator that primes its parameter, as an argument of `I!Op`",
-        ),
-        (
-            "VARIABLE x\nK == INSTANCE Inner WITH u <- x, v <- x\nA == LET J == INSTANCE Inner WITH u <- {x}, v <- x IN J!Op\nB == A!:\nE == B!1!J!Op!1",
-            "${action}Op == <<u, 1>>",
-            "",
-        ),
-    ] {
-        let found = try lab([("M", root.clone()), ("Inner", inner.clone())])
-        let .Err(Refused { message }) = found else {
-            let _ = dbg("accepted: $root")
-            assert false
-            return
-        }
-        let expected = message.starts_with("sema: ") && message.contains("not supported: $construct")
-        if !expected { let _ = dbg(message) }
-        assert expected
     }
 }

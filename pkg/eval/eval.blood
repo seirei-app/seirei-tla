@@ -7,27 +7,63 @@ namespace eval
 /// what runs first. `TLCSet`, `PrintT` and `RandomElement` in a constant definition act here. And TLC makes the
 /// message of each failure and forgets it, and printing a function in a message builds that function.
 pub fn prepare(program: Program, mut a: value.Arena, strings: value.Strings) needs { World } {
-    provide { World.Startup } { run_startup(program, mut a, strings) }
+    provide { World.Startup(true) } { run_startup(program, mut a, strings) }
+}
+
+/// `prepare` for a search for states. There TLC has no registers before its workers start. So a constant definition
+/// with a `TLCSet` fails now, and runs each time that something uses it.
+pub fn prepare_search(program: Program, mut a: value.Arena, strings: value.Strings) needs { World } {
+    provide { World.Startup(false) } { run_startup(program, mut a, strings) }
 }
 
 priv fn run_startup(program: Program, mut a: value.Arena, strings: value.Strings) needs { World } {
     for entry in program.startup {
-        if entry.memo is .Some(env) && !(a.binding(env) is .Delayed { .. }) { continue }
-        let result = provide { Log.Live } { try run_root(program, mut a, entry.body, entry.env, .None) }
+        let .Delayed { code, env, .. } = a.binding(entry.memo) else { continue }
+        let result = provide { Log.Live } { try sorted_constant(program, mut a, CodeId { index: code }, env, 0) }
         let sorted: Option<value.Value> = .None
         match result {
-            .Ok(found) => {
-                let answer = provide { Log.Live, Live(program, 0) } { try value.sort_deeply(mut a, found) }
-                if answer is .Ok(_) { sorted = .Some(found) }
-            }
+            .Ok(found) => sorted = found
             .Err(error) => {
                 let _ = message(program, mut a, error, strings)
             }
         }
         // A definition that reads a variable in an operator argument gets here too. TLC keeps its value, with
         // no state in it, and can fail later where the definition has a value.
-        let .Some(env) = entry.memo else { continue }
-        if sorted is .Some(found) { a.remember(env, found) } else { a.give_up(env) }
+        if sorted is .Some(found) { a.remember(entry.memo, found) } else { a.give_up(entry.memo) }
+    }
+}
+
+/// The value of a constant definition whose body is `code`, or none if nothing can sort it. `frames` are those that wait.
+priv fn sorted_constant(
+    p: Program
+    mut a: value.Arena
+    code: CodeId
+    env: value.Env
+    frames: u32
+) -> Option<value.Value> needs { Log, World } fails { Error } {
+    let m = new_machine(.Nowhere, .Nowhere, frames, place_at(p, code))
+    let found = run(p, mut a, mut m, Task { code, env, lazy: false })?
+    provide { Live(p, frames) } {
+        if (try value.sort_deeply(mut a, found)) is .Ok(_) { .Some(found) } else { .None }
+    }
+}
+
+/// Fails if `root` is a constant definition that has a value. TLC refuses such a definition after `INIT` or `NEXT`
+/// in the configuration.
+pub fn refuse_constant(
+    program: Program
+    mut a: value.Arena
+    root: Root
+    phase: Phase
+) needs { World } fails { Error } {
+    let .Definition(id) | .Use(id) = root else { return }
+    let (code, _) = start_of(program, a, root)?
+    for entry in program.startup {
+        if entry.body != code || entry.only_seems { continue }
+        let found = provide { Log.Live, World.Startup(false) } { constant_value(program, mut a, entry.memo, 0) }
+        if found is .Some(_) {
+            fail refuse(.ConstantRelation { phase, name: operator_name(program, id.index) }, place_at(program, code))
+        }
     }
 }
 
@@ -41,8 +77,8 @@ pub enum Root {
     Assumption(sema.Assumption.Id)
 }
 
-/// The value of `root`. `state` is a tuple with the value of every variable, in the order of
-/// `spec.variables`. Nothing reads the value of a shadow. Without a state no variable has a value.
+/// The value of `root`. `state` is a tuple with the value of every variable of the root module, in the order of
+/// `sema.Module.variables`. Without a state no variable has a value.
 ///
 /// The value can be a filtered set or a function that is not built yet. The functions of this package take
 /// those, and the ones of `value` without `needs` do not.
@@ -52,24 +88,39 @@ pub fn evaluate(
     root: Root
     state: Option<value.Value>
 ) -> value.Value needs { World } fails { Error } {
-    let env = value.Env.empty()
-    let code: Option<CodeId> = match root {
-        .Assumption(id) => .Some(program.assumptions[id.index.to_u64()])
-        .Definition(id) | .Use(id) => {
-            let operator = program.operators[id.index.to_u64()]
-            env = global_scope(program, id.index, env)
-            if operator.parameters == 0 && operator.kind is .Body(body) { .Some(body) } else { .None }
-        }
-    }
-    let .Some(start) = code else { fail placeless(.NotAnExpression) }
+    let (code, env) = start_of(program, a, root)?
     if root is .Use(_) {
         for entry in program.startup {
-            if entry.body == start && entry.memo is .Some(memo) && a.binding(memo) is .Value { value: known } { return known }
+            if entry.body != code || entry.only_seems { continue }
+            if a.binding(entry.memo) is .Value { value: known } { return known }
         }
     }
-    provide { Log.Live } {
-        run_root(program, mut a, start, env, state)?
+    provide { Log.Live } { run_root(program, mut a, code, env, state_of(state), .Nowhere)? }
+}
+
+/// The value of `root` in the step from `now` to `next`, two states as in `evaluate`.
+pub fn evaluate_step(
+    program: Program
+    mut a: value.Arena
+    root: Root
+    now: value.Value
+    next: value.Value
+) -> value.Value needs { World } fails { Error } {
+    let (code, env) = start_of(program, a, root)?
+    provide { Log.Live } { run_root(program, mut a, code, env, .Fixed(now), .Fixed(next))? }
+}
+
+/// The expression of `root`, and the scope in which it starts.
+priv fn start_of(program: Program, a: value.Arena, root: Root) -> (CodeId, value.Env) fails { Error } {
+    let empty = value.Env.empty()
+    match root {
+        .Assumption(id) => return (program.assumptions[id.index.to_u64()], empty)
+        .Definition(id) | .Use(id) => {
+            let operator = program.operators[id.index.to_u64()]
+            if operator.parameters == 0 && operator.kind is .Body(body) { return (body, global_scope(program, a, id.index, empty)) }
+        }
     }
+    fail placeless(.NotAnExpression)
 }
 
 priv fn run_root(
@@ -77,9 +128,10 @@ priv fn run_root(
     mut a: value.Arena
     start: CodeId
     env: value.Env
-    state: Option<value.Value>
+    now: State
+    next: State
 ) -> value.Value needs { Log, World } fails { Error } {
-    let m = new_machine(state, 0, place_at(program, start))
+    let m = new_machine(now, next, 0, place_at(program, start))
     run(program, mut a, mut m, Task { code: start, env, lazy: false })?
 }
 
@@ -98,6 +150,12 @@ pub fn print(
 /// The normal form of `v`, see `value.normalize`.
 pub fn normalize(program: Program, mut a: value.Arena, v: value.Value) -> value.Value needs { World } fails { Error } {
     provide { Log.Live, Live(program, 0) } { value.normalize_open(mut a, v) catch { e => fail error_of(e) } }
+}
+
+/// Sorts the sets, records and functions in `v`, as TLC does with each state that it keeps. It changes how `v` is
+/// printed and the order of its elements, but nothing else.
+pub fn sort(program: Program, mut a: value.Arena, v: value.Value) needs { World } fails { Error } {
+    provide { Log.Live, Live(program, 0) } { value.sort_deeply(mut a, v) catch { e => fail error_of(e) } }
 }
 
 /// Whether `l` and `r` are equal, see `value.equal`.

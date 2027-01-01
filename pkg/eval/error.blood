@@ -9,6 +9,8 @@ pub struct Error {
     pub calls: Vec<Use>
     /// How many calls around those of `calls` are left out.
     pub omitted: u64
+    /// What states were being generated for, if the error ended that.
+    pub phase: Option<Phase>
     /// It came up in a `TLCEval` or a `TLCGet`. TLC turns every error there into one of another class, so a
     /// membership test does not report it as undecided.
     pub wrapped: bool
@@ -35,6 +37,10 @@ pub enum Use.Target {
     Function(sema.Place)
     /// `{x \in S : P}`
     Filter(sema.Place)
+    /// `ENABLED A`. The place is that of `A`.
+    Enabled(sema.Place)
+    /// A part of `A \cdot B`.
+    Composition(sema.Place)
 }
 
 /// Where a boolean was needed. An operand of `/\` has another message than an item of a bulleted list.
@@ -52,6 +58,12 @@ pub enum Condition {
     Not
     If
     Case
+    /// `B` in `A \cdot B`.
+    Composition
+    /// `A` in `[A]_v`.
+    Square
+    /// `A` in `<<A>>_v`.
+    Angle
     /// The body of `\A`, `\E` or `CHOOSE`.
     Body
     Filter
@@ -122,6 +134,17 @@ pub enum Error.Kind {
     UnboundedChoose
     UnboundedQuantifier(syntax.Quantifier)
     Temporal { construct: str }
+    /// What stands for a predicate or an action is not one, or has no answer.
+    NoFormula { phase: Phase, mistake: Mistake }
+    /// See `refuse_constant`.
+    ConstantRelation { phase: Phase, name: str }
+    /// The variables `missing` have no value, sorted by name. `print_state` shows them as `null` in `state`. `action`
+    /// is the name of the action, or none if the next-state relation is a single one.
+    Incomplete { phase: Phase, action: Option<str>, state: value.Value, missing: Vec<str> }
+    /// `v` in `ENABLED <<A>>_v` reads a variable that `A` leaves without a value.
+    UnassignedSubscript { name: str }
+    /// `A \cdot B` without `allow_composition`.
+    NoComposition
     /// A construct that this package does not evaluate. The README says where it belongs.
     Unsupported { construct: str }
     /// A variable without a state, or a constant without a value.
@@ -137,6 +160,38 @@ pub enum Error.Kind {
     NameNotInterned { name: str }
 }
 
+/// What states are generated for. Messages name it.
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    Initial
+    Next
+    Enabled
+}
+
+/// What is wrong with an expression that states are generated from.
+@derive(Copy)
+pub enum Mistake {
+    /// It is a number, a string or something else that is never a formula.
+    NotAFormula
+    NotABoolean { found: value.Value }
+    /// The value of a function is not a boolean.
+    ValueNotABoolean
+    /// The condition of an `IF`.
+    Guard { found: value.Value }
+    /// The condition of an arm of a `CASE`.
+    CaseGuard { found: value.Value }
+    NoCase
+    /// `P` in `P => Q`.
+    Premise { found: value.Value }
+    NotAFunction { found: value.Value }
+    /// The argument of a function that is an action, where `error` tells what is wrong with it.
+    BadArgument { error: value.Error }
+    /// `S` in `x' \in S`.
+    NotEnumerable
+    UnboundedChoose
+    UnboundedQuantifier(syntax.Quantifier)
+}
+
 /// Whether a membership test in a filtered set reports the error as `value.Error.Undecided`. TLC does so for
 /// the errors of its Java modules, its `EvalException`.
 pub fn Error.undecided(e: Error, a: value.Arena) -> bool {
@@ -149,12 +204,14 @@ pub fn Error.undecided(e: Error, a: value.Arena) -> bool {
     }
 }
 
-/// The status with which TLC ends after this error.
-pub fn Error.exit_status(e: Error) -> u8 {
+/// The exit status of TLC after this error. There is none for most of the errors that end a search, because TLC has
+/// several there. Issue #21 decides those.
+pub fn Error.exit_status(e: Error) -> Option<u8> {
     match e.kind {
-        .Decimal { .. } => 151
-        .NumberTooBig { .. } => 255
-        _ => 75
+        .Incomplete { phase, .. } => .Some(if phase == .Initial { 255 } else { 75 })
+        .ConstantRelation { .. } | .Decimal { .. } => .Some(151)
+        .NumberTooBig { .. } => .Some(255)
+        _ => if e.phase.is_some() { .None } else { .Some(75) }
     }
 }
 
@@ -163,5 +220,5 @@ priv fn refuse(kind: Error.Kind, place: sema.Place) -> Error {
 }
 
 priv fn placeless(kind: Error.Kind) -> Error {
-    Error { kind: kind.clone(), place: .None, calls: [], omitted: 0, wrapped: false, text: .None }
+    Error { kind: kind.clone(), place: .None, calls: [], omitted: 0, phase: .None, wrapped: false, text: .None }
 }

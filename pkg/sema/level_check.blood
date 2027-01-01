@@ -374,6 +374,10 @@ priv fn read_definition(b: Builder, mut c: Checker, id: Definition.Id) -> Meanin
     if instance.substitutions.count > 0 { learn_values(b, mut c, origin.instance)? }
     let .Some(source) = c.meanings.get_view(origin.source) else { return no_meaning() }
     let (formals, arities) = formals_of(b, instance.parameters)
+    if own_use(b, id) is .Some(use) {
+        formals.push(.Local(use))
+        arities.push(0)
+    }
     formals.append_copy(source.formals)
     arities.append_copy(source.arities)
     let body = match c.values.get_view(origin.instance.index) {
@@ -381,6 +385,15 @@ priv fn read_definition(b: Builder, mut c: Checker, id: Definition.Id) -> Meanin
         _ => body_levels(source)
     }
     close_body(formals, arities, body, is_fact)
+}
+
+/// The parameter of a copy for the use of the instance that made it. See `Form.Inner`.
+priv fn own_use(b: Builder, id: Definition.Id) -> Option<Local.Id> {
+    let definition = definition_of(b.spec, id)
+    let .Some(origin) = definition.origin else { return .None }
+    let before = instance_of(b, origin.instance).parameters.count
+    if definition.parameters.count == before + definition_of(b.spec, origin.source).parameters.count { return .None }
+    .Some(b.spec.local_lists.items(definition.parameters)[before.to_u64()])
 }
 
 /// The levels of a copy in a `LET`. Its own body can hold the values of an `INSTANCE`, and SANY checks
@@ -397,12 +410,8 @@ priv fn read_moved(b: Builder, mut c: Checker, id: Definition.Id) -> Meaning fai
     let is_fact = definition_of(b.spec, id).kind != .Operator
     let body = levels_after(b, mut c, body_levels(original), moved.instance, is_fact)?
     let meaning = close_body(original.formals, original.arities, rename_levels(moved.renames, body), is_fact)
-    // Only under `ENABLED` or next to `\cdot` does a copy hold an argument in place of a parameter. The
-    // argument is at most an action there.
-    let takes_argument = std.slice.any(moved.given, { local => original.levels.parameters.contains(.Local(local)) })
     let levels = levels_after(b, mut c, original.levels, moved.instance, is_fact)?
     original.levels = rename_levels(moved.renames, levels)
-    if takes_argument { original.levels.level = higher(original.levels.level, .Action) }
     keep_earlier(mut meaning, original)
     meaning
 }
@@ -798,7 +807,11 @@ priv fn levels_of(b: Builder, mut c: Checker, root: Expr.Id) -> Levels fails { E
             .Learn(id) => learn_let(b, mut c, id)?
             .At { except, index } => learn_at(b, mut c, mut done, except, index.to_u64())?
             .Finish(id) => {
-                let levels = finish_expr(b, mut c, mut done, id)?
+                let levels = if b.outline.parts.get_view(id.index) is .Some(part) {
+                    levels_of_part(b, mut c, part)?
+                } else {
+                    finish_expr(b, mut c, mut done, id)?
+                }
                 if is_whole_selection(b, id) { allow_all_levels(mut levels) }
                 done.insert(id.index, levels)
             }
@@ -809,7 +822,7 @@ priv fn levels_of(b: Builder, mut c: Checker, root: Expr.Id) -> Levels fails { E
 
 priv fn enter_expr(b: Builder, c: Checker, id: Expr.Id, mut visits: Vec<Visit>) {
     let next: Vec<Visit> = []
-    if b.outline.function_names.contains(id.index) {
+    if b.outline.function_names.contains(id.index) || b.outline.parts.contains(id.index) {
         visits.push(.Finish(id))
         return
     }
@@ -828,7 +841,9 @@ priv fn enter_expr(b: Builder, c: Checker, id: Expr.Id, mut visits: Vec<Visit>) 
             next.push(.Learn(id))
             next.push(.Enter(body))
         }
-        .Label { body, .. } => next.push(.Enter(body))
+        .Label { body, .. } | .Enters { body, .. } | .Replaced { value: body, .. } | .Binds { body, .. } => {
+            next.push(.Enter(body))
+        }
         .Except { function, updates } => {
             next.push(.Enter(function))
             let index: u32 = 0
@@ -886,6 +901,10 @@ priv fn finish_expr(b: Builder, mut c: Checker, mut done: Map<u32, Levels>, id: 
             levels.non_leibniz.clear()
             levels
         }
+        // The text has no such node, so it has the levels of the part.
+        .Enters { body: part, .. } | .Replaced { value: part, .. } | .Binds { body: part, .. } => {
+            take_levels(b, mut c, mut done, part)?
+        }
         .Except { function, updates } => {
             let list = b.spec.updates.items(updates).to_vec()
             let operands: Vec<Levels> = [take_levels(b, mut c, mut done, function)?]
@@ -907,6 +926,49 @@ priv fn finish_expr(b: Builder, mut c: Checker, mut done: Map<u32, Levels>, id: 
 /// SANY puts an operator without an effect around a part that a path selected.
 priv fn is_whole_selection(b: Builder, id: Expr.Id) -> bool {
     b.selections.get_view(id.index) is .Some(layers) && std.slice.any(layers.view_of(), { layer => layer is .Whole(_) })
+}
+
+/// The levels of a part that a path selected in the body of a copy.
+priv fn levels_of_part(b: Builder, mut c: Checker, part: CopiedPart) -> Levels fails { Error } {
+    let levels = levels_of(b, mut c, part.source)?
+    for step in part.steps {
+        levels = match step {
+            .Owner(id) => levels_in_copy(b, mut c, levels, id)?
+            .Renamed(renames) => rename_levels(renames, levels)
+        }
+    }
+    levels
+}
+
+/// What the instances and the paths that made `owner` do to levels in its body.
+priv fn levels_in_copy(b: Builder, mut c: Checker, part: Levels, owner: Definition.Id) -> Levels fails { Error } {
+    let moves: Vec<Definition.Id> = []
+    let original = owner
+    while b.outline.moved.get_view(original) is .Some(moved) {
+        moves.push(original)
+        original = moved.original
+    }
+    let levels = part.clone()
+    // `I!J!Op` has the parameters of `I`, then those of `J`, and then its own.
+    let parameters = locals_in(b.spec, definition_of(b.spec, original).parameters)
+    let end: u64 = 0
+    let instances = instances_of(b, original)
+    for instance in instances { end += instance_of(b, instance).parameters.count.to_u64() }
+    instances.reverse()
+    for instance in instances {
+        let from = locals_in(b.spec, instance_of(b, instance).parameters)
+        end -= from.len()
+        let to = parameters.slice(end, end + from.len())
+        levels = rename_levels(renames_of(from, to), levels_after(b, mut c, levels, .Some(instance), false)?)
+    }
+    moves.reverse()
+    for id in moves {
+        let .Some(moved) = b.outline.moved.get_view(id) else { continue }
+        levels = rename_levels(moved.renames, levels_after(b, mut c, levels, moved.instance, false)?)
+        let from = locals_in(b.spec, definition_of(b.spec, moved.original).parameters)
+        levels = rename_levels(renames_of(from, locals_in(b.spec, definition_of(b.spec, id).parameters)), levels)
+    }
+    levels
 }
 
 priv fn allow_all_levels(mut levels: Levels) {
@@ -1139,6 +1201,8 @@ priv fn finish_use(
     id: Expr.Id,
 ) -> Levels fails { Error } {
     if operator is .Local(local) && local_of(b, local).kind == .At { return levels_of_at(b, mut c, local)? }
+    // The text has no such argument.
+    if operator is .Local(local) && local_of(b, local).kind == .Use { return constant_levels() }
     let operands: Vec<Operand> = []
     for argument in b.spec.arguments.items(arguments) { operands.push(read_argument(b, mut c, mut done, argument)?) }
     match operator {

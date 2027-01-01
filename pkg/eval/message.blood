@@ -180,6 +180,27 @@ priv fn describe(
             "TLC encountered a temporal formula ($construct) when evaluating a predicate or action.\n$place"
         }
         .Unsupported { construct } => "seirei-tla does not evaluate $construct yet.\n$place"
+        .NoFormula { phase, mistake } => describe_mistake(mut a, phase, mistake, strings, place)?
+        .ConstantRelation { phase, name } => {
+            let role = if phase == .Initial { "initial predicate" } else { "next state action" }
+            "The $role $name cannot be a constant."
+        }
+        .Incomplete { phase, action, state, missing } => {
+            if phase == .Initial {
+                let shown = write_state(p, mut a, state, strings)?
+                return "current state is not a legal state\nWhile working on the initial state:\n$shown"
+            }
+            let verb = if missing.len() > 1 { "s are" } else { " is" }
+            let names = std.text.join(missing, ", ")
+            let by = if action is .Some(name) { "action $name of the next-state relation" } else { "the next-state action" }
+            "Successor state is not completely specified by $by. The following variable$verb not defined: $names.\n"
+        }
+        .UnassignedSubscript { name } => {
+            "The action formula A appearing in a WF_v(A) or SF_v(A) operator does not specify the primed value of the variable $name occurring in the state formula v.\n"
+        }
+        .NoComposition => {
+            "seirei-tla evaluates the composition of actions, A \\cdot B, only if that is allowed.\n$place"
+        }
         .Undefined { name } => {
             "In evaluation, the identifier $name is either undefined or not an operator.\n$place"
         }
@@ -223,6 +244,113 @@ priv fn form_of(operator: str, operand: u32) -> str {
     if operand == 1 { "s \\o t" } else { "t \\o s" }
 }
 
+/// The values of `state` as TLC prints a state, with one line for each variable. They come in the order of the root
+/// module, where TLC has that of a Java hash table.
+pub fn print_state(
+    program: Program
+    mut a: value.Arena
+    state: value.Value
+    strings: value.Strings
+) -> str needs { World } fails { Error } {
+    provide { Log.Live, Live(program, 0) } { write_state(program, mut a, state, strings) catch { e => fail error_of(e) } }
+}
+
+/// A variable without a value is `null`.
+priv fn write_state(
+    p: Program
+    mut a: value.Arena
+    state: value.Value
+    strings: value.Strings
+) -> str needs { value.Predicates } fails { value.Error } {
+    let text = ""
+    for slot in 0..p.variable_count {
+        if p.variable_count > 1 { text.push("/\\ ") }
+        let found = a.item(state, slot)
+        let shown = if is_value(p, found) { wrapped(mut a, found, strings)? } else { "null" }
+        text.push("${slot_name(p, slot.to_u64())} = $shown\n")
+    }
+    text
+}
+
+/// TLC has the same code once for each phase, with small differences in the texts.
+priv fn describe_mistake(
+    mut a: value.Arena
+    phase: Phase
+    mistake: Mistake
+    strings: value.Strings
+    place: str
+) -> str needs { value.Predicates } fails { value.Error } {
+    let computing = match phase {
+        .Initial => "initial states"
+        .Next => "next states"
+        .Enabled => "ENABLED"
+    }
+    // The texts for `ENABLED` lack this space.
+    let gap = if phase == .Enabled { "" } else { " " }
+    match mistake {
+        .NotAFormula => match phase {
+            .Initial => "The init state relation is not a boolean expression.\n$place"
+            .Next => "The next state relation is not a boolean expression.\n$place"
+            .Enabled => "Attempted to compute ENABLED on a non-boolean expression.\n$place"
+        }
+        .NotABoolean { found } => {
+            let shown = value.print_open(mut a, found, strings)?
+            "In computing $computing, TLC expected a boolean expression,\nbut instead found $shown.\n$place"
+        }
+        .ValueNotABoolean => {
+            "In computing $computing, TLC expected a boolean expression,\nbut didn't find one.\n$place"
+        }
+        .Guard { found } => {
+            let word = if phase == .Enabled { "guard condition" } else { "condition" }
+            let line = if phase == .Next { "" } else { "\n" }
+            "In computing $computing, a non-boolean expression$gap(${a.kind_text(found)}) was used as the $word of an IF.$line$place"
+        }
+        .CaseGuard { found } => {
+            "In computing $computing, a non-boolean expression$gap(${a.kind_text(found)}) was used as a guard condition of a CASE.\n$place"
+        }
+        .NoCase => "In computing $computing, TLC encountered a CASE with no conditions true.\n$place"
+        .Premise { found } => {
+            let kind = a.kind_text(found)
+            match phase {
+                .Initial => "In computing initial states of a predicate of form P => Q, P was $kind\n.$place"
+                .Next => "In computing next states of a predicate of the form P => Q, P was\n$kind.\n$place"
+                .Enabled => "While computing ENABLED of an expression of the form P => Q, P was $kind.\n$place"
+            }
+        }
+        .NotAFunction { found } => {
+            "In computing $computing, a non-function (${a.kind_text(found)}) was applied as a function.\n$place"
+        }
+        .BadArgument { error } => describe_argument(mut a, error, strings, place)?
+        .NotEnumerable => {
+            let subject = if phase == .Enabled { "The" } else { "In computing $computing, the" }
+            "$subject right side of \\IN is not enumerable.\n$place"
+        }
+        .UnboundedChoose => {
+            "In computing ENABLED, TLC encountered unbounded CHOOSE. Make sure that the expression is of form CHOOSE x \\in S: P(x).\n$place"
+        }
+        .UnboundedQuantifier(quantifier) => {
+            let symbol = if quantifier == .ForAll { "\\A" } else { "\\E" }
+            "In computing ENABLED, TLC encountered unbounded quantifier. Make sure that the expression is of form $symbol x \\in S: P(x).\n$place"
+        }
+    }
+}
+
+/// `getFcnContext`, whose texts differ from those for other functions.
+priv fn describe_argument(
+    mut a: value.Arena
+    error: value.Error
+    strings: value.Strings
+    place: str
+) -> str needs { value.Predicates } fails { value.Error } {
+    let .BadArgument { function, argument, position, .. } = error else {
+        return "Attempted to apply a function to an argument not in its domain.\n$place"
+    }
+    let whole = wrapped(mut a, function, strings)?
+    let given = wrapped(mut a, argument, strings)?
+    let which = if position == 0 { "first argument" } else { "argument number $position" }
+    "In applying the function\n$whole,\nthe $which is:\n${given}which is not in its domain.\n$place"
+}
+
 priv fn describe_condition(condition: Condition, kind: str, place: str) -> str {
     let (form, operand) = match condition {
         .Conjunct => return "A non-boolean expression ($kind) was used as a formula in a conjunction.\n$place"
@@ -233,6 +361,11 @@ priv fn describe_condition(condition: Condition, kind: str, place: str) -> str {
         .Not => return "Attempted to apply the operator ~ to a non-boolean\n($kind)\n$place"
         .If => return "A non-boolean expression ($kind) was used as the condition of an IF.\n$place"
         .Case => return "A non-boolean expression ($kind) was used as a condition of a CASE. $place"
+        .Composition => {
+            return "Attempted to evaluate an expression of form A \\cdot B when B was\n$kind.\n$place"
+        }
+        .Square => return "Attempted to evaluate an expression of form [A]_e, but A was not a boolean.\n$place"
+        .Angle => return "Attempted to evaluate an expression of form <A>_e, but A was not a boolean.\n$place"
         .Body => return "TLC expected a boolean value, but did not find one. $place"
         .Filter => {
             return "Attempted to evaluate an expression of form {x \\in S : P(x)} when P was $kind.\n$place"

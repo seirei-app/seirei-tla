@@ -32,6 +32,9 @@ pub fn compile(
     c.program
 }
 
+/// Lets `A \cdot B` have a value. Without it, evaluating one fails with `Error.Kind.NoComposition`.
+pub fn allow_composition(mut program: Program) { program.composes = true }
+
 priv const NO_OWNER: u32 = std.u32.MAX
 
 priv struct Compiler {
@@ -91,6 +94,11 @@ priv fn new_compiler(
         places: []
         operators: [new_operator(spec, definition) for definition in spec.definitions]
         definition_count: count.to_u32()
+        natives: Map.new()
+        has_effects: false
+        selected: Map.new()
+        owners: Map.new()
+        seeming: Map.new()
         assumptions: []
         code_lists: []
         arguments: []
@@ -106,7 +114,21 @@ priv fn new_compiler(
         strings: strings.clone()
         occupied: a.bind(value.Env.empty(), .Value { value: a.bool(true) })
         files: [Source { module: file.name.clone(), bytes: file.source.clone() } for file in spec.files]
+        slots: slots_of(spec)
+        slot_count: 0
+        slot_names: [spec.variables[id.index.to_u64()].name for id in slots_of(spec)]
+        variable_count: spec.modules[spec.root.index.to_u64()].variables.len().to_u32()
+        unassigned: a.tuple([])
+        absent: a.tuple([])
+        shadowed: []
+        binds: []
+        levels: spec.levels.clone()
+        parameter_levels: spec.parameter_levels.clone()
+        composes: false
     }
+    add_shadowed(spec, mut program)
+    let lambda = add_text(mut program, "LAMBDA")
+    for id in spec.selected_operators.items_view() { program.operators[id.index.to_u64()].name = lambda }
     let uses = no_uses(count)
     for i in 0..count {
         set_native(spec, mut program, mut a, i, has_integers)
@@ -130,6 +152,40 @@ priv fn new_compiler(
         has_integers
     }
 }
+
+priv fn slots_of(spec: sema.Spec) -> Vec<sema.Variable.Id> {
+    let slots = spec.modules[spec.root.index.to_u64()].variables.clone()
+    for i in 0..spec.variables.len() {
+        if spec.variables[i].owner is .Shadow(_) { slots.push(sema.Variable.Id { index: i.to_u32() }) }
+    }
+    slots
+}
+
+/// Finds the instances that have shadows, and gives each a slot for its use.
+priv fn add_shadowed(spec: sema.Spec, mut program: Program) {
+    for slot in program.variable_count..program.slots.len().to_u32() {
+        let .Shadow(instance) = spec.variables[program.slots[slot.to_u64()].index.to_u64()].owner else { continue }
+        let index = shadowed_index(program, instance) ?? program.shadowed.len()
+        if index == program.shadowed.len() {
+            let mark = (program.slots.len() + index).to_u32()
+            program.shadowed.push(Shadowed { instance, mark, slots: [] })
+        }
+        program.shadowed[index].slots.push(slot)
+    }
+    program.slot_count = (program.slots.len() + program.shadowed.len()).to_u32()
+}
+
+priv fn shadowed_index(program: Program, instance: sema.Instance.Id) -> Option<u64> {
+    program.shadowed.find_index { one => one.instance == instance }
+}
+
+/// Where a state has the variable. Only those of the root module and the shadows are there.
+priv fn slot_of(p: Program, id: sema.Variable.Id) -> Option<u32> {
+    let found = p.slots.find_index { known => known == id }
+    if found is .Some(slot) { .Some(slot.to_u32()) } else { .None }
+}
+
+priv fn slot_name(p: Program, slot: u64) -> str { p.texts[p.slot_names[slot].index.to_u64()].clone() }
 
 priv fn no_uses(count: u64) -> Uses {
     let nobody: Vec<u32> = []
@@ -162,14 +218,15 @@ priv fn native_of(spec: sema.Spec, definition: sema.Definition, has_integers: bo
 }
 
 priv fn new_operator(spec: sema.Spec, definition: sema.Definition) -> Operator {
-    let is_substituted = false
+    let instance: Option<sema.Place> = .None
     let from = definition
-    while from.origin is .Some(origin) {
-        if spec.instances[origin.instance.index.to_u64()].substitutions.count > 0 { is_substituted = true }
+    while instance.is_none() && from.origin is .Some(origin) {
+        let found = spec.instances[origin.instance.index.to_u64()]
+        if found.substitutions.count > 0 { instance = .Some(found.place) }
         from = spec.definitions[origin.source.index.to_u64()]
     }
     let parameters = definition.parameters.count
-    Operator { name: definition.name, parameters, is_substituted, kind: .Refused(.NotAnExpression) }
+    Operator { name: definition.name, parameters, instance, kind: .Refused(.NotAnExpression) }
 }
 
 priv fn set_native(
@@ -185,12 +242,12 @@ priv fn set_native(
     let module = spec.modules[source.module.index.to_u64()].name
     let parameters = definition.parameters.count
     let constant: Option<Code> = match found {
-        .Naturals => .Some(.Literal(a.naturals()))
-        .Integers => .Some(.Literal(a.integers()))
-        .Any => .Some(.Literal(a.any()))
-        .EmptyBag => .Some(.Literal(a.sorted_function([])))
+        .Naturals => .Some(.Given(a.naturals()))
+        .Integers => .Some(.Given(a.integers()))
+        .Any => .Some(.Given(a.any()))
+        .EmptyBag => .Some(.Given(a.sorted_function([])))
         .Primitive(primitive) if source.parameters.count == 0 => {
-            .Some(.Primitive { operator: primitive, operands: syntax.List<CodeId> { start: 0, count: 0 } })
+            .Some(.Primitive { operator: primitive, operands: syntax.List<CodeId> { start: 0, count: 0 }, binds: NO_BINDS })
         }
         _ => .None
     }
@@ -231,6 +288,7 @@ priv fn compile_definition(
     }
     c.scope.truncate(depth)
     c.program.operators[id.index.to_u64()].kind = .Body(body)
+    c.program.owners.insert(body.index, id.index)
 }
 
 /// Gives every definition that TLC evaluates once, before it starts, a place for its value.
@@ -245,16 +303,15 @@ priv fn remember_constants(spec: sema.Spec, mut c: Compiler, mut a: value.Arena)
         let seems_constant = !c.seen_uses.varying[id.to_u64()]
         if !seems_constant || definition.kind != .Operator || definition.parameters.count > 0 { continue }
         if native_of(spec, definition, c.has_integers).is_some() || is_in_open_module(spec, definition) { continue }
-        if !c.uses.varying[id.to_u64()] {
-            let empty = value.Env.empty()
-            memos.insert(id, a.bind(empty, .Delayed { code: body.index, env: empty }))
-        }
-        let env = global_scope(c.program, id, value.Env.empty())
-        c.program.startup.push(Startup { body, env, memo: memos.lookup(id) })
+        let env = global_scope(c.program, a, id, value.Env.empty())
+        let memo = a.bind(value.Env.empty(), .Delayed { code: body.index, env, shared: true })
+        let only_seems = c.uses.varying[id.to_u64()]
+        if only_seems { c.program.seeming.insert(id, memo) } else { memos.insert(id, memo) }
+        c.program.startup.push(Startup { body, memo, only_seems })
     }
     for i in 0..c.program.codes.len() {
-        if c.program.codes[i] is .Definition { operator, .. } {
-            c.program.codes[i] = .Definition { operator, memo: memos.lookup(operator) }
+        if c.program.codes[i] is .Definition { callee, uses, .. } {
+            c.program.codes[i] = .Definition { callee, uses, memo: memos.lookup(callee.operator) }
         }
     }
 }
@@ -300,6 +357,9 @@ priv fn need_global(mut c: Compiler, id: sema.Definition.Id) {
 
 priv fn use_global(mut c: Compiler, id: sema.Definition.Id) {
     need_global(mut c, id)
+    if c.program.operators[id.index.to_u64()].kind is .Primitive(.Standard(operator)) && operator.has_effect() {
+        c.program.has_effects = true
+    }
     if c.owner == NO_OWNER { return }
     c.uses.users[id.index.to_u64()].push(c.owner)
     if !c.in_operator_argument { c.seen_uses.users[id.index.to_u64()].push(c.owner) }
@@ -315,11 +375,18 @@ priv fn compile_expr(
     id: sema.Expr.Id
 ) -> CodeId fails { Error } {
     let place = spec.places[id.index.to_u64()]
-    if spec.exprs[id.index.to_u64()] is .Label { body, .. } {
-        return compile_expr(spec, mut c, mut a, strings, body)?
+    let result = if spec.exprs[id.index.to_u64()] is .Label { body, .. } {
+        compile_expr(spec, mut c, mut a, strings, body)?
+    } else {
+        let code = compile_node(spec, mut c, mut a, strings, spec.exprs[id.index.to_u64()], place)?
+        add_code(mut c, code, shown_place(spec, mut c, spec.exprs[id.index.to_u64()], place))
     }
-    let code = compile_node(spec, mut c, mut a, strings, spec.exprs[id.index.to_u64()], place)?
-    add_code(mut c, code, shown_place(spec, mut c, spec.exprs[id.index.to_u64()], place))
+    if spec.exprs[id.index.to_u64()] is .Apply { operator: .Definition(used), .. } {
+        let is_native = native_of(spec, spec.definitions[used.index.to_u64()], c.has_integers).is_some()
+        if is_native { c.program.natives.insert(result.index, used.index) }
+    }
+    if spec.selected_parts.lookup(id.index) is .Some(path) { c.program.selected.insert(result.index, path) }
+    result
 }
 
 /// The place that messages name for `expr`.
@@ -335,7 +402,15 @@ priv fn shown_place(spec: sema.Spec, mut c: Compiler, expr: sema.Expr, place: se
 }
 
 priv fn source_text(spec: sema.Spec, place: sema.Place) -> str {
-    let source = spec.files[place.file.index.to_u64()].source
+    text_between(spec.files[place.file.index.to_u64()].source, place)
+}
+
+/// The text of the place, as written.
+priv fn source_at(p: Program, place: sema.Place) -> str {
+    text_between(p.files[place.file.index.to_u64()].bytes, place)
+}
+
+priv fn text_between(source: [u8], place: sema.Place) -> str {
     std.text.from_utf8_lossy(source[place.start.to_u64()..place.end.to_u64()])
 }
 
@@ -379,9 +454,10 @@ priv fn compile_node(
         }
         .Case { arms, other } => compile_case(spec, mut c, mut a, strings, arms, other)?
         .Let { definitions, body } => compile_let(spec, mut c, mut a, strings, definitions, body)?
-        .Unbounded { .. } | .BoxAction { .. } | .AngleAction { .. } | .Fairness { .. } | .Temporal { .. } => {
-            compile_refused(spec, mut c, mut a, strings, expr)?
+        .BoxAction { .. } | .AngleAction { .. } | .Enters { .. } | .Replaced { .. } | .Binds { .. } => {
+            compile_step(spec, mut c, mut a, strings, expr)?
         }
+        .Unbounded { .. } | .Fairness { .. } | .Temporal { .. } => compile_refused(spec, mut c, mut a, strings, expr)?
         .Label { body, .. } => {
             let code = compile_expr(spec, mut c, mut a, strings, body)?
             code_at(c.program, code)
@@ -389,7 +465,49 @@ priv fn compile_node(
     }
 }
 
-/// What has no value, or none yet.
+/// What depends on the states around it.
+priv fn compile_step(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    expr: sema.Expr
+) -> Code fails { Error } {
+    match expr {
+        .BoxAction { action, subscript } => {
+            vary(mut c)
+            let operands = compile_pair(spec, mut c, mut a, strings, action, subscript)?
+            .Primitive { operator: .Square, operands, binds: NO_BINDS }
+        }
+        .AngleAction { action, subscript } => {
+            vary(mut c)
+            let operands = compile_pair(spec, mut c, mut a, strings, action, subscript)?
+            .Primitive { operator: .Angle, operands, binds: NO_BINDS }
+        }
+        .Enters { use, body } => {
+            let depth = c.scope.len()
+            c.scope.push(.Local(use))
+            let code = compile_expr(spec, mut c, mut a, strings, body)?
+            c.scope.truncate(depth)
+            .Enters { body: code }
+        }
+        .Replaced { shadow, use, value: part } => {
+            let code = compile_expr(spec, mut c, mut a, strings, part)?
+            let .Shadow(instance) = spec.variables[shadow.index.to_u64()].owner else { return .Refused(.NotAnExpression) }
+            let .Some(slot) = slot_of(c.program, shadow) else { return .Refused(.NotAnExpression) }
+            let .Some(index) = shadowed_index(c.program, instance) else { return .Refused(.NotAnExpression) }
+            let .Some(hops) = hops_to(c, .Local(use)) else { return .Refused(.NotAnExpression) }
+            // Even a constant in its place depends on whether the state has the shadow.
+            vary(mut c)
+            let mark = c.program.shadowed[index].mark
+            .Replaced { shadow: Shadow { slot, mark, hops }, name: shown_name(spec, mut c, shadow), value: code }
+        }
+        .Binds { .. } => compile_binds(spec, mut c, mut a, strings, expr)?
+        _ => .Refused(.NotAnExpression)
+    }
+}
+
+/// What has no value.
 priv fn compile_refused(
     spec: sema.Spec
     mut c: Compiler
@@ -401,14 +519,6 @@ priv fn compile_refused(
         .Unbounded { quantifier, body, .. } => {
             check_numbers(spec, mut c, mut a, strings, [body])?
             .Refused(.UnboundedQuantifier(quantifier))
-        }
-        .BoxAction { action, subscript } => {
-            check_numbers(spec, mut c, mut a, strings, [action, subscript])?
-            refuse_action(mut c, "[A]_v")
-        }
-        .AngleAction { action, subscript } => {
-            check_numbers(spec, mut c, mut a, strings, [action, subscript])?
-            refuse_action(mut c, "<<A>>_v")
         }
         .Fairness { strength, subscript, action, .. } => {
             check_numbers(spec, mut c, mut a, strings, [subscript, action])?
@@ -434,9 +544,34 @@ priv fn check_numbers(
     for part in parts { let _ = compile_expr(spec, mut c, mut a, strings, part)? }
 }
 
-priv fn refuse_action(mut c: Compiler, construct: str) -> Code {
-    vary(mut c)
-    .Refused(.Unsupported(add_text(mut c.program, construct)))
+/// The name that the module has for the variable of a shadow. That of the shadow goes on with a `$`.
+priv fn shown_name(spec: sema.Spec, mut c: Compiler, shadow: sema.Variable.Id) -> sema.Text {
+    let name = spec.text(spec.variables[shadow.index.to_u64()].name)
+    add_text(mut c.program, name.split("$")[0])
+}
+
+/// The operator that one `Binds` or several stand around, with the shadows of all of them.
+priv fn compile_binds(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    outermost: sema.Expr
+) -> Code fails { Error } {
+    let binds: Vec<Bind> = []
+    let expr = outermost
+    let inner = sema.Expr.Id { index: 0 }
+    while expr is .Binds { instance, use, body } {
+        let .Some(index) = shadowed_index(c.program, instance) else { return .Refused(.NotAnExpression) }
+        let .Some(hops) = hops_to(c, .Local(use)) else { return .Refused(.NotAnExpression) }
+        binds.push(Bind { shadowed: index.to_u32(), hops })
+        inner = body
+        expr = spec.exprs[body.index.to_u64()]
+    }
+    let id = compile_expr(spec, mut c, mut a, strings, inner)?
+    let code = code_at(c.program, id)
+    let .Primitive { operator, operands, .. } = code else { return code }
+    .Primitive { operator, operands, binds: add_all(mut c.program.binds, binds) }
 }
 
 priv fn refuse_temporal(mut c: Compiler, construct: str) -> Code {

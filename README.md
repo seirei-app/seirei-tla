@@ -2,7 +2,7 @@
 
 A TLA+ model checker written in [BLOOD](https://github.com/anomalyco/blood). It aims to cover 100% of TLA+ and to replace [TLC](https://github.com/tlaplus/tlaplus), the Java model checker.
 
-There is no engine yet, so nothing here can check a model. Two commands work on a specification. The first one reads it:
+There is no search over all states yet, so nothing here can check a model. Three commands work on a specification. The first one reads it:
 
 ```sh
 blood run seirei_tla.main -- parse -I path/to/library path/to/Spec.tla
@@ -17,6 +17,14 @@ blood run seirei_tla.main -- evaluate path/to/Spec.tla Limit Squares
 ```
 
 As TLC does, it first evaluates every constant definition of the specification once, so what those print comes first. It has the standard modules that come with TLC, such as `Sequences`, `FiniteSets`, `Bags` and `TLC`. It exits with 75 if an evaluation fails, with 151 for a specification with a decimal number, and with 255 for one with a number above 2147483647. Those are the statuses of TLC. [`pkg/eval`](pkg/eval/README.md) lists the differences from it.
+
+The third one prints the actions of a specification, its initial states, and the states one step after each of them:
+
+```sh
+blood run seirei_tla.main -- states [-I FOLDER] [--init Init] [--next Next] [--allow-composition] path/to/Spec.tla
+```
+
+It takes the definitions `Init` and `Next` unless you name others. It reads no configuration, so a constant has no value. When a state lacks the value of a variable it exits with 255 for an initial state and with 75 for a next one, as TLC does. It exits with 1 after another error while it generates states. `--allow-composition` evaluates `A \cdot B`.
 
 ## Requirements
 

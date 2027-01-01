@@ -1,0 +1,238 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/Specs.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, getLevel only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// An expression whose level counts for the level of another one.
+@derive(Copy, Eq, Hash)
+priv struct Visit {
+    priv code: u32
+    priv env: value.Env
+}
+
+/// Finds the level of expressions without evaluating them. Names have the level of what they stand for.
+priv struct Leveler {
+    priv level: sema.Level
+    priv waiting: Vec<Visit>
+    priv seen: Set<Visit>
+}
+
+/// The level of `code`, where its names stand for the bindings of `env`.
+priv fn level_of(p: Program, mut a: value.Arena, code: CodeId, env: value.Env) -> sema.Level {
+    let bindings = a.binding_count()
+    let l = Leveler { level: .Constant, waiting: [], seen: Set.new() }
+    l.visit(code, env)
+    while l.level < .Action && l.waiting.try_pop() is .Some(next) {
+        add_level(p, mut a, mut l, CodeId { index: next.code }, next.env)
+    }
+    a.release(bindings)
+    l.level
+}
+
+/// The level of a use of an operator whose own names are in `env`, for arguments of the constant level.
+priv fn operator_level(p: Program, mut a: value.Arena, operator: u32, env: value.Env) -> sema.Level {
+    if operator < p.definition_count { return p.levels[operator.to_u64()].level }
+    match p.operators[operator.to_u64()].kind {
+        .Body(body) => {
+            let inner = bind_constants(mut a, env, p.operators[operator.to_u64()].parameters)
+            level_of(p, mut a, body, inner)
+        }
+        .Primitive(primitive) => primitive_level(primitive)
+        .Refused(_) => .Constant
+    }
+}
+
+priv fn Leveler.visit(mut l: Leveler, code: CodeId, env: value.Env) {
+    let next = Visit { code: code.index, env }
+    if l.seen.insert(next) { l.waiting.push(next) }
+}
+
+priv fn Leveler.visit_all(mut l: Leveler, p: Program, items: syntax.List<CodeId>, env: value.Env) {
+    for i in 0..items.count { l.visit(item_at(p, items, i), env) }
+}
+
+priv fn Leveler.raise(mut l: Leveler, level: sema.Level) { if level > l.level { l.level = level } }
+
+/// `env` with `count` names that have a value of the constant level.
+priv fn bind_constants(mut a: value.Arena, env: value.Env, count: u32) -> value.Env {
+    let nothing = a.bool(false)
+    let result = env
+    for _ in 0..count { result = a.bind(result, .Value { value: nothing }) }
+    result
+}
+
+/// Visits the domains, and gives the scope of the body.
+priv fn visit_bounds(
+    p: Program
+    mut a: value.Arena
+    mut l: Leveler
+    bounds: syntax.List<Bound>
+    env: value.Env
+) -> value.Env {
+    let inner = env
+    for bound in p.bounds.items(bounds) {
+        l.visit(bound.domain, env)
+        inner = bind_constants(mut a, inner, bound.names)
+    }
+    inner
+}
+
+priv fn add_level(p: Program, mut a: value.Arena, mut l: Leveler, code: CodeId, env: value.Env) {
+    match code_at(p, code) {
+        .Literal(_) | .Given(_) => {}
+        .Variable { .. } => l.raise(.State)
+        .Bound { hops } => add_bound(a, mut l, a.outer(env, hops))
+        .Replaced { value: replacement, .. } => l.visit(replacement, env)
+        .Enters { body } => l.visit(body, bind_constants(mut a, env, 1))
+        .Definition { callee, .. } => {
+            if callee.hops is .Some(hops) {
+                add_operator_level(p, mut a, mut l, callee.operator, a.outer(env, hops))
+            } else {
+                l.raise(p.levels[callee.operator.to_u64()].level)
+            }
+        }
+        .Call { callee, arguments } => {
+            if callee.hops is .Some(hops) {
+                add_operator_level(p, mut a, mut l, callee.operator, a.outer(env, hops))
+            } else {
+                l.raise(p.levels[callee.operator.to_u64()].level)
+            }
+            visit_arguments(p, mut a, mut l, callee.operator, arguments, env)
+        }
+        .CallBound { hops, arguments, .. } => {
+            let .Operator { code: operator, env: inner } = a.binding(a.outer(env, hops)) else { return }
+            add_operator_level(p, mut a, mut l, operator, inner)
+            visit_arguments(p, mut a, mut l, operator, arguments, env)
+        }
+        .Primitive { operator, operands, .. } => {
+            l.raise(primitive_level(operator))
+            if p.natives.lookup(code.index) is .Some(native) {
+                // Its text decides, also if that leaves out an operand. So `PrintT(x)` is a constant.
+                for i in 0..operands.count { if argument_counts(p, native, i) { l.visit(item_at(p, operands, i), env) } }
+                return
+            }
+            if primitive_level(operator) == .Constant { l.visit_all(p, operands, env) }
+        }
+        .Repeated { operand, argument, .. } => {
+            l.visit(operand, env)
+            visit_argument(p, mut a, mut l, argument, env)
+        }
+        .EvaluatedOnce { .. } => {}
+        .Conjunction(items) | .Disjunction(items) | .Tuple(items) | .Set(items) | .Product(items) | .FunctionSet(items) => {
+            l.visit_all(p, items, env)
+        }
+        .Record { values, .. } | .RecordSet { values, .. } => l.visit_all(p, values, env)
+        .Filter(index) => {
+            let filter = p.filters[index.to_u64()]
+            l.visit(filter.bound.domain, env)
+            l.visit(filter.condition, bind_constants(mut a, env, filter.bound.names))
+        }
+        .Map { bounds, body } | .Quantified { bounds, body, .. } => {
+            let inner = visit_bounds(p, mut a, mut l, bounds, env)
+            l.visit(body, inner)
+        }
+        .Function(index) => {
+            let function = p.functions[index.to_u64()]
+            let outer = if function.recursive { bind_constants(mut a, env, 1) } else { env }
+            l.visit_all(p, function.domains, env)
+            let names: u32 = 0
+            for bound in p.bounds.items(function.bounds) { names += bound.names }
+            l.visit(function.body, bind_constants(mut a, outer, names))
+        }
+        .Index { function, argument } => {
+            l.visit(function, env)
+            l.visit(argument, env)
+        }
+        .Field { record, .. } => l.visit(record, env)
+        .Except { function, updates } => {
+            l.visit(function, env)
+            let inner = bind_constants(mut a, env, 1)
+            for update in p.updates.items(updates) {
+                l.visit_all(p, update.path, env)
+                l.visit(update.value, inner)
+            }
+        }
+        .If { condition, yes, no } => { for part in [condition, yes, no] { l.visit(part, env) } }
+        .Case { arms, other } => {
+            for arm in p.arms.items(arms) {
+                l.visit(arm.condition, env)
+                l.visit(arm.value, env)
+            }
+            if other is .Some(last) { l.visit(last, env) }
+        }
+        .Let { definitions, body } => {
+            let codes = [item_at(p, definitions, i).index for i in 0..definitions.count]
+            l.visit(body, a.bind_together(env, codes, false))
+        }
+        .Choose { bound, body } => {
+            l.visit(bound.domain, env)
+            l.visit(body, bind_constants(mut a, env, bound.names))
+        }
+        .Refused(refusal) => { if refusal is .Temporal(_) { l.raise(.Temporal) } }
+    }
+}
+
+priv fn add_bound(a: value.Arena, mut l: Leveler, env: value.Env) {
+    if a.binding(env) is .Delayed { code, env: inner, .. } { l.visit(CodeId { index: code }, inner) }
+}
+
+/// Adds the level of an operator whose own names are in `env`, for arguments of the constant level.
+priv fn add_operator_level(p: Program, mut a: value.Arena, mut l: Leveler, operator: u32, env: value.Env) {
+    let called = p.operators[operator.to_u64()]
+    match called.kind {
+        .Body(body) => {
+            let key = Visit { code: body.index, env }
+            // The arguments have new bindings in each call, so a recursive operator needs a key without them.
+            if l.seen.insert(key) { l.waiting.push(Visit { code: body.index, env: bind_constants(mut a, env, called.parameters) }) }
+        }
+        .Primitive(primitive) => l.raise(primitive_level(primitive))
+        .Refused(_) => {}
+    }
+}
+
+/// Visits the arguments whose level counts for the call.
+priv fn visit_arguments(
+    p: Program
+    mut a: value.Arena
+    mut l: Leveler
+    operator: u32
+    arguments: syntax.List<Argument>
+    env: value.Env
+) {
+    for i in 0..arguments.count {
+        if !argument_counts(p, operator, i) { continue }
+        visit_argument(p, mut a, mut l, p.arguments[(arguments.start + i).to_u64()], env)
+    }
+}
+
+priv fn visit_argument(p: Program, mut a: value.Arena, mut l: Leveler, argument: Argument, env: value.Env) {
+    match argument {
+        .Value { .. } | .Use { .. } => {}
+        .Delayed(code) => l.visit(code, env)
+        .Same { hops } => match a.binding(a.outer(env, hops)) {
+            .Operator { code, env: inner } => add_operator_level(p, mut a, mut l, code, inner)
+            _ => add_bound(a, mut l, a.outer(env, hops))
+        }
+        .Operator(callee) => add_operator_level(p, mut a, mut l, callee.operator, callee_scope(p, a, env, callee))
+    }
+}
+
+/// Whether a call has at least the level of its argument `i`.
+priv fn argument_counts(p: Program, operator: u32, i: u32) -> bool {
+    if operator >= p.definition_count {
+        return !(p.operators[operator.to_u64()].kind is .Primitive(primitive)) || primitive_level(primitive) == .Constant
+    }
+    let parameters = p.levels[operator.to_u64()].parameters
+    i >= parameters.count || p.parameter_levels[(parameters.start + i).to_u64()].counts
+}
+
+/// The level of an operator whose operands do not count, or `Constant` for the others.
+priv fn primitive_level(primitive: Primitive) -> sema.Level {
+    match primitive {
+        .Prime | .Unchanged | .Compose | .Square | .Angle => .Action
+        .Enabled => .State
+        _ => .Constant
+    }
+}

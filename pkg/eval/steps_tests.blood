@@ -1,0 +1,87 @@
+// The value of an action in a given step, and what is remembered from one state to another.
+namespace eval
+
+/// The value of each expression in the step from `x = 1, y = 5` to `x = 2, y = 5`.
+fn check_step(definitions: str, cases: [(str, str)]) fails { Refused, Error } {
+    for (expression, wanted) in cases {
+        let lab = lab([("M", "EXTENDS Integers\nVARIABLES x, y\n$definitions\nE == $expression")])?
+        let now = lab.numbers([1, 5])
+        let next = lab.numbers([2, 5])
+        let found = match try lab.evaluate_step(root_named(lab, "E")?, now, next) {
+            .Ok(result) => lab.print(result)?
+            .Err(e) => "! ${lab.message(e)}"
+        }
+        if found != wanted { dbg("$expression: $found") }
+        assert found == wanted
+    }
+}
+
+/// A state whose variables have these values.
+fn Lab.numbers(mut lab: Lab, numbers: [i32]) -> value.Value {
+    let values: Vec<value.Value> = []
+    for number in numbers { values.push(lab.arena.int(number)) }
+    lab.arena.tuple(values)
+}
+
+test "primed expressions read the next state" {
+    check_step("F == x + y\nAt(f) == f[1]'\ng == [i \\in 1..2 |-> x + i]", [
+        ("<<x, x', y'>>", "<<1, 2, 5>>"), ("(x + y)'", "7"), ("F'", "7"), ("F", "6"), ("x' = x + 1", "TRUE"),
+        ("[i \\in 1..2 |-> x + i]'", "<<3, 4>>"), ("g'[1]", "3"), ("At(g)", "3"), ("At([i \\in Nat |-> x + i])", "3"),
+        ("[i \\in Nat |-> x' + x + i][1]", "4"), ("{i \\in 1..3 : i = x'}", "{2}"),
+        ("{i \\in SUBSET {1, 2} : i = {x, x'}}", "{{1, 2}}"), ("{i \\in SUBSET {1, 2} : x \\in i}' = {{2}, {1, 2}}", "TRUE"),
+        ("(LET a == x b == a + 1 IN a + b)'", "5"), ("LET a == x b == a + 1 IN <<b, b'>>", "<<2, 3>>"),
+    ])?
+}
+
+test "what stays unchanged" {
+    check_step("vars == <<x, y>>", [
+        ("UNCHANGED y", "TRUE"), ("UNCHANGED x", "FALSE"), ("UNCHANGED vars", "FALSE"), ("UNCHANGED <<y, y + 1>>", "TRUE"),
+        ("UNCHANGED (x - x)", "TRUE"), ("[FALSE]_y", "TRUE"), ("[FALSE]_x", "FALSE"), ("[x' = 2]_vars", "TRUE"),
+        ("<<x' = 2>>_vars", "TRUE"), ("<<x' = 2>>_y", "FALSE"), ("<<x' = 3>>_vars", "FALSE"),
+    ])?
+}
+
+// `Ap(F(_), p) == F(p)` for the operators on actions, which SANY accepts as arguments.
+test "operators on actions as arguments" {
+    check_step("Ap(F(_), p) == F(p)\nOn(F(_), p) == F(p) /\\ F(p)", [
+        ("Ap(', x)", "2"), ("Ap(', x + y)", "7"), ("Ap(UNCHANGED, y)", "TRUE"), ("Ap(UNCHANGED, <<x, y>>)", "FALSE"),
+        ("On(UNCHANGED, y)", "TRUE"),
+    ])?
+}
+
+// TLC once took the value that an argument had in the one state for the other one.
+test "an argument has its own value in each state" {
+    check_step("F(p) == <<p, p', p>>\nG(p) == p' = p + 1\nH(p) == LET q == p + p IN <<q, q', q, p'>>\nK(p) == [i \\in {1} |-> p]' # [i \\in {1} |-> p]", [
+        ("F(x)", "<<1, 2, 1>>"), ("F(x + y)", "<<6, 7, 6>>"), ("G(x)", "TRUE"), ("G(x + 0)", "TRUE"), ("G(y + 0)", "FALSE"),
+        ("H(x + 0)", "<<2, 4, 2, 2>>"), ("K(x + 0)", "TRUE"),
+        ("LET p == x + 0 IN <<p', p, p', UNCHANGED p>>", "<<2, 1, 2, FALSE>>"),
+        ("LET p == x = 1 IN <<p', p, p', p>>", "<<FALSE, TRUE, FALSE, TRUE>>"),
+    ])?
+}
+
+// Without remembering, each of these takes 2 ^ 60 steps.
+test "an argument is evaluated once in each state" {
+    let chain = [if i == 0 { "a0 == x" } else { "a$i == a${i - 1} - a${i - 1} + a${i - 1}" } for i in 0..40]
+    check_step("", [
+        ("LET ${std.text.join(chain, " ")} IN <<a39, a39', a39>>", "<<1, 2, 1>>"),
+        ("LET ${std.text.join(chain, " ")} IN UNCHANGED a39", "FALSE"),
+    ])?
+}
+
+test "a variable of the next state has no value without one" {
+    let lab = lab([("M", "EXTENDS Integers\nVARIABLES x, y\nE == x' + y")])?
+    let now = lab.numbers([1, 5])
+    let failed = try lab.evaluate(root_named(lab, "E")?, .Some(now))
+    assert failed is .Err(Error { kind: .Undefined { name }, .. }) && name == "x"
+}
+
+test "a state holds the variables of the root module and no others" {
+    let lab = lab([
+        ("M", "EXTENDS Integers, Before\nVARIABLE x\nI == INSTANCE Other WITH z <- x + w\nE == <<w, x, I!Z, I!Z'>>")
+        ("Before", "VARIABLE w"), ("Other", "VARIABLE z\nZ == z")
+    ])?
+    let now = lab.numbers([1, 5])
+    let next = lab.numbers([2, 7])
+    let found = lab.evaluate_step(root_named(lab, "E")?, now, next)?
+    assert lab.print(found)? == "<<1, 5, 6, 9>>"
+}

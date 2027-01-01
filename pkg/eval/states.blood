@@ -1,0 +1,364 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/LazyValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/TLCState.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, getCachedValue, getValue and isSubset only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// A state that an evaluation can look at.
+@derive(Copy, Eq)
+priv enum State {
+    Nowhere
+    /// A tuple with a value for each slot, see `Program.slots`. The shadows are absent if it ends before them.
+    Fixed(value.Value)
+    /// The one that the search of this machine is assigning.
+    Draft
+}
+
+/// The states around the current expression.
+@derive(Copy)
+priv struct Look {
+    priv now: State
+    priv next: State
+    priv mode: value.Mode
+    /// What the evaluation has read since this look began.
+    priv reads: value.Reads
+}
+
+priv const NOTHING_READ: value.Reads = value.Reads { now: false, next: false }
+
+/// A state that gets its values one after the other.
+priv struct Draft {
+    /// A value for each slot, or `Program.unassigned` or `Program.absent`.
+    priv slots: Vec<value.Value>
+    /// The first entry stands for the draft without any assignment.
+    priv trail: Vec<Assignment>
+    /// How many slots are unassigned.
+    priv missing: u32
+}
+
+@derive(Copy)
+priv struct Assignment {
+    priv slot: u32
+    /// It tells this state of the draft from every other one in the arena.
+    priv number: u64
+    /// The draft after this assignment, if something needed it.
+    priv copy: Option<value.Value>
+}
+
+priv fn no_draft() -> Draft { Draft { slots: [], trail: [], missing: 0 } }
+
+/// The shadows of a new state: those of `Program.shadowed[shadowed]` for `use`.
+@derive(Copy)
+priv struct Mark {
+    priv shadowed: u32
+    priv use: value.Value
+}
+
+/// `env` and a binding for a new use of an instance. The use is the place of its own binding, so it differs from every
+/// other one whose binding is there. That is enough, although a place gets used again after `Arena.release`:
+///
+/// - A name reads a shadow only if its own use, which is a binding of its scope, is the one of the current state. So
+///   the question is whether a state can be current after its use is gone. A state that a search makes ends before the
+///   scope of the `ENABLED` or the `\cdot` does. One that a set or a function captured keeps all bindings, see
+///   `Arena.scope`, and so does an `Action`.
+/// - A remembered value knows its states, and a new state can equal one of them although its use is another one. But
+///   the uses in the scope of the value are older than both and still there, so both states look the same to it.
+priv fn enter_use(mut a: value.Arena, env: value.Env) -> value.Env {
+    let place = a.binding_count() + 1
+    let use = a.int(place.to_i32())
+    a.bind(env, .Value { value: use })
+}
+
+/// The use of an instance that is `hops` bindings away.
+priv fn use_at(p: Program, a: value.Arena, env: value.Env, hops: u32) -> value.Value {
+    if a.binding(a.outer(env, hops)) is .Value { value: use } { use } else { p.unassigned }
+}
+
+/// What `binds` means in the scope `env`.
+priv fn marks_of(p: Program, a: value.Arena, binds: syntax.List<Bind>, env: value.Env) -> Vec<Mark> {
+    [Mark { shadowed: bind.shadowed, use: use_at(p, a, env, bind.hops) } for bind in p.binds.items(binds)]
+}
+
+/// Whether `state` has `shadow`, which a name in the scope `env` reads.
+priv fn has_shadow(p: Program, a: value.Arena, m: Machine, state: State, env: value.Env, shadow: Shadow) -> bool {
+    content(p, a, m, state, shadow.mark) == use_at(p, a, env, shadow.hops)
+}
+
+/// A draft with the variables of the root module and the shadows that `marks` tells.
+priv fn new_draft(p: Program, mut a: value.Arena, marks: [Mark]) -> Draft {
+    let slots: Vec<value.Value> = Vec.filled(p.slot_count.to_u64(), p.absent)
+    for slot in 0..p.variable_count.to_u64() { slots[slot] = p.unassigned }
+    let missing = p.variable_count
+    for mark in marks {
+        slots[p.shadowed[mark.shadowed.to_u64()].mark.to_u64()] = mark.use
+        for slot in p.shadowed[mark.shadowed.to_u64()].slots { slots[slot.to_u64()] = p.unassigned }
+        missing += p.shadowed[mark.shadowed.to_u64()].slots.len().to_u32()
+    }
+    let start = Assignment { slot: 0, number: a.next_number(), copy: .None }
+    Draft { slots, trail: [start], missing }
+}
+
+fn Draft.assign(mut d: Draft, mut a: value.Arena, slot: u32, new: value.Value) {
+    d.slots[slot.to_u64()] = new
+    d.missing -= 1
+    d.trail.push(Assignment { slot, number: a.next_number(), copy: .None })
+}
+
+/// Takes back every assignment after the first `count` entries of the trail.
+fn Draft.undo(mut d: Draft, p: Program, count: u64)
+requires count > 0
+{
+    while d.trail.len() > count {
+        let last = d.trail[d.trail.len() - 1]
+        d.slots[last.slot.to_u64()] = p.unassigned
+        d.missing += 1
+        d.trail.truncate(d.trail.len() - 1)
+    }
+}
+
+/// The draft as a tuple. There is one at most for each assignment.
+fn Draft.freeze(mut d: Draft, p: Program, mut a: value.Arena) -> value.Value {
+    let last = d.trail.len() - 1
+    if d.trail[last].copy is .Some(known) { return known }
+    let count = p.variable_count.to_u64()
+    for slot in count..d.slots.len() {
+        if d.slots[slot] != p.absent { count = d.slots.len() }
+    }
+    let copy = a.tuple(d.slots.slice(0, count))
+    d.trail[last].copy = .Some(copy)
+    copy
+}
+
+/// Whether assignment `number` is the last one, or still holds if `or_earlier`.
+fn Draft.has(d: Draft, number: u64, or_earlier: bool) -> bool {
+    let at = d.trail.len()
+    while at > 0 {
+        at -= 1
+        if d.trail[at].number == number { return true }
+        if !or_earlier || d.trail[at].number < number { return false }
+    }
+    false
+}
+
+priv fn state_of(state: Option<value.Value>) -> State { if state is .Some(known) { .Fixed(known) } else { .Nowhere } }
+
+/// Goes on in other states until `look_back`.
+fn Machine.look_at(mut m: Machine, now: State, next: State, mode: value.Mode) {
+    m.looks.push(m.look)
+    m.look = Look { now, next, mode, reads: NOTHING_READ }
+}
+
+/// Goes on in the same states until `look_back`, or only in the current one.
+fn Machine.look_here(mut m: Machine, with_next: bool) {
+    let here = m.look
+    m.look_at(here.now, if with_next { here.next } else { .Nowhere }, here.mode)
+}
+
+/// Goes on in the next state until `look_back`, as `'` does.
+fn Machine.look_ahead(mut m: Machine) {
+    let next = m.look.next
+    m.look_at(next, .Nowhere, .Primed)
+}
+
+/// Returns to the states before the last `look_at`, and gives what was read since then.
+fn Machine.look_back(mut m: Machine) -> value.Reads {
+    let reads = m.look.reads
+    if m.looks.try_pop() is .Some(outer) { m.look = outer }
+    reads
+}
+
+/// Notes that the value of the current expression depends on `reads`.
+fn Machine.read(mut m: Machine, reads: value.Reads) {
+    m.look.reads = value.Reads { now: m.look.reads.now || reads.now, next: m.look.reads.next || reads.next }
+}
+
+/// What is in `slot`: a value, `Program.unassigned` or `Program.absent`.
+priv fn content(p: Program, a: value.Arena, m: Machine, state: State, slot: u32) -> value.Value {
+    match state {
+        .Nowhere => p.absent
+        .Draft => m.draft.slots[slot.to_u64()]
+        .Fixed(tuple) => if a.view(tuple) is .Tuple { len } && slot < len { a.item(tuple, slot) } else { p.absent }
+    }
+}
+
+priv fn is_value(p: Program, found: value.Value) -> bool { found != p.unassigned && found != p.absent }
+
+/// The value of a variable in the current state.
+priv fn read_variable(
+    p: Program
+    a: value.Arena
+    mut m: Machine
+    slot: u32
+    name: sema.Text
+) -> value.Value fails { value.Error } {
+    m.look.reads.now = true
+    let found = content(p, a, m, m.look.now, slot)
+    if is_value(p, found) { return found }
+    let text = p.texts[name.index.to_u64()].clone()
+    fail m.refuse(if m.in_subscript { .UnassignedSubscript { name: text } } else { .Undefined { name: text } })
+}
+
+priv fn copy_of(p: Program, mut a: value.Arena, mut m: Machine, state: State) -> Option<value.Value> {
+    match state {
+        .Nowhere => .None
+        .Fixed(tuple) => .Some(tuple)
+        .Draft => .Some(m.draft.freeze(p, mut a))
+    }
+}
+
+/// The scope for a filtered set or a function that is made here and not built yet. It looks at both states
+/// later, as they are now.
+priv fn capture(p: Program, mut a: value.Arena, mut m: Machine, env: value.Env) -> value.Value {
+    let now = copy_of(p, mut a, mut m, m.look.now)
+    let next = copy_of(p, mut a, mut m, m.look.next)
+    m.read(value.Reads { now: now.is_some(), next: next.is_some() })
+    a.scope(env, now, next)
+}
+
+/// Whether `state` has not changed since `moment`. A draft that got more values since then is fine if `or_later`.
+priv fn is_at(m: Machine, moment: value.Moment, state: State, or_later: bool) -> bool {
+    match moment {
+        .Nowhere => state == .Nowhere
+        .Fixed { state: tuple } => state == .Fixed(tuple)
+        .Draft { number, .. } => state == .Draft && m.draft.has(number, or_later)
+    }
+}
+
+/// The value that the expression in the last binding of `env` is known to have in the current states. If it shows how
+/// often something is evaluated, that is the value that TLC uses again, and otherwise every right one.
+priv fn known_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    env: value.Env
+    shared: bool
+) -> Option<value.Value> needs { value.Predicates } {
+    if p.has_effects {
+        let .Some(memory) = a.recall(env, false) else { return .None }
+        if !shared || !suits(p, mut a, m, memory) { return .None }
+        m.read(memory.reads)
+        return .Some(memory.value)
+    }
+    let in_prime = m.look.mode == .Primed
+    for primed in [in_prime, !in_prime] {
+        let .Some(memory) = a.recall(env, primed) else { continue }
+        let holds = !memory.reads.now || is_at(m, memory.now, m.look.now, shared)
+        if !holds || memory.reads.next && !is_at(m, memory.next, m.look.next, shared) { continue }
+        m.read(memory.reads)
+        if !in_prime && shared && a.view(memory.value) is .Bool { .. } {
+            note_value(p, mut a, mut m, env, memory.value, memory.reads)
+        }
+        return .Some(memory.value)
+    }
+    .None
+}
+
+/// Remembers what the expression in the last binding of `env` is. If it depends on no state, that is for good.
+/// But a formula stays an expression, because it can also be an action, see `remembered_formula`.
+priv fn remember_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    env: value.Env
+    shared: bool
+    result: value.Value
+    reads: value.Reads
+) needs { value.Predicates } {
+    // TLC would not use these again.
+    if p.has_effects && (!shared || m.look.mode == .Primed) { return }
+    if !p.has_effects && reads == NOTHING_READ && !(a.view(result) is .Bool { .. }) {
+        a.remember(env, result)
+        return
+    }
+    note_value(p, mut a, mut m, env, result, reads)
+}
+
+priv fn note_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    env: value.Env
+    result: value.Value
+    reads: value.Reads
+) needs { value.Predicates } {
+    let mode = m.look.mode
+    let is_formula = mode != .Primed && a.view(result) is .Bool { .. }
+    let now = moment_of(p, mut a, mut m, m.look.now, is_formula || p.has_effects)
+    let next = moment_of(p, mut a, mut m, m.look.next, is_formula || p.has_effects)
+    if is_formula && a.recall(env, false) is .Some(old) && suits(p, mut a, m, old) {
+        // TLC would use the old value here and keep its states.
+        now = with_old_copy(now, old.now)
+        next = with_old_copy(next, old.next)
+    }
+    a.note(env, value.Memory { value: result, now, next, reads, mode })
+}
+
+priv fn moment_of(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    state: State
+    with_copy: bool
+) -> value.Moment {
+    match state {
+        .Nowhere => .Nowhere
+        .Fixed(tuple) => .Fixed { state: tuple }
+        .Draft => {
+            let copy: Option<value.Value> = if with_copy { .Some(m.draft.freeze(p, mut a)) } else { .None }
+            .Draft { number: m.draft.trail[m.draft.trail.len() - 1].number, copy }
+        }
+    }
+}
+
+priv fn with_old_copy(new: value.Moment, old: value.Moment) -> value.Moment {
+    match (new, old) {
+        (_, .Nowhere) => .Nowhere
+        (.Draft { number, .. }, .Draft { copy, .. }) => .Draft { number, copy }
+        _ => new
+    }
+}
+
+/// `getCachedValue`: whether TLC uses this value again in the current states. It compares all of both states,
+/// whatever the value depends on.
+priv fn suits(
+    p: Program
+    mut a: value.Arena
+    m: Machine
+    memory: value.Memory
+) -> bool needs { value.Predicates } {
+    memory.mode == m.look.mode && is_part(p, mut a, m, memory.now, m.look.now)
+        && is_part(p, mut a, m, memory.next, m.look.next)
+}
+
+/// `isSubset`: whether `state` has every value that was there at `moment`.
+priv fn is_part(
+    p: Program
+    mut a: value.Arena
+    m: Machine
+    moment: value.Moment
+    state: State
+) -> bool needs { value.Predicates } {
+    if moment == .Nowhere || is_at(m, moment, state, true) { return true }
+    let earlier = match moment {
+        .Nowhere => return true
+        .Fixed { state: tuple } => tuple
+        .Draft { copy, .. } => {
+            let .Some(tuple) = copy else { return false }
+            tuple
+        }
+    }
+    for slot in 0..p.slot_count {
+        let wanted = content(p, a, m, .Fixed(earlier), slot)
+        let found = content(p, a, m, state, slot)
+        // What replaces a variable was read where its shadow is absent, and the shadow is read where it is there.
+        if (wanted == p.absent) != (found == p.absent) { return false }
+        if !is_value(p, wanted) { continue }
+        if !is_value(p, found) { return false }
+        // Values that nothing can compare do not match, as in TLC.
+        if !((try value.equal_open(mut a, found, wanted)) is .Ok(true)) { return false }
+    }
+    true
+}

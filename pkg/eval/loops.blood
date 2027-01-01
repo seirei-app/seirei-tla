@@ -36,14 +36,25 @@ priv fn take_domain(
     next: u32
     set: value.Value
 ) -> Focus needs { value.Predicates } fails { value.Error } {
-    let bound = p.bounds[(bounds.start + next).to_u64()]
+    let sources = sources_of(p, mut a, mut m, p.bounds[(bounds.start + next).to_u64()], set)?
+    let last = m.loops.len() - 1
+    m.loops[last].sources.append_move(move sources)
+    domain(p, mut a, mut m, task, bounds, next + 1)?
+}
+
+/// The elements of `set` for each name of `bound`, or once for a pattern.
+priv fn sources_of(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    bound: Bound
+    set: value.Value
+) -> Vec<value.Elements> needs { value.Predicates } fails { value.Error } {
     m.place = place_at(p, bound.domain)
     if !a.is_enumerable(set) { fail m.refuse(.NotEnumerableBound { bound: set }) }
-    let last = m.loops.len() - 1
-    for _ in 0..(if bound.pattern { 1 } else { bound.names }) {
-        m.loops[last].sources.push(value.elements(mut a, set, .Normal)?)
-    }
-    domain(p, mut a, mut m, task, bounds, next + 1)?
+    let sources: Vec<value.Elements> = []
+    for _ in 0..(if bound.pattern { 1 } else { bound.names }) { sources.push(value.elements(mut a, set, .Normal)?) }
+    sources
 }
 
 /// Evaluates the body of the last loop for the next elements, or ends the loop.
@@ -66,14 +77,28 @@ priv fn next_round(
         m.loops.truncate(last)
         return .Return(result)
     }
-    let env = task.env
+    let env = bind_elements(p, mut a, mut m, task.env, bounds, elements)?
+    m.push(.Loop { task })?
+    .Evaluate(Task { code: body, env, lazy: task.lazy })
+}
+
+/// `env` with the names of `bounds` for one round of `elements`.
+priv fn bind_elements(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    env: value.Env
+    bounds: syntax.List<Bound>
+    elements: [value.Value]
+) -> value.Env fails { value.Error } {
+    let inner = env
     let at: u64 = 0
     for bound in p.bounds.items(bounds) {
         for _ in 0..(if bound.pattern { 1 } else { bound.names }) {
             let element = elements[at]
             at += 1
             if !bound.pattern {
-                env = a.bind(env, .Value { value: element })
+                inner = a.bind(inner, .Value { value: element })
                 continue
             }
             // TLC takes a tuple apart here only if it is written as one.
@@ -81,11 +106,10 @@ priv fn next_round(
                 m.place = bound.first
                 fail m.refuse(.PatternMismatch { element })
             }
-            for i in 0..bound.names { env = a.bind(env, .Value { value: a.item(element, i) }) }
+            for i in 0..bound.names { inner = a.bind(inner, .Value { value: a.item(element, i) }) }
         }
     }
-    m.push(.Loop { task })?
-    .Evaluate(Task { code: body, env, lazy: task.lazy })
+    inner
 }
 
 priv fn resume_loop(
@@ -112,7 +136,7 @@ priv fn resume_loop(
 }
 
 /// Starts a `CHOOSE` or a filter over `set`.
-priv fn start_search(
+priv fn start_pick(
     p: Program
     mut a: value.Arena
     mut m: Machine
@@ -123,7 +147,7 @@ priv fn start_search(
     let order: value.ElementOrder = .Written
     if code_at(p, task.code) is .Filter(index) {
         if !a.is_explicit_set(set) {
-            let scope = a.scope(task.env, m.state)
+            let scope = capture(p, mut a, mut m, task.env)
             return .Return(value.filter(mut a, set, open_number(index, task.lazy), scope)?)
         }
     } else {
@@ -131,11 +155,11 @@ priv fn start_search(
         order = .Choice
     }
     let elements = value.elements(mut a, set, order)?
-    m.searches.push(Search { elements, current: set, kept: [], bindings: a.binding_count() })
+    m.picks.push(Pick { elements, current: set, kept: [], bindings: a.binding_count() })
     next_candidate(p, mut a, mut m, task)?
 }
 
-/// Evaluates the condition of the last search for the next element, or ends the search.
+/// Evaluates the condition of the last pick for the next element, or ends the pick.
 priv fn next_candidate(
     p: Program
     mut a: value.Arena
@@ -151,9 +175,9 @@ priv fn next_candidate(
         .Choose { bound, body } => (bound, body, true)
         _ => fail m.refuse(.NotAnExpression)
     }
-    let last = m.searches.len() - 1
-    while m.searches[last].elements.next(mut a)? is .Some(element) {
-        m.searches[last].current = element
+    let last = m.picks.len() - 1
+    while m.picks[last].elements.next(mut a)? is .Some(element) {
+        m.picks[last].current = element
         let parts: Vec<value.Value> = [element]
         if bound.pattern {
             let items = value.tuple_items(mut a, element)?
@@ -165,35 +189,35 @@ priv fn next_candidate(
             if list.len() != bound.names.to_u64() { continue }
             parts = list
         }
-        m.push(.Search { task })?
+        m.push(.Pick { task })?
         return .Evaluate(Task { code: condition, env: bind_all(mut a, task.env, parts), lazy: task.lazy })
     }
     if is_choice { fail m.refuse(.NothingToChoose) }
-    let result = a.sorted_set(m.searches[last].kept)
-    m.searches.truncate(last)
+    let result = a.sorted_set(m.picks[last].kept)
+    m.picks.truncate(last)
     .Return(result)
 }
 
-priv fn resume_search(
+priv fn resume_pick(
     p: Program
     mut a: value.Arena
     mut m: Machine
     task: Task
     result: value.Value
 ) -> Focus needs { value.Predicates } fails { value.Error } {
-    let last = m.searches.len() - 1
-    a.release(m.searches[last].bindings)
-    let current = m.searches[last].current
+    let last = m.picks.len() - 1
+    a.release(m.picks[last].bindings)
+    let current = m.picks[last].current
     if code_at(p, task.code) is .Filter(index) {
         m.place = place_at(p, p.filters[index.to_u64()].condition)
         if truth(a, mut m, result, .Filter)? {
-            a.check_growth(m.searches[last].kept.len())?
-            m.searches[last].kept.push(current)
+            a.check_growth(m.picks[last].kept.len())?
+            m.picks[last].kept.push(current)
         }
     } else {
         m.place = place_at(p, task.code)
         if truth(a, mut m, result, .Body)? {
-            m.searches.truncate(last)
+            m.picks.truncate(last)
             return .Return(current)
         }
     }

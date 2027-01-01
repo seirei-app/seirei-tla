@@ -140,20 +140,20 @@ test "arguments that double in every call take no time" {
         text.push_str("Op == ENABLED P199(1, 2, u)")
         let root = "EXTENDS Naturals\nVARIABLE x\nI == INSTANCE M WITH u <- x + 1"
         let spec = resolve_modules([("Root", root), ("M", text.to_str()?)])?
-        assert printed(spec, "I!Op")? == r"I!Op == (ENABLED ((u$0') = 1))"
+        assert printed(spec, "I!Op")? == "I!Op == (enters $0 : (binds $0 : (ENABLED P199(1, 2, (u$0 | (x + 1))))))"
     }
 }
 
-test "values that double in every definition are an error and not a crash" {
+test "calls that double in every definition under ENABLED take no time" {
     provide { std.sys.MemFs } {
         let text = std.bytes.Bytes.new()
         text.push_str("VARIABLES u, v\nP0(p) == p' = 1\n")
         for i in 1..40 { text.push_str("P$i(p) == P${i - 1}(p) /\\ P${i - 1}(p)\n") }
         text.push_str("Op == ENABLED P39(u)")
-        let message = refusal([
+        let spec = resolve_modules([
             ("Root", "VARIABLE x\nINSTANCE M WITH u <- x, v <- x"), ("M", text.to_str()?),
         ])?
-        assert message.ends_with("the specification is too large")
+        assert printed(spec, "Op")? == "Op == (enters $0 : (binds $0 : (ENABLED P39((u$0 | x)))))"
     }
 }
 

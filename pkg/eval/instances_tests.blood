@@ -1,0 +1,361 @@
+// `ENABLED` and `\cdot` in the text of an instantiated module. They bind the variables of that module, and not
+// what an `INSTANCE` puts in their place. The modules in `pkg/sema/oracle/quirks/enabled` come with a version that is
+// expanded by hand.
+namespace eval
+
+fn fixture(name: str) -> Lab needs { std.sys.Fs } fails { Refused, checkout.Outside, std.sys.IoError } {
+    let path = checkout.file("pkg/sema/oracle/quirks/enabled/$name.tla")?
+    match try sema.load(path, []) {
+        .Ok(spec) => {
+            let lab = lab_of(move spec)?
+            allow_composition(mut lab.program)
+            lab
+        }
+        .Err(e) => fail Refused { message: "$e" }
+    }
+}
+
+/// The value of a definition in a state, as text.
+fn Lab.value_in(mut lab: Lab, name: str, state: [i32]) -> str fails { Refused } {
+    let now = lab.numbers(state)
+    let root = root_named(lab, name)?
+    let text = try {
+        let found = lab.evaluate(root, .Some(now))?
+        lab.print(found)?
+    } catch {
+        e => "! ${lab.message(e)}"
+    }
+    text
+}
+
+const INNER_PARTS: [str; 11] = ["E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "Argument"]
+
+test "ENABLED in an instance has the value that it has in the module itself" {
+    provide { std.sys.Host } {
+        let inner = fixture("Inner")?
+        let root = fixture("RootInstance")?
+        let expanded = fixture("RootExpanded")?
+        for x: i32 in 0..3 {
+            let instances: Vec<(str, i32, i32)> = [("Apart", x, 0), ("Same", x, x), ("Next1", x + 1, x)]
+            for (instance, u, v) in instances {
+                for part in INNER_PARTS {
+                    let wanted = inner.value_in(part, [u, v])?
+                    assert wanted == "TRUE" || wanted == "FALSE"
+                    assert root.value_in("$instance!$part", [x, 0])? == wanted
+                }
+                assert root.value_in("$instance!All", [x, 0])? == expanded.value_in(instance, [x, 0])?
+            }
+        }
+    }
+}
+
+test "a variable that the module reaches in two ways, and the state between two actions" {
+    provide { std.sys.Host } {
+        let reach = fixture("RootReach")?
+        let expanded = fixture("RootReachExpanded")?
+        let composed = fixture("RootComposed")?
+        let wanted = "<<<<FALSE, TRUE, FALSE, FALSE, FALSE>>, <<TRUE, TRUE, FALSE>>, <<TRUE, TRUE, FALSE>>>>"
+        for x: i32 in 0..3 {
+            assert reach.value_in("Reach", [x])? == wanted
+            assert expanded.value_in("Reach", [x])? == wanted
+            assert composed.value_in("Same!Composed", [x])? == "TRUE"
+        }
+    }
+}
+
+test "recursion, operators of the root and paths have the value of the expanded module" {
+    provide { std.sys.Host } {
+        let root = fixture("RootMoved")?
+        let expanded = fixture("RootMovedExpanded")?
+        for x: i32 in 0..3 {
+            // `Next1Path` ends with an ENABLED of the root over `x' + 1 = 1`, which gives `x'` no value.
+            for (found, wanted) in [
+                ("Same!Recursive", "Recursive"), ("SameOutside", "Outside"), ("SamePath", "Path"),
+                ("Next1!Recursive", "Recursive"), ("Next1Outside", "Outside"),
+            ] {
+                let value = expanded.value_in(wanted, [x, 0, 0])?
+                assert value.starts_with("<<TRUE, ")
+                assert root.value_in(found, [x])? == value
+            }
+        }
+    }
+}
+
+/// The definitions of `RootUses` that have a value, without their `Yes` and `No`. `sema` has the same list.
+const USE_CASES: [str; 27] = [
+    "Direct", "Enabled", "Operator", "Keep", "Call", "Lambda", "KeepLambda", "Passed", "Local", "TwoInstances", "Chain"
+    "InLet", "Through", "Named", "Recursion", "Twice", "Beside", "Down", "Round", "Back", "Own", "Nested", "Across"
+    "Parameters", "First", "Second", "Composed"
+]
+
+test "uses of an instance inside of each other have the values of the module expanded by hand" {
+    provide { std.sys.Host } {
+        let root = fixture("RootUses")?
+        let expanded = fixture("RootUsesExpanded")?
+        for case in USE_CASES {
+            for (name, wanted) in [("${case}Yes", "TRUE"), ("${case}No", "FALSE")] {
+                for x: i32 in 0..3 {
+                    assert expanded.value_in(name, [x, 0, 0, 0])? == wanted
+                    let found = root.value_in(name, [x])?
+                    if found != wanted { dbg("$name at $x: $found") }
+                    assert found == wanted
+                }
+            }
+        }
+        assert root.value_in("Claimed", [0])? == "TRUE"
+    }
+}
+
+/// A fixture without its first and last line, and with each `from` in it replaced by `to`.
+fn fixture_body(name: str, changes: [(str, str)]) -> str needs { std.sys.Fs }
+    fails { checkout.Outside, std.sys.IoError, std.Malformed, NotFound, Refused }
+{
+    let text = std.sys.Fs.read_text(checkout.file("pkg/sema/oracle/quirks/enabled/$name.tla")?)?
+    for (from, to) in changes {
+        if !text.contains(from) { fail Refused { message: "$name has no $from" } }
+        text = text.replace(from, to)
+    }
+    text[text.find("\n")? + 1..text.find("\n====")?].clone()
+}
+
+/// `EXTENDS` only includes the text of a module, so it is the same whether `Uses` declares its variable or extends the
+/// module that the root extends too. Then the variable stands for itself in the instance, and still has to be another
+/// one where an operator binds it.
+test "uses of an instance have the same values if the module and the root extend the one with the variable" {
+    provide { std.sys.Host } {
+        let uses = [("EXTENDS Naturals\nVARIABLE u", "EXTENDS Naturals, Shared"), ("u'", "x'"), (" u = ", " x = "), ("(u = ", "(x = "), ("WF_u", "WF_x")]
+        let roots = [("EXTENDS Naturals, TLC\nVARIABLE x", "EXTENDS Naturals, TLC, Shared"), ("I == INSTANCE Uses WITH u <- x", "I == INSTANCE Uses"), ("WITH u <- ", "WITH x <- ")]
+        let modules = [
+            ("RootUses", fixture_body("RootUses", roots)?), ("Uses", fixture_body("Uses", uses)?)
+            ("UsesOuter", fixture_body("UsesOuter", [("WITH u <- ", "WITH x <- ")])?), ("Shared", fixture_body("Shared", [])?)
+        ]
+        let root = lab(modules)?
+        allow_composition(mut root.program)
+        for case in USE_CASES {
+            for (name, wanted) in [("${case}Yes", "TRUE"), ("${case}No", "FALSE")] {
+                for x: i32 in 0..3 {
+                    let found = root.value_in(name, [x])?
+                    if found != wanted { dbg("$name at $x: $found") }
+                    assert found == wanted
+                }
+            }
+        }
+    }
+}
+
+/// The value of `E` when `x` is 1, in a module that instantiates `Inner` as `I`.
+fn instance_value(substitution: str, inner: str, expression: str) -> str fails { Refused } {
+    let root = "EXTENDS Integers\nVARIABLE x\nI == INSTANCE Inner WITH $substitution\nE == $expression"
+    let lab = lab([("M", root), ("Inner", "EXTENDS Integers\nVARIABLES u, v\n$inner")])?
+    allow_composition(mut lab.program)
+    lab.value_in("E", [1])?
+}
+
+// With `x` for both variables, a plain substitution gives `x' = 1 /\ x' = 2`.
+test "arguments that ENABLED binds belong to the module that has the ENABLED" {
+    for substitution in ["u <- x, v <- x", "u <- x + 1, v <- x", "u <- 7, v <- {x}"] {
+        for (inner, expression, wanted) in [
+            ("RECURSIVE Go(_, _)\nGo(p, n) == IF n = 0 THEN ENABLED p ELSE Go(p, n - 1)\nCan == Go(u' = 1 /\\ v' = 2, 2)", "I!Can", "TRUE"),
+            ("Op(F(_)) == ENABLED (F(u) /\\ v' = 2)", "I!Op(LAMBDA a : a' = 1)", "TRUE"),
+            ("Op(F(_)) == ENABLED (F(u) /\\ u' = 2)", "I!Op(LAMBDA a : a' = 1)", "FALSE"),
+            ("Op(F(_)) == (F(u) /\\ v' = 2) \\cdot (u = 1 /\\ v = 2)", "I!Op(LAMBDA a : a' = 1)", "TRUE"),
+            ("Op(F(_)) == (F(u) /\\ v' = 2) \\cdot (u = v)", "I!Op(LAMBDA a : a' = 1)", "FALSE"),
+            ("Ap(F(_), p) == F(p)\nCan == Ap(ENABLED, u' = 1 /\\ v' = 2)", "I!Can", "TRUE"),
+            ("Can == ENABLED (u' = 1 /\\ ENABLED (u' = 2 /\\ v' = 3) /\\ v' = 4)", "I!Can", "TRUE"),
+            ("Can == ENABLED (UNCHANGED u /\\ v' = 9)", "I!Can", "TRUE"),
+            ("Can == ENABLED <<v' = 9>>_<<u, v>>", "I!Can", "! The action formula A appearing in a WF_v(A) or SF_v(A) operator does not specify the primed value of the variable u occurring in the state formula v.\n"),
+        ] {
+            let found = instance_value(substitution, inner, expression) catch { Refused { message } => message }
+            if found != wanted { dbg("$expression: $found") }
+            assert found == wanted
+        }
+    }
+}
+
+test "an ENABLED of the root binds the variables of the root, also in an action of an instance" {
+    let inner = "A == u' = 1 /\\ v' = 2\nB == u' = 1 /\\ v' = 1"
+    assert instance_value("u <- x, v <- x", inner, "<<ENABLED I!A, ENABLED I!B>>")? == "<<FALSE, TRUE>>"
+}
+
+test "a constant definition is not taken for constant in a state with shadows" {
+    let inner = "Sum == u + v\nCan == ENABLED (u' = 5 /\\ v' = 6 /\\ Sum' = 11)\nIs == Sum"
+    assert instance_value("u <- 1, v <- 2", inner, "<<I!Is, I!Can, I!Is, I!Sum>>")? == "<<3, TRUE, 3, 3>>"
+    // The argument has the value 3 first.
+    let passed = "Sum == u + v\nTest(p) == <<p, ENABLED (u' = 5 /\\ v' = 6 /\\ p' = 11), p>>\nIs == Test(Sum)"
+    assert instance_value("u <- 1, v <- 2", passed, "I!Is")? == "<<3, TRUE, 3>>"
+    // An argument from outside of the instance has nothing to do with the variables that the instance binds.
+    let outside = "Sum == u + v\nTest(p, n) == ENABLED (u' = 5 /\\ v' = 6 /\\ p' = n)"
+    assert instance_value("u <- 1, v <- 2", outside, "<<I!Test(I!Sum, 11), I!Test(I!Sum, 3)>>")? == "<<FALSE, TRUE>>"
+}
+
+/// The values of `x` after one step of `I!Step` from 1.
+fn steps_of(substitution: str, inner: str) -> str fails { Refused } {
+    let root = "EXTENDS Integers\nVARIABLE x\nI == INSTANCE Inner WITH $substitution\nNext == I!Step"
+    let lab = lab([("M", root), ("Inner", "EXTENDS Integers\nVARIABLES u, v\n$inner")])?
+    allow_composition(mut lab.program)
+    let now = lab.numbers([1])
+    lab.successors(now)?
+}
+
+/// The states after `state` by all actions of `Next`, in their order, or the message that ends them.
+fn Lab.successors(mut lab: Lab, state: value.Value) -> str fails { Refused } {
+    let next = root_named(lab, "Next")?
+    let texts: Vec<str> = []
+    let result = try {
+        for action in lab.actions(next)? {
+            let search = next_states(lab.program, mut lab.arena, action, state)
+            while lab.next(mut search)? is .Some(found) {
+                texts.push(lab.print(found)?)
+            }
+        }
+    }
+    if result is .Err(e) { texts.push("! ${lab.message(e)}") }
+    std.text.join(texts, " ")
+}
+
+test "a composition in an instance generates next states of the root" {
+    for (inner, wanted) in [
+        ("Step == (u' = 1 /\\ v' = 2) \\cdot (u' = v /\\ UNCHANGED v)", "<<2>>"),
+        ("Step == (u' = 1 /\\ v' = 2) \\cdot (UNCHANGED u /\\ v' = v - 1)", "<<1>>"),
+        ("Step == (u' = 1 /\\ v' = 2) \\cdot (UNCHANGED <<u, v>>)", ""),
+        ("Step == (u' \\in 3..5 /\\ UNCHANGED v) \\cdot (u' = u /\\ v' = u /\\ v = 1)", "<<3>> <<4>> <<5>>"),
+    ] {
+        assert steps_of("u <- x, v <- x", inner)? == wanted
+    }
+    assert steps_of("u <- x + 1, v <- x", "Step == (u' = 9 /\\ v' = 2) \\cdot (v' = u /\\ u' = u + 1)")? == "<<9>>"
+}
+
+/// Two states between the actions can differ only in the shadows. An argument that is remembered from one of them
+/// is not known in the other, and neither is one from a state without shadows.
+test "what an argument was in one state between two actions does not hold in the next one" {
+    let middle = r"EXTENDS Integers
+VARIABLES u, v
+Op(p) == (u' \in {1, 2} /\ v' = 0) \cdot (p /\ (IF p THEN TRUE ELSE TRUE) /\ u' = u + 10 /\ v' = 0)
+Act == Op(u = 1)
+Later == Op(u = 2)
+Can == ENABLED (Op(u = 1) \cdot (u = 12 /\ u' = 0 /\ v' = 0))
+Turn(p) == (IF p THEN TRUE ELSE TRUE) /\ ((u' = 1 /\ v' = 0) \cdot (p /\ u' = u + 10 /\ v' = 0))
+Before == Turn(u = 0)"
+    for (definition, wanted) in [("Act", "<<11>>"), ("Later", "<<12>>"), ("Before", "")] {
+        let lab = lab([
+            ("Root", "EXTENDS Integers\nVARIABLES x\nI == INSTANCE M WITH u <- x, v <- 0\nNext == I!$definition"),
+            ("M", middle.clone()),
+        ])?
+        allow_composition(mut lab.program)
+        let now = lab.numbers([0])
+        let found = lab.successors(now)?
+        if found != wanted { dbg("$definition: $found") }
+        assert found == wanted
+    }
+    let lab = lab([
+        ("Root", "EXTENDS Integers\nVARIABLES x\nI == INSTANCE M WITH u <- x, v <- 0"), ("M", middle),
+    ])?
+    allow_composition(mut lab.program)
+    assert lab.value_in("I!Can", [0])? == "FALSE"
+}
+
+/// The next states of `Next` from a state, and the actions that it splits into.
+fn next_of(root: str, inner: str, state: [i32]) -> (str, str) fails { Refused } {
+    let lab = lab([("Root", "EXTENDS Integers\n$root"), ("M", "EXTENDS Integers\n$inner")])?
+    allow_composition(mut lab.program)
+    let now = lab.numbers(state)
+    let states = lab.successors(now)?
+    let names: Vec<str> = []
+    let next = root_named(lab, "Next")?
+    let split = lab.actions(next) catch { e => fail Refused { message: lab.message(e) } }
+    for action in split {
+        names.push(provide { World.Still } { print_action(lab.program, mut lab.arena, action, lab.strings) ?? "no name" })
+    }
+    (states, std.text.join(names, " "))
+}
+
+/// The state between the two actions has the `x` of `Other` and the `u` of `Step`.
+test "a use of an instance inside of another one generates next states" {
+    let inner = r"VARIABLE u
+Other == u' = 2 /\ ENABLED (u' = 3)
+Step(p, q) == (p /\ u' = 1) \cdot (q /\ u = 1 /\ u' = 5)
+Beside(p) == p /\ ENABLED (p /\ u' = 1)"
+    let root = "VARIABLE x\nI == INSTANCE M WITH u <- x"
+    for (next, wanted) in [
+        ("I!Step(I!Other, x = 2)", "<<5>>"), ("I!Step(I!Other, x = 1)", ""), ("I!Beside(I!Other)", "<<2>>")
+        ("I!Step(I!Step(I!Other, x = 2), x = 5)", "<<5>>"), ("I!Step(I!Other, TRUE) \\cdot I!Step(I!Other, x = 2)", "<<5>>")
+    ] {
+        let (found, _) = next_of("$root\nNext == $next", inner, [0])?
+        if found != wanted { dbg("$next: $found") }
+        assert found == wanted
+    }
+}
+
+/// Each `See` reads the same argument in a state of another use, or of the same use with another `x`.
+test "an argument keeps its own value in the states of several uses" {
+    let inner = r"VARIABLE u
+Has(n) == u = n /\ ENABLED (u' = 3)
+See(r, p) == ENABLED (r /\ u' = 1 /\ p')
+Out(F(_)) == LET D == u IN <<D, ENABLED (u' = 7 /\ D' = 7 /\ F(D)), D>>
+Three(p) == <<p, ENABLED (u' = 1 /\ p'), ENABLED (u' = 4 /\ p')>>"
+    let root = "VARIABLE x\nI == INSTANCE M WITH u <- x\nK == INSTANCE M WITH u <- x\nSum == x + 1"
+    for (expression, wanted) in [
+        (
+            "LET q == I!Has(2) IN <<K!See(x' = 2, q), I!See(x' = 2, q), I!See(x' = 1, q), I!See(x' = 2, q), q>>",
+            "<<TRUE, TRUE, FALSE, TRUE, FALSE>>"
+        ),
+        ("LET q == I!Has(1) IN <<I!See(x' = 2, q), q, I!See(x' = 1, q), q>>", "<<FALSE, TRUE, TRUE, TRUE>>")
+        // `D` is the `u` of `Out`, which is 7 in its state and `x` in that of `See`.
+        ("I!Out(LAMBDA d : I!See(x' = 4, d = 4))", "<<1, TRUE, 1>>"), ("I!Out(LAMBDA d : I!See(x' = 4, d = 1))", "<<1, FALSE, 1>>")
+        ("I!Out(LAMBDA d : d' = 7 /\\ I!See(x' = 4, d = 4))", "<<1, TRUE, 1>>")
+        ("<<I!See(x' = 3, Sum = 4), I!See(x' = 3, Sum = 2)>>", "<<TRUE, FALSE>>")
+    ] {
+        let lab = lab([("Root", "EXTENDS Integers\n$root\nE == $expression"), ("M", "EXTENDS Integers\n$inner")])?
+        let found = lab.value_in("E", [1])?
+        if found != wanted { dbg("$expression: $found") }
+        assert found == wanted
+    }
+}
+
+/// The sets and functions get their elements after the search, from the state between the actions that they captured.
+test "a lazy value keeps the use whose state it was made in" {
+    let inner = r"VARIABLES u, v
+Take(p) == ENABLED p
+Mid(p) == (u' = 2 /\ v' = 3 /\ p) \cdot (u' = {n \in 1..4 : n # v} /\ v' = [n \in {1, 4} |-> n + u])
+Keep(p, q) == (u' \in {7, 8} /\ v' = {n \in SUBSET {1, 2} : u \notin n} /\ p) \cdot (u' = <<u, v>> /\ v' = 0 /\ q)"
+    let root = "VARIABLES x, y\nI == INSTANCE M WITH u <- x, v <- y"
+    for (next, wanted) in [
+        ("I!Mid(TRUE)", "<<{1, 2, 4}, (1 :> 3 @@ 4 :> 6)>>")
+        ("I!Keep(TRUE, TRUE)", "<<<<7, {{}, {2}}>>, 0>> <<<<8, {{}, {2}}>>, 0>>")
+        // The set is made in the middle state for `x`, and its condition reads the `x` of the first state.
+        ("I!Mid(x' = {n \\in 1..3 : n # x}) /\\ TRUE", "<<{1, 2, 4}, (1 :> 3 @@ 4 :> 6)>>")
+        ("I!Keep(x' = {n \\in 1..3 : n # x}, x = {2, 3})", "<<<<7, {{}, {2}}>>, 0>> <<<<8, {{}, {2}}>>, 0>>")
+        ("I!Keep(x' = {n \\in 1..3 : n # x}, x = {1, 2})", "")
+    ] {
+        let (found, _) = next_of("$root\nNext == $next", inner, [1, 1])?
+        if found != wanted { dbg("$next: $found") }
+        assert found == wanted
+    }
+}
+
+/// `Inc` also has the use of `J` for a parameter, which no name of an action shows.
+test "a part that a path selects in a copy is a use of its own" {
+    let inner = r"VARIABLE u
+Inc(n) == u' = n /\ ENABLED (u' = 3)
+Any == \E n \in {1, 2} : Inc(n) \/ Inc(n + 1)
+Can == ENABLED (u' = 1 /\ u = 0)
+Alias == <<u, u>>
+Same == ENABLED (u' = 1 /\ Alias' = <<1, 1>>) /\ ENABLED (UNCHANGED Alias /\ u' = u)
+Near == LET D(n) == ENABLED (u' = n) IN D(1) /\ u = 0"
+    let root = "VARIABLE x\nOuter == <<LET J == INSTANCE M WITH u <- x, v <- x IN J!Any, 1>>\nQ == Outer!1"
+    let (states, names) = next_of("$root\nNext == Q!1!J!Any!(1)", "VARIABLE v\n$inner", [0])?
+    assert states == "<<1>> <<2>>"
+    assert names == "J!Inc(1) J!Inc(2)"
+    for (expression, wanted) in [
+        ("Q!1!J!Can", "TRUE"), ("ENABLED Q!1!J!Can!1", "TRUE"), ("ENABLED (Q!1!J!Can!1 /\\ x' = 2)", "FALSE")
+        ("Q!1!J!Same", "TRUE"), ("Q!1!J!Near", "TRUE"), ("Q!1!J!Near!:!D(1)", "TRUE")
+        ("ENABLED (Q!1!J!Near!:!D(1)!1 /\\ x' = 1)", "TRUE"), ("ENABLED (Q!1!J!Near!:!D(1)!1 /\\ x' = 2)", "FALSE")
+        // `Near!1` takes the `LET` along.
+        ("Q!1!J!Near!1", "TRUE"), ("Q!1!J!Near!1!1", "TRUE")
+    ] {
+        let lab = lab([("Root", "EXTENDS Integers\n$root\nE == $expression"), ("M", "EXTENDS Integers\nVARIABLE v\n$inner")])?
+        let found = lab.value_in("E", [0])?
+        if found != wanted { dbg("$expression: $found") }
+        assert found == wanted
+    }
+}

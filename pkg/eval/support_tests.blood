@@ -24,6 +24,7 @@ layer World.Still: World {
     }
     fn stop() { assert false }
     fn is_stopped() -> bool { false }
+    fn has_registers() -> bool { true }
     fn fact(mut a: value.Arena, name: str) -> Option<value.Value> { .None }
 }
 
@@ -72,6 +73,26 @@ fn root_named(lab: Lab, name: str) -> Root fails { Refused } {
 
 fn Lab.evaluate(mut lab: Lab, root: Root, state: Option<value.Value>) -> value.Value fails { Error } {
     provide { World.Still } { evaluate(lab.program, mut lab.arena, root, state)? }
+}
+
+fn Lab.evaluate_step(mut lab: Lab, root: Root, now: value.Value, next: value.Value) -> value.Value fails { Error } {
+    provide { World.Still } { evaluate_step(lab.program, mut lab.arena, root, now, next)? }
+}
+
+fn Lab.actions(mut lab: Lab, next: Root) -> Vec<Action> fails { Error } {
+    provide { World.Still } { actions(lab.program, mut lab.arena, next)? }
+}
+
+fn Lab.next(mut lab: Lab, mut search: Search) -> Option<value.Value> fails { Error } {
+    provide { World.Still } { search.next(lab.program, mut lab.arena)? }
+}
+
+fn Lab.print(mut lab: Lab, v: value.Value) -> str fails { Error } {
+    provide { World.Still } { print(lab.program, mut lab.arena, v, lab.strings)? }
+}
+
+fn Lab.message(mut lab: Lab, e: Error) -> str {
+    provide { World.Still } { message(lab.program, mut lab.arena, e, lab.strings) }
 }
 
 fn Lab.normalize(mut lab: Lab, v: value.Value) -> value.Value fails { Error } {

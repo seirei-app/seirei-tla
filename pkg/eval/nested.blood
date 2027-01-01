@@ -1,0 +1,114 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, evalApplImpl for ENABLED and the composition of
+// actions only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+// Searches inside of an evaluation.
+namespace eval
+
+/// What a search inside of an evaluation costs until the next one, in the terms of `value.STACK_BUDGET`. The README
+/// tells how it was measured.
+priv const SEARCH_COST: u32 = 17000
+
+/// The value of `ENABLED action`: whether a next state exists. Its variables are not those of the next state
+/// around it.
+priv fn enabled(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    action: CodeId
+    binds: syntax.List<Bind>
+) -> bool needs { Log, World } fails { value.Error } {
+    a.enter(SEARCH_COST)?
+    defer a.leave(SEARCH_COST)
+    m.look.reads.now = true
+    let now = state_of(copy_of(p, mut a, mut m, m.look.now))
+    let frames = m.frames_below + m.frames.len().to_u32()
+    let bindings = a.binding_count()
+    // TLC marks the start of an `ENABLED` in its context. It looks through one mark to see that there are no names, but
+    // not through two.
+    let is_nested = m.look.mode == .Enabled && task.env == value.Env.empty()
+    let env = if is_nested { p.occupied } else { task.env }
+    let marks = marks_of(p, a, binds, task.env)
+    let s = search_for(p, mut a, .Enabled, now, marks, frames, action, env)
+    let found = try advance(p, mut a, mut s)
+    a.release(bindings)
+    match found {
+        .Ok(answer) => answer
+        .Err(error) => fail passed_on(a, error, Use { used: .Enabled(place_at(p, action)), place: m.place })
+    }
+}
+
+/// An error from inside for the evaluation around it, where `entry` is one more call.
+priv fn passed_on(a: value.Arena, error: Error, entry: Use) -> value.Error needs { Log } {
+    if error.kind is .TooDeep { return .TooDeep }
+    let undecided = error.undecided(a)
+    let longer = error.clone()
+    add_use(mut longer, entry)
+    .Evaluator { number: Log.record(move longer), undecided }
+}
+
+/// The states that `action` can lead to from `now`, in order and with duplicates. They lack what it does not
+/// assign.
+priv fn middles_of(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    now: State
+    action: CodeId
+    env: value.Env
+    binds: syntax.List<Bind>
+    frames: u32
+) -> Vec<value.Value> needs { Log, World } fails { value.Error } {
+    if !p.composes { fail m.refuse(.NoComposition) }
+    a.enter(SEARCH_COST)?
+    defer a.leave(SEARCH_COST)
+    let start = state_of(copy_of(p, mut a, mut m, now))
+    let bindings = a.binding_count()
+    let s = search_for(p, mut a, .Next, start, marks_of(p, a, binds, env), frames, action, env)
+    let middles: Vec<value.Value> = []
+    while true {
+        match try advance(p, mut a, mut s) {
+            .Ok(true) => middles.push(s.machine.draft.freeze(p, mut a))
+            .Ok(false) => break
+            .Err(error) => {
+                a.release(bindings)
+                fail passed_on(a, error, Use { used: .Composition(place_at(p, action)), place: m.place })
+            }
+        }
+    }
+    a.release(bindings)
+    middles
+}
+
+/// The value of `first \cdot second` in a step: whether a state between them exists.
+priv fn compose_step(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    first: CodeId
+    second: CodeId
+    binds: syntax.List<Bind>
+) -> bool needs { Log, World } fails { value.Error } {
+    let frames = m.frames_below + m.frames.len().to_u32()
+    let now = m.look.now
+    let middles = middles_of(p, mut a, mut m, now, first, task.env, binds, frames)?
+    let next = state_of(copy_of(p, mut a, mut m, m.look.next))
+    m.read(value.Reads { now: true, next: true })
+    a.enter(SEARCH_COST)?
+    defer a.leave(SEARCH_COST)
+    for middle in middles {
+        let inner = new_machine(.Fixed(middle), next, frames, place_at(p, second))
+        match try run(p, mut a, mut inner, Task { code: second, env: task.env, lazy: false }) {
+            .Ok(found) => { if truth(a, mut m, found, .Composition)? { return true } }
+            .Err(error) => {
+                fail passed_on(a, error, Use { used: .Composition(place_at(p, second)), place: m.place })
+            }
+        }
+    }
+    false
+}

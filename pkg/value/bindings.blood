@@ -4,7 +4,7 @@ namespace value
 
 /// What the names in some place stand for: a list of bindings, of which the last one is the innermost.
 /// Adding a binding gives a new list and leaves the old one alone.
-@derive(Copy, Eq)
+@derive(Copy, Eq, Hash)
 pub struct Env {
     /// The place of the last binding plus one, or 0 for none.
     priv last: u32,
@@ -14,8 +14,10 @@ pub struct Env {
 @derive(Copy, Eq)
 pub enum Binding {
     Value { value: Value },
-    /// An expression that has no value yet, or whose value nobody remembered.
-    Delayed { code: u32, env: Env },
+    /// An expression without a value that holds for good. `Arena.recall` knows what it was in some states.
+    /// `shared` tells whether one value serves several uses, as for an argument. Without it, TLC evaluates
+    /// the expression again at each use.
+    Delayed { code: u32, env: Env, shared: bool },
     Operator { code: u32, env: Env },
 }
 
@@ -25,13 +27,64 @@ priv struct Bound {
     binding: Binding,
     /// Where the binding really is, if this one stands for another.
     source: Env,
+    /// The place of its memory plus one, or 0 for none.
+    memory: u32,
+}
+
+/// The value that an expression had in some states.
+@derive(Copy, Eq)
+pub struct Memory {
+    pub value: Value,
+    /// The current and the next state of that evaluation.
+    pub now: Moment,
+    pub next: Moment,
+    pub reads: Reads,
+    pub mode: Mode,
+}
+
+/// A state, or as much of it as was there at some time.
+@derive(Copy, Eq)
+pub enum Moment {
+    /// There was no state.
+    Nowhere,
+    Fixed { state: Value },
+    /// A state that gets its values one after the other, when assignment `number` was the last one. `copy` is
+    /// what it was then, if somebody may ask later. See `Arena.next_number`.
+    Draft { number: u64, copy: Option<Value> },
+}
+
+/// The states that an evaluation looked at.
+@derive(Copy, Eq)
+pub struct Reads {
+    pub now: bool,
+    pub next: bool,
+}
+
+/// How TLC evaluated something. It does not use a value in one mode that it remembered in another.
+@derive(Copy, Eq)
+pub enum Mode {
+    Plain,
+    /// Inside `ENABLED`.
+    Enabled,
+    /// Inside `'`, where TLC remembers nothing.
+    Primed,
+    /// In the next state for an `UNCHANGED` inside `ENABLED`, where it does.
+    EnabledNext,
+}
+
+/// What a binding was: the last time inside `'`, and the last time elsewhere.
+priv struct Note {
+    /// The binding, as its place plus one.
+    owner: u32,
+    primed: Option<Memory>,
+    plain: Option<Memory>,
 }
 
 pub fn Env.empty() -> Env { Env { last: 0 } }
 
 /// `env` and one more binding.
 pub fn Arena.bind(mut a: Arena, env: Env, binding: Binding) -> Env {
-    a.bound.push(Bound { outer: env, binding, source: Env.empty() })
+    a.bound.push(Bound { outer: env, binding, source: Env.empty(), memory: 0 })
     Env { last: narrow(a.bound.len()) }
 }
 
@@ -47,12 +100,13 @@ requires other != Env.empty()
     result
 }
 
-/// `env` and an expression for each of `codes`, which can all refer to each other.
-pub fn Arena.bind_together(mut a: Arena, env: Env, codes: [u32]) -> Env {
+/// `env` and an expression for each of `codes`, which can all refer to each other. `shared` is that of
+/// `Binding.Delayed`.
+pub fn Arena.bind_together(mut a: Arena, env: Env, codes: [u32], shared: bool) -> Env {
     let all = Env { last: narrow(a.bound.len() + codes.len()) }
     let result = env
     for code in codes {
-        result = a.bind(result, .Delayed { code, env: all })
+        result = a.bind(result, .Delayed { code, env: all, shared })
     }
     result
 }
@@ -73,6 +127,48 @@ requires env != Env.empty()
     a.bound[place(owner(a, env))].binding
 }
 
+/// Whether `env` has a binding that is there for TLC too. Where it evaluates an expression again at each use, it binds
+/// no name.
+pub fn Arena.has_names(a: Arena, env: Env) -> bool {
+    let at = env
+    while at != Env.empty() {
+        if !(a.binding(at) is .Delayed { shared: false, .. }) {
+            return true
+        }
+        at = a.outer(at, 1)
+    }
+    false
+}
+
+/// The scope of the last binding of `env`, a definition of a `LET`, without that `LET`, but with the definitions
+/// before it. `.None` if the binding is no such definition.
+pub fn Arena.scope_before(a: Arena, env: Env) -> Option<Env>
+requires env != Env.empty()
+{
+    let source = owner(a, env)
+    // An argument refers to a scope that was there before. A definition refers to all of its `LET`.
+    let .Delayed { env: all, .. } = a.binding(source) else { return .None }
+    if all.last < source.last { .None } else { .Some(a.outer(source, 1)) }
+}
+
+/// The bindings of `env`, which are definitions of `LET`s, on top of `base`. They become expressions that are not
+/// `shared`.
+pub fn Arena.rebind(mut a: Arena, env: Env, base: Env) -> Env {
+    if env == Env.empty() {
+        return base
+    }
+    let codes: Vec<u32> = []
+    let rest = env
+    // Those of one `LET` all see each other.
+    while rest != Env.empty() && a.binding(rest) is .Delayed { code, env: all, .. } && all == env {
+        codes.push(code)
+        rest = a.outer(rest, 1)
+    }
+    codes.reverse()
+    let under = a.rebind(rest, base)
+    a.bind_together(under, codes, false)
+}
+
 /// Replaces an expression, the last binding of `env`, by its value.
 pub fn Arena.remember(mut a: Arena, env: Env, value: Value)
 requires env != Env.empty()
@@ -81,27 +177,70 @@ requires env != Env.empty()
     a.bound[at].binding = .Value { value }
 }
 
+/// Keeps what an expression, the last binding of `env`, was in some states. It stays an expression, and the
+/// next note replaces this one. Notes of `Mode.Primed` and the others do not replace each other.
+pub fn Arena.note(mut a: Arena, env: Env, memory: Memory)
+requires env != Env.empty()
+{
+    let owner = owner(a, env)
+    if a.bound[place(owner)].memory == 0 {
+        a.notes.push(Note { owner: owner.last, primed: .None, plain: .None })
+        a.bound[place(owner)].memory = narrow(a.notes.len())
+    }
+    let at = (a.bound[place(owner)].memory - 1).to_u64()
+    if memory.mode == .Primed { a.notes[at].primed = .Some(memory) } else { a.notes[at].plain = .Some(memory) }
+}
+
+/// The last note for the last binding of `env`, of `Mode.Primed` if `primed` and else of the others.
+pub fn Arena.recall(a: Arena, env: Env, primed: bool) -> Option<Memory>
+requires env != Env.empty()
+{
+    let known = a.bound[place(owner(a, env))].memory
+    if known == 0 { return .None }
+    let at = (known - 1).to_u64()
+    if primed { a.notes[at].primed } else { a.notes[at].plain }
+}
+
+/// A number that this arena has not given before.
+pub fn Arena.next_number(mut a: Arena) -> u64 {
+    a.numbers += 1
+    a.numbers
+}
+
 /// The number of bindings in the arena, for `release`.
 pub fn Arena.binding_count(a: Arena) -> u32 { narrow(a.bound.len()) }
 
 /// Forgets the bindings that came after `binding_count` gave `count`, unless a scope may refer to them.
 /// Nothing else may use them anymore.
 pub fn Arena.release(mut a: Arena, count: u32) {
-    a.bound.truncate(std.num.max(count, a.captured).to_u64())
+    let rest = std.num.max(count, a.captured)
+    a.bound.truncate(rest.to_u64())
+    while !a.notes.is_empty() && a.notes[a.notes.len() - 1].owner > rest { a.notes.truncate(a.notes.len() - 1) }
 }
 
-/// A scope for a filtered set or a function that is not built yet: `env`, and the state if there is one.
-/// The arena keeps its bindings.
-pub fn Arena.scope(mut a: Arena, env: Env, state: Option<Value>) -> Value {
-    a.captured = narrow(a.bound.len())
-    let last = a.int(env.last.to_i32())
-    if state is .Some(value) { a.tuple([last, value]) } else { a.tuple([last]) }
+/// Keeps all bindings that are there now, for an evaluator that refers to them from outside of the arena.
+pub fn Arena.keep_bindings(mut a: Arena) { a.captured = narrow(a.bound.len()) }
+
+/// A scope for a filtered set or a function that is not built yet: `env`, and the current and the next state
+/// as far as they are there. The arena keeps its bindings.
+pub fn Arena.scope(mut a: Arena, env: Env, now: Option<Value>, next: Option<Value>) -> Value {
+    a.keep_bindings()
+    let nothing = a.bool(false)
+    let items: Vec<Value> = [a.int(env.last.to_i32())]
+    if now.is_some() || next.is_some() { items.push(now ?? nothing) }
+    if next is .Some(state) { items.push(state) }
+    a.tuple(items)
 }
 
 /// What `Arena.scope` put in a scope.
-pub fn Arena.open_scope(a: Arena, scope: Value) -> (Env, Option<Value>) {
+pub fn Arena.open_scope(a: Arena, scope: Value) -> (Env, Option<Value>, Option<Value>) {
     let env = Env { last: (as_integer(a, a.item(scope, 0)) ?? 0).to_u32() }
-    (env, if a.view(scope) is .Tuple { len: 2 } { .Some(a.item(scope, 1)) } else { .None })
+    (env, captured_state(a, scope, 1), captured_state(a, scope, 2))
+}
+
+priv fn captured_state(a: Arena, scope: Value, i: u32) -> Option<Value> {
+    let .Tuple { len } = a.view(scope) else { return .None }
+    if i >= len || a.item(scope, i) == a.bool(false) { .None } else { .Some(a.item(scope, i)) }
 }
 
 priv fn place(env: Env) -> u64
@@ -121,7 +260,7 @@ pub fn Arena.give_up(mut a: Arena, env: Env)
 requires env != Env.empty()
 {
     let at = place(owner(a, env))
-    if a.bound[at].binding is .Delayed { code, env: inner } {
+    if a.bound[at].binding is .Delayed { code, env: inner, .. } {
         a.bound[at].binding = .Operator { code, env: inner }
     }
 }

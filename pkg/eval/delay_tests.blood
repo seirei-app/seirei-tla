@@ -115,8 +115,8 @@ test "only definitions of the constant level are remembered" {
             let spec = sema.load("$folder/${entry.name.replace(".cfg", ".tla")}", [])?
             let lab = lab_of(move spec)?
             for code in lab.program.codes {
-                let .Definition { operator, memo: .Some(_) } = code else { continue }
-                assert lab.spec.levels_of(sema.Definition.Id { index: operator }).level == .Constant
+                let .Definition { callee, memo: .Some(_), .. } = code else { continue }
+                assert lab.spec.levels_of(sema.Definition.Id { index: callee.operator }).level == .Constant
                 remembered += 1
             }
         }

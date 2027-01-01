@@ -1,0 +1,308 @@
+variables	x	y
+action	1	Argument		line 23, col 13 to line 23, col 34 of module NextLazy
+action	2	ArgumentPrimed		line 24, col 19 to line 24, col 51 of module NextLazy
+action	3	ArgumentPrimedLast		line 25, col 23 to line 25, col 50 of module NextLazy
+action	4	ActionTwice		line 26, col 16 to line 26, col 42 of module NextLazy
+action	5	ConditionTwice		line 27, col 19 to line 27, col 54 of module NextLazy
+action	6	MixedTwice		line 28, col 15 to line 28, col 50 of module NextLazy
+action	7	ConditionAndAction		line 29, col 23 to line 29, col 58 of module NextLazy
+action	8	Cached		line 30, col 20 to line 30, col 32 of module NextLazy
+action	9	Cached		line 31, col 25 to line 31, col 37 of module NextLazy
+action	10	NotNeeded		line 32, col 14 to line 32, col 52 of module NextLazy
+action	11	InBothStates		line 33, col 31 to line 33, col 51 of module NextLazy
+action	12	LetNext		line 34, col 31 to line 34, col 69 of module NextLazy
+action	13	LetOld		line 35, col 29 to line 35, col 72 of module NextLazy
+action	14	LetAction		line 36, col 33 to line 36, col 48 of module NextLazy
+action	15	LetActionOr		line 37, col 35 to line 37, col 76 of module NextLazy
+action	16	LetNested		line 40, col 33 to line 40, col 47 of module NextLazy
+action	17	LetShadowsState		line 41, col 57 to line 41, col 88 of module NextLazy
+action	18	LetShadowsState		line 41, col 57 to line 41, col 88 of module NextLazy
+action	19	ReadLater		line 42, col 14 to line 42, col 39 of module NextLazy
+action	20	Chain		line 43, col 10 to line 43, col 28 of module NextLazy
+action	21	Swap		line 44, col 12 to line 44, col 21 of module NextLazy
+action	22	Swap		line 45, col 31 to line 45, col 40 of module NextLazy
+action	23	CachedInLoop		line 46, col 56 to line 46, col 81 of module NextLazy
+action	24	CachedInLoop		line 46, col 56 to line 46, col 81 of module NextLazy
+action	25	CachedInLoop		line 46, col 56 to line 46, col 81 of module NextLazy
+action	26	CachedBeforePrime		line 47, col 40 to line 47, col 81 of module NextLazy
+state	1	0	0
+init	1
+state	2	2	0
+init	2
+state	3	4	0
+init	3
+next	1	1	3
+next	1	2	1
+next	1	2	2
+next	1	2	3
+next	1	3	1
+next	1	3	2
+next	1	3	3
+next	1	4	2
+next	1	7	2
+next	1	7	2
+next	1	8	2
+next	1	10	1
+next	1	11	1
+next	1	12	1
+state	4	2	2
+next	1	12	4
+next	1	13	1
+next	1	14	1
+state	5	0	2
+next	1	15	5
+next	1	15	2
+next	1	16	2
+next	1	17	4
+next	1	18	5
+next	1	19	1
+state	6	2	4
+next	1	19	6
+next	1	20	6
+next	1	21	1
+next	1	22	1
+next	1	23	1
+next	2	2	1
+next	2	2	2
+next	2	2	3
+next	2	3	1
+next	2	3	2
+next	2	3	3
+next	2	4	2
+next	2	5	1
+next	2	6	3
+next	2	10	1
+next	2	11	2
+next	2	12	1
+next	2	12	4
+next	2	13	1
+next	2	13	2
+next	2	14	1
+next	2	15	5
+next	2	15	2
+next	2	16	2
+next	2	17	4
+next	2	18	5
+next	2	19	1
+next	2	19	6
+next	2	21	5
+next	2	22	5
+next	2	23	1
+next	2	24	2
+next	2	26	1
+next	3	1	1
+next	3	2	1
+next	3	2	2
+next	3	2	3
+next	3	3	1
+next	3	3	2
+next	3	3	3
+next	3	4	2
+next	3	10	1
+next	3	11	3
+next	3	12	1
+next	3	12	4
+next	3	13	1
+next	3	13	2
+next	3	13	3
+next	3	14	1
+next	3	15	5
+next	3	15	2
+next	3	16	2
+next	3	17	4
+next	3	18	5
+next	3	19	1
+next	3	19	6
+state	7	0	4
+next	3	21	7
+next	3	22	7
+next	3	23	1
+next	3	24	2
+next	3	25	3
+next	3	26	1
+next	3	26	2
+next	4	2	5
+next	4	2	4
+state	8	4	2
+next	4	2	8
+next	4	3	1
+next	4	3	2
+next	4	3	3
+next	4	4	4
+next	4	5	5
+next	4	6	8
+next	4	10	5
+next	4	11	4
+next	4	12	1
+next	4	12	4
+next	4	13	1
+next	4	13	2
+next	4	14	1
+next	4	15	5
+next	4	15	2
+next	4	16	2
+next	4	17	4
+next	4	18	5
+next	4	19	1
+next	4	19	6
+next	4	21	4
+next	4	22	4
+next	4	23	1
+next	4	24	2
+next	4	25	3
+next	4	26	1
+next	4	26	2
+next	5	1	8
+next	5	2	5
+next	5	2	4
+next	5	2	8
+next	5	3	1
+next	5	3	2
+next	5	3	3
+next	5	4	4
+next	5	7	4
+next	5	7	4
+next	5	8	4
+next	5	10	5
+next	5	11	5
+next	5	12	1
+next	5	12	4
+next	5	13	1
+next	5	14	1
+next	5	15	5
+next	5	15	2
+next	5	16	2
+next	5	17	4
+next	5	18	5
+next	5	19	1
+next	5	19	6
+next	5	20	6
+next	5	21	2
+next	5	22	2
+next	5	23	1
+next	5	24	2
+next	5	26	1
+next	6	2	7
+next	6	2	6
+state	9	4	4
+next	6	2	9
+next	6	3	1
+next	6	3	2
+next	6	3	3
+next	6	4	6
+next	6	5	7
+next	6	6	9
+next	6	10	7
+next	6	11	6
+next	6	12	1
+next	6	12	4
+next	6	13	1
+next	6	13	2
+next	6	14	1
+next	6	15	5
+next	6	15	2
+next	6	16	2
+next	6	17	4
+next	6	18	5
+next	6	19	1
+next	6	19	6
+next	6	21	8
+next	6	22	8
+next	6	23	1
+next	6	24	2
+next	6	25	3
+next	6	26	1
+next	6	26	2
+next	7	1	9
+next	7	2	7
+next	7	2	6
+next	7	2	9
+next	7	3	1
+next	7	3	2
+next	7	3	3
+next	7	4	6
+next	7	7	6
+next	7	7	6
+next	7	8	6
+next	7	10	7
+next	7	11	7
+next	7	12	1
+next	7	12	4
+next	7	13	1
+next	7	14	1
+next	7	15	5
+next	7	15	2
+next	7	16	2
+next	7	17	4
+next	7	18	5
+next	7	19	1
+next	7	19	6
+next	7	20	6
+next	7	21	3
+next	7	22	3
+next	7	23	1
+next	7	24	2
+next	7	25	3
+next	7	26	1
+next	7	26	2
+next	8	1	5
+next	8	2	5
+next	8	2	4
+next	8	2	8
+next	8	3	1
+next	8	3	2
+next	8	3	3
+next	8	4	4
+next	8	10	5
+next	8	11	8
+next	8	12	1
+next	8	12	4
+next	8	13	1
+next	8	13	2
+next	8	13	3
+next	8	14	1
+next	8	15	5
+next	8	15	2
+next	8	16	2
+next	8	17	4
+next	8	18	5
+next	8	19	1
+next	8	19	6
+next	8	21	6
+next	8	22	6
+next	8	23	1
+next	8	24	2
+next	8	25	3
+next	8	26	1
+next	8	26	2
+next	9	1	7
+next	9	2	7
+next	9	2	6
+next	9	2	9
+next	9	3	1
+next	9	3	2
+next	9	3	3
+next	9	4	6
+next	9	10	7
+next	9	11	9
+next	9	12	1
+next	9	12	4
+next	9	13	1
+next	9	13	2
+next	9	13	3
+next	9	14	1
+next	9	15	5
+next	9	15	2
+next	9	16	2
+next	9	17	4
+next	9	18	5
+next	9	19	1
+next	9	19	6
+next	9	21	9
+next	9	22	9
+next	9	23	1
+next	9	24	2
+next	9	25	3
+next	9	26	1
+next	9	26	2
+status	0

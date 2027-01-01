@@ -1,0 +1,418 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/Tool.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/ActionItemList.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, getInitStates, getNextStates and enabled only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace eval
+
+/// Generates the states that an initial predicate or an action allows, one at a time and in TLC's order, with
+/// its duplicates. An error comes after the states before it.
+///
+/// It goes through the formula and gives a variable its value at the first `x = e`, `x \in S` or `UNCHANGED x`
+/// that mentions it. What still has to hold is a list of goals. Where the formula has alternatives, the search
+/// keeps a choice, and returns to it after each state and each goal that fails.
+pub struct Search {
+    priv phase: Phase
+    /// It evaluates the expressions in the formula, and its draft is the state that the search assigns.
+    priv machine: Machine
+    /// The frames of the machines that wait for this search.
+    priv frames_below: u32
+    /// The lists of goals share their ends, so a goal knows the index of the next one.
+    priv goals: Vec<Goal>
+    priv choices: Vec<Choice>
+    /// What the last choices with such options have left.
+    priv wheels: Vec<value.Wheels>
+    priv elements: Vec<value.Elements>
+    priv middles: Vec<Vec<value.Value>>
+    /// The definitions and functions that the goals come from.
+    priv entries: Vec<Entry>
+    priv step: Step
+    /// The entries around the goal that the search looked at last.
+    priv at: Link
+    /// The name of the action, if messages mention it.
+    priv action: Option<str>
+    /// How many bindings there were before the search, and when it gave its last state.
+    priv first_binding: u32
+    priv last_binding: u32
+}
+
+/// The index of a goal or an entry plus one, or 0 for none.
+@derive(Copy, Eq)
+priv struct Link { priv number: u32 }
+
+priv const END: Link = Link { number: 0 }
+
+/// Something that has to hold.
+@derive(Copy)
+priv struct Goal {
+    priv kind: Goal.Kind
+    priv code: CodeId
+    priv env: value.Env
+    /// Its current state.
+    priv now: State
+    priv entry: Link
+    priv next: Link
+}
+
+@derive(Copy, Eq)
+priv enum Goal.Kind {
+    Holds
+    /// The value of `code` is the same in the current and the next state.
+    Unchanged
+    Changed
+}
+
+/// The body of something that has a name. `target` is none for an argument and a definition of a `LET`, which
+/// calls do not show.
+@derive(Copy)
+priv struct Entry {
+    priv target: Option<Use.Target>
+    priv place: CodeId
+    priv outer: Link
+    priv depth: u32
+}
+
+@derive(Copy)
+priv enum Step {
+    /// Looks into the formula of the goal.
+    Expand(Goal)
+    /// Goes on with the goals from here on.
+    Continue(Link)
+    /// Returns to the last choice.
+    Retry
+    Done
+}
+
+/// A place to return to, where everything that came after it is taken back.
+priv struct Choice {
+    priv options: Options
+    priv at: Link
+    priv goals: u64
+    priv entries: u64
+    priv assignments: u64
+    priv bindings: u32
+}
+
+@derive(Copy)
+priv enum Options {
+    /// The items of a disjunction from `next` on. `goal` is the disjunction.
+    Items { goal: Goal, items: syntax.List<CodeId>, next: u32 }
+    Last(Goal)
+    /// A round of the last `wheels` for the `\E` of `goal`.
+    Rounds(Goal)
+    /// A value of the last `elements` for the variable in `slot`.
+    Values { slot: u32, next: Link }
+    /// A state between `A` and `B`, where `goal` is `B`.
+    Middles { goal: Goal, next: u64 }
+}
+
+priv fn new_search(
+    p: Program
+    mut a: value.Arena
+    phase: Phase
+    now: State
+    marks: [Mark]
+    frames_below: u32
+    place: sema.Place
+) -> Search {
+    let machine = match phase {
+        .Initial => new_machine(.Draft, .Nowhere, frames_below, place)
+        _ => new_machine(now, .Draft, frames_below, place)
+    }
+    machine.draft = new_draft(p, mut a, marks)
+    Search {
+        phase, machine, frames_below, goals: [], choices: [], wheels: [], elements: [], middles: [], entries: []
+        step: .Done, at: END, action: .None
+        first_binding: a.binding_count(), last_binding: a.binding_count()
+    }
+}
+
+/// A search that starts with `code`. `now` is its current state, which an initial predicate does not have.
+priv fn search_for(
+    p: Program
+    mut a: value.Arena
+    phase: Phase
+    now: State
+    marks: [Mark]
+    frames_below: u32
+    code: CodeId
+    env: value.Env
+) -> Search {
+    let s = new_search(p, mut a, phase, now, marks, frames_below, place_at(p, code))
+    s.step = .Expand(Goal { kind: .Holds, code, env, now: s.machine.look.now, entry: END, next: END })
+    s
+}
+
+/// The states that satisfy all of `init`. A state is a tuple as in `evaluate`.
+pub fn initial_states(program: Program, mut a: value.Arena, init: [Root]) -> Search fails { Error } {
+    let s = new_search(program, mut a, .Initial, .Draft, [], 0, program.places[0])
+    let next = END
+    for i in 0..init.len() {
+        let (code, env) = start_of(program, a, init[init.len() - 1 - i])?
+        next = s.add_goal(Goal { kind: .Holds, code, env, now: .Draft, entry: END, next })
+    }
+    // TLC looks into the first one even if there is nothing to assign.
+    if next != END { s.step = .Expand(s.goals[s.goals.len() - 1]) }
+    s
+}
+
+/// The next state, or none at the end. After an error there is no other state, unless the error is `Incomplete`.
+pub fn Search.next(
+    mut s: Search
+    program: Program
+    mut a: value.Arena
+) -> Option<value.Value> needs { World } fails { Error } {
+    // The bindings of another search that has not ended are above those of this one. They have to stay, because this
+    // one releases what comes after its own.
+    if a.binding_count() != s.last_binding { a.keep_bindings() }
+    let result = provide { Log.Live } { try advance(program, mut a, mut s) }
+    if !(result is .Ok(true)) { a.release(s.first_binding) }
+    s.last_binding = a.binding_count()
+    let found = match result {
+        .Ok(answer) => answer
+        .Err(error) => fail Error { phase: .Some(s.phase), ..error }
+    }
+    if !found { return .None }
+    let state = s.machine.draft.freeze(program, mut a)
+    if s.machine.draft.missing > 0 { fail incomplete(program, s, state) }
+    .Some(state)
+}
+
+priv fn incomplete(p: Program, s: Search, state: value.Value) -> Error {
+    let missing: Vec<str> = []
+    for slot in 0..p.variable_count.to_u64() {
+        if s.machine.draft.slots[slot] == p.unassigned { missing.push(slot_name(p, slot)) }
+    }
+    missing.sort()
+    let kind = Error.Kind.Incomplete { phase: s.phase, action: s.action.clone(), state, missing }
+    placeless(kind)
+}
+
+/// Goes on until every goal holds. Then the draft is a solution. It gives false if there is no other one.
+priv fn advance(p: Program, mut a: value.Arena, mut s: Search) -> bool needs { Log, World } fails { Error } {
+    while true {
+        if s.step is .Done { return false }
+        if s.step is .Continue(next) && next == END {
+            s.step = .Retry
+            return true
+        }
+        let frames = s.frames()
+        let taken = provide { Live(p, frames) } { try take_step(p, mut a, mut s) }
+        match taken {
+            .Ok(next) => s.step = next
+            .Err(error) => {
+                let failure = error.clone()
+                add_entries(p, s, mut failure)
+                s.step = .Done
+                fail failure
+            }
+        }
+    }
+    false
+}
+
+priv fn take_step(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+) -> Step needs { Log, value.Predicates, World } fails { Error } {
+    match s.step {
+        .Expand(goal) => {
+            s.at = goal.entry
+            match goal.kind {
+                .Holds => expand(p, mut a, mut s, goal)?
+                .Unchanged => expand_unchanged(p, mut a, mut s, goal)?
+                .Changed => compare_goal(p, mut a, mut s, goal)?
+            }
+        }
+        .Continue(next) => {
+            let goal = s.goals[(next.number - 1).to_u64()]
+            // TLC only evaluates what is left once every variable has a value. So a disjunction gives one state then.
+            let is_assigned = s.phase != .Enabled && s.machine.draft.missing == 0
+            if !is_assigned || goal.kind != .Holds { return .Expand(goal) }
+            s.at = goal.entry
+            settle_by_value(p, mut a, mut s, goal)?
+        }
+        .Retry => retry(p, mut a, mut s)?
+        .Done => .Done
+    }
+}
+
+/// Takes the next option of the last choice.
+priv fn retry(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+) -> Step needs { Log, value.Predicates, World } fails { Error } {
+    if s.choices.is_empty() { return .Done }
+    let last = s.choices.len() - 1
+    s.goals.truncate(s.choices[last].goals)
+    s.entries.truncate(s.choices[last].entries)
+    s.at = s.choices[last].at
+    s.machine.draft.undo(p, s.choices[last].assignments)
+    a.release(s.choices[last].bindings)
+    match s.choices[last].options {
+        .Last(goal) => {
+            s.choices.truncate(last)
+            .Expand(goal)
+        }
+        .Items { goal, items, next } => {
+            if next + 1 == items.count {
+                s.choices.truncate(last)
+            } else {
+                s.choices[last].options = .Items { goal, items, next: next + 1 }
+            }
+            .Expand(Goal { code: item_at(p, items, next), ..goal })
+        }
+        .Rounds(goal) => {
+            let .Some(env) = next_scope(p, mut a, mut s, goal)? else {
+                s.wheels.truncate(s.wheels.len() - 1)
+                s.choices.truncate(last)
+                return .Retry
+            }
+            let .Quantified { body, .. } = code_at(p, goal.code) else { return .Retry }
+            .Expand(Goal { code: body, env, ..goal })
+        }
+        .Values { slot, next } => {
+            let top = s.elements.len() - 1
+            let taken = try s.elements[top].next(mut a)
+            let .Some(element) = s.checked(p, mut a, taken)? else {
+                s.elements.truncate(top)
+                s.choices.truncate(last)
+                return .Retry
+            }
+            s.machine.draft.assign(mut a, slot, element)
+            .Continue(next)
+        }
+        .Middles { goal, next } => {
+            let top = s.middles.len() - 1
+            if next == s.middles[top].len() {
+                s.middles.truncate(top)
+                s.choices.truncate(last)
+                return .Retry
+            }
+            s.choices[last].options = .Middles { goal, next: next + 1 }
+            .Expand(Goal { now: .Fixed(s.middles[top][next]), ..goal })
+        }
+    }
+}
+
+/// The scope of the next round of the last wheels, for the quantifier of `goal`.
+priv fn next_scope(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+    goal: Goal
+) -> Option<value.Env> needs { Log, value.Predicates, World } fails { Error } {
+    let .Quantified { bounds, .. } = code_at(p, goal.code) else { return .None }
+    s.machine.place = place_at(p, goal.code)
+    let top = s.wheels.len() - 1
+    let taken = try s.wheels[top].next(mut a)
+    let .Some(elements) = s.checked(p, mut a, taken)? else { return .None }
+    let bound = try bind_elements(p, mut a, mut s.machine, goal.env, bounds, elements)
+    .Some(s.checked(p, mut a, bound)?)
+}
+
+fn Search.add_goal(mut s: Search, goal: Goal) -> Link {
+    s.goals.push(goal)
+    Link { number: s.goals.len().to_u32() }
+}
+
+/// Keeps `options` for later. The choice comes back to what is there now.
+fn Search.choose(mut s: Search, a: value.Arena, options: Options) {
+    s.choices.push(Choice {
+        options
+        at: s.at
+        goals: s.goals.len()
+        entries: s.entries.len()
+        assignments: s.machine.draft.trail.len()
+        bindings: a.binding_count()
+    })
+}
+
+/// The entry for the body of `target`, which the goal uses.
+fn Search.enter(mut s: Search, goal: Goal, target: Option<Use.Target>) -> Link fails { Error } {
+    let depth = s.depth(goal.entry) + 1
+    if s.frames_below + depth >= MAX_FRAMES { fail refuse(.TooDeep, s.machine.place) }
+    s.entries.push(Entry { target, place: goal.code, outer: goal.entry, depth })
+    Link { number: s.entries.len().to_u32() }
+}
+
+fn Search.depth(s: Search, entry: Link) -> u32 {
+    if entry == END { 0 } else { s.entries[(entry.number - 1).to_u64()].depth }
+}
+
+/// The frames that an evaluation in the current goal comes on top of.
+fn Search.frames(s: Search) -> u32 { s.frames_below + s.depth(s.at) }
+
+priv fn add_entries(p: Program, s: Search, mut error: Error) {
+    let at = s.at
+    while at != END {
+        let entry = s.entries[(at.number - 1).to_u64()]
+        if entry.target is .Some(used) { add_use(mut error, Use { used, place: place_at(p, entry.place) }) }
+        at = entry.outer
+    }
+}
+
+/// The value in `result`, or the whole error for a failure at the place of the machine.
+fn Search.checked<T>(
+    mut s: Search
+    p: Program
+    mut a: value.Arena
+    move result: Result<T, value.Error>
+) -> T needs { Log, World } fails { Error } {
+    match move result {
+        .Ok(found) => found
+        .Err(e) => fail reported_failure(p, mut a, mut s.machine, e)
+    }
+}
+
+/// The value of a part of `goal` in its states.
+priv fn part_value(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+    goal: Goal
+    code: CodeId
+    lazy: bool
+) -> value.Value needs { Log, World } fails { Error } {
+    s.look_at_goal(goal)
+    run(p, mut a, mut s.machine, Task { code, env: goal.env, lazy })?
+}
+
+/// Makes the states of `goal` those of the machine.
+fn Search.look_at_goal(mut s: Search, goal: Goal) {
+    let next: State = if s.phase == .Initial { .Nowhere } else { .Draft }
+    let mode: value.Mode = if s.phase == .Enabled { .Enabled } else { .Plain }
+    s.look(goal.now, next, mode)
+}
+
+fn Search.look(mut s: Search, now: State, next: State, mode: value.Mode) {
+    s.machine.look = Look { now, next, mode, reads: NOTHING_READ }
+    s.machine.frames_below = s.frames()
+}
+
+/// Goes on if the value of the goal is true.
+priv fn settle_by_value(
+    p: Program
+    mut a: value.Arena
+    mut s: Search
+    goal: Goal
+) -> Step needs { Log, World } fails { Error } {
+    let found = part_value(p, mut a, mut s, goal, goal.code, false)?
+    settle(p, a, s, goal, found)?
+}
+
+/// Goes on if `found`, the value of the goal, is true.
+priv fn settle(p: Program, a: value.Arena, s: Search, goal: Goal, found: value.Value) -> Step fails { Error } {
+    let .Bool { value: answer } = a.view(found) else { fail mistaken(p, s, goal.code, .NotABoolean { found }) }
+    after(goal, answer)
+}
+
+priv fn after(goal: Goal, holds: bool) -> Step { if holds { .Continue(goal.next) } else { .Retry } }
+
+priv fn mistaken(p: Program, s: Search, code: CodeId, move mistake: Mistake) -> Error {
+    refuse(.NoFormula { phase: s.phase, mistake: move mistake }, place_at(p, code))
+}

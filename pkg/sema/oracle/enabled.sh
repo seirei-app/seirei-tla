@@ -30,6 +30,12 @@ wait
 evaluate RootReach &
 evaluate RootReachExpanded &
 wait
+evaluate RootMoved &
+evaluate RootMovedExpanded &
+wait
+evaluate RootUses &
+evaluate RootUsesExpanded &
+wait
 
 compare() {
   for name in "$1" "$2"; do
@@ -50,6 +56,37 @@ expect RootComposed '"<<\"Composed\", 0, FALSE>>"
 expect RootComposedExpanded '"<<\"Composed\", 0, TRUE>>"
 "<<\"Composed\", 1, TRUE>>"
 "<<\"Composed\", 2, TRUE>>"'
+recursive='<<TRUE, FALSE, TRUE, FALSE>>'
+outside='<<TRUE, FALSE, TRUE, FALSE, TRUE, FALSE, TRUE>>'
+path='<<TRUE, FALSE, TRUE, FALSE, FALSE>>'
+expect RootMovedExpanded "$(for x in 0 1 2; do
+  echo "\"<<\\\"Moved\\\", $x, $recursive, $outside, $path>>\""; done)"
+recursive='<<TRUE, TRUE, FALSE, FALSE>>'
+outside='<<TRUE, FALSE, FALSE, FALSE, FALSE, FALSE, TRUE>>'
+path='<<TRUE, FALSE, FALSE, FALSE, FALSE>>'
+expect RootMoved "$(for x in 0 1 2; do
+  echo "\"<<\\\"Same\\\", $x, $recursive, $outside, $path>>\""; done)"
+
+# What the checker prints for the definitions in the tuple of $module: a Yes is true and a No is false, but the ones in
+# the arguments are false.
+uses() {
+  wrong=" $* "
+  tr '\n' ' ' < "$modules/$module.tla" | sed 's/.*"Uses", x, *//; s/>>)).*//; s/,/ /g' | tr -s ' ' '\n' | grep . |
+    while read -r name; do
+      value=TRUE
+      case $name in *No) value=FALSE ;; esac
+      case $wrong in *" $name "*) value=FALSE ;; esac
+      printf ', %s' "$value"
+    done
+}
+module=RootUsesExpanded
+expect RootUsesExpanded "$(for x in 0 1 2; do
+  # FairYes needs a step that changes u, and u is 1 already.
+  echo "\"<<\\\"Uses\\\", $x$(uses "$([ "$x" -ne 1 ] || echo FairYes)")>>\""; done)"
+module=RootUses
+expect RootUses "$(for x in 0 1 2; do
+  echo "\"<<\\\"Uses\\\", $x$(uses BackYes FirstYes SecondYes)>>\""; done)"
 [ -e "$out/RootArgument/failed" ] && grep -q "the identifier x is either undefined" "$out/RootArgument/output" || {
   echo "RootArgument no longer fails" >&2; exit 1; }
-echo "As on record, the checker answers FALSE for RootComposed and cannot evaluate RootArgument."
+echo "As on record, the checker has other values for RootComposed, RootMoved and RootUses, and cannot evaluate"
+echo "RootArgument. In RootUsesExpanded, each use of an instance has the values that it must have."

@@ -1,0 +1,139 @@
+variables	x	y	step
+action	1	Plain		line 11, col 10 to line 11, col 53 of module EffectOnce
+action	2	Plain		line 11, col 10 to line 11, col 53 of module EffectOnce
+action	3	Inside		line 13, col 11 to line 13, col 65 of module EffectOnce
+action	4	InLet		line 14, col 10 to line 14, col 67 of module EffectOnce
+action	5	OfLet		line 15, col 10 to line 15, col 81 of module EffectOnce
+action	6	LetOnce		line 16, col 12 to line 16, col 74 of module EffectOnce
+action	7	Parameter	(3)	line 17, col 17 to line 17, col 60 of module EffectOnce
+action	8	Argument		line 18, col 13 to line 18, col 41 of module EffectOnce
+action	9	Bound		line 19, col 26 to line 19, col 69 of module EffectOnce
+action	10	Bound		line 19, col 26 to line 19, col 69 of module EffectOnce
+action	11	InValue		line 20, col 12 to line 20, col 83 of module EffectOnce
+action	12	Varying		line 21, col 12 to line 21, col 64 of module EffectOnce
+action	13	Enables		line 22, col 12 to line 22, col 77 of module EffectOnce
+action	14	EnablesLet		line 23, col 15 to line 23, col 94 of module EffectOnce
+action	15	EnablesTwice		line 24, col 17 to line 24, col 92 of module EffectOnce
+action	16	InInstance		line 25, col 15 to line 25, col 51 of module EffectOnce
+action	17	InstanceEnables		line 26, col 20 to line 26, col 59 of module EffectOnce
+action	18	ListsSet		line 27, col 13 to line 27, col 75 of module EffectOnce
+action	19	Primed		line 28, col 11 to line 28, col 45 of module EffectOnce
+action	20	LetBound		line 29, col 13 to line 29, col 86 of module EffectOnce
+action	21	LetNested		line 30, col 14 to line 30, col 129 of module EffectOnce
+action	22	LetFree		line 31, col 12 to line 31, col 116 of module EffectOnce
+action	23	LetValue		line 32, col 13 to line 32, col 100 of module EffectOnce
+action	24	LetUnchanged		line 33, col 17 to line 33, col 121 of module EffectOnce
+action	25	FirstName		line 34, col 14 to line 34, col 92 of module EffectOnce
+action	26	SecondName		line 35, col 15 to line 35, col 95 of module EffectOnce
+action	27	EnablesFirst		line 36, col 17 to line 36, col 96 of module EffectOnce
+action	28	EnablesSecond		line 37, col 18 to line 37, col 104 of module EffectOnce
+action	29	Plain		line 11, col 10 to line 11, col 53 of module EffectOnce
+action	30	Plain		line 11, col 10 to line 11, col 53 of module EffectOnce
+action	31	Inside		line 13, col 11 to line 13, col 65 of module EffectOnce
+action	32	InLet		line 14, col 10 to line 14, col 67 of module EffectOnce
+action	33	OfLet		line 15, col 10 to line 15, col 81 of module EffectOnce
+action	34	LetOnce		line 16, col 12 to line 16, col 74 of module EffectOnce
+action	35	Parameter	(3)	line 17, col 17 to line 17, col 60 of module EffectOnce
+action	36	Argument		line 18, col 13 to line 18, col 41 of module EffectOnce
+action	37	Bound		line 19, col 26 to line 19, col 69 of module EffectOnce
+action	38	Bound		line 19, col 26 to line 19, col 69 of module EffectOnce
+action	39	InValue		line 20, col 12 to line 20, col 83 of module EffectOnce
+action	40	Varying		line 21, col 12 to line 21, col 64 of module EffectOnce
+action	41	Enables		line 22, col 12 to line 22, col 77 of module EffectOnce
+action	42	EnablesLet		line 23, col 15 to line 23, col 94 of module EffectOnce
+action	43	EnablesTwice		line 24, col 17 to line 24, col 92 of module EffectOnce
+action	44	InInstance		line 25, col 15 to line 25, col 51 of module EffectOnce
+action	45	InstanceEnables		line 26, col 20 to line 26, col 59 of module EffectOnce
+action	46	ListsSet		line 27, col 13 to line 27, col 75 of module EffectOnce
+action	47	Primed		line 28, col 11 to line 28, col 45 of module EffectOnce
+action	48	LetBound		line 29, col 13 to line 29, col 86 of module EffectOnce
+action	49	LetNested		line 30, col 14 to line 30, col 129 of module EffectOnce
+action	50	LetFree		line 31, col 12 to line 31, col 116 of module EffectOnce
+action	51	LetValue		line 32, col 13 to line 32, col 100 of module EffectOnce
+action	52	LetUnchanged		line 33, col 17 to line 33, col 121 of module EffectOnce
+action	53	FirstName		line 34, col 14 to line 34, col 92 of module EffectOnce
+action	54	SecondName		line 35, col 15 to line 35, col 95 of module EffectOnce
+action	55	EnablesFirst		line 36, col 17 to line 36, col 96 of module EffectOnce
+action	56	EnablesSecond		line 37, col 18 to line 37, col 104 of module EffectOnce
+state	1	0	0	0
+init	1
+state	2	1	0	1
+next	1	1	2
+state	3	0	0	1
+next	1	2	3
+next	1	3	2
+state	4	1	1	1
+next	1	4	4
+state	5	2	2	1
+next	1	5	5
+next	1	6	2
+state	6	1	3	1
+next	1	7	6
+next	1	8	2
+next	1	9	4
+state	7	1	2	1
+next	1	10	7
+next	1	11	2
+next	1	12	2
+next	1	13	2
+next	1	14	2
+next	1	15	2
+state	8	2	0	1
+next	1	16	8
+next	1	17	8
+state	9	{{}, {1}, {2}, {1, 2}}	4	1
+next	1	18	9
+state	10	5	5	1
+next	1	19	10
+next	1	20	4
+next	1	20	5
+next	1	21	4
+next	1	21	5
+next	1	22	2
+next	1	22	2
+next	1	23	4
+next	1	23	5
+state	11	0	<<1, 2>>	1
+next	1	24	11
+state	12	0	<<2, 4>>	1
+next	1	24	12
+next	1	25	4
+next	1	26	4
+next	1	27	2
+next	1	28	2
+next	1	29	3
+next	1	30	3
+next	1	31	3
+state	13	0	1	1
+next	1	32	13
+next	1	33	8
+next	1	34	3
+next	1	35	6
+next	1	36	3
+next	1	37	4
+next	1	38	7
+next	1	39	2
+next	1	40	2
+next	1	41	3
+next	1	42	2
+next	1	43	2
+next	1	44	8
+next	1	45	8
+state	14	{{}, {1}, {2}, {1, 2}}	0	1
+next	1	46	14
+next	1	47	10
+next	1	48	4
+next	1	48	5
+next	1	49	4
+next	1	49	5
+next	1	50	3
+next	1	50	3
+next	1	51	4
+next	1	51	5
+next	1	52	11
+next	1	52	12
+next	1	53	3
+next	1	54	4
+next	1	55	3
+next	1	56	2
+status	0

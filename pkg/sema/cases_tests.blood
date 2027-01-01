@@ -202,7 +202,6 @@ fn known_difference(kind: Error.Kind) -> Option<str> {
         .Syntax(error) => if error.kind == .NotALabel { .Some("the parser refuses a path as a label") } else { .None }
         .ImplicitOperator { .. } => .Some("SANY leaves an operator parameter without arguments")
         .BadSelection(.InsideItself) => .Some("SANY builds a function that contains itself")
-        .Unsupported { construct } => .Some("not supported: $construct")
         _ => .None
     }
 }

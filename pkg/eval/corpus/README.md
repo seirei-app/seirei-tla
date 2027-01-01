@@ -13,6 +13,8 @@ A module is part of the corpus when it has a `.cfg`. Every definition without pa
 
 A module with variables has `Init == /\ x = Value_x /\ y = Value_y`, so a test can build the state from the definitions named `Value_`. TLC normalizes the values of constant definitions, so the test has to normalize them too. A module without a `.cfg`, such as `InstanceTarget`, is only there for another one.
 
+Initial and next states have their own corpus in [`actions`](../actions/README.md).
+
 `Random.tla` and `RandomStandard.tla` come from `oracle/RandomExpressions.java`. The second one also uses the standard modules. The other modules are written by hand.
 
 `coverage_tests.blood` checks that every operator of the standard modules has a case with a value and one with an error. In a case for the error of an operator, that operator is the outermost one. `1 \div 0` stands for an operand that fails, so such a case covers no operator but `\div`.

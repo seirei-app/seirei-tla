@@ -1,0 +1,273 @@
+variables	x	y
+action	1	Move	(1)	line 11, col 12 to line 11, col 27 of module SplitParameters
+action	2	Move	(1)	line 11, col 12 to line 11, col 27 of module SplitParameters
+action	3	Move		line 30, col 6 to line 30, col 12 of module SplitParameters
+action	4	MoveTwo		line 31, col 6 to line 31, col 18 of module SplitParameters
+action	5	MoveTwo		line 32, col 6 to line 32, col 18 of module SplitParameters
+action	6	Either	(1,1)	line 13, col 18 to line 13, col 33 of module SplitParameters
+action	7	Either	(1,1)	line 13, col 40 to line 13, col 55 of module SplitParameters
+action	8	Either		line 34, col 6 to line 34, col 17 of module SplitParameters
+action	9	Move	(1)	line 11, col 12 to line 11, col 27 of module SplitParameters
+action	10	MoveTwo	(1,1)	line 12, col 18 to line 12, col 33 of module SplitParameters
+action	11	Outer	(1)	line 14, col 42 to line 14, col 57 of module SplitParameters
+action	12	Outer		line 36, col 6 to line 36, col 13 of module SplitParameters
+action	13	Move	(1)	line 11, col 12 to line 11, col 27 of module SplitParameters
+action	14	Move	(0)	line 11, col 12 to line 11, col 27 of module SplitParameters
+action	15	Move	(1)	line 11, col 12 to line 11, col 27 of module SplitParameters
+action	16	MoveTwo		line 39, col 19 to line 39, col 31 of module SplitParameters
+action	17	MoveTwo		line 39, col 19 to line 39, col 31 of module SplitParameters
+action	18	MoveTwo	(0,1)	line 12, col 18 to line 12, col 33 of module SplitParameters
+action	19	MoveTwo	(1,0)	line 12, col 18 to line 12, col 33 of module SplitParameters
+action	20	Move	(0)	line 11, col 12 to line 11, col 27 of module SplitParameters
+action	21	MoveTwo	(0,0)	line 12, col 18 to line 12, col 33 of module SplitParameters
+action	22	Outer	(0)	line 14, col 42 to line 14, col 57 of module SplitParameters
+action	23	Move	(1)	line 11, col 12 to line 11, col 27 of module SplitParameters
+action	24	MoveTwo	(1,1)	line 12, col 18 to line 12, col 33 of module SplitParameters
+action	25	Outer	(1)	line 14, col 42 to line 14, col 57 of module SplitParameters
+action	26	Next		line 42, col 6 to line 42, col 27 of module SplitParameters
+action	27	Next		line 43, col 19 to line 43, col 34 of module SplitParameters
+action	28	Next		line 43, col 19 to line 43, col 34 of module SplitParameters
+action	29	MoveTwo	(1,0)	line 12, col 18 to line 12, col 33 of module SplitParameters
+action	30	MoveTwo	(1,1)	line 12, col 18 to line 12, col 33 of module SplitParameters
+action	31	Deeper		line 45, col 6 to line 45, col 17 of module SplitParameters
+action	32	Sets	({0, 1},0)	line 16, col 15 to line 16, col 32 of module SplitParameters
+action	33	Sets	({0, 1},1)	line 16, col 15 to line 16, col 32 of module SplitParameters
+action	34	Values	(<<1, "text">>,[a |-> m, b |-> TRUE],(3 :> 3 @@ 5 :> 5),{m})	line 17, col 23 to line 17, col 38 of module SplitParameters
+action	35	Values	({{}, {1}},1..3,m,"a\tb")	line 17, col 23 to line 17, col 38 of module SplitParameters
+action	36	Apply		line 50, col 6 to line 50, col 19 of module SplitParameters
+action	37	Apply		line 51, col 6 to line 51, col 39 of module SplitParameters
+action	38	Result	(<Operator Double>,0)	line 19, col 20 to line 19, col 38 of module SplitParameters
+action	39	Test		line 53, col 6 to line 53, col 16 of module SplitParameters
+action	40	Test		line 54, col 6 to line 54, col 16 of module SplitParameters
+action	41	Unused		line 55, col 6 to line 55, col 21 of module SplitParameters
+action	42	Unused		line 56, col 6 to line 56, col 14 of module SplitParameters
+action	43	Down	(1)	line 24, col 13 to line 24, col 28 of module SplitParameters
+action	44	Down	(1)	line 24, col 34 to line 24, col 69 of module SplitParameters
+action	45	Local	(1)	line 58, col 22 to line 58, col 37 of module SplitParameters
+action	46	Local		line 58, col 54 to line 58, col 61 of module SplitParameters
+action	47	Move	(1)	line 11, col 12 to line 11, col 27 of module SplitParameters
+action	48	Move		line 60, col 20 to line 60, col 26 of module SplitParameters
+state	1	0	0
+init	1
+state	2	1	0
+next	1	1	2
+next	1	2	2
+next	1	3	1
+next	1	4	2
+next	1	5	1
+next	1	6	2
+state	3	0	1
+next	1	7	3
+next	1	8	1
+next	1	8	3
+next	1	9	2
+state	4	1	1
+next	1	10	4
+next	1	11	4
+next	1	12	1
+next	1	12	1
+next	1	12	3
+next	1	13	2
+next	1	14	1
+next	1	15	2
+next	1	16	1
+next	1	17	2
+next	1	18	3
+next	1	19	2
+next	1	20	1
+next	1	21	1
+next	1	22	3
+next	1	23	2
+next	1	24	4
+next	1	25	4
+next	1	26	1
+next	1	27	1
+next	1	28	2
+next	1	29	2
+next	1	30	4
+next	1	31	2
+next	1	32	1
+next	1	32	2
+next	1	33	3
+next	1	33	4
+next	1	34	4
+next	1	35	4
+next	1	36	2
+next	1	36	4
+next	1	37	4
+next	1	37	4
+next	1	38	1
+next	1	39	4
+next	1	40	4
+next	1	41	1
+next	1	42	1
+next	1	43	2
+next	1	44	1
+next	1	45	4
+next	1	46	1
+next	1	47	2
+next	1	48	1
+next	2	1	2
+next	2	2	2
+next	2	3	2
+next	2	4	2
+next	2	5	2
+next	2	6	2
+next	2	7	3
+next	2	8	2
+next	2	8	3
+next	2	9	2
+next	2	10	4
+next	2	11	4
+next	2	12	2
+next	2	12	4
+next	2	12	4
+next	2	13	2
+next	2	14	1
+next	2	15	2
+next	2	16	3
+next	2	17	4
+next	2	18	3
+next	2	19	2
+next	2	20	1
+next	2	21	1
+next	2	22	3
+next	2	23	2
+next	2	24	4
+next	2	25	4
+next	2	26	2
+next	2	29	2
+next	2	30	4
+next	2	31	2
+next	2	31	4
+next	2	32	1
+next	2	32	2
+next	2	33	3
+next	2	33	4
+next	2	34	4
+next	2	35	4
+next	2	36	2
+next	2	36	4
+next	2	37	4
+next	2	37	4
+next	2	38	1
+next	2	39	4
+next	2	40	4
+next	2	41	1
+next	2	42	1
+next	2	43	2
+next	2	44	1
+next	2	45	4
+next	2	46	4
+next	2	47	2
+next	2	48	2
+next	3	1	2
+next	3	2	2
+next	3	3	1
+next	3	4	4
+next	3	5	1
+next	3	6	2
+next	3	7	3
+next	3	8	1
+next	3	8	3
+next	3	9	2
+next	3	10	4
+next	3	11	4
+next	3	12	1
+next	3	12	1
+next	3	12	3
+next	3	13	2
+next	3	14	1
+next	3	15	2
+next	3	16	1
+next	3	17	2
+next	3	18	3
+next	3	19	2
+next	3	20	1
+next	3	21	1
+next	3	22	3
+next	3	23	2
+next	3	24	4
+next	3	25	4
+next	3	26	1
+next	3	27	1
+next	3	28	2
+next	3	29	2
+next	3	30	4
+next	3	31	2
+next	3	32	1
+next	3	32	2
+next	3	33	3
+next	3	33	4
+next	3	34	4
+next	3	35	4
+next	3	36	2
+next	3	36	4
+next	3	37	4
+next	3	37	4
+next	3	38	1
+next	3	39	4
+next	3	40	4
+next	3	41	1
+next	3	42	1
+next	3	43	2
+next	3	44	1
+next	3	45	4
+next	3	46	1
+next	3	47	2
+next	3	48	1
+next	4	1	2
+next	4	2	2
+next	4	3	2
+next	4	4	4
+next	4	5	2
+next	4	6	2
+next	4	7	3
+next	4	8	2
+next	4	8	3
+next	4	9	2
+next	4	10	4
+next	4	11	4
+next	4	12	2
+next	4	12	4
+next	4	12	4
+next	4	13	2
+next	4	14	1
+next	4	15	2
+next	4	16	3
+next	4	17	4
+next	4	18	3
+next	4	19	2
+next	4	20	1
+next	4	21	1
+next	4	22	3
+next	4	23	2
+next	4	24	4
+next	4	25	4
+next	4	26	2
+next	4	29	2
+next	4	30	4
+next	4	31	2
+next	4	31	4
+next	4	32	1
+next	4	32	2
+next	4	33	3
+next	4	33	4
+next	4	34	4
+next	4	35	4
+next	4	36	2
+next	4	36	4
+next	4	37	4
+next	4	37	4
+next	4	38	1
+next	4	39	4
+next	4	40	4
+next	4	41	1
+next	4	42	1
+next	4	43	2
+next	4	44	1
+next	4	45	4
+next	4	46	4
+next	4	47	2
+next	4	48	2
+status	0
