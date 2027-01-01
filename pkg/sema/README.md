@@ -94,6 +94,8 @@ An instance has no shadows when nothing that its module exports can bind a state
 
 `spec.print` shows a use as `$0`, `Enters` as `(enters $0 : ...)`, `Replaced` as `(u$0 | x)`, `Binds` as `(binds $0 : ENABLED ...)`, and a recursive function as `[f @ x \in S |-> ...]`. That text is for people and tests, not for a parser.
 
+`spec.hashed_variables` gives the variables of the root module in the order in which TLC keeps them in a state. That is the order of a Java hash table with every name of the module.
+
 ## Differences from SANY
 
 `load` accepts and refuses what SANY 1.8.0 does at [`tlaplus/tlaplus@7695719`](https://github.com/tlaplus/tlaplus/tree/76957193632dfd942458f266b907ed32d591e4fd). Every name refers to the same declaration. Every definition has the same level, and every parameter the same limits. Each of those below that can show in a verdict has a module in `oracle/quirks/differences`, and `blood test` fails when it stops being a difference. The differences are:

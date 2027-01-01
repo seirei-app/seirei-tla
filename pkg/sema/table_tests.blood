@@ -1,0 +1,26 @@
+// The order of the variables in a state of TLC, as `ModuleNode.getVariableDecls` of TLC 1.8.0 gave it for these modules.
+namespace sema
+
+fn hashed_names(spec: Spec) -> str {
+    let variables = spec.modules[spec.root.index.to_u64()].variables
+    std.text.join([spec.name(.Variable(variables[place.to_u64()])) for place in spec.hashed_variables()], " ")
+}
+
+test "the order of the variables depends on how many names the module has" {
+    let cases: [(u32, str); 5] = [
+        (0, "a1 Aa BB stack C sent x y z message pc rcvd"), (20, "a1 Aa BB stack C sent x y z message pc rcvd")
+        (60, "C x y z pc rcvd BB Aa sent message stack a1"), (200, "C message x y z stack pc Aa BB rcvd sent a1")
+        (500, "message C x y z pc BB Aa sent rcvd stack a1")
+    ]
+    for (count, wanted) in cases {
+        let body = "EXTENDS Naturals, Sequences\nVARIABLES x, y, z, pc, stack, message, sent, rcvd, a1, Aa, BB, C\n"
+        for i in 0..count { body.push("Op$i == $i\n") }
+        provide { std.sys.MemFs } { assert hashed_names(resolve_modules([("Root", body)])?) == wanted }
+    }
+}
+
+test "extended variables count, and those of an inner module do not" {
+    let outer = "EXTENDS Base\n---- MODULE Inner ----\nVARIABLE own\n====\nVARIABLES own, y\nI == INSTANCE Inner\nTHEOREM Named == TRUE"
+    let base = "VARIABLES pc, x\nLOCAL Hidden == x\nShown == pc"
+    provide { std.sys.MemFs } { assert hashed_names(resolve_modules([("Outer", outer), ("Base", base)])?) == "own x y pc" }
+}

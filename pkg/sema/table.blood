@@ -1,0 +1,78 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/Context.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the built-in operators, duplicate and getVariableDecls only.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace sema
+
+/// The names that SANY has in the table of every module, in the order in which it puts them there.
+priv const BUILTIN_NAMES: [str; 72] = [
+    "$$Suffices", "$$Witness", "$$Pick", "$$Take", "$$Have", "$$Pfcase", "$$Qed", "$$Nop", "$$WF",
+    "$$UnboundedForall", "$$UnboundedExists", "$$UnboundedChoose", "$$Tuple", "$$TemporalWhile", "$$TemporalForall",
+    "$$TemporalExists", "$$SubsetOf", "$$SquareAct", "$$SF", "$$SetOfRcds", "$$SetOfFcns", "$$SetOfAll",
+    "$$SetEnumerate", "$$Seq", "$$RecursiveFcnSpec", "$$RcdSelect", "$$RcdConstructor", "$$Pair",
+    "$$NonRecursiveFcnSpec", "$$IfThenElse", "$$FcnConstructor", "$$FcnApply", "$$Except", "$$DisjList", "$$ConjList",
+    "$$Case", "$$CartesianProd", "$$BoundedForall", "$$BoundedExists", "$$BoundedChoose", "$$AngleAct", "-+->",
+    "\\cdot", "UNCHANGED", "ENABLED", "<>", "[]", "~>", "\\times", "\\union", "\\intersect", "\\", "\\notin", "\\in",
+    "\\subseteq", "DOMAIN", "UNION", "SUBSET", "=>", "\\equiv", "\\lor", "\\land", "\\neg", "\\lnot", "'", ".", "/=",
+    "=", "BOOLEAN", "TRUE", "FALSE", "STRING",
+]
+
+/// The size of a Java `Hashtable` at the start.
+priv const FIRST_CAPACITY: u64 = 11
+
+/// An entry of the table, with the index of its variable in `Module.variables` if it is one.
+@derive(Copy)
+priv struct Hashed {
+    priv hash: u64
+    priv variable: Option<u32>
+}
+
+/// The places in `Module.variables` of the variables of the root module, in the order in which TLC has them in a state.
+/// That is the order of a Java `Hashtable` with every name of the module, and it depends on all of them.
+///
+/// TLC compares states in this order.
+pub fn Spec.hashed_variables(spec: Spec) -> Vec<u32> {
+    let module = spec.modules[spec.root.index.to_u64()]
+    let entries = [Hashed { hash: java_hash(name), variable: .None } for name in BUILTIN_NAMES]
+    for name in module.scope.names.keys_view() {
+        let place: Option<u32> = .None
+        if module.scope.names.lookup(name) is .Some(entry) && entry.named is .Symbol(.Variable(id)) {
+            for i in 0..module.variables.len() { if module.variables[i] == id { place = .Some(i.to_u32()) } }
+        }
+        entries.push(Hashed { hash: java_hash(name), variable: place })
+    }
+    for name in module.scope.modules.keys_view() { entries.push(Hashed { hash: java_hash(name), variable: .None }) }
+    // The newest entry of a bucket is its last one.
+    let buckets = empty_buckets(FIRST_CAPACITY)
+    for i in 0..entries.len() {
+        if i >= buckets.len() * 3 / 4 { buckets = larger(buckets) }
+        let place = entries[i].hash % buckets.len()
+        buckets[place].push(entries[i])
+    }
+    let found: Vec<u32> = []
+    // A Java table lists the last bucket and the newest entry first, and SANY turns that around.
+    for bucket in buckets { for entry in bucket { if entry.variable is .Some(place) { found.push(place) } } }
+    found
+}
+
+priv fn empty_buckets(count: u64) -> Vec<Vec<Hashed>> { [[] for _ in 0..count] }
+
+/// `Hashtable.rehash`, which takes the last bucket first, and the newest entry of it.
+priv fn larger(buckets: [Vec<Hashed>]) -> Vec<Vec<Hashed>> {
+    let result = empty_buckets(2 * buckets.len() + 1)
+    for i in 0..buckets.len() {
+        let bucket = buckets[buckets.len() - 1 - i].clone()
+        bucket.reverse()
+        for entry in bucket {
+            let place = entry.hash % result.len()
+            result[place].push(entry)
+        }
+    }
+    result
+}
+
+/// `String.hashCode` without its sign, as a `Hashtable` uses it.
+priv fn java_hash(text: str) -> u64 {
+    let hash: u64 = 0
+    for unit in std.utf16.utf8_to_utf16(text) { hash = (hash * 31 + unit.to_u64()) % 4294967296 }
+    hash % 2147483648
+}
