@@ -12,8 +12,9 @@ pub enum SeireiTla {
         @cli.Command(positional: true)
         file: str,
     },
-    /// Print the value of each definition, which must not depend on a variable or a constant. TLCSet("exit", TRUE)
-    /// ends it after the definition that evaluates it. RandomElement always starts from the seed 0.
+    /// Print the value of each definition, which must not depend on a variable or a constant. As TLC does, it first
+    /// evaluates every constant definition of the specification once, which shows if one prints something.
+    /// TLCSet("exit", TRUE) ends it. RandomElement always starts from the seed 0.
     Evaluate {
         /// Look for modules in this folder after the folder of FILE. Give it once for each folder.
         @cli.Command(short: "I", long: "include")
@@ -56,8 +57,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdi
     }
 }
 
-/// Evaluates the definitions in the order of `names` and stops at the first error. Nothing else is evaluated, so the
-/// output shows only what these definitions print.
+/// Evaluates the definitions in the order of `names` and stops at the first error.
 priv fn evaluate(
     spec: sema.Spec
     names: [str]
@@ -71,6 +71,7 @@ priv fn evaluate(
             return error.exit_status()
         }
     }
+    eval.prepare(program, mut arena, strings)
     for name in names {
         if eval.World.is_stopped() { break }
         let .Some(.Definition(id)) = spec.find(spec.root, name) else {
@@ -78,7 +79,7 @@ priv fn evaluate(
             return 1
         }
         let text = try {
-            let found = eval.evaluate(program, mut arena, .Definition(id), .None)?
+            let found = eval.evaluate(program, mut arena, .Use(id), .None)?
             eval.print(program, mut arena, found, strings)?
         } catch {
             error => {
