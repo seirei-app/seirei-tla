@@ -1,0 +1,177 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/EnumerableValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnLambdaValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnRcdValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/IntervalValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetCapValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetCupValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetDiffValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfFcnsValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfRcdsValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetOfTuplesValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetPredValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SubsetValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/TupleValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/UnionValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Sequences.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, isFinite, toSetEnum, toFcnRcd and deepCopy only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace value
+
+/// `toSetEnum`: an explicit set with the elements of `v`, or `.None` if it is no set or has no end. An
+/// interval becomes an explicit set too, which prints differently.
+pub fn as_explicit_set(mut a: Arena, v: Value) -> Option<Value> needs { Predicates } fails { Error } {
+    let .Some(list) = listed(mut a, v)? else { return .None }
+    let .Interval { low, high } = node_at(a, list) else { return .Some(list) }
+    if size_of(low, high)? > MAX_FUNCTION_SIZE {
+        fail .SetTooLarge { limit: MAX_FUNCTION_SIZE }
+    }
+    let words = [a.int(i.to_i32()).id for i in low.to_i64()..high.to_i64() + 1]
+    .Some(set_of(mut a, words, true))
+}
+
+/// The elements of a set in their order and without duplicates, or `.None` as in `as_explicit_set`.
+pub fn sorted_elements(mut a: Arena, v: Value) -> Option<Vec<Value>> needs { Predicates } fails { Error } {
+    let .Some(list) = as_explicit_set(mut a, v)? else { return .None }
+    settle(mut a, list)?
+    .Some([Value { id } for id in words_of(a, span_of(node_at(a, list)))])
+}
+
+/// The arguments and values of a function, a tuple or a record, in the order in which it holds them. `.None` for
+/// any other value.
+pub fn function_pairs(mut a: Arena, v: Value) -> Option<Vec<(Value, Value)>> needs { Predicates } fails { Error } {
+    let function = as_built(mut a, v)?
+    if node_at(a, function) is .Record { .. } {
+        settle(mut a, function)?
+    }
+    let node = node_at(a, function)
+    if !is_function(node) {
+        return .None
+    }
+    let pairs: Vec<(Value, Value)> = []
+    for i in 0..key_count(node) {
+        let key = if keys_of(node) is .Counted { low } { a.int(low + i.to_i32()) } else { key_value(mut a, function, i) }
+        pairs.push((key, a.item(function, i)))
+    }
+    .Some(pairs)
+}
+
+/// Whether `v` is a finite set, as far as its form tells. As in TLC, a tuple, a record or a function that is built
+/// counts as one. It fails for other values that are no sets.
+pub fn is_finite(mut a: Arena, v: Value) -> bool needs { Predicates } fails { Error } {
+    a.enter(FINITE_COST)?
+    defer a.leave(FINITE_COST)
+    match node_at(a, v) {
+        .Set { .. } | .Interval { .. } | .Tuple { .. } | .Range { .. } | .Record { .. } | .Function { .. } => true,
+        .Endless { which: .Sequences { range } } => is_finite(mut a, range)? && is_empty(mut a, range)?,
+        .Endless { .. } => false,
+        .Lazy { form, .. } => match form {
+            .Subset => is_finite(mut a, a.item(v, 0))?,
+            .Cup => is_finite(mut a, a.item(v, 0))? && is_finite(mut a, a.item(v, 1))?,
+            .Functions => {
+                let has_finite_domain = is_finite(mut a, a.item(v, 0))?
+                if has_finite_domain && is_empty(mut a, a.item(v, 0))? {
+                    return true
+                }
+                let range = a.item(v, 1)
+                if !is_finite(mut a, range)? {
+                    return false
+                }
+                is_empty(mut a, range)? || has_finite_domain || size(mut a, range)? == 1
+            }
+            .Records | .Product => {
+                let all = true
+                for i in 0..part_count(a, v) {
+                    if !is_finite(mut a, a.item(v, i))? {
+                        all = false
+                    } else if is_empty(mut a, a.item(v, i))? {
+                        return true
+                    }
+                }
+                all
+            }
+            .Cap => {
+                if !is_finite(mut a, a.item(v, 0))? && !is_finite(mut a, a.item(v, 1))? {
+                    fail .NoFiniteness { value: v }
+                }
+                true
+            }
+            .Diff => {
+                if is_finite(mut a, a.item(v, 0))? {
+                    return true
+                }
+                if !is_finite(mut a, a.item(v, 1))? {
+                    fail .NoFiniteness { value: v }
+                }
+                false
+            }
+            .Filter { .. } => {
+                if !is_finite(mut a, filter_base(a, v))? {
+                    fail .NoFiniteness { value: v }
+                }
+                true
+            }
+            .Union => {
+                if !is_enumerable(a, a.item(v, 0)) {
+                    fail .NoFiniteness { value: v }
+                }
+                let sets = written(mut a, a.item(v, 0))?
+                while sets.next(mut a)? is .Some(inner) {
+                    if !is_finite(mut a, inner)? {
+                        return false
+                    }
+                }
+                true
+            }
+        },
+        _ => fail .NoFiniteness { value: v },
+    }
+}
+
+/// `deepCopy`: a value that sorts on its own, so that sorting it does not show in `v`. As in TLC, a set in it stays
+/// the same one.
+pub fn Arena.copy_deeply(mut a: Arena, v: Value) -> Value fails { Error } {
+    if v.id >= INT_IDS {
+        return v
+    }
+    a.enter(COPY_COST)?
+    defer a.leave(COPY_COST)
+    let node = node_at(a, v)
+    match node {
+        .Tuple { items } => {
+            let copied = copy_words(mut a, items, 0, 1)?
+            add_node(mut a, .Tuple { items: copied })
+        }
+        .Range { low, items } => {
+            let copied = copy_words(mut a, items, 0, 1)?
+            add_node(mut a, .Range { low, items: copied })
+        }
+        .Record { pairs, sorted } => {
+            let copied = copy_words(mut a, pairs, 1, 2)?
+            add_node(mut a, .Record { pairs: copied, sorted })
+        }
+        .Function { pairs, .. } => {
+            let copied = copy_words(mut a, pairs, 1, 2)?
+            add_node(mut a, .Function { pairs: copied, sorted: false })
+        }
+        .Lambda { function, parts, pending, built } => {
+            let copied = if built == UNKNOWN { UNKNOWN } else { a.copy_deeply(Value { id: built })?.id }
+            add_node(mut a, .Lambda { function, parts, pending, built: copied })
+        }
+        _ => v,
+    }
+}
+
+/// Copies `span`, and the values at `first`, `first + step` and so on in it.
+priv fn copy_words(mut a: Arena, span: Span, first: u64, step: u64) -> Span fails { Error } {
+    let words = words_of(a, span)
+    let at = first
+    while at < words.len() {
+        words[at] = a.copy_deeply(Value { id: words[at] })?.id
+        at += step
+    }
+    add_words(mut a, words)
+}

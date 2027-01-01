@@ -62,8 +62,8 @@ priv fn push_value(a: value.Arena, v: value.Value, strings: value.Strings, mut o
             out.push_byte(INT)
             push_int(value, mut out)
         }
-        .Str { name } => push_text(STRING, strings.text(name), mut out),
-        .Model { name } => push_text(MODEL, strings.text(name), mut out),
+        .Str { name } => push_text(STRING, a.text(name, strings), mut out),
+        .Model { name } => push_text(MODEL, a.text(name, strings), mut out),
         .Interval { low, high } => {
             out.push_byte(INTERVAL)
             push_int(low, mut out)

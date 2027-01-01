@@ -1,0 +1,106 @@
+// Conversions between values, and what a worker keeps. TLC 1.8.0 gave the expected texts and random numbers.
+namespace value
+
+priv fn text_of(mut a: Arena, v: Value, strings: Strings) -> str {
+    print(mut a, v, strings) catch { e => "! ${message(mut a, e, strings)}" }
+}
+
+test "an interval becomes an explicit set, and other values are none" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    provide { Predicates.None } {
+        let list = as_explicit_set(mut a, a.interval(1, 3))?
+        assert list is .Some(_)
+        if list is .Some(set) { assert text_of(mut a, set, strings) == "{1, 2, 3}" }
+        assert as_explicit_set(mut a, a.int(1))? == .None
+        assert as_explicit_set(mut a, a.naturals())? == .None
+        assert (try as_explicit_set(mut a, a.interval(1, 2147483647))) == .Err(.SetTooLarge { limit: MAX_FUNCTION_SIZE })
+        let sorted = sorted_elements(mut a, a.set([a.int(3), a.int(1), a.int(3)]))?
+        assert sorted == .Some([a.int(1), a.int(3)])
+    }
+}
+
+test "every function has pairs, whichever way it is written" {
+    let strings = Strings.new()
+    let b = strings.intern("b")
+    let c = strings.intern("c")
+    let a = Arena.new()
+    provide { Predicates.None } {
+        let tuple = a.tuple([a.int(7), a.int(8)])
+        assert function_pairs(mut a, tuple)? == .Some([(a.int(1), a.int(7)), (a.int(2), a.int(8))])
+        let shifted = a.function_from(0, [a.int(7)])
+        assert function_pairs(mut a, shifted)? == .Some([(a.int(0), a.int(7))])
+        let record = a.record([(c, a.int(1)), (b, a.int(2))])
+        let pairs = function_pairs(mut a, record)? ?? []
+        assert [text_of(mut a, pair.0, strings) for pair in pairs] == ["\"b\"", "\"c\""]
+        assert function_pairs(mut a, a.interval(1, 2))? == .None
+    }
+}
+
+test "sorting a copy leaves the original alone, except for the sets in it" {
+    let strings = Strings.new()
+    let b = strings.intern("b")
+    let c = strings.intern("c")
+    let a = Arena.new()
+    let record = a.record([(c, a.int(1)), (b, a.int(2))])
+    let whole = a.tuple([record, a.set([a.record([(c, a.int(1)), (b, a.int(2))])])])
+    let copied = a.copy_deeply(whole)?
+    provide { Predicates.None } { sort_deeply(mut a, copied)? }
+    assert text_of(mut a, copied, strings) == "<<[b |-> 2, c |-> 1], {[b |-> 2, c |-> 1]}>>"
+    assert text_of(mut a, whole, strings) == "<<[c |-> 1, b |-> 2], {[b |-> 2, c |-> 1]}>>"
+}
+
+test "copies, finiteness and strict printing stop at the same depth in every build" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let tuple = a.int(1)
+    let subsets = a.naturals()
+    for _ in 0..20000 {
+        tuple = a.tuple([tuple])
+        subsets = a.subset(subsets)
+    }
+    assert (try a.copy_deeply(tuple)) == .Err(.TooDeep)
+    provide { Predicates.None } {
+        assert (try is_finite(mut a, subsets)) == .Err(.TooDeep)
+        assert (try print_strictly(mut a, tuple, strings)) == .Err(.TooDeep)
+    }
+}
+
+test "a late string keeps its text in clones, and comes after every interned one" {
+    let strings = Strings.new()
+    let early = strings.intern("z")
+    let a = Arena.new()
+    let late = a.late_string(0, "ab")
+    let later = a.late_string(1, "aa")
+    let copy = a.clone()
+    let set = copy.set([later, late, copy.string(early)])
+    assert text_of(mut copy, set, strings) == "{\"z\", \"ab\", \"aa\"}"
+    let again = a.late_string(0, "ab")
+    assert equal(mut a, again, late)?
+    // A table that grows afterwards does not take the number of a late string.
+    let _ = strings.intern("grown")
+    assert text_of(mut a, late, strings) == "\"ab\""
+}
+
+test "registers survive a clone and stay apart afterwards" {
+    let strings = Strings.new()
+    let named = Register.Named { name: strings.intern("s:n") }
+    let a = Arena.new()
+    a.set_register(.Number { index: 1 }, a.int(10))
+    a.set_register(named, a.int(20))
+    let worker = a.clone()
+    worker.set_register(.Number { index: 1 }, worker.int(11))
+    assert a.register(.Number { index: 1 }) == .Some(a.int(10))
+    assert worker.register(.Number { index: 1 }) == .Some(a.int(11))
+    assert worker.register(named) == .Some(a.int(20))
+    assert a.register(.Number { index: 2 }) == .None
+}
+
+test "random numbers are those of java.util.Random" {
+    let a = Arena.new()
+    assert [a.random_below(1000) for _ in 0..3] == [730, 240, 637]
+    a.seed_random(0)
+    assert a.random_below(1000) == 730
+    a.seed_random(-5)
+    assert [a.random_below(2147483647) for _ in 0..3] == [578319403, 717457962, 817965365]
+}

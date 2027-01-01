@@ -7,12 +7,13 @@ namespace value
 
 /// An interned string. Names order by when their text was first interned,
 /// never alphabetically.
-@derive(Copy, Eq, Ord)
+@derive(Copy, Eq, Ord, Hash)
 pub struct Name {
     priv token: u32,
 }
 
-/// The intern table. Workers share one, so that they all agree on the order.
+/// The intern table. Workers share one, so that they all agree on the order. It does not change anymore when
+/// they start: see `Arena.late_string`.
 pub struct Strings {
     priv tokens: Map<str, ()>,
 }
@@ -23,7 +24,9 @@ pub fn Strings.new() -> Strings {
 
 /// The name of `text`, which is new in the order if `text` was never interned.
 pub fn Strings.intern(mut s: Strings, text: str) -> Name {
-    Name { token: narrow(s.tokens.ensure_str(text, ())) }
+    let index = s.tokens.ensure_str(text, ())
+    assert index < LATE_TOKENS.to_u64()
+    Name { token: narrow(index) }
 }
 
 /// The name of `text` if it was interned before.
@@ -34,6 +37,33 @@ pub fn Strings.find(s: Strings, text: str) -> Option<Name> {
 
 pub fn Strings.text(s: Strings, name: Name) -> view str {
     s.tokens.keys_view()[name.token.to_u64()]
+}
+
+/// Names from here on are not in a `Strings`.
+priv const LATE_TOKENS: u32 = 1 << 31
+
+/// A string that came up while expressions were evaluated, such as `"a" \o "b"`, and that no `Strings` has.
+/// Whoever calls this numbers such texts from 0 on, in the same way for all workers. They order by that number,
+/// after every name of a `Strings`. The arena and its clones remember the text.
+pub fn Arena.late_string(mut a: Arena, number: u32, text: str) -> Value
+requires number < LATE_TOKENS - 1
+{
+    let token = LATE_TOKENS + number
+    if a.late_texts.get_view(token) is .Some(known) {
+        assert known == text
+    } else {
+        a.late_texts.insert(token, text.clone())
+    }
+    a.string(Name { token })
+}
+
+/// The text of a name that `strings` or `Arena.late_string` gave.
+pub fn Arena.text(a: Arena, name: Name, strings: Strings) -> view str {
+    if name.token < LATE_TOKENS {
+        return strings.text(name)
+    }
+    // A name of another arena stops the program here.
+    a.late_texts.values_view()[a.late_texts.index_of(name.token) ?? std.u64.MAX]
 }
 
 /// An index as an id. It traps when the index does not fit, and keeps

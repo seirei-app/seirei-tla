@@ -4,7 +4,9 @@ The values that seirei-tla computes with: booleans, 32-bit integers, strings, mo
 sets, tuples, records and functions, and sets that are not built until something needs them, such as
 `SUBSET S`, `[S -> T]` and `Nat`. Answers, orders, printed text and error messages match TLC 1.8.0.
 
-- `Strings` interns text. Names order by first use, never alphabetically. All workers share one table.
+- `Strings` interns text. Names order by first use, never alphabetically. All workers share one table, which does
+  not change while they run. A string that comes up later goes into the arena with `Arena.late_string`, and
+  `Arena.text` gives the text of any name.
 - `Arena` holds the values of one worker. A `Value` is a `u32` id into it and stays valid in a clone.
   Booleans and integers of up to 30 bits are in the id itself and take no room.
 - `compare` and `equal` answer or fail with an `Error`, for example for `1` and `"a"`.
@@ -12,7 +14,11 @@ sets, tuples, records and functions, and sets that are not built until something
 - `member`, `size` and `elements` answer questions about sets. `cup`, `cap`, `diff`, `union` and `filter`
   are the set operators.
 - `select`, `apply`, `domain` and `except` are the operations on functions, tuples and records.
-- `subset_eq` is `\subseteq`.
+- `subset_eq` is `\subseteq`, and `is_finite` is `IsFiniteSet`.
+- `as_explicit_set`, `sorted_elements` and `function_pairs` give the contents of a set or a function, whichever way
+  it is written. `Arena.copy_deeply` makes a value that can be sorted without a trace in the original.
+- `Arena.set_register` and `Arena.register` keep what `TLCSet` stores. `Arena.seed_random` and `Arena.random_below`
+  are the random numbers of `RandomElement`, the same as those of TLC for the same seed. A clone has its own.
 - `print` gives the text of a value, `wrap` breaks it over lines, and `message` gives the text of an `Error`.
 - `add`, `subtract`, `multiply`, `divide`, `modulo`, `power` and `negate` fail with an `ArithmeticError`.
 
