@@ -1,0 +1,279 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/TLC.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the names of the flags in handleParameters only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace seirei_tla
+
+/// A flag of `check`. The tables below are the only place that knows which flags there are. The command line is read with
+/// them, and the help text, `FLAGS.md` and the tests come from them.
+priv struct Flag {
+    priv name: str
+    /// TLC takes this one in upper and lower case.
+    priv ignores_case: bool = false
+    /// What has to follow, for the help text.
+    priv argument: str = ""
+    priv effect: Flag.Effect
+    priv handling: Handling
+}
+
+priv enum Handling {
+    /// What the flag does.
+    Supported(str)
+    /// What it does, and why it takes only some of the arguments that TLC takes.
+    Limited { does: str, reason: str }
+    /// Why `check` cannot do what TLC does.
+    Refused(str)
+}
+
+/// `read_flag` has a case for each of these, so no flag in a table can be ignored.
+@derive(Copy, Eq)
+priv enum Flag.Effect {
+    Aril
+    AsErrors
+    Checkpoint
+    Cleanup
+    Config
+    Continue
+    Coverage
+    Deadlock
+    Debug
+    Debugger
+    Depth
+    DifferencesOnly
+    Dump
+    DumpTrace
+    Expression
+    FingerprintBits
+    FingerprintMemory
+    Format
+    Gzip
+    Help
+    Include
+    IterativeDepth
+    Level
+    LivenessCheck
+    LoadTrace
+    MaxSetSize
+    Metadir
+    ModelCheck
+    NoTraceBinary
+    NoTraceSpec
+    NoWarning
+    Polynomial
+    Postcondition
+    Recover
+    Seed
+    Simulate
+    Suppress
+    Terse
+    Tool
+    TraceSpec
+    TraceSpecFolder
+    UserFile
+    VerifyTrace
+    View
+    Workers
+}
+
+priv const NO_SIMULATION: str = "`seirei-tla` does not simulate behaviors yet"
+
+priv const NO_CHECKPOINTS: str = "`seirei-tla` writes no checkpoints yet"
+
+priv const NO_DEPTH_FIRST: str = "`seirei-tla` only searches breadth-first yet"
+
+priv const NO_DEBUGGER: str = "`seirei-tla` has no debugger"
+
+/// Every flag of TLC's argument parser, in alphabetical order.
+priv const TLC_FLAGS: [Flag; 46] = [
+    Flag { name: "-aril", argument: "N", effect: .Aril, handling: .Refused(NO_SIMULATION) }
+    Flag { name: "-checkpoint", argument: "MINUTES", effect: .Checkpoint, handling: .Limited {
+        does: "With 0, writes no checkpoints. That is also what happens without the flag.", reason: NO_CHECKPOINTS
+    } }
+    Flag { name: "-cleanup", effect: .Cleanup, handling: .Supported(
+        "Removes the folder with states at the end. Every run does that with its own folder, so the flag changes nothing. Folders of other runs and tools stay."
+    ) }
+    Flag { name: "-config", argument: "FILE", effect: .Config, handling: .Supported(
+        "The configuration. Without it, the `.cfg` file next to the module. `.cfg` can be left out."
+    ) }
+    Flag { name: "-continue", effect: .Continue, handling: .Supported(
+        "Goes on after a violation of an invariant or an action property. The status still tells of the first one, where TLC ends with 0."
+    ) }
+    Flag { name: "-coverage", argument: "MINUTES", effect: .Coverage, handling: .Refused("`seirei-tla` does not collect coverage yet") }
+    Flag { name: "-deadlock", effect: .Deadlock, handling: .Supported("Does not check for deadlocks, whatever the configuration says.") }
+    Flag { name: "-debug", effect: .Debug, handling: .Refused("it prints the inner workings of TLC, and there is nothing like that here") }
+    Flag { name: "-debugger", argument: "[nosuspend,nohalt,port=N]", effect: .Debugger, handling: .Refused(NO_DEBUGGER) }
+    Flag { name: "-depth", argument: "N", effect: .Depth, handling: .Refused(NO_SIMULATION) }
+    Flag { name: "-dfid", argument: "N", effect: .IterativeDepth, handling: .Refused(NO_DEPTH_FIRST) }
+    Flag { name: "-difftrace", effect: .DifferencesOnly, handling: .Supported("Shows only the variables that changed in the states of a behavior.") }
+    Flag { name: "-dump", argument: "[dot[,colorize][,actionlabels][,snapshot][,constrained][,stuttering][,strict]] FILE", effect: .Dump, handling: .Limited {
+        does: "Writes every state to FILE, or the state graph for GraphViz with `dot`. `$${metadir}` at the start of FILE stands for the folder with states."
+        reason: "`class,NAME` loads a Java class, which `seirei-tla` cannot do"
+    } }
+    Flag { name: "-dumpTrace", ignores_case: true, argument: "json|tlc FILE", effect: .DumpTrace, handling: .Limited {
+        does: "Writes the behavior of a violation to FILE. Give the flag once for each file."
+        reason: "the formats `tla`, `tlcplain`, `tlcTESpec`, `tlcaction`, `dot` and `cbor` need operators of the CommunityModules that `seirei-tla` does not have yet"
+    } }
+    Flag { name: "-fp", argument: "N", effect: .Polynomial, handling: .Supported(
+        "The polynomial for the fingerprints, from 0 to 130. It is 0 without the flag, where TLC picks one at random."
+    ) }
+    Flag { name: "-fpbits", argument: "N", effect: .FingerprintBits, handling: .Refused("`seirei-tla` keeps the fingerprints in one set, which has no parts") }
+    Flag { name: "-fpmem", argument: "FRACTION", effect: .FingerprintMemory, handling: .Refused("`seirei-tla` uses a fixed amount of memory for the fingerprints") }
+    Flag { name: "-generate", argument: "[num=N][,file=FILE][,stats=basic|full][,sched=rl|rlaction]", effect: .Simulate, handling: .Refused(NO_SIMULATION) }
+    Flag { name: "-generateSpecTE", argument: "[nomonolith]", effect: .TraceSpec, handling: .Supported(
+        "Writes a specification for the behavior of a violation, also with `-tool` and `-continue`."
+    ) }
+    Flag { name: "-gzip", effect: .Gzip, handling: .Refused("`seirei-tla` does not compress the states on disk") }
+    Flag { name: "-h", effect: .Help, handling: .Supported("Shows the help, and exits with 1 as TLC does.") }
+    Flag { name: "-help", effect: .Help, handling: .Supported("The same as `-h`.") }
+    Flag { name: "-inv", argument: "FORMULA", effect: .Expression, handling: .Supported(
+        "Checks FORMULA as another invariant. It can use the names of the module."
+    ) }
+    Flag { name: "-invlevel", argument: "N", effect: .Level, handling: .Supported("Checks the invariant `TLCGet(\"level\") < N`.") }
+    Flag { name: "-lncheck", argument: "STRATEGY", effect: .LivenessCheck, handling: .Refused("`seirei-tla` does not check temporal properties yet") }
+    Flag { name: "-loadTrace", ignores_case: true, argument: "json|tlc FILE", effect: .LoadTrace, handling: .Supported(
+        "Explores only the behavior in FILE, which `-dumpTrace` wrote."
+    ) }
+    Flag { name: "-maxSetSize", argument: "N", effect: .MaxSetSize, handling: .Supported(
+        "The most elements that a set may have when it is listed. It is 1000000 without the flag, and below 10 it acts like 10."
+    ) }
+    Flag { name: "-messagesAsErrors", argument: "CODE,...", effect: .AsErrors, handling: .Supported("Ends the run with an error at a warning with one of these codes.") }
+    Flag { name: "-metadir", argument: "FOLDER", effect: .Metadir, handling: .Supported(
+        "Where states go that do not fit in memory. Without it, where the system has temporary files."
+    ) }
+    Flag { name: "-modelcheck", effect: .ModelCheck, handling: .Supported("Explores every state. That is what `check` does anyway.") }
+    Flag { name: "-noGenerateSpecTE", effect: .NoTraceSpec, handling: .Supported("Writes no specification for the behavior of a violation.") }
+    Flag { name: "-noGenerateSpecTEBin", effect: .NoTraceBinary, handling: .Supported(
+        "Writes that specification without the file that has the behavior in the format of TLC."
+    ) }
+    Flag { name: "-noTE", ignores_case: true, effect: .NoTraceSpec, handling: .Supported("The same as `-noGenerateSpecTE`.") }
+    Flag { name: "-noTEBin", ignores_case: true, effect: .NoTraceBinary, handling: .Supported("The same as `-noGenerateSpecTEBin`.") }
+    Flag { name: "-nowarning", effect: .NoWarning, handling: .Supported(
+        "Shows no warnings, apart from those about PlusCal. It cannot be used together with `-suppressMessages`."
+    ) }
+    Flag { name: "-postCondition", ignores_case: true, argument: "MODULE!OPERATOR", effect: .Postcondition, handling: .Supported(
+        "Evaluates the operator of that module at the end, as a POSTCONDITION of the configuration."
+    ) }
+    Flag { name: "-recover", argument: "FOLDER", effect: .Recover, handling: .Refused(NO_CHECKPOINTS) }
+    Flag { name: "-seed", argument: "N", effect: .Seed, handling: .Supported(
+        "Where `RandomElement` starts. It is 0 without the flag, where TLC picks a number at random."
+    ) }
+    Flag { name: "-simulate", argument: "[num=N][,file=FILE][,stats=basic|full][,sched=rl|rlaction]", effect: .Simulate, handling: .Refused(NO_SIMULATION) }
+    Flag { name: "-suppressMessages", argument: "CODE,...", effect: .Suppress, handling: .Supported(
+        "Leaves out the messages with these codes. An error that decides the verdict stays."
+    ) }
+    Flag { name: "-teSpecOutDir", argument: "PATH", effect: .TraceSpecFolder, handling: .Supported(
+        "The folder for the specification of a behavior, or its file if PATH ends in `.tla`."
+    ) }
+    Flag { name: "-terse", effect: .Terse, handling: .Supported("Prints a set such as `SUBSET (1..3)` the way it is written, and not as its elements.") }
+    Flag { name: "-tool", effect: .Tool, handling: .Supported("Writes the messages of TLC's `-tool` mode, for programs that read those. The same as `--format tool`.") }
+    Flag { name: "-userFile", argument: "FILE", effect: .UserFile, handling: .Supported("Writes what `Print` and `PrintT` show to FILE, and not to the output.") }
+    Flag { name: "-view", effect: .View, handling: .Refused("`seirei-tla` does not support VIEW yet") }
+    Flag { name: "-workers", argument: "N", effect: .Workers, handling: .Limited {
+        does: "With 1, explores the states with one worker. That is also what happens without the flag."
+        reason: "`seirei-tla` has only one worker yet"
+    } }
+]
+
+/// The flags that TLC does not have.
+priv const OWN_FLAGS: [Flag; 5] = [
+    Flag { name: "--format", argument: "text|tool|json", effect: .Format, handling: .Supported(
+        "How the result is written: for people, as the messages of `-tool`, or as one JSON document. `schema/check-1.json` describes the document."
+    ) }
+    Flag { name: "--help", effect: .Help, handling: .Supported("Shows the help, and exits with 0.") }
+    Flag { name: "--include", argument: "FOLDER", effect: .Include, handling: .Supported("The same as `-I`.") }
+    Flag { name: "--verify-trace", effect: .VerifyTrace, handling: .Supported(
+        "Evaluates the specification on every behavior that was found, and fails with 255 if it does not allow one."
+    ) }
+    Flag { name: "-I", argument: "FOLDER", effect: .Include, handling: .Supported(
+        "Looks for modules in this folder after the one of the module. Give it once for each folder. The folders of the variable `TLA_LIBRARY` come after these."
+    ) }
+]
+
+/// The flag that a word of the command line names. A flag of TLC can have two dashes too.
+priv fn find_flag(word: str) -> Option<Flag> {
+    for flag in OWN_FLAGS { if flag.name == word { return .Some(flag.clone()) } }
+    let name = if word.starts_with("--") { word[1..].clone() } else { word.clone() }
+    for flag in TLC_FLAGS {
+        if flag.name == name || flag.ignores_case && std.text.eq_ignore_ascii_case(flag.name, name) { return .Some(flag.clone()) }
+    }
+    .None
+}
+
+/// What the help and the table say about the flag.
+priv fn Handling.text(handling: Handling) -> str {
+    match handling {
+        .Supported(does) => does.clone()
+        .Limited { does, reason } => "$does Anything else is refused: $reason."
+        .Refused(reason) => "Refused: $reason."
+    }
+}
+
+priv fn Handling.kind(handling: Handling) -> str {
+    match handling {
+        .Supported(_) => "supported"
+        .Limited { .. } => "supported in part"
+        .Refused(_) => "refused"
+    }
+}
+
+priv const HELP_WIDTH: u64 = 100
+
+priv const HELP_INDENT: u64 = 6
+
+priv fn check_help() -> str {
+    let text = "$CHECK_USAGE\n\nChecks the model of a TLA+ module and its configuration: explores the states breadth-first, and looks for a\nviolation of the invariants, the action properties and the postconditions, or a deadlock.\n\nFlags:\n"
+    for flag in OWN_FLAGS { add_flag_help(mut text, flag) }
+    text.push("\nFlags of TLC 1.8.0, which can also have two dashes:\n")
+    for flag in TLC_FLAGS { add_flag_help(mut text, flag) }
+    text
+}
+
+priv const CHECK_USAGE: str = "Usage: seirei-tla check [FLAG]... FILE"
+
+priv fn add_flag_help(mut text: str, flag: Flag) {
+    text.push("  ${heading(flag)}\n")
+    let line = ""
+    for word in flag.handling.text().replace("`", "").split(" ") {
+        if !line.is_empty() && HELP_INDENT + line.len() + 1 + word.len() > HELP_WIDTH {
+            text.push("${std.text.repeat(" ", HELP_INDENT)}$line\n")
+            line = ""
+        }
+        if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    text.push("${std.text.repeat(" ", HELP_INDENT)}$line\n")
+}
+
+priv fn heading(flag: Flag) -> str { if flag.argument == "" { flag.name.clone() } else { "${flag.name} ${flag.argument}" } }
+
+/// The text of `FLAGS.md`.
+priv fn flags_page() -> str {
+    let text = "# Flags of `seirei-tla check`
+
+The tables in `flags.blood` make this file, and a test compares them. Do not edit it. This writes it again:
+
+```sh
+SEIREI_TLA_WRITE_FLAGS=1 blood test apps/seirei_tla/flags_tests.blood -k FLAGS.md
+```
+
+## Flags of TLC
+
+These are all the flags of the argument parser of TLC 1.8.0, with those that its help leaves out. Each one also works with two dashes. A flag that is refused ends the run with the status 1 and a message that says why.
+
+"
+    add_flag_table(mut text, TLC_FLAGS)
+    text.push("\n## Other flags\n\n")
+    add_flag_table(mut text, OWN_FLAGS)
+    text
+}
+
+priv fn add_flag_table(mut text: str, flags: [Flag]) {
+    text.push("| Flag | Argument | | |\n|---|---|---|---|\n")
+    for flag in flags {
+        let name = if flag.ignores_case { "`${flag.name}`, in any case" } else { "`${flag.name}`" }
+        let argument = if flag.argument == "" { "" } else { "`${flag.argument.replace("|", "\\|")}`" }
+        text.push("| $name | $argument | ${flag.handling.kind()} | ${flag.handling.text()} |\n")
+    }
+}

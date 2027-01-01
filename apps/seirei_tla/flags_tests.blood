@@ -1,0 +1,227 @@
+namespace seirei_tla
+
+test "FLAGS.md is what the tables of flags say" {
+    provide { std.sys.Host } {
+        let path = checkout.file("apps/seirei_tla/FLAGS.md")?
+        if std.sys.Env.var("SEIREI_TLA_WRITE_FLAGS").is_some() { std.sys.Fs.write_atomic(path, flags_page())? }
+        assert std.sys.Fs.read_text(path)? == flags_page()
+    }
+}
+
+test "the help names every flag with what it does, and no line is too long" {
+    let help = check_help()
+    for flag in all_flags() {
+        assert help.contains("\n  ${heading(flag)}\n      ")
+        if flag.handling is .Refused(reason) { assert help.replace("\n      ", " ").contains(reason.replace("`", "")) }
+    }
+    for line in help.lines() { assert line.len() <= 120 }
+}
+
+/// Runs `check` on the models of the corpus.
+fn check_corpus(words: [str], models: [(str, str)]) -> Ran fails { std.Malformed, std.sys.IoError } {
+    let arguments = [word.clone() for word in words]
+    run_case(Case { name: "", arguments, file: .None, continued: .None }, models, [])?.0
+}
+
+/// Arguments for each flag that is refused. `read_flag` has to take them, or the run ends with another message.
+const REFUSED: [(str, str); 24] = [
+    ("-aril", "-aril 1"), ("-checkpoint", "-checkpoint 30"), ("-coverage", "-coverage 0"), ("-debug", "-debug")
+    ("-debugger", "-debugger nosuspend,port=1"), ("-depth", "-depth 10"), ("-dfid", "-dfid 3"), ("-dump", "-dump class,a.B")
+    ("-fpbits", "-fpbits 1"), ("-fpmem", "-fpmem 0.5"), ("-generate", "-generate num=3"), ("-gzip", "-gzip"), ("-lncheck", "-lncheck final")
+    ("-recover", "-recover states"), ("-simulate", "-simulate file=x,num=2"), ("-view", "-view"), ("-workers", "-workers 2")
+    // The work on traces connects these, and then their rows move to `EFFECTS`.
+    ("-dump", "-dump dot,colorize x"), ("-dumpTrace", "-dumpTrace json x"), ("-loadTrace", "-loadTrace tlc x"), ("-generateSpecTE", "-generateSpecTE nomonolith")
+    ("-inv", "-inv x>0"), ("-invlevel", "-invlevel 3"), ("-postCondition", "-postCondition M!Op")
+]
+
+test "every flag that is refused says why, in every format, and nothing is read or written" {
+    provide { std.sys.Host } {
+        let models = corpus_models()?
+        for (name, text) in REFUSED {
+            let words = text.split(" ")
+            words.append_cloned(["-config", "Pass", "Counter"])
+            let plain = check_corpus(words, models)?
+            assert plain.status == 1
+            assert plain.out == ""
+            assert plain.err.starts_with("The option $name") && plain.err.contains("is not supported, because ")
+            let .Some(flag) = find_flag(name) else { assert false }
+            match flag.handling {
+                .Refused(reason) => assert plain.err.contains(reason)
+                .Limited { reason, .. } if text != "-dump dot,colorize x" && name != "-dumpTrace" => assert plain.err.contains(reason)
+                _ => {}
+            }
+            let after_tool = ["-tool"].to_vec()
+            after_tool.append_cloned(words)
+            let messages = check_corpus(after_tool, models)?
+            assert messages.status == 1
+            assert messages.out.starts_with("@!@!@STARTMSG 2156:1 @!@!@\n${plain.err.trim()}\n@!@!@ENDMSG 2156 @!@!@\n")
+            assert oracle.outcome_of(std.sys.Output { status: .Code(1), stdout: messages.out, stderr: "" }) is .Unsupported { .. }
+        }
+    }
+}
+
+/// What a flag changes: with it `shown` is in the output and not without it, and the other way around for `hidden`.
+struct Effect {
+    flag: str
+    /// The flag with its arguments, before those of `model`.
+    words: str
+    model: str = "-config Pass Counter"
+    shown: str = ""
+    hidden: str = ""
+    status: u8 = 0
+}
+
+const EFFECTS: [Effect; 29] = [
+    Effect { flag: "-checkpoint", words: "-checkpoint 0" }, Effect { flag: "-cleanup", words: "-cleanup" }
+    Effect { flag: "-modelcheck", words: "-modelcheck" }, Effect { flag: "-workers", words: "-workers 1" }
+    Effect { flag: "-noGenerateSpecTE", words: "-noGenerateSpecTE" }, Effect { flag: "-noGenerateSpecTEBin", words: "-noGenerateSpecTEBin" }
+    Effect { flag: "-noTE", words: "-note" }, Effect { flag: "-noTEBin", words: "-noTeBin" }, Effect { flag: "-teSpecOutDir", words: "-teSpecOutDir x" }
+    Effect { flag: "-metadir", words: "-metadir states" }, Effect { flag: "-messagesAsErrors", words: "-messagesAsErrors 2149" }
+    Effect { flag: "-config", words: "-config Deadlock", model: "Counter", shown: "Deadlock reached.", status: 11 }
+    Effect { flag: "-continue", words: "-continue", model: "-config Invariant Counter", shown: "4 states generated", status: 12 }
+    Effect { flag: "-deadlock", words: "-deadlock", model: "-config Deadlock Counter", shown: "No error has been found", hidden: "Deadlock reached" }
+    Effect { flag: "-difftrace", words: "-difftrace", model: "-config Two Two", shown: "module Two>\n/\\ x = 1\n\nState 3", hidden: "/\\ x = 1\n/\\ y = 0\n\nState 3", status: 12 }
+    Effect { flag: "-dumpTrace", words: "-dumpTrace dot x", shown: "requires the module GraphViz of the CommunityModules", hidden: "No error", status: 150 }
+    Effect { flag: "-h", words: "-h", shown: "Usage: seirei-tla check", hidden: "No error", status: 1 }
+    Effect { flag: "-help", words: "-help", shown: "Usage: seirei-tla check", hidden: "No error", status: 1 }
+    Effect { flag: "-maxSetSize", words: "-maxSetSize 20", model: "-deadlock Sets", shown: "too many elements (>20)", hidden: "No error", status: 75 }
+    Effect { flag: "-nowarning", words: "-nowarning", model: "-config Warnings Counter", hidden: "warning: the invariant" }
+    Effect { flag: "-suppressMessages", words: "-suppressMessages 2149,2194", model: "-config Warnings Counter", hidden: "warning: the invariant" }
+    Effect { flag: "-terse", words: "-terse", model: "Printer", shown: "[{1, 2} -> {3}]", hidden: "{<<3, 3>>}" }
+    Effect { flag: "-tool", words: "-tool", shown: "@!@!@STARTMSG 2193:0 @!@!@", hidden: "Finished in 0.000s" }
+    Effect { flag: "-userFile", words: "-userFile printed.txt", model: "Printer", hidden: "{1, 2, 3}" }
+    Effect { flag: "--format", words: "--format json", shown: "{\"version\":1,", hidden: "Model checking completed" }
+    Effect { flag: "--help", words: "--help", shown: "Usage: seirei-tla check", hidden: "No error" }
+    Effect { flag: "--verify-trace", words: "--verify-trace", model: "-config Invariant Counter", status: 12 }
+    Effect { flag: "-I", words: "-I library", model: "-config Pass User", shown: "No error", hidden: "Helper" }
+    Effect { flag: "--include", words: "--include=library", model: "-config Pass User", shown: "No error", hidden: "Helper" }
+]
+
+/// Models that TLC has no answer for in the corpus.
+const MORE_MODELS: [(str, str); 5] = [
+    ("Two.tla", "---- MODULE Two ----\nEXTENDS Integers\nVARIABLES x, y\nInit == x = 0 /\\ y = 0\nNext == x' = x + 1 /\\ y' = y\nSmall == x < 2\n====\n")
+    ("Two.cfg", "INIT Init\nNEXT Next\nINVARIANT Small\n"), ("User.cfg", "")
+    ("User.tla", "---- MODULE User ----\nEXTENDS Helper\nVARIABLE x\nInit == x = N\nNext == x' = x\nPositive == TRUE /\\ x = x\n====\n")
+    ("library/Helper.tla", "---- MODULE Helper ----\nCONSTANT N\n====\n"),
+]
+
+test "every flag that is supported has its effect" {
+    provide { std.sys.Host } {
+        let models = corpus_models()?
+        for (name, text) in MORE_MODELS { models.push((name.clone(), text.clone())) }
+        for effect in EFFECTS {
+            let words = effect.words.split(" ")
+            words.append_cloned(effect.model.split(" "))
+            let with = check_corpus(words, models)?
+            let without = check_corpus(effect.model.split(" "), models)?
+            let (after, before) = ("${with.out}${with.err}", "${without.out}${without.err}")
+            let has_effect = (effect.shown == "" || after.contains(effect.shown) && !before.contains(effect.shown))
+                && (effect.hidden == "" || before.contains(effect.hidden) && !after.contains(effect.hidden))
+            if !has_effect || with.status != effect.status { std.sys.Stdio.eprintln("${effect.words}: ${with.status}\n$after") }
+            assert has_effect
+            assert with.status == effect.status
+            if effect.shown == "" && effect.hidden == "" { assert after == before }
+        }
+    }
+}
+
+/// These only show in `CheckOptions` and in the cases `Seed*` of the corpus.
+const READ: [(str, str); 2] = [("-fp", "-fp 130"), ("-seed", "-seed -7")]
+
+test "every flag of the tables has a test" {
+    provide { std.sys.Host } {
+        for flag in all_flags() {
+            let is_covered = std.slice.any(EFFECTS, { one => one.flag == flag.name })
+                || std.slice.any(REFUSED, { one => one.0 == flag.name }) || std.slice.any(READ, { one => one.0 == flag.name })
+            if !is_covered { std.sys.Stdio.eprintln("${flag.name} has no test") }
+            assert is_covered
+            let is_refused = flag.handling is .Refused(_)
+            assert !(is_refused && std.slice.any(EFFECTS, { one => one.flag == flag.name }))
+        }
+    }
+}
+
+fn all_flags() -> Vec<Flag> {
+    let flags = TLC_FLAGS.to_vec()
+    flags.append_cloned(OWN_FLAGS.to_vec())
+    flags
+}
+
+fn options_of(line: str) -> CheckOptions fails { Misuse } {
+    let .Check(options) = read_arguments(line.split(" "))? else { fail Misuse { text: "help", format: .Text } }
+    options
+}
+
+test "the command line becomes typed options" {
+    let options = options_of("-fp 130 -seed -7 -maxSetSize +12 --metadir=states -I a -Ib --include c dir/M.tla -config dir/N")?
+    assert options.polynomial == 130 && options.seed == -7 && options.max_set_size == 12
+    assert options.metadir == .Some("states") && options.include == ["a", "b", "c"]
+    assert options.module == "dir/M.tla" && options.config == .Some("dir/N.cfg")
+    // TLC only looks for `dot` in lower case here, so that `DOT,x` is the file.
+    let upper = options_of("-dump DOT,x M")?
+    let .Some(listed) = upper.dump else { assert false }
+    assert listed.path == "DOT,x.dump"
+    let traces = options_of("-dump dotty,ColorIze,actionLabels y -dumptrace JSON a -dumpTrace tlc b -LOADTRACE Tlc c -teSpecOutDir d -noTE -noTEBin M")?
+    let .Some(dump) = traces.dump else { assert false }
+    assert dump.path == "y.dot"
+    let .Some(dot) = dump.dot else { assert false }
+    assert dot.colorize && dot.action_labels && !dot.snapshot && !dot.constrained && !dot.stuttering && !dot.strict
+    assert traces.dumped_traces == [TraceFile { path: "a", format: .Json }, TraceFile { path: "b", format: .Tlc }]
+    assert traces.loaded_traces == [TraceFile { path: "c", format: .Tlc }]
+    assert traces.trace_spec.off && traces.trace_spec.without_binary && !traces.trace_spec.forced && traces.trace_spec.path == .Some("d")
+    let extra = options_of("-inv x>0 -invlevel 5 -inv y -postCondition M!Op -generateSpecTE nomonolith -dump states M")?
+    assert extra.invariants == [.Formula("x>0"), .LevelBelow(5), .Formula("y")]
+    assert extra.postconditions == [ExtraPostcondition { module: "M", operator: "Op" }]
+    assert extra.trace_spec.forced && extra.module == "M.tla"
+    let .Some(plain) = extra.dump else { assert false }
+    assert plain.path == "states.dump" && plain.dot.is_none()
+}
+
+/// The mistakes where TLC ends with an exception of Java, so that the corpus has no answer.
+const CRASHES_OF_TLC: [(str, str); 6] = [
+    ("-inv", "Error: a formula for -inv required."), ("-invlevel", "Error: An integer for -invlevel required.")
+    ("-dump", "Error: A file name for dumping states required."), ("-simulate num=x M", "Error: For input string: \"x\"")
+    ("--format xml M", "Error: --format takes text, tool or json. But encountered xml"), ("--format", "Error: expect text, tool or json for --format option.")
+]
+
+test "a mistake in the command line ends with 1 and a message in the format that was asked for" {
+    provide { std.sys.MemFs } {
+        for (line, message) in CRASHES_OF_TLC {
+            let words = ["check"].to_vec()
+            words.append_cloned(line.split(" "))
+            let ran = run_captured(words)?
+            assert ran.status == 1 && ran.out == ""
+            assert ran.err == "$message\nUsage: seirei-tla check [FLAG]... FILE\n"
+        }
+        assert run_captured(["check", ""])?.status == 1
+        // `-tool` counts from where it stands, and JSON everywhere.
+        assert run_captured(["check", "-zz", "-tool"])?.out == ""
+        assert run_captured(["check", "-tool", "-zz"])?.out.contains("STARTMSG 1102:1")
+        assert run_captured(["check", "-zz", "--format", "json"])?.out.contains("\"code\":1102")
+        assert run_captured(["check", "-tool", "--format", "json", "M"])?.status == 1
+        let simulated = run_captured(["simulate", "-depth", "5", "M"])?
+        assert simulated.status == 1
+        assert simulated.err == "The command simulate is not supported, because `seirei-tla` does not simulate behaviors yet. `check` explores every state.\n"
+        assert run_captured(["simulate", "-tool", "M"])?.out.contains("STARTMSG 2156:1")
+        assert run_captured(["simulate", "-zz", "M"])?.err.contains("unrecognized option: -zz")
+    }
+}
+
+test "the help and the version never call this tool by the name of another one" {
+    provide { std.sys.MemFs } {
+        let texts = [flags_page()].to_vec()
+        for line in ["--help", "--version", "check --help", "check -h", "translate --help", "simulate --help", "parse --help", "evaluate --help", "states --help", "bind --help", "simulate M", "check M -zz"] {
+            let ran = run_captured(line.split(" "))?
+            assert "${ran.out}${ran.err}" != ""
+            texts.push("${ran.out}${ran.err}")
+        }
+        for text in texts {
+            assert gate.violations([gate.SourceFile { path: "apps/seirei_tla/help.txt", text: .Some(text.clone()) }]).is_empty()
+            assert !text.contains("official")
+            for line in text.lines() { assert !line.starts_with("TLC") && !line.contains("TLC2") }
+        }
+        assert run_captured(["--version"])?.out.contains(VERSION)
+        // The rule itself finds the wrong names.
+        assert !gate.violations([gate.SourceFile { path: "help.txt", text: .Some("This tool is TLC, version 1") }]).is_empty()
+    }
+}

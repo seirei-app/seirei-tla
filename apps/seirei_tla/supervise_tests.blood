@@ -1,0 +1,93 @@
+// The parent process with small shell scripts as its child. `oracle/processes.sh` does the same with the real program.
+namespace seirei_tla
+
+struct Watched { status: u8, out: str, err: str }
+
+/// Runs the script as the child of a `check` in this format, and with a folder of states.
+fn watch_script(script: str, format: Option<Format>, folder: str) -> Watched
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals } fails { std.Malformed, std.sys.IoError }
+{
+    let command = std.sys.argv_command(["sh", "-c", script.clone()])
+    provide { std.sys.Stdio.Capture } {
+        let status = watch(command, Plan { format, module: "M.tla", folder: .Some(folder.clone()) })?
+        Watched { status, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()? }
+    }
+}
+
+test "the parent gives the status of the child and passes its error output on" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("seirei-tla-watch") { folder =>
+            for status in [0u8, 1, 12, 75, 150, 255] {
+                let ran = watch_script("echo told >&2; exit $status", .Some(.Text), folder)?
+                assert ran.status == status
+                assert ran.err == "told\n"
+                assert ran.out == ""
+            }
+            // A child that ended on its own has removed its folder itself.
+            assert std.sys.Fs.exists(folder)?
+            // JSON comes through the parent, so that there is never half a document.
+            let json = watch_script("echo '{}'; exit 12", .Some(.Json), folder)?
+            assert json.status == 12 && json.out == "{}\n"
+        }?
+    }
+}
+
+test "a trap and a deadly signal are an internal error with 255 in every format, and the states go away" {
+    provide { std.sys.Host } {
+        let endings: [(str, str); 3] = [
+            ("echo 'blood trap: bounds_check in f at x:1' >&2; exit 101", "It was stopped by the trap bounds_check in f at x:1.")
+            ("kill -SEGV $$$$", "It was stopped by the signal 11, which comes from a stack overflow"), ("kill -KILL $$$$", "It was stopped by the signal 9,")
+        ]
+        for (script, reason) in endings {
+            for format in [Option.Some(Format.Text), .Some(.Tool), .Some(.Json), .None] {
+                let base = std.path.join(std.sys.temp_dir(), "seirei-tla-broken-${std.time.wall_ns()}")
+                let folder = std.path.join(base, "states")
+                std.sys.Fs.make_dir_all(std.path.join(folder, "inner"))?
+                let ran = watch_script("echo '{\"half\":' ; $script".replace("echo '{\"half\":' ;", if format == .Some(.Json) { "echo '{\"half\":' ;" } else { "" }), format, folder)?
+                let left = std.sys.Fs.list(base)?.len()
+                std.sys.Fs.remove_tree(base)?
+                assert left == 0
+                assert ran.status == 255
+                let told = if format is .None { ran.err } else { ran.out }
+                assert told.contains("This is an internal error of seirei-tla, and not a mistake in the specification.")
+                assert told.contains(reason)
+                match format {
+                    .Some(.Tool) => assert ran.out.starts_with("@!@!@STARTMSG 1000:1 @!@!@\n") && ran.out.ends_with("@!@!@ENDMSG 2186 @!@!@\n")
+                    .Some(.Json) => {
+                        let document = std.json.decode<Document>(ran.out)?
+                        assert document.verdict == .Error && document.status == 255 && document.code == 1000
+                    }
+                    .Some(.Text) => assert ran.out.starts_with("Error: ")
+                    .None => assert ran.out == ""
+                }
+            }
+        }
+    }
+}
+
+test "only a signal that the parent passed on is an interruption" {
+    assert end_of(.Signal { number: 2 }, [2]) == .Interrupted(2)
+    assert end_of(.Signal { number: 15 }, [2]) == .Killed(15)
+    assert end_of(.Code { code: 101 }, []) == .Trapped
+    assert end_of(.Code { code: 100 }, [2]) == .Exited(100)
+    assert end_of(.Unknown, []) == .Lost
+}
+
+test "the parent knows the format and the folder of the child" {
+    provide { std.sys.Env.Empty } {
+        let json = plan_of(["check", "--format", "json", "-metadir", "/meta", "M"], "7")
+        assert json.format == .Some(.Json) && json.module == "M.tla" && json.folder == .Some("/meta/seirei-tla-7")
+        assert plan_of(["check", "-zz", "--format", "json"], "7").format == .Some(.Json)
+        assert plan_of(["check", "-tool", "-h"], "7").folder.is_none()
+        assert plan_of(["parse", "M.tla"], "7").format.is_none()
+        assert plan_of([], "7").format.is_none()
+    }
+}
+
+test "the last lines of the error output stay, and no more than that" {
+    let tail = std.bytes.Bytes.new()
+    for _ in 0..100 { keep_tail(mut tail, std.bytes.of_str(std.text.repeat("x", 1000))) }
+    keep_tail(mut tail, b"end")
+    assert tail.len() <= 2 * TAIL
+    assert tail.view_of().ends_with(b"end")
+}

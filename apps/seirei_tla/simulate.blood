@@ -1,0 +1,13 @@
+namespace seirei_tla
+
+/// `simulate` takes the command line of `check`. Issue #26 replaces the body of this function, which refuses.
+priv fn simulate(words: [str]) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let asked = read_arguments(words) catch {
+        Misuse { text, format } => return refuse_command_line(format, "", WRONG_COMMAND_LINE, ["$text\nUsage: seirei-tla simulate [FLAG]... FILE"])?
+    }
+    let (format, module) = match asked {
+        .Help(_) => (Format.Text, "")
+        .Check(options) => (options.format, options.module.clone())
+    }
+    refuse_command_line(format, module, check.UNSUPPORTED, ["The command simulate is not supported, because $NO_SIMULATION. `check` explores every state."])?
+}

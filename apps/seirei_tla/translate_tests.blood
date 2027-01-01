@@ -1,0 +1,114 @@
+namespace seirei_tla
+
+const ALGORITHM: str = "---- MODULE M ----\nEXTENDS Integers\n(* --fair algorithm M\nvariables y = 0;\nbegin\n  a: y := 1;\n  b: y := 2;\nend algorithm *)\n====\n"
+
+fn translated(flags: [str], source: str) -> Ran needs { std.sys.Fs } fails { std.Malformed, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/spec")?
+    std.sys.write_text("/spec/M.tla", source)?
+    let words = ["translate"].to_vec()
+    words.append_cloned(flags.to_vec())
+    words.push("/spec/M")
+    run_captured(words)?
+}
+
+test "translate writes the module, the old one and the configuration, and says so" {
+    provide { std.sys.MemFs } {
+        let ran = translated([], ALGORITHM)?
+        assert ran.status == 0 && ran.err == ""
+        assert ran.out == "wrote /spec/M.tla\nkept the module from before as /spec/M.old\nwrote /spec/M.cfg\n"
+        assert std.sys.Fs.read_text("/spec/M.old")? == ALGORITHM
+        assert std.sys.Fs.read_text("/spec/M.tla")?.contains("Spec == /\\ Init /\\ [][Next]_vars")
+        assert run_captured(["check", "/spec/M"])?.status == 0
+        let quiet = translated(["-nocfg", "-noold"], ALGORITHM)?
+        assert quiet.out == "wrote /spec/M.tla\n"
+    }
+}
+
+test "translate lists the labels that it added, and shows warnings" {
+    provide { std.sys.MemFs } {
+        let unlabeled = ALGORITHM.replace("  a: y := 1;", "  y := 1;")
+        let refused = translated([], unlabeled)?
+        assert refused.status == 255 && refused.out == ""
+        assert refused.err.starts_with("/spec/M:6:3: this statement needs a label")
+        let listed = translated(["-reportLabels"], unlabeled)?
+        assert listed.status == 0
+        assert listed.out.starts_with("added the label Lbl_1 at 6:3\n")
+        let warned = translated([], ALGORITHM.replace("EXTENDS", "\\* PlusCal options (-nowhere)\nEXTENDS"))?
+        assert warned.status == 0
+        assert warned.err.starts_with("/spec/M.tla:2:") && warned.err.contains(": warning: the option `-nowhere` does not exist")
+    }
+}
+
+test "translate refuses what pcal refuses, with the status of pcal.trans" {
+    provide { std.sys.MemFs } {
+        let cases: [([str; 2], str); 4] = [
+            (["-zzz", "M"], "the option `-zzz` does not exist\n"), (["-lineWidth", "M"], "the option `-lineWidth` needs a number from 60\n")
+            (["-spec", "M"], "the option `-spec` is not supported, because"), (["-nocfg", "M.txt"], "M.txt does not end in `.tla`\n")
+        ]
+        for (words, message) in cases {
+            let ran = run_captured(["translate", words[0].clone(), words[1].clone()])?
+            assert ran.status == 255 && ran.out == ""
+            assert ran.err.starts_with(message)
+        }
+        assert run_captured(["translate"])?.status == 255
+        assert run_captured(["translate", "/spec/Gone"])?.status == 255
+        assert run_captured(["translate", "-help"])?.out.starts_with("Usage: seirei-tla translate")
+    }
+}
+
+/// What `check` says about the module in each format, after `change` to its translation.
+fn stale(before: str, after: str) -> (str, str, Document)
+    needs { std.sys.Fs } fails { std.Malformed, std.sys.IoError, std.json.Bad }
+{
+    let source = std.sys.Fs.read_text("/spec/M.tla")?
+    assert source.contains(before)
+    std.sys.write_text("/spec/M.tla", source.replace(before, after))?
+    let text = run_captured(["check", "-deadlock", "/spec/M"])?
+    let messages = run_captured(["check", "-tool", "-deadlock", "/spec/M"])?
+    let json = run_captured(["check", "--format", "json", "-deadlock", "/spec/M"])?
+    assert text.status == 0 && messages.status == 0 && json.status == 0
+    (text.err, messages.out, std.json.decode<Document>(json.out)?)
+}
+
+test "check warns in every format when the fairness of the algorithm is stale, where TLC stays silent" {
+    provide { std.sys.MemFs } {
+        assert translated([], ALGORITHM)?.status == 0
+        let (fresh, _, _) = stale("--fair algorithm", "--fair algorithm")?
+        assert fresh == ""
+        let (text, messages, document) = stale("--fair algorithm", "--algorithm")?
+        assert text.starts_with("/spec/M.tla: warning: the PlusCal algorithm or its options have changed since its last translation.")
+        assert messages.contains("In module M\n\nThe PlusCal algorithm in module M has changed since its last translation.\n")
+        assert document.warnings.len() == 1 && document.warnings[0].code == .Some(4804)
+        assert document.warnings[0].text == text.trim().replace("warning: ", "")
+    }
+}
+
+test "check warns when noDoneDisjunct was added to the file or removed from it" {
+    provide { std.sys.MemFs } {
+        assert translated([], ALGORITHM)?.status == 0
+        let (added, _, document) = stale("EXTENDS", "\\* PlusCal options (noDoneDisjunct)\nEXTENDS")?
+        assert added.contains("the PlusCal algorithm or its options have changed")
+        assert document.warnings.len() == 1
+        assert translated([], ALGORITHM.replace("EXTENDS", "\\* PlusCal options (noDoneDisjunct)\nEXTENDS"))?.status == 0
+        let (kept, _, _) = stale("EXTENDS", "EXTENDS")?
+        assert kept == ""
+        let (removed, messages, _) = stale("\\* PlusCal options (noDoneDisjunct)\n", "")?
+        assert removed.contains("the PlusCal algorithm or its options have changed")
+        assert messages.contains("Warnings (1) during syntax parsing of M:")
+    }
+}
+
+test "check looks at every module that is not bundled" {
+    provide { std.sys.MemFs } {
+        assert translated([], ALGORITHM)?.status == 0
+        std.sys.write_text("/spec/Root.tla", "---- MODULE Root ----\nEXTENDS M\n====\n")?
+        std.sys.write_text("/spec/Root.cfg", "SPECIFICATION Spec\n")?
+        assert run_captured(["check", "/spec/Root"])?.err == ""
+        std.sys.write_text("/spec/M.tla", std.sys.Fs.read_text("/spec/M.tla")?.replace("  b: y := 2;", "  b: y := 3;"))?
+        let ran = run_captured(["check", "/spec/Root"])?
+        assert ran.status == 0
+        assert ran.err.starts_with("/spec/M.tla: warning: the PlusCal algorithm")
+        assert run_captured(["check", "-messagesAsErrors", "4804", "/spec/Root"])?.status == 150
+        assert run_captured(["check", "-suppressMessages", "4804", "/spec/Root"])?.err == ""
+    }
+}

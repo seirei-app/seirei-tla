@@ -1,0 +1,172 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/output/MP.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, printMessage, printWarning, printTLCRuntimeException and printState only.
+// Copyright (c) 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace seirei_tla
+
+/// Tells the user what `check` does and finds. There is a layer for each `Format`.
+priv shareable service Output {
+    fn say(notice: Notice) fails { std.sys.IoError };
+}
+
+priv enum Notice {
+    Started
+    ParserStarts
+    /// The algorithm in a module and its translation do not fit together any more. `text` is for people, and `tlc_text`
+    /// is what TLC says.
+    Stale { code: u32, module: str, path: str, text: str, tlc_text: str, is_error: bool }
+    ParserEnds
+    /// The parser refused the specification. `text` has the place.
+    Malformed { text: str }
+    /// A warning about the model. TLC has a code for some of them, with a longer text.
+    Warning { code: Option<u32>, text: str, tlc_text: str }
+    /// An error outside of the search. TLC throws these as an exception, so `-suppressMessages` hides them.
+    Problem { code: u32, text: str }
+    /// Every event of the search but `Finished`, which comes as the next three.
+    Search(check.Event)
+    LastProgress(check.Counts)
+    Totals(check.Counts)
+    Depth(check.Counts)
+    /// What the specification prints: one line, or more if a value is long.
+    Printed(str)
+    /// The end of every run that began with `Started`.
+    Finished(Ending)
+}
+
+/// How a run ends, in every format.
+priv struct Ending {
+    priv status: u8
+    /// The code behind the status, or 0.
+    priv code: u32
+    /// `.None` if the search did not begin.
+    priv counts: Option<check.Counts>
+    priv times: Times
+    /// The user does not want to see the message about it.
+    priv is_quiet: bool = false
+}
+
+/// Leaves out the messages that the user does not want to see. As in TLC, that changes neither the verdict nor the
+/// status, and an error of the search is always shown.
+layer Controlled(move control: MessageControl): Output needs { Output } {
+    fn say(notice: Notice) fails { std.sys.IoError } {
+        if notice is .Finished(ending) {
+            return Output.say(.Finished(Ending { is_quiet: control.suppressed.contains(FINISHED), ..ending }))?
+        }
+        let hidden = match notice {
+            .Warning { code, .. } => !control.warns || code is .Some(known) && control.suppressed.contains(known)
+            .Search(.Problem { .. } | .BehaviorStarts) => false
+            _ => code_of(notice) is .Some(code) && control.suppressed.contains(code)
+        }
+        if !hidden { Output.say(notice)? }
+    }
+}
+
+/// The code that TLC has for the message.
+priv fn code_of(notice: Notice) -> Option<u32> {
+    match notice {
+        .Started => .Some(STARTED)
+        .ParserStarts => .Some(PARSER_STARTS)
+        .Stale { code, is_error, .. } => if is_error { .None } else { .Some(code) }
+        .ParserEnds => .Some(PARSER_ENDS)
+        .Malformed { .. } => .Some(MALFORMED)
+        .Warning { code, .. } => code
+        .Problem { code, .. } => .Some(code)
+        .Search(event) => .Some(event_code(event))
+        .Printed(_) => .None
+        .LastProgress(_) => .Some(PROGRESS)
+        .Totals(_) => .Some(TOTALS)
+        .Depth(_) => .Some(DEPTH)
+        .Finished(_) => .Some(FINISHED)
+    }
+}
+
+priv fn event_code(event: check.Event) -> u32 {
+    match event {
+        .ComputingInitial => 2189
+        .InitialProgress { .. } => 2269
+        .InitialDone { generated, distinct } => if generated == distinct { 2190 } else { 2191 }
+        .Progress(_) => PROGRESS
+        .Problem { code, .. } => code
+        .BehaviorStarts => 2121
+        .BehaviorState { .. } => 2217
+        .LostState { .. } => 2216
+        .Success(_) => 2193
+        .OutDegree(_) => 2268
+        .Finished(_) => TOTALS
+    }
+}
+
+priv const STARTED: u32 = 2185
+
+priv const FINISHED: u32 = 2186
+
+priv const DEPTH: u32 = 2194
+
+priv const TOTALS: u32 = 2199
+
+priv const PROGRESS: u32 = 2200
+
+priv const PARSER_ENDS: u32 = 2219
+
+priv const PARSER_STARTS: u32 = 2220
+
+priv const MALFORMED: u32 = 3002
+
+/// The events of the search go to the output, and say which phase it is in. `fault` is for `break_down_for_test`.
+layer Listening(fault: str): check.Listener needs { Output, Phases } {
+    fn report(event: check.Event) fails { std.sys.IoError } {
+        if event is .Finished(counts) {
+            Phases.enter(.Other)
+            Output.say(.LastProgress(counts))?
+            Output.say(.Totals(counts))?
+            return Output.say(.Depth(counts))?
+        }
+        Output.say(.Search(event.clone()))?
+        if event is .InitialDone { .. } {
+            Phases.enter(.Search)
+            break_down_for_test(fault)
+        }
+    }
+}
+
+/// `oracle/processes.sh` sets this variable to see what a real trap and a real stack overflow come to. They happen in the
+/// middle of a search, when its folder is there.
+priv const FAULT: str = "SEIREI_TLA_FAULT_FOR_TEST"
+
+priv fn break_down_for_test(fault: str) {
+    let bytes = std.bytes.of_str(fault)
+    if fault == "trap" { let _ = bytes[bytes.len()] }
+    if fault == "overflow" { let _ = nest_without_end(1) }
+}
+
+priv fn nest_without_end(depth: u64) -> u64 { if depth == 0 { 0 } else { nest_without_end(depth + 1) + 1 } }
+
+/// The world of a specification that prints to the output, unless another world below has a file for that.
+layer Printing(has_file: bool): eval.World needs { eval.World, Output } {
+    fn print(text: str) fails { std.sys.IoError } {
+        if has_file { eval.World.print(text)? } else { Output.say(.Printed(text.clone()))? }
+    }
+    fn keeps_lines_long() -> bool { eval.World.keeps_lines_long() }
+    fn seconds() -> i64 { eval.World.seconds() }
+    fn number(text: str) -> u32 { eval.World.number(text) }
+    fn stop() { eval.World.stop() }
+    fn is_stopped() -> bool { eval.World.is_stopped() }
+    fn has_registers() -> bool { eval.World.has_registers() }
+    fn fact(mut a: value.Arena, name: str, at: eval.Viewpoint) -> eval.Fact { eval.World.fact(mut a, name, at) }
+}
+
+/// The world of a specification that prints to the end of a file, for `-userFile`.
+layer PrintingToFile(path: str): eval.World needs { eval.World, std.sys.Fs } {
+    fn print(text: str) fails { std.sys.IoError } {
+        let file = std.sys.Fs.open(path, .Append)?
+        defer std.sys.Fs.close_quiet(move file)
+        std.sys.Fs.write_all(file, "$text\n")?
+    }
+    fn keeps_lines_long() -> bool { true }
+    fn seconds() -> i64 { eval.World.seconds() }
+    fn number(text: str) -> u32 { eval.World.number(text) }
+    fn stop() { eval.World.stop() }
+    fn is_stopped() -> bool { eval.World.is_stopped() }
+    fn has_registers() -> bool { eval.World.has_registers() }
+    fn fact(mut a: value.Arena, name: str, at: eval.Viewpoint) -> eval.Fact { eval.World.fact(mut a, name, at) }
+}

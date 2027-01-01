@@ -8,7 +8,7 @@ priv struct Ran {
 
 priv fn run_captured(args: Vec<str>) -> Ran needs { std.sys.Fs } fails { std.Malformed } {
     provide { std.sys.Clock.Fixed, std.sys.Env.Empty, std.sys.Stdio.Capture } {
-        let status = run(args)
+        let status = run(args, "test")
         Ran { status, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()? }
     }
 }
@@ -284,6 +284,7 @@ x = 2
 
 3 states generated, 3 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 3.
+Finished in 0.000s: parse 0.000s, semantics 0.000s, init 0.000s, search 0.000s, liveness 0.000s, other 0.000s
 "
     }
 }
@@ -331,5 +332,18 @@ test "check goes on, shows only changes and turns the deadlock check off on requ
         let last = "Init == x = 0\nNext == x = 0 /\\ x' = 1"
         assert check_root(last, "INIT Init\nNEXT Next", [])?.status == 11
         assert check_root(last, "INIT Init\nNEXT Next", ["--deadlock"])?.status == 0
+    }
+}
+
+test "check finds a relative configuration beside an absolute module first, as TLC does" {
+    provide { std.sys.MemFs } {
+        // The configuration in the working directory is for a relative module, and it has no such definition.
+        std.sys.write_text("Other.cfg", "INIT Gone")?
+        let missing = check_root(CYCLE, "", ["-config", "Other"])?
+        assert missing.status == 151
+        std.sys.write_text("/spec/Other.cfg", "INIT Init\nNEXT Next")?
+        assert check_root(CYCLE, "", ["-config", "Other"])?.status == 0
+        assert check_root(CYCLE, "", ["-config", "Nowhere"])?.err.is_empty()
+        assert check_root(CYCLE, "", ["-config", "Nowhere"])?.out.starts_with("Error: Nowhere.cfg: ")
     }
 }

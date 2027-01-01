@@ -2,10 +2,24 @@ namespace seirei_tla
 
 /// Checks TLA+ specifications, and shows what they and their parts mean.
 @derive(cli.Command)
+@cli.Command(name: "seirei-tla", version: "0.1.0")
 pub enum SeireiTla {
     /// Check a model: explore its states breadth-first, and look for a violation of its invariants, its action properties
-    /// and its postconditions, or a deadlock. It also takes the options of TLC with one dash, such as `-deadlock`.
-    Check(CheckOptions),
+    /// and its postconditions, or a deadlock. It takes the flags of TLC, see `check --help`.
+    Check {
+        @cli.Command(positional: true)
+        words: Vec<str>,
+    },
+    /// Follow random behaviors of a model. Not supported yet.
+    Simulate {
+        @cli.Command(positional: true)
+        words: Vec<str>,
+    },
+    /// Translate the PlusCal algorithm in a module to TLA+. It takes the flags of `pcal.trans`, see `translate --help`.
+    Translate {
+        @cli.Command(positional: true)
+        words: Vec<str>,
+    },
     /// Resolve every name of a specification and check its levels. It reads proofs, but does not verify them.
     Parse {
         /// Look for modules in this folder after the folder of FILE. Give it once for each folder.
@@ -65,14 +79,35 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         // So a reader that goes away is an error like any other, and a search still removes its folder.
         std.sys.Process.ignore_sigpipe()
-        run(std.os.args())
+        let args = std.os.args()
+        if !args.is_empty() && args[0] == CHILD { return provide { std.tasks.PoolTasks } { run_supervised(args[1..]) } }
+        supervise(args) catch { std.sys.IoError { path, kind } => report_io_error(path, kind) }
     }
 }
 
-pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+priv fn report_io_error(path: str, kind: std.sys.IoKind) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("$path: ${std.sys.IoKind.message(kind)}")
+    1
+}
+
+/// The version that `--version` shows.
+priv const VERSION: str = "0.1.0"
+
+/// Runs a command and gives the exit status. `stamp` is for the name of the folder with states.
+priv fn run(args: Vec<str>, stamp: str) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     try {
-        match cli.parse<SeireiTla>(with_two_dashes(args))? {
-            .Check(options) => check_model(options)?
+        // These three read their flags on their own, because those are not in the style of `cli`.
+        if !args.is_empty() {
+            let words = args[1..].to_vec()
+            match args[0] {
+                "check" => return check_model(words, stamp)?
+                "simulate" => return simulate(words)?
+                "translate" => return translate(words)?
+                _ => {}
+            }
+        }
+        match cli.parse<SeireiTla>(args)? {
+            .Check { .. } | .Simulate { .. } | .Translate { .. } => 1
             .Parse { include, file } => {
                 std.sys.Stdio.write_out(summary(sema.load(file, include)?))?
                 0
@@ -93,7 +128,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
             std.sys.Stdio.eprintln("$error")
             error.exit_status()
         },
-        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: ${std.sys.IoKind.message(kind)}"); 1 },
+        std.sys.IoError { path, kind } => report_io_error(path, kind),
         cli.Usage { message, usage, code, kind } => {
             std.num.min(cli.report(cli.Usage { message, usage, code, kind }), 1)
         },

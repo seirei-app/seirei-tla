@@ -3,8 +3,8 @@ Package {
     entry: "seirei_tla.main"
     deps: [
         Dep { name: "check", caps: [.Fs], allow_ffi: true }, Dep { name: "config", caps: [] }, Dep { name: "eval", caps: [] }, Dep { name: "fpset", caps: [.Fs], allow_ffi: true }, Dep { name: "model", caps: [] }
-        Dep { name: "sema", caps: [] }, Dep { name: "value", caps: [] }
+        Dep { name: "pcal", caps: [.Fs] }, Dep { name: "sema", caps: [] }, Dep { name: "value", caps: [] }
     ]
-    test_deps: [Dep { name: "checkout", caps: [] }]
-    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    test_deps: [Dep { name: "checkout", caps: [] }, Dep { name: "gate", caps: [.Fs, .Process, .Stdio] }, Dep { name: "oracle", caps: [.Env, .Fs, .Process, .Stdio] }]
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
 }

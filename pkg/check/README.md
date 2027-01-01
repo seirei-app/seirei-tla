@@ -77,7 +77,7 @@ Before the search the counts are undefined, which a constant definition can noti
 
 | Case | TLC | Here |
 |---|---|---|
-| A violation with `-continue` | It ends with 0 and says that no error has been found | The status of the first violation, unless a later error has another one. The message of success is missing. |
+| A violation with `-continue` | It ends with 0 and says that no error has been found | 12 or 13, the status of the first violation, unless a later error has another one. Every output format of the command has the same one. The message of success is missing. |
 | `TLCGet("revision")` | A record about the build of TLC | An error that names it, because there is no such build here |
 | A `POSTCONDITION` that is the constant `TRUE` or `FALSE` | It runs, and then fails or takes no notice | `model` refuses it with 151 |
 | A state of a behavior does not come up when the states are generated again, because its values do not compare, or because the next-state relation reads a count or a register | It reports 2123 and a bug of its own, 2128. If it can print the state, it ends with 1 and without counts. | It reports 2123 and shows the state. The run ends as after any other error. |

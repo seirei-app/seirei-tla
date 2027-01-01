@@ -1,113 +1,222 @@
 namespace seirei_tla
 
-@derive(cli.Command)
-pub struct CheckOptions {
-    /// Look for modules in this folder after the folder of FILE. Give it once for each folder. The folders of the
-    /// variable TLA_LIBRARY come after these.
-    @cli.Command(short: "I", long: "include")
-    include: Vec<str>,
-    /// The configuration file. Without it, the one next to FILE with the same name.
-    @cli.Command(long: "config")
-    config: Option<str>,
-    /// Go on after a violation of an invariant or an action property. The exit status still tells of the first one.
-    @cli.Command(long: "continue")
-    goes_on: bool,
-    /// Do not check for deadlocks.
-    @cli.Command(long: "deadlock")
-    deadlock: bool,
-    /// Write the messages of TLC's `-tool` mode.
-    @cli.Command(long: "tool")
-    tool: bool,
-    /// How many workers explore states. Only 1 is supported.
-    @cli.Command(long: "workers")
-    workers: str = "1",
-    /// Where RandomElement starts.
-    @cli.Command(long: "seed")
-    seed: i64 = 0,
-    /// The polynomial for the fingerprints, from 0 to 130.
-    @cli.Command(long: "fp")
-    fp: u64 = 0,
-    /// Where to make the folder for states that do not fit in memory. Without it, where the system has temporary files.
-    @cli.Command(long: "metadir")
-    metadir: Option<str>,
-    /// Show only the variables that changed in the states of a behavior.
-    @cli.Command(long: "difftrace")
-    difftrace: bool,
-    /// Evaluate the specification on every behavior that was found, and fail with 255 if it does not allow one.
-    @cli.Command(long: "verify-trace")
-    verify_trace: bool,
-    /// The file of the root module.
-    @cli.Command(positional: true)
-    file: str,
-}
+/// The code of TLC for a command line that makes no sense.
+priv const WRONG_COMMAND_LINE: u32 = 1102
 
-/// The options that `check` also takes with one dash.
-priv const TLC_OPTIONS: [str; 9] = [
-    "-config", "-continue", "-deadlock", "-difftrace", "-fp", "-metadir", "-seed", "-tool", "-workers",
-]
+/// The code and the status of TLC for a format of `-dumpTrace` whose operators are not there.
+priv const MISSING_OPERATORS: u32 = 2171
 
-/// This tool writes no specification for a behavior, so there is nothing to turn off.
-priv const NO_TRACE_SPEC: str = "-noGenerateSpecTE"
+priv const CANNOT_MAKE_FOLDER: u32 = 2163
 
-priv fn with_two_dashes(args: [str]) -> Vec<str> {
-    if args.is_empty() || args[0] != "check" { return args.to_vec() }
-    [if std.slice.any(TLC_OPTIONS, { known => known == arg }) { "-$arg" } else { arg.clone() } for arg in args if arg != NO_TRACE_SPEC]
-}
+priv const SPECIFICATION_MISTAKE: u8 = 150
 
-/// Runs the check and gives the exit status.
+/// A command line that is at fault. No model was read then.
+priv const USAGE_MISTAKE: u8 = 1
+
+/// Runs `check` with the words after its name, and gives the exit status. `stamp` makes the name of the folder with
+/// states unique.
 priv fn check_model(
-    options: CheckOptions
-) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { sema.Error, std.sys.IoError } {
-    if options.workers != "1" {
-        std.sys.Stdio.eprintln("seirei-tla explores states with one worker, so --workers can only be 1")
-        return 1
+    words: [str]
+    stamp: str
+) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let started = std.sys.Clock.now()
+    let asked = read_arguments(words) catch {
+        Misuse { text, format } => return refuse_command_line(format, "", WRONG_COMMAND_LINE, ["$text\n$CHECK_USAGE"])?
     }
-    let started = std.time.wall_ns()
-    provide { eval.World.Live } {
-        if options.tool {
-            write_message(2185, 0, "Starting... (${now()})")?
-            let status = try { provide { Messages(started) } { run_check(options)? } } catch {
-                sema.Error { kind, path, location } => {
-                    write_message(3002, 1, "Parsing or semantic analysis failed.")?
-                    fail sema.Error { kind, path, location }
-                }
-                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
-            }
-            write_message(2186, 0, "Finished in ${elapsed_ms(started)}ms at (${now()})")?
-            status
-        } else {
-            provide { Lines } { run_check(options)? }
+    let options = match move asked {
+        .Help(status) => {
+            std.sys.Stdio.write_out(check_help())?
+            return status
         }
+        .Check(options) => options
     }
+    let refused = options.refused.clone()
+    refused.append_cloned(unmerged_flags(options))
+    if !refused.is_empty() { return refuse_command_line(options.format, options.module, check.UNSUPPORTED, refused)? }
+    if options.user_file is .Some(path) {
+        let opened = try std.sys.Fs.open(path, .Truncate)
+        let .Ok(file) = move opened else {
+            let text = "Error: Failed to create user output log file.\n$CHECK_USAGE"
+            return refuse_command_line(options.format, options.module, WRONG_COMMAND_LINE, [text])?
+        }
+        std.sys.Fs.close(move file)?
+        return provide { eval.World.Live, PrintingToFile(path.clone()) } { check_in_format(options, stamp, started)? }
+    }
+    provide { eval.World.Live } { check_in_format(options, stamp, started)? }
+}
+
+/// The flags that are read but not connected yet. The merge with the work on traces replaces this function.
+priv fn unmerged_flags(options: CheckOptions) -> Vec<str> {
+    let asked = [
+        ("-inv", std.slice.any(options.invariants, { one => one is .Formula(_) }))
+        ("-invlevel", std.slice.any(options.invariants, { one => one is .LevelBelow(_) })), ("-postCondition", !options.postconditions.is_empty())
+        ("-dump", options.dump.is_some()), ("-dumpTrace", !options.dumped_traces.is_empty())
+        ("-loadTrace", !options.loaded_traces.is_empty()), ("-generateSpecTE", options.trace_spec.forced)
+    ]
+    ["The option $name is not supported, because `seirei-tla` does not write or read traces yet." for (name, used) in asked if used]
+}
+
+/// Says what is wrong with the command line, one message for each text.
+priv fn refuse_command_line(
+    format: Format
+    module: str
+    code: u32
+    texts: [str]
+) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    match format {
+        .Text => { for text in texts { std.sys.Stdio.eprintln(text) } }
+        .Tool => { for text in texts { write_message(code, 1, text)? } }
+        .Json => write_document(failed_document(module, USAGE_MISTAKE, code, texts))?
+    }
+    USAGE_MISTAKE
+}
+
+priv fn check_in_format(
+    options: CheckOptions
+    stamp: str
+    started: u64
+) -> u8 needs { eval.World, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    match options.format {
+        .Text => provide { Phases.Live(started), Lines, Controlled(options.messages.clone()) } { run_check(options, stamp)? }
+        .Tool => provide { Phases.Live(started), Messages(std.time.wall_ns()), Controlled(options.messages.clone()) } { run_check(options, stamp)? }
+        .Json => provide { Phases.Live(started), Json(options.module.clone()), Controlled(options.messages.clone()) } { run_check(options, stamp)? }
+    }
+}
+
+/// What a run came to.
+@derive(Copy)
+priv struct Outcome {
+    priv status: u8
+    priv code: u32
+    priv counts: Option<check.Counts>
 }
 
 priv fn run_check(
     options: CheckOptions
-) -> u8 needs { check.Listener, eval.World, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { sema.Error, std.sys.IoError } {
+    stamp: str
+) -> u8 needs { eval.World, Output, Phases, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    Output.say(.Started)?
+    let outcome = find_outcome(options, stamp) catch {
+        // The output itself can be what fails. Then this does too, and nobody is there to tell.
+        std.sys.IoError { path, kind } => stopped(255, check.GENERAL, "$path: ${std.sys.IoKind.message(kind)}")?
+    }
+    Phases.enter(.Other)
+    Output.say(.Finished(Ending { status: outcome.status, code: outcome.code, counts: outcome.counts, times: Phases.times() }))?
+    outcome.status
+}
+
+/// Ends a run because of an error outside of the search.
+priv fn stopped(status: u8, code: u32, text: str) -> Outcome needs { Output } fails { std.sys.IoError } {
+    Output.say(.Problem { code, text: text.clone() })?
+    Outcome { status, code, counts: .None }
+}
+
+/// Where the states of a run go.
+priv fn states_folder(options: CheckOptions, stamp: str) -> str needs { std.sys.Env } {
+    let parent = if options.metadir is .Some(given) { given.clone() } else { std.sys.temp_dir() }
+    std.path.join(parent, "seirei-tla-$stamp")
+}
+
+priv fn find_outcome(
+    options: CheckOptions
+    stamp: str
+) -> Outcome needs { eval.World, Output, Phases, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    if options.missing_format is .Some(text) { return stopped(SPECIFICATION_MISTAKE, MISSING_OPERATORS, text)? }
+    if options.metadir is .Some(folder) && (try std.sys.Fs.make_dir_all(folder)) is .Err(_) {
+        return stopped(USAGE_MISTAKE, CANNOT_MAKE_FOLDER, "The folder $folder for the files with states cannot be made.")?
+    }
+    let config_path = find_config(options)
+    let read = try { read_model(options, config_path)? } catch {
+        Unfit { message, code, status } => return stopped(status, code ?? check.GENERAL, message)?
+        sema.Error { kind, path, location } => {
+            let error = sema.Error { kind, path, location }
+            return malformed(error.exit_status(), "$error")?
+        }
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+    let .Some(bound) = move read else {
+        return malformed(SPECIFICATION_MISTAKE, "${options.module}: -messagesAsErrors makes the warning about PlusCal an error")?
+    }
+    for warning in bound.warnings {
+        let code = warning.tlc_code()
+        if code is .Some(known) && options.messages.as_errors.contains(known) {
+            return stopped(check.exit_status(known), known, warning_text(warning))?
+        }
+        Output.say(.Warning { code, text: "$config_path: warning: $warning", tlc_text: warning_text(warning) })?
+    }
+    Phases.enter(.Init)
+    let summary = provide { Listening(std.sys.Env.var(FAULT) ?? ""), Printing(options.user_file.is_some()) } {
+        check.run(mut bound, check.Options {
+            check_deadlock: options.check_deadlock, goes_on: options.goes_on, seed: options.seed, polynomial: options.polynomial
+            folder: states_folder(options, stamp), only_changes: options.only_changes, verify_traces: options.verify_traces
+        })?
+    }
+    Outcome { status: summary.status, code: summary.code, counts: .Some(summary.counts) }
+}
+
+priv fn malformed(status: u8, text: str) -> Outcome needs { Output } fails { std.sys.IoError } {
+    Output.say(.Malformed { text: text.clone() })?
+    Outcome { status, code: MALFORMED, counts: .None }
+}
+
+/// Reads the configuration and the modules, and fits them together. `.None` if a warning of the parser counts as an
+/// error.
+priv fn read_model(
+    options: CheckOptions
+    config_path: str
+) -> Option<model.Model> needs { eval.World, Output, Phases, std.sys.Env, std.sys.Fs } fails { Unfit, sema.Error, std.sys.IoError } {
+    Phases.enter(.Parse)
     let include = options.include.clone()
     if std.sys.Env.var("TLA_LIBRARY") is .Some(folders) {
         for folder in folders.split(":") { if !folder.is_empty() { include.push(folder.clone()) } }
     }
-    let path = config_path_of(options.config, options.file)
-    let bound = bound_model(path, include, options.file) catch {
-        Unfit { message, code, status } => {
-            check.Listener.report(.Problem { code: code ?? check.GENERAL, text: message })?
-            return status
-        }
-        sema.Error { kind, path, location } => fail sema.Error { kind, path, location }
+    // Without the module, its error matters more than that of a configuration that is not there either.
+    if (try std.sys.Fs.exists(options.module)) is .Ok(false) { let _ = sema.parse(options.module, include)? }
+    let settings = read_config(config_path)?
+    Output.say(.ParserStarts)?
+    let parsed = try sema.parse(options.module, include)
+    if parsed is .Err(_) { Output.say(.ParserEnds)? }
+    let files = (move parsed)?
+    let is_refused = warn_of_stale_translations(files, options.messages)?
+    Phases.enter(.Semantics)
+    let resolved = try sema.resolve(move files)
+    Output.say(.ParserEnds)?
+    let spec = (move resolved)?
+    if is_refused { return .None }
+    let arena = value.Arena.with_max_set_size(options.max_set_size)
+    if options.terse { arena.print_tersely() }
+    provide { Printing(options.user_file.is_some()) } {
+        .Some(model.bind_in(move arena, move spec, settings) catch { error => fail unfit(config_path, error) })
     }
-    for warning in bound.warnings {
-        if options.tool && warning.tlc_code() is .Some(code) {
-            write_message(code, 3, warning_text(warning))?
-        } else {
-            std.sys.Stdio.eprintln("$path: warning: $warning")
+}
+
+/// Warns about each module whose algorithm and translation do not fit together. True if one of these warnings counts as
+/// an error.
+priv fn warn_of_stale_translations(parsed: sema.Parsed, messages: MessageControl) -> bool needs { Output } fails { std.sys.IoError } {
+    let is_refused = false
+    for file in parsed.files() {
+        if file.bundled { continue }
+        let divergence = pcal.divergence(file.source)
+        let .Some(text) = divergence.warning() else { continue }
+        let (code, tlc_text): (u32, str) = match divergence {
+            .AlgorithmChanged => (4804, "The PlusCal algorithm in module ${file.name} has changed since its last translation.")
+            .TranslationChanged => (4805, "The TLA+ translation in module ${file.name} has changed since its last translation.")
+            _ => (4803, "Both the PlusCal algorithm and its TLA+ translation in module ${file.name} have changed since the last translation.")
         }
+        let is_error = messages.as_errors.contains(code)
+        if is_error { is_refused = true }
+        Output.say(.Stale { code, module: file.name.clone(), path: file.path.clone(), text, tlc_text, is_error })?
     }
-    let parent = if options.metadir is .Some(given) { given.clone() } else { std.sys.temp_dir() }
-    let summary = check.run(mut bound, check.Options {
-        check_deadlock: !options.deadlock, goes_on: options.goes_on, seed: options.seed, polynomial: options.fp
-        folder: std.path.join(parent, "seirei-tla-${std.time.wall_ns()}"), only_changes: options.difftrace
-        verify_traces: options.verify_trace
-    })?
-    summary.status
+    is_refused
+}
+
+/// TLC looks for a relative path in the folder of the module too. That folder comes first if the module has an absolute
+/// path.
+priv fn find_config(options: CheckOptions) -> str needs { std.sys.Fs } {
+    let .Some(given) = options.config else { return default_config(options.module) }
+    if given.starts_with("/") { return given.clone() }
+    let beside = std.path.join(std.path.parent(options.module) ?? ".", given)
+    let places = if options.module.starts_with("/") { [beside, given.clone()] } else { [given.clone(), beside] }
+    for place in places { if (try std.sys.Fs.exists(place)) is .Ok(true) { return place.clone() } }
+    given.clone()
 }
