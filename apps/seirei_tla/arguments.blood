@@ -73,23 +73,26 @@ priv enum Asked {
 priv struct Words {
     priv all: Vec<str>
     priv at: u64
+    /// The argument that was in one word with its flag, which comes next.
+    priv attached: Option<str> = .None
 }
 
 fn Words.next(mut words: Words) -> Option<str> {
+    if words.attached.is_some() { return std.mem.replace(mut words.attached, .None) }
     if words.at >= words.all.len() { return .None }
     words.at += 1
     .Some(words.all[words.at - 1].clone())
 }
 
-fn Words.peek(words: Words) -> Option<str> { words.all.get_cloned(words.at) }
+fn Words.peek(words: Words) -> Option<str> { if words.attached is .Some(next) { .Some(next.clone()) } else { words.all.get_cloned(words.at) } }
 
 /// Reads the words after `check`, in their order. Like TLC it stops at the first mistake. What is refused counts only if
 /// there is no mistake.
 priv fn read_arguments(all: [str]) -> Asked fails { Misuse } {
-    let words = Words { all: split_assignments(all), at: 0 }
+    let words = Words { all: all.to_vec(), at: 0 }
     let options = CheckOptions {}
     while words.next() is .Some(word) {
-        let read = try { if read_word(word, mut words, mut options)? is .Some(status) { return .Help(status) } } catch {
+        let read = try { if read_word(words.cut(word), mut words, mut options)? is .Some(status) { return .Help(status) } } catch {
             Mistake { text } => fail Misuse { text, format: if wants_json(words.all) { .Json } else { options.format } }
         }
         read
@@ -98,27 +101,26 @@ priv fn read_arguments(all: [str]) -> Asked fails { Misuse } {
     .Check(options)
 }
 
-/// `--config=FILE` is `--config FILE`.
-priv fn split_assignments(all: [str]) -> Vec<str> {
-    let words: Vec<str> = []
-    for word in all {
-        let parts = word.split("=")
-        if word.starts_with("--") && parts.len() > 1 && find_flag(parts[0]) is .Some(flag) && flag.argument != "" {
-            words.push(parts[0].clone())
-            words.push(word[parts[0].len() + 1..].clone())
-        } else if word.len() > 2 && word.starts_with("-I") {
-            words.push("-I")
-            words.push(word[2..].clone())
-        } else {
-            words.push(word.clone())
-        }
+/// Cuts `--config=FILE` into `--config` and `FILE`, and `-IFOLDER` into `-I` and `FOLDER`. Only a word in the place of a
+/// flag is cut, and never an argument, such as the formula of `-inv`.
+fn Words.cut(mut words: Words, word: str) -> str {
+    let parts = word.split("=")
+    if word.starts_with("--") && parts.len() > 1 && find_flag(parts[0]) is .Some(flag) && flag.argument != "" {
+        words.attached = .Some(word[parts[0].len() + 1..].clone())
+        return parts[0].clone()
     }
-    words
+    if word.len() > 2 && word.starts_with("-I") {
+        words.attached = .Some(word[2..].clone())
+        return "-I"
+    }
+    word.clone()
 }
 
 /// A caller that reads JSON gets JSON for every mistake.
 priv fn wants_json(words: [str]) -> bool {
-    for i in 1..words.len() { if words[i] == "json" && words[i - 1] == "--format" { return true } }
+    for i in 0..words.len() {
+        if words[i] == "--format=json" || i > 0 && words[i] == "json" && words[i - 1] == "--format" { return true }
+    }
     false
 }
 
@@ -220,7 +222,9 @@ priv fn read_flag(flag: Flag, mut words: Words, mut options: CheckOptions) fails
         }
         .AsErrors => {
             let codes = words.argument("Error: -messagesAsErrors requires a comma-separated list of message codes.")?
-            options.messages.as_errors.append_copy(read_codes(codes, false)?)
+            let read = read_codes(codes, false)?
+            for code in read { if is_among(UNRAISED_WARNINGS, code.to_i32()) { options.refuse_argument(flag, "$code") } }
+            options.messages.as_errors.append_copy(read)
         }
         .Expression => options.extra.invariants.push(.Formula(words.argument("Error: a formula for -inv required.")?))
         .Level => {

@@ -32,16 +32,26 @@ priv fn check_model(
         .Check(options) => options
     }
     if !options.refused.is_empty() { return refuse_command_line(options.format, options.module, check.UNSUPPORTED, options.refused)? }
+    if options.dump is .Some(dump) && !dump.path.starts_with(check.METADIR) && !can_write(dump.path) {
+        let text = "Error: Given file name ${dump.path} for dumping states invalid.\n$CHECK_USAGE"
+        return refuse_command_line(options.format, options.module, WRONG_COMMAND_LINE, [text])?
+    }
     if options.user_file is .Some(path) {
-        let opened = try std.sys.Fs.open(path, .Truncate)
-        let .Ok(file) = move opened else {
+        if !can_write(path) {
             let text = "Error: Failed to create user output log file.\n$CHECK_USAGE"
             return refuse_command_line(options.format, options.module, WRONG_COMMAND_LINE, [text])?
         }
-        std.sys.Fs.close(move file)?
         return provide { eval.World.Live, PrintingToFile(path.clone()) } { check_in_format(options, stamp, started)? }
     }
     provide { eval.World.Live } { check_in_format(options, stamp, started)? }
+}
+
+/// Makes an empty file, and says whether that worked. Like TLC this happens before the model is read.
+priv fn can_write(path: str) -> bool needs { std.sys.Fs } {
+    let opened = try std.sys.Fs.open(path, .Truncate)
+    let .Ok(file) = move opened else { return false }
+    std.sys.Fs.close_quiet(move file)
+    true
 }
 
 /// Says what is wrong with the command line, one message for each text.

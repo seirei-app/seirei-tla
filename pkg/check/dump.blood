@@ -77,7 +77,8 @@ priv const WRITE_SIZE: u64 = 65536
 priv const COLORS: str = "paired12"
 
 priv fn open_dump(dump: Dump, folder: str) -> Dumper needs { std.sys.Fs } fails { std.sys.IoError } {
-    let path = dump.path.replace(METADIR, folder)
+    // As in TLC it only counts at the start.
+    let path = if dump.path.starts_with(METADIR) { dump.path.replace(METADIR, folder) } else { dump.path.clone() }
     write_file(path, [])?
     let text = ""
     if dump.format is .Dot(options) {

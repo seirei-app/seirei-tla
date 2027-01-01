@@ -37,6 +37,10 @@ priv const PARSER_WARNINGS: [i32; 6] = [
     4800, 4801, 4802, 4803, 4804, 4805,
 ]
 
+/// The warnings of TLC about a model, and of its parser, that nothing here raises yet. Whoever adds one takes its code out.
+/// The warnings about Java and the files of TLC are not among them, because there is nothing to warn about.
+priv const UNRAISED_WARNINGS: [i32; 11] = [2141, 2142, 2143, 2144, 2257, 2259, 2279, 2300, 4800, 4801, 4802]
+
 @derive(Copy, Eq)
 priv enum CodeKind { Checker, ParserError, ParserWarning, Unknown }
 

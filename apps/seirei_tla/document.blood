@@ -137,6 +137,7 @@ priv fn note(mut document: Document, notice: Notice) {
             document.status = ending.status
             document.code = ending.code
             document.verdict = verdict_of(ending.status, ending.code)
+            document.complete = document.verdict == .Pass && ending.counts is .Some(last) && last.queued == 0
             if ending.counts is .Some(counts) { document.counts = .Some(counts_document(counts)) }
             document.time_us = .Some(times_document(ending.times))
             match ending.trace_spec {
@@ -165,7 +166,6 @@ priv fn note_event(mut document: Document, event: check.Event) {
             add_state(mut document, shown + 1, .None, state)
         }
         .Success(collisions) => {
-            document.complete = true
             document.collision_probability = .Some(Document.Collisions { optimistic: collisions.optimistic, observed: collisions.observed })
         }
         .OutDegree(d) => {

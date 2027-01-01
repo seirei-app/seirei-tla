@@ -146,7 +146,7 @@ priv fn run_in(
 
 /// Removes the folder of the run, but for a dump in it.
 priv fn remove_folder(options: Options) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if options.dump is .Some(dump) && dump.path.starts_with(METADIR) {
+    if options.dump is .Some(dump) && dump.path.starts_with("$METADIR/") {
         let kept = std.path.file_name(dump.path) ?? dump.path.clone()
         let stem = if kept.ends_with(".dot") { kept[0..kept.len() - 4].clone() } else { kept.clone() }
         for entry in std.sys.Fs.list(options.folder)? {

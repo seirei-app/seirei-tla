@@ -70,6 +70,8 @@ fn lines_of(output: str) -> Vec<str> {
             if open[0] == "2220" { in_parser = true }
             let _ = try open.pop()
         } else if open.is_empty() {
+            // TLC says this outside of a message, and then again in one.
+            if line.starts_with("Error: Unable to write to file ") { continue }
             if in_parser { if line != "" { lines.push("parser: $line") } } else { lines.push(line.clone()) }
         } else if !is_one_of(UNSTABLE, open[0]) && !is_one_of(REWORDED, open[0]) && open[0] != "2220" && open[0] != "2219" {
             if !line.starts_with("Usage: ") { lines.push(without_time(line).replace("seirei-tla", "TLC")) }

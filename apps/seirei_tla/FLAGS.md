@@ -39,7 +39,7 @@ These are all the flags of the argument parser of TLC 1.8.0, with those that its
 | `-lncheck` | `STRATEGY` | refused | Refused: `seirei-tla` does not check temporal properties yet. |
 | `-loadTrace`, in any case | `json\|tlc FILE` | supported | Explores only the behavior in FILE, which `-dumpTrace` wrote. |
 | `-maxSetSize` | `N` | supported | The most elements that a set may have when it is listed. It is 1000000 without the flag, and below 10 it acts like 10. |
-| `-messagesAsErrors` | `CODE,...` | supported | Ends the run with an error at a warning with one of these codes. |
+| `-messagesAsErrors` | `CODE,...` | supported in part | Ends the run with an error at a warning with one of these codes. Anything else is refused: `seirei-tla` does not raise that warning yet, so it could not end the run. |
 | `-metadir` | `FOLDER` | supported | Where states go that do not fit in memory. Without it, where the system has temporary files. |
 | `-modelcheck` |  | supported | Explores every state. That is what `check` does anyway. |
 | `-noGenerateSpecTE` |  | supported | Writes no specification for the behavior of a violation. |

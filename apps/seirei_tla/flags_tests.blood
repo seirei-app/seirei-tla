@@ -24,7 +24,8 @@ fn check_corpus(words: [str], models: [(str, str)]) -> Ran fails { std.Malformed
 }
 
 /// Arguments for each flag that is refused. `read_flag` has to take them, or the run ends with another message.
-const REFUSED: [(str, str); 17] = [
+const REFUSED: [(str, str); 19] = [
+    ("-messagesAsErrors", "-messagesAsErrors 2149,2144"), ("-messagesAsErrors", "-messagesAsErrors 4800")
     ("-aril", "-aril 1"), ("-checkpoint", "-checkpoint 30"), ("-coverage", "-coverage 0"), ("-debug", "-debug")
     ("-debugger", "-debugger nosuspend,port=1"), ("-depth", "-depth 10"), ("-dfid", "-dfid 3"), ("-dump", "-dump class,a.B")
     ("-fpbits", "-fpbits 1"), ("-fpmem", "-fpmem 0.5"), ("-generate", "-generate num=3"), ("-gzip", "-gzip"), ("-lncheck", "-lncheck final")
@@ -206,6 +207,33 @@ test "a trace exploration specification runs with its own configuration, and giv
     }
 }
 
+test "a document is complete only if the search visited every state" {
+    provide { std.sys.Host } {
+        let models = corpus_models()?
+        let early = "---- MODULE Early ----\nEXTENDS Integers, TLC\nVARIABLE x\nInit == x = 0\nNext == x < 50 /\\ x' = x + 1\nStop == x # 3 \\/ TLCSet(\"exit\", TRUE)\n====\n"
+        models.push(("Early.tla", early))
+        models.push(("Early.cfg", "INIT Init\nNEXT Next\nINVARIANT Stop\nCHECK_DEADLOCK FALSE\n"))
+        for (line, verdict, complete) in [("Early", "pass", false), ("-config Pass Counter", "pass", true), ("-suppressMessages 2193 -config Pass Counter", "pass", true), ("-config Invariant Counter", "fail", false)] {
+            let words: Vec<str> = ["--format", "json"]
+            words.append_cloned(line.split(" "))
+            let document = std.json.decode<Document>(check_corpus(words, models)?.out)?
+            assert (if document.verdict == .Pass { "pass" } else { "fail" }) == verdict
+            assert document.complete == complete
+        }
+    }
+}
+
+test "a dump of states has all of them, also when it is larger than what is written at once" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("Many.tla", "---- MODULE Many ----\nEXTENDS Integers\nVARIABLE x\nInit == x = 0\nNext == x < 5999 /\\ x' = x + 1\n====\n")?
+        std.sys.write_text("Many.cfg", "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\n")?
+        assert run_captured(["check", "-dump", "all", "Many"])?.status == 0
+        let wanted = std.text.join(["State ${i + 1}:\nx = $i\n\n" for i in 0..6000], "")
+        assert wanted.len() > 65536
+        assert std.sys.Fs.read_text("all.dump")? == wanted
+    }
+}
+
 /// These only show in `CheckOptions` and in the cases `Seed*` of the corpus.
 const READ: [(str, str); 2] = [("-fp", "-fp 130"), ("-seed", "-seed -7")]
 
@@ -238,6 +266,10 @@ test "the command line becomes typed options" {
     assert options.polynomial == 130 && options.seed == -7 && options.max_set_size == 12
     assert options.metadir == .Some("states") && options.include == ["a", "b", "c"]
     assert options.module == "dir/M.tla" && options.config == .Some("dir/N.cfg")
+    // Only flags are cut, and never their arguments.
+    let formulas = options_of("-inv -Index>-2 -inv --config=x -userFile -Ix --config=M M")?
+    assert formulas.extra.invariants == [.Formula("-Index>-2"), .Formula("--config=x")]
+    assert formulas.user_file == .Some("-Ix") && formulas.include.is_empty() && formulas.config == .Some("M.cfg")
     // TLC only looks for `dot` in lower case here, so that `DOT,x` is the file.
     let upper = options_of("-dump DOT,x M")?
     let .Some(listed) = upper.dump else { assert false }

@@ -138,7 +138,10 @@ priv const TLC_FLAGS: [Flag; 46] = [
     Flag { name: "-maxSetSize", argument: "N", effect: .MaxSetSize, handling: .Supported(
         "The most elements that a set may have when it is listed. It is 1000000 without the flag, and below 10 it acts like 10."
     ) }
-    Flag { name: "-messagesAsErrors", argument: "CODE,...", effect: .AsErrors, handling: .Supported("Ends the run with an error at a warning with one of these codes.") }
+    Flag { name: "-messagesAsErrors", argument: "CODE,...", effect: .AsErrors, handling: .Limited {
+        does: "Ends the run with an error at a warning with one of these codes."
+        reason: "`seirei-tla` does not raise that warning yet, so it could not end the run"
+    } }
     Flag { name: "-metadir", argument: "FOLDER", effect: .Metadir, handling: .Supported(
         "Where states go that do not fit in memory. Without it, where the system has temporary files."
     ) }

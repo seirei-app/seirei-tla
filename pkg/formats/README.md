@@ -35,7 +35,7 @@ let back = formats.from_binary(mut arena, strings, bytes, ["m1", "m2"]) { text =
 
 ## Errors
 
-`Unwritable` says why a value has no text or no bytes, and `Unreadable` has the reason and the place: a path such as `$.a[0]` in JSON, or a byte. The readers take values up to 1000 levels deep (`MAX_DEPTH`), and no input makes them trap.
+`Unwritable` says why a value has no text or no bytes, and `Unreadable` has the reason and the place: a path such as `$.a[0]` in JSON, or a byte. `from_binary` takes values up to 1000 levels deep (`MAX_DEPTH`). `from_json` takes 128 levels, the limit of `std.json`, and `to_json` can write more. No input makes them trap.
 
 ## Tests
 

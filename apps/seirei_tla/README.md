@@ -87,7 +87,8 @@ A trap in BLOOD ends a program at once, with the status 101. So does a signal, s
 | `-metadir` is missing | The folder `states` next to the module | The folder for temporary files |
 | `-cleanup` | Deletes the whole folder `states` at the start | Every run removes its own folder at the end, with the flag and without it |
 | `-dumpTrace` in a format that needs the CommunityModules | Works if it finds them | Ends with 2171 and 150 in any case |
-| `-messagesAsErrors` or `-suppressMessages` with the code of a message that never comes up here, such as 2401 about the garbage collector | Can end the run | Has no effect |
+| `-messagesAsErrors` with a warning about the model that is not raised here yet, such as 2144 about an `EXCEPT` outside of the domain | Ends the run if the warning comes up | Refused, with the status 1 |
+| `-messagesAsErrors` with a warning about Java or the files of TLC, such as 2401 about the garbage collector | Can end the run | Has no effect, because there is nothing to warn about |
 | The message about a code that is in both lists | It names a code of the parser | It has its number |
 | A mistake in the specification or the configuration | The text of TLC | The same code and status, and a text with the place. `model` and `sema` list their own differences. |
 
