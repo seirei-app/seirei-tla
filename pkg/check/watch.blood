@@ -1,0 +1,286 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/Worker.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/ModelChecker.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/liveness/LiveCheck.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, doNextCheckLiveness, doPeriodicWork and check0 only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2024, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// What a search collects for the temporal properties. Without one it stays as it is made.
+priv struct Watch {
+    priv question: Question
+    priv graph: store.Graph
+    /// The searches for a finite beginning that violates a property.
+    priv prefixes: Vec<temporal.Prefixes>
+    /// Where the trace has the state with a fingerprint.
+    priv places: Map<u64, store.Position>
+    priv initial: Vec<store.Position>
+    /// The next states of the state at work inside of the constraints, without the state itself, and their places.
+    priv next: Vec<Next>
+    priv met: Set<u64>
+    /// How many states the graph had at the last check, and how long all checks took, in seconds.
+    priv checked: u64
+    priv spent: i64
+    priv started: i64
+}
+
+@derive(Copy)
+priv struct Next {
+    priv found: Found
+    priv at: store.Position
+    priv is_new: bool
+}
+
+priv fn watch_for(move question: Question, options: Options) -> Watch needs { eval.World } {
+    let prefixes: Vec<temporal.Prefixes> = []
+    for claim in question.claims { if claim.automaton.prefixes() is .Some(search) { prefixes.push(search) } }
+    let path = std.path.join(options.folder, "graph")
+    let graph = store.Graph.new(path, question.states.len(), question.steps.len(), options.graph_memory)
+    Watch {
+        question, graph, prefixes, places: Map.new(), initial: [], next: [], met: Set.new(), checked: 0, spent: 0
+        started: eval.World.seconds()
+    }
+}
+
+/// Whether there is a temporal property.
+fn Watch.is_on(watch: Watch) -> bool { !watch.question.claims.is_empty() }
+
+/// Notes a new initial state, and evaluates what TLC evaluates there.
+priv fn watch_initial(
+    mut run: Run
+    mut bound: model.Model
+    found: Found
+) needs { Board, eval.World } fails { Failure } {
+    let at = found.at ?? return
+    if !run.watch.is_on() { return }
+    run.watch.places.insert(found.print, at)
+    run.watch.initial.push(at)
+    for i in 0..run.watch.prefixes.len() { run.watch.prefixes[i].add_initial(at.number()) }
+    evaluate_early(mut run, mut bound, found)?
+}
+
+/// Notes a next state of the one at work, which is inside of the constraints.
+fn Run.watch_next(mut run: Run, found: Found, print: u64, is_new: bool) {
+    if !run.watch.is_on() || run.replaying { return }
+    if found.at is .Some(at) { run.watch.places.insert(print, at) }
+    let .Some(at) = run.watch.places.get_cloned(print) else { return assert false }
+    if run.watch.met.insert(at.number()) { run.watch.next.push(Next { found: Found { print, at: .Some(at), ..found }, at, is_new }) }
+}
+
+/// Forgets the next states of the last one. `from` comes next, and its step to itself needs no record.
+fn Run.watch_from(mut run: Run, from: Found) {
+    if !run.watch.is_on() || run.replaying { return }
+    run.watch.next.clear()
+    run.watch.met.clear()
+    if from.at is .Some(at) { let _ = run.watch.met.insert(at.number()) }
+}
+
+/// Adds the explored state `from` to the behavior graph, with the labels of its steps. Then looks for a finite beginning
+/// that violates a property. TLC does that also after another violation in the same state.
+priv fn watch_explored(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(at) = from.at else { return }
+    if !run.watch.is_on() { return }
+    let node = try { node_of(mut run, mut bound, from, at)? } catch {
+        Failure { kind, text, calls } => return fail_watch(mut run, mut bound, from, Failure { kind, text, calls })?
+    }
+    run.watch.graph.add(node)?
+    let holding = [temporal.StatePredicate { id } for id in node.labels]
+    let targets = [edge.target.number() for edge in node.edges]
+    for i in 0..run.watch.prefixes.len() {
+        if run.watch.prefixes[i].explore(at.number(), holding, targets) is .Some(records) {
+            report_prefix(mut run, mut bound, from, records)?
+            return
+        }
+    }
+}
+
+priv fn node_of(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    at: store.Position
+) -> store.Node needs { Board, eval.World } fails { Failure } {
+    let next = run.watch.next.clone()
+    let before = subscripts_in(mut run, mut bound, from)?
+    let edges: Vec<store.Edge> = []
+    for one in next { edges.push(store.Edge { target: one.at, labels: step_labels(mut run, mut bound, from, before, one.found, run.watch.question.relation)? }) }
+    let labels = state_labels(mut run, mut bound, from)?
+    for one in next { if one.is_new { evaluate_early(mut run, mut bound, one.found)? } }
+    store.Node { at, labels, edges }
+}
+
+/// Reports an error in a temporal formula. TLC shows the expressions around it first.
+priv fn fail_watch(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    failure: Failure
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    if !failure.calls.is_empty() && failure.kind != .TooDeep {
+        report_nested(failure)?
+        // TLC does not ask for the expressions around an earlier error anymore.
+        if run.stop is .Some(stop) { run.stop = .Some(Stop { replays: false, ..stop }) }
+    }
+    fail_next(mut run, mut bound, from, .None, failure)?
+}
+
+/// The numbers of the predicates that hold in a state.
+priv fn state_labels(
+    mut run: Run
+    mut bound: model.Model
+    found: Found
+) -> Vec<u64> needs { Board, eval.World } fails { Failure } {
+    let labels: Vec<u64> = []
+    for i in 0..run.watch.question.states.len() { if state_holds(mut run, mut bound, i, found)? { labels.push(i) } }
+    labels
+}
+
+/// Evaluates the predicates that TLC evaluates when it generates a state, because an error in one ends the run there.
+priv fn evaluate_early(mut run: Run, mut bound: model.Model, found: Found) needs { Board, eval.World } fails { Failure } {
+    for i in 0..run.watch.question.states.len() {
+        if run.watch.question.states[i].is_early { let _ = state_holds(mut run, mut bound, i, found)? }
+    }
+}
+
+priv fn state_holds(
+    mut run: Run
+    mut bound: model.Model
+    index: u64
+    found: Found
+) -> bool needs { Board, eval.World } fails { Failure } {
+    let value = value_of(mut run, mut bound, run.watch.question.states[index].formula, found, .None)?
+    if bound.arena.view(value) is .Bool { value: answer } { return answer }
+    fail plain_failure("A state predicate was evaluated to a non-boolean value.")
+}
+
+/// The value of each subscript.
+priv fn subscripts_in(
+    mut run: Run
+    mut bound: model.Model
+    found: Found
+) -> Vec<value.Value> needs { Board, eval.World } fails { Failure } {
+    let values: Vec<value.Value> = []
+    for i in 0..run.watch.question.subscripts.len() {
+        values.push(value_of(mut run, mut bound, run.watch.question.subscripts[i], found, .None)?)
+    }
+    values
+}
+
+/// The numbers of the predicates that the step from `from` to `next` satisfies. `before` has the subscripts in `from`. An
+/// action is evaluated only if a subscript of it changes, and once for all predicates. The one with the number `satisfied`
+/// is known to be true.
+priv fn step_labels(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    before: [value.Value]
+    next: Found
+    satisfied: Option<u64>
+) -> Vec<u64> needs { Board, eval.World } fails { Failure } {
+    let after = subscripts_in(mut run, mut bound, next)?
+    let changes: Vec<bool> = []
+    for i in 0..before.len() {
+        let same = eval.equal(bound.program, mut bound.arena, before[i], after[i]) catch { error => fail failure_of(mut bound, error) }
+        changes.push(!same)
+    }
+    let truths: Vec<Option<bool>> = Vec.filled(run.watch.question.actions.len(), .None)
+    if satisfied is .Some(action) { truths[action] = .Some(true) }
+    let labels: Vec<u64> = []
+    for i in 0..run.watch.question.steps.len() {
+        let StepPart { action, subscript, wanted } = run.watch.question.steps[i]
+        if !changes[subscript] { continue }
+        let truth = truths[action] ?? action_holds(mut run, mut bound, action, from, next)?
+        truths[action] = .Some(truth)
+        if truth == wanted { labels.push(i) }
+    }
+    labels
+}
+
+priv fn action_holds(
+    mut run: Run
+    mut bound: model.Model
+    index: u64
+    from: Found
+    next: Found
+) -> bool needs { Board, eval.World } fails { Failure } {
+    let value = value_of(mut run, mut bound, run.watch.question.actions[index], from, .Some(next))?
+    if bound.arena.view(value) is .Bool { value: answer } { return answer }
+    fail plain_failure("Encountered an action predicate that's not a boolean.")
+}
+
+/// Whether to check the states so far, as TLC decides it: they are more than 10 % more than at the last check, and the
+/// checks took at most 20 % of the time.
+fn Watch.is_due(watch: Watch) -> bool needs { eval.World } {
+    watch.is_on() && watch.graph.len() * 10 > watch.checked * 11 && watch.spent * 5 <= eval.World.seconds() - watch.started
+}
+
+/// Searches the explored states for a behavior that violates a property. Gives the code of what it reported, or
+/// `NO_ERROR`. What is not explored yet cannot make a behavior right that was found here.
+///
+/// A graph that is too large is an error only for the last check.
+priv fn check_graph(
+    mut run: Run
+    mut bound: model.Model
+    is_last: bool
+) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    let started = eval.World.seconds()
+    Listener.report(.CheckingTemporal { is_complete: is_last && run.tally.queued == 0, distinct: run.watch.graph.len() })?
+    run.watch.checked = run.watch.graph.len()
+    let (graph, records) = load_graph(mut run)?
+    let limit: Option<u64> = .None
+    let code = NO_ERROR
+    for i in 0..run.watch.question.claims.len() {
+        let found = run.watch.question.claims[i].automaton.find(graph) catch {
+            temporal.TooLarge { limit: known, .. } => {
+                limit = .Some(known)
+                .None
+            }
+        }
+        if found is .Some(lasso) {
+            code = report_lasso(mut run, mut bound, lasso, records, run.watch.question.claims[i].needs_fairness)?
+            break
+        }
+    }
+    if code == NO_ERROR && is_last && limit is .Some(known) {
+        report_problem(GENERAL, "The check of the temporal properties needs more than $known steps for ${run.watch.graph.len()} states, and seirei-tla stops there. It does not know whether the properties hold. Use smaller constants or a CONSTRAINT, or check fewer properties at once.")?
+        return GENERAL
+    }
+    let spent = eval.World.seconds() - started
+    run.watch.spent += spent
+    Listener.report(.CheckedTemporal { seconds: spent.to_u64() })?
+    code
+}
+
+/// The graph of the explored states, and the number in the trace of each one. A step to a state that is not explored is
+/// not in it.
+priv fn load_graph(mut run: Run) -> (temporal.Graph, Vec<u64>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        let graph = temporal.Graph.new(run.watch.question.states.len(), run.watch.question.steps.len())
+        let records: Vec<u64> = []
+        let states: Vec<Option<temporal.State>> = Vec.filled(run.tally.distinct, .None)
+        let reader = run.watch.graph.reader()?
+        while run.watch.graph.next(mut reader)? is .Some(node) {
+            states[node.at.number()] = .Some(graph.add_state([temporal.StatePredicate { id } for id in node.labels]))
+            records.push(node.at.number())
+        }
+        for at in run.watch.initial { if states[at.number()] is .Some(state) { graph.add_initial(state) } }
+        reader = run.watch.graph.reader()?
+        while run.watch.graph.next(mut reader)? is .Some(node) {
+            let .Some(source) = states[node.at.number()] else { continue }
+            for edge in node.edges {
+                let .Some(target) = states[edge.target.number()] else { continue }
+                let _ = graph.add_step(source, target, [temporal.ActionPredicate { id } for id in edge.labels])
+            }
+        }
+        (graph, records)
+    } catch {
+        store.Damaged { path } => fail std.sys.io(.Invalid, path)
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+}

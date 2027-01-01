@@ -36,7 +36,7 @@ A formula inside of an operator needs the arguments of the call. With `Run(n) ==
 
 An invariant or a constraint that is the constant `TRUE` is left out. Every other constant is a mistake there.
 
-Each list keeps the order of the text. `warnings` has what probably is a mistake, such as a value for a name that does not exist.
+Each list keeps the order of the text. `specification` is the definition that `SPECIFICATION` names. `warnings` has what probably is a mistake, such as a value for a name that does not exist.
 
 ## Liveness
 

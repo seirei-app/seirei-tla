@@ -82,11 +82,11 @@ requires is_known(s, at)
     trace_back(s.trace, at)?
 }
 
-/// The fingerprint of the state at `at`.
-pub fn Store.fingerprint(s: Store, at: Position) -> u64 needs { std.sys.Fs } fails { std.sys.IoError }
-requires is_known(s, at)
+/// The fingerprint of the state whose position has this number.
+pub fn Store.fingerprint(s: Store, number: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError }
+requires number < record_count(s.trace)
 {
-    read_record(s.trace, at.index)?.1
+    read_record(s.trace, number)?.1
 }
 
 /// Makes everything so far survive a crash. After a failure the store goes on as before and this can be

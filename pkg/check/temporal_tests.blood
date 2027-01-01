@@ -1,0 +1,144 @@
+// Temporal properties in cases that TLC refuses, decides in another way, or cannot show.
+namespace check
+
+/// A counter modulo 3, with and without fairness.
+const COUNTER: str = "VARIABLE x\nInit == x = 0\nNext == x' = (x + 1) % 3\nSpec == Init /\\ [][Next]_x\nFair == Spec /\\ WF_x(Next)\n"
+
+/// The status and the names of the violated properties.
+fn verdict(definition: str, specification: str) -> str fails { Broken } {
+    let ran = run_model("${COUNTER}P == $definition", "SPECIFICATION $specification\nPROPERTY P", Options { verify_traces: true, ..DEFAULT })?
+    let names = [line.clone() for line in ran.notes.split("\n") if line.starts_with("2116 ")]
+    "${ran.summary.status} ${std.text.join(names, "; ")}"
+}
+
+const VIOLATED: str = "13 2116 Temporal property P was violated."
+
+test "the counter without fairness can stutter before it gets to 2" {
+    let place = "line 6, col 1 to line 6, col 26 of module M"
+    let next = "<Next line 5, col 9 to line 5, col 24 of module M>"
+    let found = plain("${COUNTER}P == <>(x = 2)", "SPECIFICATION Spec\nPROPERTY P")?
+    assert found == "13
+temporal 1
+initial 1 1
+complete graph of 3
+2116 Temporal property P was violated.
+2264 The following behavior constitutes a counter-example:
+1 <Initial predicate> | x = 0
+2 $next | x = 1
+3 stuttering
+4 3 0 3
+"
+    let often = plain("${COUNTER}P == []<>(x = 2)", "SPECIFICATION Spec\nPROPERTY P")?
+    assert often.contains("stuttering\nno fairness in Spec, $place\n")
+    assert verdict("<>(x = 2)", "Fair")? == "0 "
+}
+
+test "an action can be below any temporal operator" {
+    for (definition, holds_if_fair) in [
+        ("[](x = 0 => <><<x' = 2>>_x)", true), ("x = 1 ~> <><<x' = 1>>_x", true), ("<><<x = 2 /\\ x' = 1>>_x", false)
+        ("<>(x = 1 /\\ <><<x' = 0>>_x)", true), ("<>(x = 1 /\\ [][x' # 0]_x)", false), ("x = 2 ~> [][x' # 1]_x", false)
+    ] {
+        assert verdict(definition, "Fair")? == (if holds_if_fair { "0 " } else { VIOLATED })
+    }
+    assert verdict("[](x = 0 => <><<x' = 2>>_x)", "Spec")? == VIOLATED
+    assert verdict("<>(x = 1 /\\ [][x' # 0]_x)", "Spec")? == VIOLATED
+}
+
+test "two temporal formulas can be equivalent" {
+    assert verdict("([]<>(x = 1)) <=> ([]<>(x = 2))", "Fair")? == "0 "
+    assert verdict("([]<>(x = 1)) <=> ([]<>(x = 2))", "Spec")? == VIOLATED
+    assert verdict("(<>(x = 1)) <=> (<>(x = 7))", "Fair")? == VIOLATED
+}
+
+test "a property that is too large is refused by its name and place before anything runs" {
+    let options = Options { temporal_limits: temporal.Limits { tableau: 10, product: 1000 }, ..DEFAULT }
+    let found = answer("${COUNTER}P == []<>(x = 1) /\\ <>(x = 2 /\\ <>(x = 0))", "SPECIFICATION Fair\nPROPERTY P", options)?
+    assert found.starts_with("255\n2156 The temporal property P, line 8, col 6 to line 8, col 16 of module M, is too large.")
+    assert found.contains("takes more than 10 steps to prepare")
+    assert found.split("\n").len() == 3
+}
+
+test "a check that runs into its limit gives no verdict, unless another property is violated" {
+    let options = Options { temporal_limits: temporal.Limits { tableau: 1000000, product: 3 }, ..DEFAULT }
+    let found = answer("${COUNTER}P == <>(x = 2)", "SPECIFICATION Fair\nPROPERTY P", options)?
+    assert found.starts_with("255\n")
+    assert found.contains("1000 The check of the temporal properties needs more than 3 steps for 3 states")
+    assert !found.contains("success")
+}
+
+test "the states so far are checked now and then, and a violation among them ends the search" {
+    let body = "VARIABLE x\nInit == x = 0\nNext == x < 2000 /\\ x' = x + 1\nP == <>(x = 5000)"
+    let ran = run_ticking(body, "PROPERTY P\nCHECK_DEADLOCK FALSE", DEFAULT)?
+    assert ran.summary.status == 13
+    assert ran.summary.counts.distinct == 256
+    assert ran.summary.counts.queued == 1
+    assert ran.notes.contains("current graph of 255\n2116 Temporal property P was violated.\n")
+    assert !ran.notes.contains("complete graph")
+}
+
+test "a part of the states never shows a violation that the rest would undo" {
+    let body = "VARIABLE x\nInit == x = 0\nNext == x < 2000 /\\ x' = x + 1\nSpec == Init /\\ [][Next]_x /\\ WF_x(Next)\nP == <>(x = 2000)"
+    let ran = run_ticking(body, "SPECIFICATION Spec\nPROPERTY P\nCHECK_DEADLOCK FALSE", DEFAULT)?
+    assert ran.summary.status == 0
+    let checks = [line.clone() for line in ran.notes.split("\n") if line.contains(" graph of ")]
+    assert checks.len() >= 3
+    assert checks[0] == "current graph of 255"
+    assert checks[checks.len() - 1] == "complete graph of 2001"
+    assert ran.notes.contains("success")
+}
+
+test "a graph that does not fit in its memory gives the same answer" {
+    let body = "VARIABLES x, y\nInit == x \\in 0..9 /\\ y = 0\nNext == x' \\in 0..9 /\\ y' = (y + x) % 40\nSpec == Init /\\ [][Next]_<<x, y>> /\\ SF_<<x, y>>(Next)\nP == []<>(y > 38)\nQ == <>(y > 0)"
+    for property in ["P", "Q"] {
+        let settings = "SPECIFICATION Spec\nPROPERTY $property"
+        let usual = plain(body, settings)?
+        assert usual.starts_with(if property == "P" { "13\n" } else { "0\n" })
+        assert answer(body, settings, Options { graph_memory: 100, ..DEFAULT })? == usual
+    }
+}
+
+/// Both states of a behavior that repeats are generated at level 2, so a second look at its third state has another
+/// level than the search.
+const BY_LEVEL: str = "VARIABLE x\nInit == x = 0\nNext == (x = 0 /\\ x' \\in 1..2) \\/ (x = 1 /\\ x' = 2)\nSpec == Init /\\ [][Next]_x\nFair == Spec /\\ WF_x(Next)\nLate == x = 2 /\\ TLCGet(\"level\") = 2\n"
+
+test "a violation that a second look does not confirm is a mistake and no verdict" {
+    for (specification, property) in [("Spec", "[](x = 1 => []~Late)"), ("Fair", "[](x = 1 => []~Late)"), ("Fair", "~<>(x = 1 /\\ <>[]Late)")] {
+        let found = plain("${BY_LEVEL}P == $property", "SPECIFICATION $specification\nPROPERTY P\nCHECK_DEADLOCK FALSE")?
+        assert found.starts_with("255\n")
+        assert found.contains("1000 The search found a behavior that violates a temporal property, but a second look")
+        assert !found.contains("success")
+        assert !found.contains("2116")
+    }
+}
+
+test "the step back to an earlier state is verified too" {
+    // Where the relation is split, the level in the bound is 1. So the search takes a step that the text does not allow.
+    let body = "VARIABLE x\nInit == x = 0\nNext == \\E n \\in {TLCGet(\"level\")} : x' = (x + n) % 2\nSpec == Init /\\ [][Next]_x /\\ WF_x(\\E n \\in {1} : x' = (x + n) % 2)\nP == <>(x = 7)"
+    let settings = "SPECIFICATION Spec\nPROPERTY P"
+    assert plain(body, settings)?.starts_with("13\n")
+    let found = answer(body, settings, Options { verify_traces: true, ..DEFAULT })?
+    assert found.starts_with("255\n")
+    assert found.contains("back to 1 ")
+    assert found.contains("1000 State 1 of behavior 1 is wrong. The specification does not allow it.")
+}
+
+test "every violated property is named, in the order of the configuration" {
+    let definitions = "A == <>(x = 5)\nB == <>(x = 2)\nC == <>(x = 6)\nD == []<>(x = 7)"
+    let found = plain("$COUNTER$definitions", "SPECIFICATION Fair\nPROPERTY D B A C")?
+    assert found.contains("2116 Temporal properties D, A, and C were violated.")
+    assert violated_text(["D", "A"]) == "Temporal properties D and A were violated."
+}
+
+test "the specification and the properties can be looked up" {
+    let body = "${COUNTER}P == <>(x = 2)\nInv == {p.name : p \\in TLCGet(\"spec\").impliedtemporals} = {\"P\"}"
+    assert plain(body, "SPECIFICATION Fair\nPROPERTY P\nINVARIANT Inv")?.starts_with("0\n")
+}
+
+test "a behavior has no state twice in a row and no longer end than it needs" {
+    let cases: Vec<(Vec<u64>, Vec<u64>, Vec<u64>, Option<u64>)> = [
+        ([], [4], [4], .None), ([1, 1, 2], [2, 2], [1, 2], .None), ([1, 2], [2, 3, 3, 2], [1, 2, 3], .Some(1))
+        ([1], [2, 1], [1, 2], .Some(0)), ([5, 2, 1], [3, 2, 1], [5, 2, 1, 3], .Some(1)), ([0], [1, 2, 1, 2], [0, 1, 2], .Some(1))
+        ([0, 1], [1, 1, 2], [0, 1, 2], .Some(1))
+    ]
+    for (stem, cycle, records, back_to) in cases { assert round_of(stem, cycle) == Round { records: records.clone(), back_to } }
+}

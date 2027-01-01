@@ -63,7 +63,7 @@ priv fn check_model(
         return 1
     }
     let started = std.time.wall_ns()
-    provide { eval.World.Live } {
+    provide { eval.World.Live, Environment(std.sys.Env.vars()) } {
         if options.tool {
             write_message(2185, 0, "Starting... (${now()})")?
             let status = try { provide { Messages(started) } { run_check(options)? } } catch {

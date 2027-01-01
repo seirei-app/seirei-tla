@@ -69,7 +69,11 @@ layer Facts(move about: About, move strings: value.Strings): eval.World needs { 
     fn fact(mut a: value.Arena, name: str, at: eval.Viewpoint) -> eval.Fact {
         fact_of(mut a, about, strings, Board.read(), name, at)
     }
+    fn environment() -> Option<Vec<(str, str)>> { eval.World.environment() }
 }
+
+/// The property of Java that lets TLC evaluate `A \cdot B`. A model can ask for it. Here that always works.
+priv const COMPOSITION: str = "-Dtlc2.tool.impl.Tool.cdot"
 
 /// The names in the records, in the order in which TLC first uses them. Records are printed in this order.
 priv const FACT_NAMES: [str; 35] = [
@@ -145,6 +149,7 @@ priv fn record_of(
             }
             .Known(record(mut a, strings, fields))
         }
+        _ if name == COMPOSITION => .Known(text_value(mut a, strings, "true"))
         // TLC knows the action of a state only when it simulates or debugs.
         "action" => .Known(described_value(mut a, strings, unknown_action()))
         _ => .Unsupported
@@ -213,7 +218,8 @@ priv fn about_of(bound: model.Model, actions: [eval.Action], options: Options, p
         parts: [
             ("impliedinits", described_properties(bound, bound.implied_inits))
             ("impliedactions", described_properties(bound, bound.implied_actions))
-            ("invariants", described_properties(bound, bound.invariants)), ("impliedtemporals", []), ("temporals", temporals)
+            ("invariants", described_properties(bound, bound.invariants)), ("impliedtemporals", described_properties(bound, bound.implied_temporals))
+            ("temporals", temporals)
             ("actions", [described_action(bound, action) for action in actions])
             ("inits", [described(bound, part.name, part.place) for part in bound.init]), ("variables", variables)
             ("actionconstraints", [described_definition(bound, part) for part in bound.action_constraints])

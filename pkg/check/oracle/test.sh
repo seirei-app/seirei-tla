@@ -54,6 +54,12 @@ expect 0 'intended: 2 size of the behavior graph' graph LiveFormsLet
 expect 0 '2 agree' slow LiveFormsLet
 expect 0 'intended: 1 TLC crashes after a finite violation' uncrashed LivePrefixStep
 expect 0 'intended: 2 how often a property prints' once LivePrintsState
+expect 0 'intended: 2 part of the state space after an exit' current LiveExitNext
+expect 1 'differences in messages: 2' current LiveFormsLet
+expect 0 'intended: 2 temporal formula that is refused' refused LiveRefusedHidden
+expect 0 'behavior of TLC that the specification does not allow' disallowed ErrorsInvariantComparison
+expect 1 'messages: 2, trace: 2' disallowed-trace ErrorsInvariantComparison
+expect 1 'differences in status: 2' disallowed LiveFormsLet
 violated=0
 for answer in "$here"/../corpus/Live*.cfg; do
   name=${answer%.cfg}

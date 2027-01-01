@@ -16,11 +16,12 @@ priv const FIRST_PROGRESS: i64 = 3
 
 priv const NEXT_PROGRESS: i64 = 60
 
-/// Explores the states in the queue until there is none, or until something ends the search.
+/// Explores the states in the queue until there is none, or until something ends the search. Gives the code of a violation
+/// of a temporal property that the states so far showed, or `NO_ERROR`.
 priv fn explore(
     mut run: Run
     mut bound: model.Model
-) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
     let report_at = eval.World.seconds() + FIRST_PROGRESS
     let explored: u64 = 0
     while !run.finished && !eval.World.is_stopped() {
@@ -28,9 +29,13 @@ priv fn explore(
         if explored % CLOCK_INTERVAL == 0 && eval.World.seconds() >= report_at {
             report_at = eval.World.seconds() + NEXT_PROGRESS
             Listener.report(.Progress(run.counts()))?
+            if run.watch.is_due() {
+                let code = check_graph(mut run, mut bound, false)?
+                if code != NO_ERROR { return code }
+            }
         }
         run.shrink_arena(mut bound)
-        let .Some(from) = run.dequeue(mut bound)? else { return }
+        let .Some(from) = run.dequeue(mut bound)? else { break }
         let before = run.tally.followers
         let known = run.tally.distinct
         expand(mut run, mut bound, from)?
@@ -41,8 +46,10 @@ priv fn explore(
             }
             recheck_postconditions(mut run, mut bound, from, .None)?
         }
+        watch_explored(mut run, mut bound, from)?
         run.degrees.add(run.tally.distinct - known)
     }
+    NO_ERROR
 }
 
 /// Generates the next states of `from`, and visits each one before the next one is generated.
@@ -52,11 +59,16 @@ priv fn expand(
     from: Found
 ) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
     restart_random(run, mut bound, from)
+    run.watch_from(from)
     for i in 0..run.actions.len() {
         let search = eval.next_states(bound.program, mut bound.arena, run.actions[i], from.state)
+        let between: u64 = 0
         while true {
             run.look(from.level, from.level + 1)
-            let found = match try search.next(bound.program, mut bound.arena) {
+            let result = try search.next(bound.program, mut bound.arena)
+            run.tally.followers += search.count_between() - between
+            between = search.count_between()
+            let found = match result {
                 .Ok(.None) => break
                 .Ok(.Some(state)) => Found { state, level: from.level + 1, print: 0, at: .None, complete: true }
                 .Err(error) => {
@@ -105,6 +117,7 @@ priv fn visit(
             found.at = .Some(run.states.record(from.at, print)?)
             found.print = print
         }
+        run.watch_next(found, print, is_new)
     }
     if is_new && !check_step(mut run, mut bound, from, found, .Invariant)? { return false }
     if !check_step(mut run, mut bound, from, found, .ActionProperty)? { return false }
@@ -257,10 +270,14 @@ priv fn report_replay(failure: Failure) -> u32 needs { Listener } fails { std.sy
         report_problem(NO_FINGERPRINT, "seirei-tla was unable to fingerprint.\n\nFingerprint Stack Trace:\n$places\n\nReason:\n${failure.text}")?
         return NO_FINGERPRINT
     }
+    report_nested(failure)?
+    if failure.kind is .Module(code) { code } else { NESTED_EXPRESSION }
+}
+
+priv fn report_nested(failure: Failure) needs { Listener } fails { std.sys.IoError } {
     let places = std.text.join(["$i. ${failure.calls[i]}" for i in 0..failure.calls.len()], "\n")
     let title = "The error occurred when seirei-tla was evaluating the nested\nexpressions at the following positions:"
     report_problem(NESTED_EXPRESSION, "$title\n$places\n")?
-    if failure.kind is .Module(code) { code } else { NESTED_EXPRESSION }
 }
 
 priv fn replay_actions(

@@ -80,7 +80,9 @@ priv fn admit_initial(
         if is_new {
             run.tally.distinct += 1
             let at = run.states.record(.None, print)?
-            run.enqueue(mut bound, Found { at: .Some(at), print, ..found })?
+            let known = Found { at: .Some(at), print, ..found }
+            run.enqueue(mut bound, known)?
+            watch_initial(mut run, mut bound, known)?
         }
     }
     if !is_new && !run.replaying { return .None }

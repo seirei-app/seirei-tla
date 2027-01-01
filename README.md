@@ -2,13 +2,13 @@
 
 A TLA+ model checker written in [BLOOD](https://github.com/anomalyco/blood). It aims to cover 100% of TLA+ and to replace [TLC](https://github.com/tlaplus/tlaplus), the Java model checker.
 
-It checks the safety of a model. It explores the states breadth-first with one worker, and checks the assumptions, the invariants, the action properties `[][A]_v` and the postconditions, and that there is no deadlock:
+It explores the states of a model breadth-first with one worker. It checks the assumptions, the invariants, the action properties `[][A]_v`, the temporal properties under the fairness of the specification, and the postconditions, and that there is no deadlock:
 
 ```sh
 blood run --release seirei_tla.main -- check -I path/to/library --config path/to/Model.cfg path/to/Spec.tla
 ```
 
-It gives the counts, the behavior and the exit status of TLC: 0 if nothing is wrong, 10 for an assumption or a postcondition, 11 for a deadlock, 12 for an invariant, 13 for an action property, and 14 for an `Assert` in the next-state relation. [`pkg/check`](pkg/check/README.md) has the other statuses and every difference. A model with a temporal property, `SYMMETRY`, `VIEW`, `_PERIODIC` or `_POSSIBLE` is refused with 255 and a message that names the construct.
+It gives the counts, the behavior and the exit status of TLC: 0 if nothing is wrong, 10 for an assumption or a postcondition, 11 for a deadlock, 12 for an invariant, 13 for an action property or a temporal property, and 14 for an `Assert` in the next-state relation. [`pkg/check`](pkg/check/README.md) has the other statuses and every difference. A model with `SYMMETRY`, `VIEW`, `_PERIODIC` or `_POSSIBLE` is refused with 255 and a message that names the construct.
 
 | Option | Effect |
 |---|---|

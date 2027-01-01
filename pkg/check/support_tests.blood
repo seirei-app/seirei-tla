@@ -19,6 +19,14 @@ layer Noted: Listener needs { Notes } {
             .InitialProgress { count } => Notes.add("initial $count")
             .InitialDone { generated, distinct } => Notes.add("initial $generated $distinct")
             .Problem { code, text } => Notes.add("$code ${one_line(text)}")
+            .TemporalProperties { count } => Notes.add("temporal $count")
+            .CheckingTemporal { is_complete, distinct } => Notes.add("${if is_complete { "complete" } else { "current" }} graph of $distinct")
+            .CheckedTemporal { .. } => {}
+            .Stuttering { number } => Notes.add("$number stuttering")
+            .BackToState { number, action } => Notes.add("back to $number $action")
+            .MissingFairness { specification } => {
+                Notes.add(if specification is .Some((name, place)) { "no fairness in $name, $place" } else { "no fairness" })
+            }
             .BehaviorState { number, action, state } => Notes.add("$number $action | ${one_line(state)}")
             .Success(_) => Notes.add("success")
             .LostState { state } => Notes.add("lost ${one_line(state)}")
@@ -29,6 +37,18 @@ layer Noted: Listener needs { Notes } {
 }
 
 fn one_line(text: str) -> str { text.trim().replace("\n", " | ") }
+
+/// A clock that goes on by 30 seconds each time that someone looks at it.
+layer Ticking: eval.World needs { eval.World } {
+    let now: std.sync.Mutex<i64> = std.sync.Mutex.new(1800000000)
+    fn print(text: str) fails { std.sys.IoError } { eval.World.print(text)? }
+    fn seconds() -> i64 { now.with { mut time => time += 30; time } }
+    fn number(text: str) -> u32 { eval.World.number(text) }
+    fn stop() { eval.World.stop() }
+    fn is_stopped() -> bool { eval.World.is_stopped() }
+    fn has_registers() -> bool { eval.World.has_registers() }
+    fn fact(mut a: value.Arena, name: str, at: eval.Viewpoint) -> eval.Fact { eval.World.fact(mut a, name, at) }
+}
 
 layer Quiet: eval.World needs { Notes } {
     let numbers: std.sync.Mutex<Map<str, ()>> = std.sync.Mutex.new(no_texts())
@@ -58,8 +78,17 @@ const DEFAULT: Options = Options { folder: "/run/states", seed: 1 }
 /// Checks a module `M` with this body, which extends the usual modules. `settings` is the configuration without `INIT`
 /// and `NEXT`, which it gets if the body defines `Init`.
 fn run_model(body: str, settings: str, options: Options) -> Ran fails { Broken } {
+    provide { Notes.Live, Quiet } { run_in_world(body, settings, options)? }
+}
+
+/// The same with the clock of `Ticking`.
+fn run_ticking(body: str, settings: str, options: Options) -> Ran fails { Broken } {
+    provide { Notes.Live, Quiet, Ticking } { run_in_world(body, settings, options)? }
+}
+
+fn run_in_world(body: str, settings: str, options: Options) -> Ran needs { Notes, eval.World } fails { Broken } {
     let text = if body.contains("Init ==") && !settings.contains("INIT") && !settings.contains("SPECIFICATION") { "INIT Init\nNEXT Next\n$settings" } else { settings.clone() }
-    provide { std.sys.MemFs, Notes.Live, Noted, Quiet } {
+    provide { std.sys.MemFs, Noted } {
         let summary = try {
             std.sys.Fs.make_dir_all("/spec")?
             std.sys.write_text("/spec/M.tla", "---- MODULE M ----\nEXTENDS Integers, Sequences, TLC\n$body\n====\n")?

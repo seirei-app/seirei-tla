@@ -37,6 +37,9 @@ case $mode in
   shorter) edit='/^@!@!@STARTMSG 2217/{N;/\n2: /{N;N;N;d;};};s/^3: Stuttering$/2: Stuttering/' ;;
   branches) edit='s/problem has 1 branches/problem has 7 branches/' ;;
   graph) edit='s/^\(Checking temporal properties .* with \)/\17/' ;;
+  current) edit='s/for the complete state space/for the current state space/' ;;
+  refused) edit='s/^TLC cannot handle the temporal formula/The reason is another one:/' ;;
+  disallowed | disallowed-trace) edit=; status=255 ;;
   slow) edit='s/^Finished checking temporal properties$/& in 01min 05s at 2027-01-01 10:00:00/' ;;
   uncrashed) answer=$corpus/$name.out; status=12; edit= ;;
   once) edit=; once=true ;;
@@ -58,6 +61,7 @@ case $mode in
   *) echo "fake.sh: unknown mode $mode" >&2; exit 64 ;;
 esac
 changed() { sed -e '$d' -e "$edit" "$answer"; }
+if [ "$mode" = disallowed-trace ]; then edit='/STARTMSG 2217/,/ENDMSG 2217/s/^x = 1$/x = 9/'; fi
 if $once; then changed | awk '/^@!@!@STARTMSG/ { inside = 1 } inside || !seen[$0]++; /^@!@!@ENDMSG/ { inside = 0 }'; else changed; fi
 if [ "$mode" = invented ]; then
   printf '@!@!@STARTMSG 2116:1 @!@!@\nTemporal property Reach was violated.\n\n@!@!@ENDMSG 2116 @!@!@\n'
@@ -65,6 +69,9 @@ if [ "$mode" = invented ]; then
   printf '@!@!@STARTMSG 2217:4 @!@!@\n1: <Initial predicate>\nx = 0\n\n@!@!@ENDMSG 2217 @!@!@\n'
   printf '@!@!@STARTMSG 2218:4 @!@!@\n2: Stuttering\n@!@!@ENDMSG 2218 @!@!@\n'
 fi
+case $mode in disallowed*)
+  printf '@!@!@STARTMSG 1000:1 @!@!@\nState 1 of behavior 1 is wrong. The specification does not allow it.\n@!@!@ENDMSG 1000 @!@!@\n' ;;
+esac
 if [ "$mode" = order ]; then sed -n '/STARTMSG 2194/,/ENDMSG 2194/p' "$answer"; fi
 if [ "$mode" = success ] || { [ "$mode" = missed ] && grep -q 'STARTMSG 2116' "$answer"; }; then
   printf '@!@!@STARTMSG 2193:0 @!@!@\nModel checking completed. No error has been found.\n@!@!@ENDMSG 2193 @!@!@\n'

@@ -98,7 +98,11 @@ A violated temporal property has many counterexamples, and a checker may report 
 | `another counterexample` | The states, the ending, and the names of the violated properties. The names have to be properties of the configuration in its order, so a single property has to have its name. Both answers have to be finite beginnings or both have to be lassos. The warning about stuttering (2257 or 2259) may differ if only one of them stutters, or if TLC divided the formula into several branches. |
 | `number of branches` | The number in 2212 |
 | `size of the behavior graph` | The numbers in 2192 |
-| `TLC crashes after a finite violation` | With `-continue` TLC ends with 255 and an exception. 12 is right, without the exception and what follows it up to the totals. |
+| `TLC crashes after a finite violation` | With `-continue` TLC ends with 255 and an exception. 12 is right, without the exception and what follows it up to the totals. After a deadlock in the same state both have 11. |
+| `temporal formula that is refused` | The text of 2213 and 2253, which can say why |
+| `constant part of a predicate without a value` | TLC evaluates such a part before it starts and ends with 1000 or 2215. A checker can find the error when it needs the value, with 2103 and the same status 255. |
+| `part of the state space after an exit` | After `TLCSet("exit", TRUE)` TLC calls the state space in 2192 complete although states are left on the queue. A checker should call it the current one. |
+| `behavior of TLC that the specification does not allow` | The message of `--verify-trace` and its status 255, if TLC reports the same behavior. TLC takes `TLCGet("level")` for 1 in a bound where it splits the next-state relation. |
 | `how often a property prints` | The number and the place of the printed lines, if the definition of a property has a `Print` or `PrintT`. The lines have to be the same. |
 
 `compare.sh` looks only at the form of another counterexample. `lassos.sh` decides whether it is right.

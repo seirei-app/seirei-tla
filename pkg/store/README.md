@@ -13,7 +13,8 @@ and both survive a crash. A `Graph` keeps the behavior graph that a check of tem
 - `Store.record` adds a state to the trace: its fingerprint and the state it was found from.
 - `Store.push` and `Store.pop` are the queue, first in first out. Each entry has the bytes of a state and
   its `Position` in the trace.
-- `Store.path` gives the fingerprints from an initial state to a position, and `Store.fingerprint` the one at it.
+- `Store.path` gives the fingerprints from an initial state to a position, and `Store.fingerprint` the one of the
+  position with a given number.
 - `Store.commit` makes everything so far durable. `Store.open` goes back to the last commit.
 
 ```blood

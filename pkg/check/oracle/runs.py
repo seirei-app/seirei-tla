@@ -37,9 +37,12 @@ NO_SPECIFICATION, NO_FAIRNESS = 2257, 2259
 COUNTS, DEPTH = {2190, 2191, 2199, 2200}, {2194}
 TRACE = {2121, 2122, 2217, 2218}
 SUCCESS, UNSUPPORTED, TLC_BUG = 2193, 2156, 2128
+NOT_BOOLEAN, NESTED = 2215, 2103
 # The mistakes in a configuration that some case has. A checker may say where the configuration has them.
 HAS_VALUE, NO_NEXT, NO_CONSTANT = 2230, 2232, 2233
 CONFIGURATION = {HAS_VALUE, NO_NEXT, NO_CONSTANT}
+# A temporal formula that TLC refuses, and one that is always true. A checker may say why, and where the formula is.
+UNTRANSLATABLE, TAUTOLOGY = 2213, 2253
 # The messages that show a state, as lines such as `/\\ x = 1`. A value can go on in lines with spaces at the start.
 STATES = {2102, 2107, 2108, 2216, 2217}
 ALIAS_ERROR = "_ALIASEvalError"
@@ -65,6 +68,8 @@ OUT_OF_BOUNDS = "Index 32767 out of bounds for length 1", "A state without a val
 BRANCHES = re.compile(r"(?<=satisfiability problem has )\d+(?= branches\.)")
 GRAPH_SIZE = re.compile(r"(?<=@!@!@\nChecking )(?:\d+ branches of )?(temporal properties for the \w+ state space with) \d+(?= total distinct states)")
 OWN_COUNTS = [("number of branches", BRANCHES, "N"), ("size of the behavior graph", GRAPH_SIZE, r"\1 N")]
+PARTIAL = re.compile(r"(?<=temporal properties for the )current(?= state space)")
+NOT_ALLOWED = re.compile(r"State \d+ of behavior \d+ is wrong\. The specification does not allow it\.")
 WARNING = r"@!@!@STARTMSG 2140:3 @!@!@\n[^@]*@!@!@ENDMSG 2140 @!@!@\n"
 WARNINGS = re.compile(f"(?:{WARNING})+")
 BUG_MESSAGE = re.compile(r"@!@!@STARTMSG 2128:1 @!@!@\n[^@]*@!@!@ENDMSG 2128 @!@!@\n")
@@ -358,19 +363,41 @@ def with_same_counterexample(oracle, second, case, one_branch):
     return rendered(status, theirs[:right.start] + ours[left.start:left.end] + theirs[right.end:])
 
 
+def without_verdict_on_tlc(oracle, second, options):
+    """The second answer without the message that the specification does not allow a behavior, or None. `--verify-trace`
+    gives it. If TLC reports the same behavior, then TLC is wrong too: it takes `TLCGet("level")` for 1 in a bound where
+    it splits the next-state relation."""
+    (status, ours), (other_status, theirs) = parts(oracle), parts(second)
+    if other_status != "255" or counterexample(ours) or [p for p in ours if area(p) == "trace"] != [p for p in theirs if area(p) == "trace"]:
+        return None
+    rest = [part for part in theirs if not (part[:2] == (1000, 1) and NOT_ALLOWED.fullmatch(part[2].strip()))]
+    return rendered(next(iter(continued_past(oracle, options)), status), rest) if len(rest) < len(theirs) else None
+
+
+def without_early_exit(oracle, second):
+    """The second answer with TLC's word for the state space, or None. After `TLCSet("exit", TRUE)` TLC calls it complete
+    although states are left on the queue, and a checker should not."""
+    left = [re.search(r"(\d+) states left on queue", text) for code, _, text in parts(second)[1] if code == 2199]
+    if not PARTIAL.search(second) or not left or left[-1][1] == "0" or not PARTIAL.sub("complete", second).count(
+            "for the complete state space") == oracle.count("for the complete state space"):
+        return None
+    return PARTIAL.sub("complete", second)
+
+
 def without_crash(oracle, second, options):
     """TLC's answer as it would be if `-continue` did not make it crash after a finite beginning that violates a
-    property, or None. The crash adds an exception, the behavior without its last state, and the degrees of the states."""
+    property, or None. The crash adds an exception, the behavior without its last state, and the degrees of the states.
+    After a deadlock in the same state TLC finds that one again, and it still decides the status."""
     (status, ours), (other_status, theirs) = parts(oracle), parts(second)
     found = counterexample(ours)
-    if ("-continue" not in options or status != "255" or other_status != "12" or found is None or found.ending is not None
+    if ("-continue" not in options or (status, other_status) not in (("255", "12"), ("11", "11")) or found is None or found.ending is not None
             or any(code == SUCCESS for code, _, _ in theirs)):
         return None
     start = next((i for i in range(found.end, len(ours)) if "InvariantViolatedException" in ours[i][2]), None)
     if start is None:
         return None
     rest = [part for part in ours[start + 1:] if part[0] in COUNTS | DEPTH]
-    return rendered("12", ours[:start] + rest)
+    return rendered(other_status, ours[:start] + rest)
 
 
 def only_repeats_prints(oracle, second):
@@ -390,6 +417,8 @@ def reason_for_text(ours, theirs):
         return None
     if ours[0] in CONFIGURATION:
         return "mistake in a configuration"
+    if ours[0] in (UNTRANSLATABLE, TAUTOLOGY):
+        return "temporal formula that is refused"
     if "tlc2.tool.FingerprintException" in ours[2]:
         return "Java exception without a text"
     return None
@@ -415,6 +444,10 @@ def other_end(oracle, second):
         return 'TLCGet("revision")', 0
     if any(code == NO_CONSTANT and "the postcondition" in text for code, _, text in theirs):
         return "constant POSTCONDITION", 0
+    if ending == status == "255" and [(code, kind) for code, kind, _ in ours] in ([(1000, 1)], [(NOT_BOOLEAN, 1)]):
+        # TLC evaluates a part of a predicate without variables before it starts, and a checker when it needs the value.
+        if any(code == NESTED for code, _, _ in theirs):
+            return "constant part of a predicate without a value", 0
     for i, (code, _, _) in enumerate(ours):
         if code == TLC_BUG and status == "1":
             return "TLC ends at a lost state", i
@@ -433,6 +466,14 @@ def explained_away(oracle, second, case, folder, options, ignored):
     if end:
         names.append(end[0])
         oracle, second = (rendered("", parts(answer)[1][:end[1]]) for answer in (oracle, second))
+    unjudged = without_verdict_on_tlc(oracle, second, options)
+    if unjudged:
+        names.append("behavior of TLC that the specification does not allow")
+        second = unjudged
+    exited = without_early_exit(oracle, second)
+    if exited:
+        names.append("part of the state space after an exit")
+        second = exited
     one_branch = BRANCHES.findall(oracle) == ["1"]
     oracle, second, wordings = worded_alike(oracle, second)
     oracle, second, counts = counted_alike(oracle, second)

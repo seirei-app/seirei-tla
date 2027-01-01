@@ -1,15 +1,36 @@
 namespace check
 
+/// The world without the output. What the specification prints was there when the behavior came up.
+layer Silent: eval.World needs { eval.World } {
+    fn print(text: str) fails { std.sys.IoError } { let _ = text }
+    fn seconds() -> i64 { eval.World.seconds() }
+    fn number(text: str) -> u32 { eval.World.number(text) }
+    fn stop() { eval.World.stop() }
+    fn is_stopped() -> bool { eval.World.is_stopped() }
+    fn has_registers() -> bool { eval.World.has_registers() }
+    fn fact(mut a: value.Arena, name: str, at: eval.Viewpoint) -> eval.Fact { eval.World.fact(mut a, name, at) }
+    fn environment() -> Option<Vec<(str, str)>> { eval.World.environment() }
+}
+
 /// Evaluates the initial predicate in the first state of every behavior that was reported, and the next-state relation
-/// in each of its steps. This uses neither the search nor its fingerprints, so it finds their mistakes. Reports the
-/// first state that should not be there, and gives the code.
+/// in each of its steps, also in the one back to an earlier state. This uses neither the search nor its fingerprints, so
+/// it finds their mistakes. Reports the first state that should not be there, and gives the code.
 priv fn verify_traces(
+    mut run: Run
+    mut bound: model.Model
+) -> u32 needs { Board, eval.World, Listener } fails { std.sys.IoError } {
+    provide { Silent } { verify_each(mut run, mut bound)? }
+}
+
+priv fn verify_each(
     mut run: Run
     mut bound: model.Model
 ) -> u32 needs { Board, eval.World, Listener } fails { std.sys.IoError } {
     for t in 0..run.traces.len() {
         let before: Option<Found> = .None
-        for i in 0..run.traces[t].states.len() {
+        let order = [i for i in 0..run.traces[t].states.len()]
+        if run.traces[t].back_to is .Some(index) { order.push(index) }
+        for i in order {
             let state = read_state(mut bound, run.traces[t].states[i]) catch { _ => fail std.sys.io(.Invalid, run.options.folder) }
             let found = Found { state, level: i + 1, print: 0, at: .None, complete: true }
             let reason = match try follows(mut run, mut bound, before, found) {

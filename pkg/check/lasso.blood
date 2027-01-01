@@ -1,0 +1,227 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/liveness/LiveWorker.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/liveness/LiveCheck.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/liveness/Liveness.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, printTrace, printErrorTrace, findViolatedProperties and
+// printStutteringCounterExampleWarning only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// A behavior without an end, by the numbers of its states in the trace. No two neighbors are the same.
+@derive(Eq, Show)
+priv struct Round {
+    priv records: Vec<u64>
+    /// The index of the state that comes after the last one. Without it the last state stutters forever.
+    priv back_to: Option<u64>
+}
+
+/// The states of a `Round`, generated again.
+priv struct Regained {
+    priv steps: Vec<Step>
+    /// The step from the last state to the one at `Round.back_to`.
+    priv closing: Option<Step>
+}
+
+/// Reports a behavior of the graph that violates a property, and gives the code of the run.
+priv fn report_lasso(
+    mut run: Run
+    mut bound: model.Model
+    lasso: temporal.Lasso
+    records: [u64]
+    needs_fairness: bool
+) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    let stem = [records[position.state.number()] for position in lasso.stem]
+    let cycle = [records[position.state.number()] for position in lasso.cycle]
+    let round = round_of(stem, cycle)
+    let code = report_round(mut run, mut bound, round, true)?
+    if code != NO_ERROR { return code }
+    if round.back_to is .None && needs_fairness && bound.fairness.is_empty() && bound.temporal.is_empty() {
+        let place: Option<(str, str)> = if bound.specification is .Some(part) { .Some((part.name.clone(), eval.place_text(bound.program, part.place))) } else { .None }
+        Listener.report(.MissingFairness { specification: place })?
+    }
+    let _ = check_postconditions(mut run, mut bound)?
+    TEMPORAL_VIOLATED
+}
+
+/// Reports a finite beginning that no behavior can go on from without a violation. It ends the search like an invariant
+/// that is violated, and with the same status.
+priv fn report_prefix(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    records: [u64]
+) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    run.finished = true
+    let code = report_round(mut run, mut bound, Round { records: records.to_vec(), back_to: .None }, false)?
+    if code != NO_ERROR {
+        run.stop = .Some(Stop { code, replays: false, from })
+        return
+    }
+    let _ = check_postconditions(mut run, mut bound)?
+    // After a deadlock or an error in the same state the first one decides, also if the search goes on after errors.
+    if run.stop.is_none() { run.stop = .Some(Stop { code: INVARIANT_VIOLATED, replays: false, from }) }
+}
+
+/// Joins a stem and a cycle to the shortest behavior with the same states in the same order. Stuttering does not count,
+/// because no temporal formula of TLA+ can tell where a state is repeated.
+priv fn round_of(stem: [u64], cycle: [u64]) -> Round {
+    let states = without_repeats(stem)
+    let loop_states = without_repeats(cycle)
+    while loop_states.len() > 1 && loop_states[0] == loop_states[loop_states.len() - 1] { loop_states.truncate(loop_states.len() - 1) }
+    for period in 1..loop_states.len() {
+        if loop_states.len() % period == 0 && loop_states[period..].eq(loop_states[..loop_states.len() - period]) {
+            loop_states.truncate(period)
+            break
+        }
+    }
+    if !states.is_empty() && states[states.len() - 1] == loop_states[0] { states.truncate(states.len() - 1) }
+    let period = loop_states.len()
+    let shared: u64 = 0
+    while shared < states.len() && states[states.len() - 1 - shared] == loop_states[period - 1 - shared % period] { shared += 1 }
+    states.truncate(states.len() - shared)
+    let back_to: Option<u64> = if period == 1 { .None } else { .Some(states.len()) }
+    let first = (period - shared % period) % period
+    for i in 0..period { states.push(loop_states[(first + i) % period]) }
+    Round { records: states, back_to }
+}
+
+priv fn without_repeats(states: [u64]) -> Vec<u64> {
+    let kept: Vec<u64> = []
+    for state in states { if kept.is_empty() || kept[kept.len() - 1] != state { kept.push(state) } }
+    kept
+}
+
+/// Generates the states again, judges the behavior without the search, and reports it. Gives `NO_ERROR`, or the code of
+/// what went wrong.
+priv fn report_round(
+    mut run: Run
+    mut bound: model.Model
+    round: Round
+    shows_ending: bool
+) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        let regained = regain(mut run, mut bound, round)?
+        let names = violated_by(mut run, mut bound, regained, round.back_to)?
+        if names.is_empty() {
+            report_problem(GENERAL, WRONG_BEHAVIOR)?
+            return GENERAL
+        }
+        print_round(mut run, mut bound, regained, round.back_to, names, shows_ending)?
+        NO_ERROR
+    } catch {
+        Failure { kind, text, calls } => {
+            let failure = Failure { kind, text, calls }
+            report_problem(failure.code(), failure.text)?
+            failure.code()
+        }
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+}
+
+priv const WRONG_BEHAVIOR: str = "The search found a behavior that violates a temporal property, but a second look at its states does not confirm that. So nobody knows whether the properties hold. If no formula of the specification uses RandomElement, TLCGet or TLCSet, this is a mistake in seirei-tla, so please report it."
+
+priv fn regain(
+    mut run: Run
+    mut bound: model.Model
+    round: Round
+) -> Regained needs { Board, eval.World, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    let steps: Vec<Step> = []
+    for record in round.records {
+        let print = run.states.fingerprint(record)?
+        let step = if steps.is_empty() {
+            initial_by_fingerprint(mut run, mut bound, print)?
+        } else {
+            step_by_fingerprint(mut run, mut bound, print, steps[steps.len() - 1].found)?
+        }
+        steps.push(step)
+    }
+    let closing: Option<Step> = .None
+    if round.back_to is .Some(index) {
+        closing = .Some(step_by_fingerprint(mut run, mut bound, steps[index].found.print, steps[steps.len() - 1].found)?)
+    }
+    Regained { steps, closing }
+}
+
+/// The names of the properties that the behavior violates, in the order of the configuration. None if it does not satisfy
+/// what the specification assumes. This evaluates every predicate in the states again, and neither the graph nor the
+/// automaton of the search takes part.
+priv fn violated_by(
+    mut run: Run
+    mut bound: model.Model
+    regained: Regained
+    back_to: Option<u64>
+) -> Vec<str> needs { Board, eval.World } fails { Failure } {
+    let graph = temporal.Graph.new(run.watch.question.states.len(), run.watch.question.steps.len())
+    let states: Vec<temporal.State> = []
+    for step in regained.steps {
+        let labels = state_labels(mut run, mut bound, step.found)?
+        states.push(graph.add_state([temporal.StatePredicate { id } for id in labels]))
+    }
+    let positions: Vec<temporal.Position> = []
+    for i in 0..states.len() {
+        let after: Option<(Found, temporal.State)> = if i + 1 < states.len() { .Some((regained.steps[i + 1].found, states[i + 1])) } else {
+            match (regained.closing, back_to) {
+                (.Some(closing), .Some(index)) => .Some((closing.found, states[index]))
+                _ => .None
+            }
+        }
+        let taken: Option<temporal.Step> = .None
+        if after is .Some((found, target)) {
+            let from = regained.steps[i].found
+            let before = subscripts_in(mut run, mut bound, from)?
+            let labels = step_labels(mut run, mut bound, from, before, found, .None)?
+            taken = .Some(graph.add_step(states[i], target, [temporal.ActionPredicate { id } for id in labels]))
+        }
+        positions.push(temporal.Position { state: states[i], step: taken })
+    }
+    let start = back_to ?? states.len() - 1
+    let lasso = temporal.Lasso { stem: positions.slice(0, start), cycle: positions.slice(start, positions.len()) }
+    let question = run.watch.question
+    if !std.slice.all(question.assumed, { formula => temporal.holds(graph, question.formulas, formula, lasso) }) { return [] }
+    let names: Vec<str> = []
+    for claim in question.claims {
+        if !temporal.holds(graph, question.formulas, claim.formula, lasso) && !names.contains(claim.name) { names.push(claim.name.clone()) }
+    }
+    names
+}
+
+priv fn print_round(
+    mut run: Run
+    mut bound: model.Model
+    regained: Regained
+    back_to: Option<u64>
+    names: [str]
+    shows_ending: bool
+) needs { Board, eval.World, Listener } fails { Failure, std.sys.IoError } {
+    let steps = regained.steps
+    let count = steps.len()
+    let shown: Vec<Fields> = []
+    for i in 0..count {
+        let last = if back_to is .Some(index) { steps[index].found } else { steps[i].found }
+        shown.push(alias(mut run, mut bound, steps[i].found, if i + 1 < count { steps[i + 1].found } else { last })?)
+    }
+    report_problem(TEMPORAL_VIOLATED, violated_text(names))?
+    report_problem(COUNTEREXAMPLE, "The following behavior constitutes a counter-example:")?
+    run.traces.push(Trace { states: [], last_is_incomplete: false, back_to })
+    for i in 0..count {
+        let previous: Option<Fields> = if i > 0 { .Some(shown[i - 1].clone()) } else { .None }
+        print_step(mut run, mut bound, i + 1, steps[i], shown[i], previous)?
+    }
+    if !shows_ending { return }
+    if back_to is .Some(index) && regained.closing is .Some(closing) {
+        Listener.report(.BackToState { number: index + 1, action: action_label(run, closing) })?
+    } else {
+        Listener.report(.Stuttering { number: count + 1 })?
+    }
+}
+
+/// `Temporal properties A, B, and C were violated.`
+priv fn violated_text(names: [str]) -> str {
+    let last = names[names.len() - 1]
+    match names.len() {
+        1 => "Temporal property $last was violated."
+        2 => "Temporal properties ${names[0]} and $last were violated."
+        _ => "Temporal properties ${std.text.join(names[..names.len() - 1].to_vec(), ", ")}, and $last were violated."
+    }
+}
