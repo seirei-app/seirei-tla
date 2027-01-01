@@ -1,7 +1,6 @@
 import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.io.PrintStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -43,6 +42,10 @@ public class SanyResolve {
 
   public static void main(String[] args) throws Exception {
     Path out = Path.of(args[1]).toAbsolutePath();
+    if (args[0].equals("mutants")) {
+      SanyMutants.write(out, args);
+      return;
+    }
     Path source = Path.of(args[2]).toRealPath();
     List<Path> libraries = new ArrayList<>();
     for (int i = 3; i < args.length; i++) libraries.add(Path.of(args[i]).toRealPath());
@@ -168,7 +171,7 @@ public class SanyResolve {
   }
 
   /** SANY counts open comments in a static field, and a file that ends in a comment leaves it set. */
-  private static void forgetOpenComments() throws ReflectiveOperationException {
+  static void forgetOpenComments() throws ReflectiveOperationException {
     Field brackets = TLAplusParserTokenManager.class.getDeclaredField("bracketCount");
     brackets.setAccessible(true);
     brackets.setInt(null, 0);
@@ -186,16 +189,19 @@ public class SanyResolve {
     }
   }
 
-  static void write(Path file, List<Case> cases) throws Exception {
-    PrintStream console = System.out;
+  private static void write(Path file, List<Case> cases) throws Exception {
     List<Verdict> verdicts = new ArrayList<>();
     for (Case test : cases) verdicts.add(judge(test));
-    for (int i = cases.size() - 1; i >= 0; i--) {
+    write(file, cases, verdicts, 1);
+  }
+
+  /** Judges every `step`th case again in the opposite order, because SANY keeps static state. */
+  static void write(Path file, List<Case> cases, List<Verdict> verdicts, int step) throws Exception {
+    for (int i = cases.size() - 1; i >= 0; i -= step) {
       if (!judge(cases.get(i)).equals(verdicts.get(i))) {
         throw new IllegalStateException("SANY's answer depends on the order: " + cases.get(i).name());
       }
     }
-
     Path partial = file.resolveSibling(file.getFileName() + ".partial");
     Map<String, Integer> counts = new TreeMap<>();
     try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(partial))) {
@@ -205,7 +211,7 @@ public class SanyResolve {
       }
     }
     Files.move(partial, file, StandardCopyOption.ATOMIC_MOVE);
-    console.println("SANY resolved " + cases.size() + " of " + file.getFileName() + ": " + counts);
+    System.out.println("SANY resolved " + cases.size() + " of " + file.getFileName() + ": " + counts);
   }
 
   private static void write(OutputStream out, Case test, Verdict verdict) throws IOException {

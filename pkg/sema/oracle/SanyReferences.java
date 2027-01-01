@@ -205,7 +205,7 @@ class SanyReferences implements ASTConstants, SyntaxTreeConstants {
     return null;
   }
 
-  private static Location start(TreeNode node) {
+  static Location start(TreeNode node) {
     TreeNode token = firstToken(node);
     if (token == null) throw new IllegalStateException("no token in " + node.getLocation());
     return token.getLocation();
