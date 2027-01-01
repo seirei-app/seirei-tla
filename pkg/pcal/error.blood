@@ -72,6 +72,10 @@ pub enum Error.Kind {
     RenamedProcedure(str)
     /// `call p(); return` in a macro.
     CallReturnInMacro
+    /// An `if` with nothing in its `then`, and nothing in its `else` that changes a variable.
+    EmptyThen
+    /// `call p(); return` in `p`, when `p` has no parameters.
+    EmptySelfCall
     UndeclaredVariable(str)
     AssignedTwiceInStep(str)
     /// The translation would have no variable, not even `pc`.
@@ -173,6 +177,8 @@ priv fn push_kind(mut s: str, kind: Error.Kind) {
             s.push("this needs the procedure `$name`, and a global variable has the same name, so rename one of them")
         },
         .CallReturnInMacro => s.push("a `return` cannot follow a `call` inside a macro"),
+        .EmptyThen => s.push("this step has an `if` whose `then` is empty and whose `else` changes nothing, so add a `skip` to the `then`"),
+        .EmptySelfCall => s.push("this step calls its own procedure and returns, but the procedure has no parameters, so use a `goto` to its first label"),
         .UndeclaredVariable(name) => s.push("this assigns to `$name`, which is not a variable of the algorithm"),
         .AssignedTwiceInStep(name) => s.push("this step assigns to `$name` twice"),
         .NoVariables => s.push("the algorithm has no variables, so there is nothing to translate"),

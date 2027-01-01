@@ -174,8 +174,8 @@ test "translates a call before a return" {
 variable r = 1;
 procedure p(a) variable b = a; { p1: call q(b, 2); return }
 procedure q(c, d) { q1: if (c = 0) { call q(c, d); return } else return }
-procedure r0() { r1: call r0(); return }
-{ m: call p(1) } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "4924b4ae" /\ chksum(tla) = "4786f520")
+procedure r0() { r1: call p(3); return }
+{ m: call p(1) } }"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "977d48b3" /\ chksum(tla) = "6ceed9c")
 CONSTANT defaultInitValue
 VARIABLES pc, r, stack, a, b, c, d
 
@@ -221,9 +221,15 @@ q1 == /\ pc = "q1"
 q == q1
 
 r1 == /\ pc = "r1"
-      /\ 
-      /\ pc' = "r1"
-      /\ UNCHANGED << r, stack, a, b, c, d >>
+      /\ /\ a' = 3
+         /\ stack' = << [ procedure |->  "p",
+                          pc        |->  Head(stack).pc,
+                          b         |->  b,
+                          a         |->  a ] >>
+                      \o Tail(stack)
+      /\ b' = a'
+      /\ pc' = "p1"
+      /\ UNCHANGED << r, c, d >>
 
 r0 == r1
 
@@ -1421,37 +1427,17 @@ Termination == <>(pc = "Done")
 "#)
 }
 
-test "translates bodies without statements" {
-    expect_translation(module_with(r#"--algorithm A
-variable x = 0;
-process P = 1 begin end process;
-process Q = 2 begin a: if x = 1 then else x := 1; end if; end process
-end algorithm"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "7f91f689" /\ chksum(tla) = "84657703")
-VARIABLES pc, x
+test "refuses a body without statements" {
+    expect_untranslated("--algorithm A variable x = 0;\nbegin end algorithm", "3:13: this `algorithm` has a body without a statement")
+    expect_untranslated("--algorithm A variable x = 0;\nprocess P = 1 begin end process\nend algorithm", "4:1: this `process` has a body without a statement")
+}
 
-vars == << pc, x >>
+test "refuses a loop that does nothing" {
+    expect_untranslated("--algorithm A variable x = 0;\nmacro m() begin end macro;\nbegin a: while TRUE do m(); end while; end algorithm", "5:10: this `while` has a body without a statement")
+}
 
-ProcSet == {1} \cup {2}
-
-Init == (* Global variables *)
-        /\ x = 0
-        /\ pc = [self \in ProcSet |-> CASE self = 1 -> "null"
-                                        [] self = 2 -> "a"]
-
-P == 
-
-a == /\ pc[2] = "a"
-     /\ IF x = 1
-           THEN /\ x' = x
-           ELSE /\ x' = 1
-     /\ pc' = [pc EXCEPT ![2] = "Done"]
-
-Q == a
-
-Next == P \/ Q
-
-Spec == Init /\ [][Next]_vars
-"#)
+test "refuses a call of itself that changes nothing" {
+    expect_untranslated("--algorithm A\nprocedure p() begin\na: call p(); return;\nend procedure;\nbegin b: call p(); end algorithm", "5:4: this step calls its own procedure and returns, but the procedure has no parameters, so use a `goto` to its first label")
 }
 
 test "an earlier translation above the algorithm does not change the lines in assertions" {
@@ -1582,7 +1568,7 @@ test "refuses an assignment to pc" {
 
 test "refuses an algorithm without variables" {
     expect_untranslated(r#"--algorithm A
-begin end algorithm"#, "3:13: the algorithm has no variables, so there is nothing to translate")
+begin a: while TRUE do skip; end while; end algorithm"#, "3:13: the algorithm has no variables, so there is nothing to translate")
 }
 
 test "refuses a label with the name defaultInitValue" {
@@ -1672,8 +1658,7 @@ test "translates an empty then" {
     expect_translation(module_with(r#"--algorithm A
 variable x = 0;
 begin a: if x = 1 then else x := 1; end if;
-b: if x = 1 then else skip; end if;
-end algorithm"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "9338ea6" /\ chksum(tla) = "40a25e75")
+end algorithm"#), r#"\* BEGIN TRANSLATION (chksum(pcal) = "4569d794" /\ chksum(tla) = "6ab33d7d")
 VARIABLES pc, x
 
 vars == << pc, x >>
@@ -1686,24 +1671,24 @@ a == /\ pc = "a"
      /\ IF x = 1
            THEN /\ x' = x
            ELSE /\ x' = 1
-     /\ pc' = "b"
-
-b == /\ pc = "b"
-     /\ IF x = 1
-           ELSE /\ TRUE
      /\ pc' = "Done"
-     /\ x' = x
 
 (* Allow infinite stuttering to prevent deadlock on termination. *)
 Terminating == pc = "Done" /\ UNCHANGED vars
 
-Next == a \/ b
+Next == a
            \/ Terminating
 
 Spec == Init /\ [][Next]_vars
 
 Termination == <>(pc = "Done")
 "#)
+}
+
+test "refuses an if without anything to write for its then" {
+    for otherwise in ["skip;", "await x = 1;"] {
+        expect_untranslated("--algorithm A\nvariable x = 0;\nbegin a: if x = 1 then else $otherwise end if;\nend algorithm", "5:10: this step has an `if` whose `then` is empty and whose `else` changes nothing, so add a `skip` to the `then`")
+    }
 }
 
 test "refuses a return in the main body" {

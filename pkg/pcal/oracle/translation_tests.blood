@@ -59,6 +59,39 @@ priv fn is_strict(kind: Error.Kind) -> bool {
         | .LabelOnEmptyMacro(_) | .EmptyBody(_)
 }
 
+/// Whether we refuse a translation that is of no use: a definition or an item of a list without a
+/// formula, an `IF` without a `THEN`, or a process without statements. That one starts at the label
+/// `null`, or the translation has no `pc` and no definition for it.
+priv fn is_broken(kind: Error.Kind, translation: str) -> bool {
+    let lines = [line.trim() for line in translation.split("\n")]
+    match kind {
+        .EmptyBody(_) => translation.contains(" == \n") || translation.contains("\"null\"") || !translation.contains("/\\ pc = "),
+        .EmptySelfCall => lines.contains("/\\") || translation.contains("/\\ \n"),
+        .EmptyThen => {
+            for index in 1..lines.len() {
+                if lines[index].starts_with("ELSE ") && !translation_has_then(lines, index) { return true }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+/// Whether the `IF` of the `ELSE` in `lines[index]` has a `THEN`.
+priv fn translation_has_then(lines: [str], index: u64) -> bool {
+    let inner: u64 = 0
+    let above = index
+    while above > 0 {
+        above -= 1
+        if lines[above].starts_with("ELSE ") { inner += 1 }
+        if lines[above].starts_with("THEN ") {
+            if inner == 0 { return true }
+            inner -= 1
+        }
+    }
+    false
+}
+
 /// The first line of the translation that differs, with its number and both versions. The line with the
 /// checksums counts only when the others are equal.
 priv fn first_difference(theirs: str, ours: str) -> str {
@@ -116,7 +149,9 @@ priv fn compare_translations(part: u64) -> Map<str, u64> needs { std.sys.Env, st
                     }
                 },
                 .Err(error) => {
-                    if accepted {
+                    if accepted && is_broken(error.kind, outcome.text) {
+                        add_count(mut tally, "${outcome.set}: only the generator refuses, because the other translation is not TLA+")
+                    } else if accepted {
                         problem = "the generator refuses: $error"
                     } else {
                         add_count(mut tally, "${outcome.set}: both refuse, in the generator")

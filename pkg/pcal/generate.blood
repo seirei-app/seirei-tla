@@ -15,7 +15,9 @@ priv struct Generated {
     priv renamed: bool
 }
 
+/// Where the translator writes something that is not TLA+, this fails.
 priv fn generate(algorithm: Algorithm) -> Generated fails { Error } {
+    refuse_empty_bodies(algorithm)?
     let names = names_of(algorithm)?
     let program = program_of(algorithm, names)?
     let report = rename_report(names, algorithm.translation)
@@ -69,6 +71,19 @@ priv fn generate(algorithm: Algorithm) -> Generated fails { Error } {
         lines: lines.done
         uses_default
         renamed
+    }
+}
+
+/// The translator defines no action for a body without statements, but it still uses the name of one.
+priv fn refuse_empty_bodies(algorithm: Algorithm) fails { Error } {
+    for procedure in algorithm.procedures {
+        if procedure.body.is_empty() { fail error_at(procedure.position, .EmptyBody("procedure")) }
+    }
+    match algorithm.body {
+        .Uniprocess(statements) => if statements.is_empty() { fail error_at(algorithm.name.position, .EmptyBody("algorithm")) },
+        .Multiprocess(processes) => for process in processes {
+            if process.body.is_empty() { fail error_at(process.position, .EmptyBody("process")) }
+        },
     }
 }
 

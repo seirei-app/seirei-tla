@@ -188,9 +188,7 @@ priv fn called(program: Program, name: str, place: Place) -> u64 fails { Error }
     index
 }
 
-/// The label of the first step. Upstream prints `null` for a process without statements, and for a
-/// procedure without them it crashes at the first call.
-priv fn first_step(steps: [Step]) -> str { if steps.is_empty() { "null" } else { steps[0].label.clone() } }
+priv fn first_step(steps: [Step]) -> str { steps[0].label.clone() }
 
 priv fn call_commands(program: Program, call: Call, next: str) -> Vec<Command> fails { Error } {
     let assignments: Vec<Assignment> = []
@@ -202,7 +200,6 @@ priv fn call_commands(program: Program, call: Call, next: str) -> Vec<Command> f
         .Return(from) => { caller = .Some(called(program, from, call.place)?) },
     }
     let callee = program.procedures[called(program, call.procedure, call.place)?]
-    if callee.steps.is_empty() { fail error_at(callee.position, .EmptyBody("procedure")) }
     match caller {
         .None => {
             assignments.push(assign("stack", stack_with(callee, [added(.String, "\"$return_to\"", 0)], ["stack"]), call.place))

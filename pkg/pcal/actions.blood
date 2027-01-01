@@ -40,6 +40,8 @@ priv fn in_scope(expression: Expression, scope: Scope, changed: Set<str>) -> Exp
 /// Writes the definition of an action.
 priv fn write_action(mut lines: Lines, title: str, action: Action, scope: Scope) fails { Error } {
     let commands = action.commands
+    // Only a loop around calls of empty macros gives a step that does nothing at all.
+    if commands.is_empty() { fail error_at(action.position, .EmptyBody("while")) }
     let indent = title.len() + 4
     let first_line = lines.done.len()
     let changed: Set<str> = Set.new()
@@ -94,7 +96,8 @@ priv fn write_command(
             let only_then = scope.variables.filter { name => by_then.contains(name) && !by_else.contains(name) }
             let only_else = scope.variables.filter { name => by_else.contains(name) && !by_then.contains(name) }
             for line in unchanged_lines(bullet, only_then, lines.limit) { lines.done.push(line.clone()) }
-            // Without an `UNCHANGED`, an empty `then` leaves no line at all.
+            // Without an `UNCHANGED`, the translator writes no `THEN` at all, which is not TLA+.
+            if then.is_empty() && only_else.is_empty() { fail error_at(NOWHERE, .EmptyThen) }
             let start = if then.is_empty() { "${margin}THEN /\\ " } else { bullet }
             insert_lines(mut lines, end_of_then, unchanged_lines(start, only_else, lines.limit))
             add_all(mut changed, by_then)
@@ -198,8 +201,7 @@ priv fn describe(place: Place, markers: Option<Markers>) -> str {
     }
 }
 
-/// Writes one equation for each variable. The translator sorts them by name. There is none when a
-/// procedure without parameters ends with a call of itself, and then the line has only the prefix.
+/// Writes one equation for each variable. The translator sorts them by name.
 priv fn write_assign(
     mut lines: Lines,
     assignments: Vec<Assignment>,
@@ -207,6 +209,9 @@ priv fn write_assign(
     mut changed: Set<str>,
     prefix: str,
 ) fails { Error } {
+    // A call of itself before a `return` changes nothing but the parameters. Without them, the
+    // translator writes an item without a formula, which is not TLA+.
+    if assignments.is_empty() { fail error_at(NOWHERE, .EmptySelfCall) }
     let parts = sorted_by_variable(assignments)
     let before = changed.clone()
     let has_bullets = parts.len() > 1 && parts[0].variable.text != parts[parts.len() - 1].variable.text

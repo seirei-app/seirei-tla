@@ -217,17 +217,15 @@ priv fn close_calls(mut procedures: Vec<ProcedureSteps>) {
     }
 }
 
-/// Whether the one step of every process is `while TRUE` without a label inside. A process without a
-/// statement does not count.
+/// Whether the one step of every process is `while TRUE` without a label inside.
 priv fn runs_in_one_step(body: Program.Body) -> bool {
     match body {
-        .Uniprocess(steps) => is_empty_or_one_step(steps),
-        .Multiprocess(processes) => processes.find_index({ process => !is_empty_or_one_step(process.steps) }).is_none(),
+        .Uniprocess(steps) => is_one_step(steps),
+        .Multiprocess(processes) => processes.find_index({ process => !is_one_step(process.steps) }).is_none(),
     }
 }
 
-priv fn is_empty_or_one_step(steps: Vec<Step>) -> bool {
-    if steps.is_empty() { return true }
+priv fn is_one_step(steps: Vec<Step>) -> bool {
     if !is_endless(steps) { return false }
     let .Loop { body, .. } = steps[0].body else { return false }
     body.steps.is_empty() && !(body.start.end is .LabeledIf { .. } | .LabeledEither(_))
@@ -236,10 +234,8 @@ priv fn is_empty_or_one_step(steps: Vec<Step>) -> bool {
 /// Upstream starts with the rules from before version 1.5 only when there is one process.
 priv fn never_ends(body: Program.Body, options: Options) -> bool {
     match body {
-        .Uniprocess(steps) => options.version >= 1500 && (steps.is_empty() || is_endless(steps)),
-        .Multiprocess(processes) => {
-            processes.find_index({ process => process.steps.is_empty() || is_endless(process.steps) }).is_some()
-        },
+        .Uniprocess(steps) => options.version >= 1500 && is_endless(steps),
+        .Multiprocess(processes) => processes.find_index({ process => is_endless(process.steps) }).is_some(),
     }
 }
 
