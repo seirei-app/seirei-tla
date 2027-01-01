@@ -103,7 +103,7 @@ fn compare_cases(file: str, base: str, part: u64, parts: u64, pinned: [str], is_
 
 fn differs(case: SanyCase, mut tally: Tally) -> Option<str> needs { std.sys.Fs } {
     let refuses = case.verdict != "ok"
-    match try load_and_check(case.root, case.library) {
+    match try load_and_check(case.root, case.library, NO_EXTRA) {
         .Ok((b, c)) => {
             if refuses { return .Some("SANY refuses this with ${case.verdict}, and we accept it") }
             if defect(b.spec) is .Some(text) { return .Some("the result is malformed. $text") }

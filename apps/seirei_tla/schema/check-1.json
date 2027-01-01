@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/seirei-app/seirei-tla/blob/main/apps/seirei_tla/schema/check-1.json",
+  "title": "The result of `seirei-tla check --format json`, version 1",
+  "description": "One document on the standard output at the end of a run, whatever its status is.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "tool", "module", "verdict", "status", "code", "complete", "counts", "problems", "warnings", "behaviors", "output", "collision_probability", "out_degree", "time_us", "trace_spec"],
+  "properties": {
+    "version": { "const": 1 },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": { "name": { "const": "seirei-tla" }, "version": { "type": "string", "minLength": 1 } }
+    },
+    "trace_spec": { "description": "The file of the trace exploration specification, or null if the run wrote none. `-generateSpecTE` asks for one.", "type": ["string", "null"] },
+    "module": { "description": "The file of the root module, or null if the command line has a mistake.", "type": ["string", "null"] },
+    "verdict": {
+      "description": "pass: nothing is wrong. fail: the model is wrong. error: there is no answer. refused: a part of the model or a flag is not supported.",
+      "enum": ["pass", "fail", "error", "refused"]
+    },
+    "status": { "description": "The exit status.", "type": "integer", "minimum": 0, "maximum": 255 },
+    "code": { "description": "The code of TLC for what decides the status, or 0.", "type": "integer", "minimum": 0 },
+    "complete": { "description": "Every state was visited and nothing was wrong. It is false if `TLCSet(\"exit\", TRUE)` ended the run.", "type": "boolean" },
+    "counts": {
+      "description": "Null if the search did not begin.",
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["generated", "distinct", "queued", "depth"],
+          "properties": {
+            "generated": { "$ref": "#/$defs/count" },
+            "distinct": { "$ref": "#/$defs/count" },
+            "queued": { "description": "The states whose next states were not generated.", "type": "integer", "minimum": 0 },
+            "depth": { "$ref": "#/$defs/count" }
+          }
+        }
+      ]
+    },
+    "problems": {
+      "description": "The errors in the order in which they came up.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "text"],
+        "properties": { "code": { "type": "integer", "minimum": 0 }, "text": { "type": "string" } }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "text"],
+        "properties": { "code": { "description": "Null if TLC has no such warning.", "type": ["integer", "null"], "minimum": 0 }, "text": { "type": "string" } }
+      }
+    },
+    "behaviors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["problem", "states"],
+        "properties": {
+          "problem": { "description": "Which of `problems` the behavior belongs to, from 0.", "type": ["integer", "null"], "minimum": 0 },
+          "states": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["number", "action", "state"],
+              "properties": {
+                "number": { "type": "integer", "minimum": 1 },
+                "action": { "description": "The action that led to the state, with its place. Null if nobody knows it.", "type": ["string", "null"] },
+                "state": { "description": "Lines such as `/\\ x = 1`.", "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "output": { "description": "What `Print` and `PrintT` show, without `-userFile`.", "type": "array", "items": { "type": "string" } },
+    "collision_probability": {
+      "description": "How likely it is that two states had the same fingerprint, so that one of them was not explored. Null unless `complete`.",
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["optimistic", "observed"],
+          "properties": { "optimistic": { "type": "number", "minimum": 0 }, "observed": { "type": ["number", "null"], "minimum": 0 } }
+        }
+      ]
+    },
+    "out_degree": {
+      "description": "How many new states the explored ones led to. Null if something stopped the search.",
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["minimum", "average", "percentile_95", "maximum"],
+          "properties": {
+            "minimum": { "$ref": "#/$defs/count" },
+            "average": { "$ref": "#/$defs/count" },
+            "percentile_95": { "$ref": "#/$defs/count" },
+            "maximum": { "$ref": "#/$defs/count" }
+          }
+        }
+      ]
+    },
+    "time_us": {
+      "description": "Microseconds. `total` is the sum of the others. Null if the run did not begin, or broke down.",
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["parse", "semantics", "init", "search", "liveness", "other", "total"],
+          "properties": {
+            "parse": { "$ref": "#/$defs/count" },
+            "semantics": { "$ref": "#/$defs/count" },
+            "init": { "$ref": "#/$defs/count" },
+            "search": { "$ref": "#/$defs/count" },
+            "liveness": { "$ref": "#/$defs/count" },
+            "other": { "$ref": "#/$defs/count" },
+            "total": { "$ref": "#/$defs/count" }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": { "count": { "type": "integer", "minimum": 0 } }
+}

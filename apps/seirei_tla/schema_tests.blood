@@ -1,0 +1,170 @@
+// Validates the documents of `--format json` against `schema/check-1.json`. BLOOD v0.0.30 has no validator for JSON
+// Schema, so this one knows the keywords that the schema uses, and fails on every other one.
+namespace seirei_tla
+
+struct Invalid { reason: str }
+
+fn member(object: std.json.Value, key: str) -> Option<std.json.Value> {
+    let .Object { keys, values } = object else { return .None }
+    for i in 0..keys.len() { if keys[i] == key { return .Some(values[i].clone()) } }
+    .None
+}
+
+fn items_of(list: std.json.Value) -> Vec<std.json.Value> {
+    let found: Vec<std.json.Value> = []
+    if list is .List { items } { for i in 0..items.len() { found.push(items[i].clone()) } }
+    found
+}
+
+fn invalid(at: str, reason: str) -> Invalid { Invalid { reason: "$at: $reason" } }
+
+/// Fails if `found` does not fit `rule`, which is the schema or a part of it.
+fn validate(whole: std.json.Value, rule: std.json.Value, found: std.json.Value, at: str) fails { Invalid } {
+    let .Object { keys, values } = rule else { fail invalid(at, "the schema is no object here") }
+    for i in 0..keys.len() {
+        let wanted = values[i]
+        match keys[i] {
+            "$$schema" | "$$id" | "$$defs" | "title" | "description" => {}
+            "$$ref" => {
+                let .Str { value: path } = wanted else { fail invalid(at, "a reference is no text") }
+                let name = path.replace("#/$$defs/", "")
+                let defined = member(whole, "$$defs") ?? std.json.Value.Null
+                let .Some(target) = member(defined, name) else { fail invalid(at, "the schema has no $path") }
+                validate(whole, target, found, at)?
+            }
+            "type" => {
+                let allowed = if wanted is .Str { .. } { [wanted.clone()].to_vec() } else { items_of(wanted) }
+                if !std.slice.any(allowed, { name => has_type(found, name) }) { fail invalid(at, "$found is no $wanted") }
+            }
+            "const" => if "$found" != "$wanted" { fail invalid(at, "$found is not $wanted") }
+            "enum" => if !std.slice.any(items_of(wanted), { one => "$one" == "$found" }) { fail invalid(at, "$found is not one of $wanted") }
+            "anyOf" => {
+                let fits = false
+                for one in items_of(wanted) { if (try validate(whole, one, found, at)) is .Ok(_) { fits = true } }
+                if !fits { fail invalid(at, "$found fits no choice") }
+            }
+            "required" => for name in items_of(wanted) {
+                let .Str { value: key } = name else { fail invalid(at, "a required key is no text") }
+                if found is .Object { .. } && member(found, key).is_none() { fail invalid(at, "$key is missing") }
+            }
+            "properties" => if found is .Object { keys: names, values: parts } {
+                for j in 0..names.len() {
+                    if member(wanted, names[j]) is .Some(part) { validate(whole, part, parts[j], "$at.${names[j]}")? }
+                }
+            }
+            "additionalProperties" => {
+                if "$wanted" != "false" { fail invalid(at, "additionalProperties can only be false here") }
+                let known = member(rule, "properties") ?? std.json.Value.Null
+                if found is .Object { keys: names, .. } {
+                    for j in 0..names.len() { if member(known, names[j]).is_none() { fail invalid(at, "${names[j]} is unknown") } }
+                }
+            }
+            "items" => {
+                let parts = items_of(found)
+                for j in 0..parts.len() { validate(whole, wanted, parts[j], "$at[$j]")? }
+            }
+            "minimum" => if number_of(found) is .Some(number) && number < (number_of(wanted) ?? 0.0) { fail invalid(at, "$found is below $wanted") }
+            "maximum" => if number_of(found) is .Some(number) && number > (number_of(wanted) ?? 0.0) { fail invalid(at, "$found is above $wanted") }
+            "minLength" => if found is .Str { value } && value.len().to_f64() < (number_of(wanted) ?? 0.0) { fail invalid(at, "the text is too short") }
+            _ => fail invalid(at, "the validator does not know the keyword ${keys[i]}")
+        }
+    }
+}
+
+fn has_type(found: std.json.Value, name: std.json.Value) -> bool {
+    let .Str { value: wanted } = name else { return false }
+    match found {
+        .Null => wanted == "null"
+        .Bool { .. } => wanted == "boolean"
+        .Number { .. } => wanted == "number" || wanted == "integer" && !"$found".contains(".") && !"$found".contains("e")
+        .Str { .. } => wanted == "string"
+        .List { .. } => wanted == "array"
+        .Object { .. } => wanted == "object"
+    }
+}
+
+fn number_of(value: std.json.Value) -> Option<f64> {
+    let .Number { .. } = value else { return .None }
+    let number: Option<f64> = try std.num.parse_f64("$value")
+    number
+}
+
+fn schema() -> std.json.Value needs { std.sys.Fs } fails { checkout.Outside, std.json.Bad, std.Malformed, std.sys.IoError } {
+    std.json.decode<std.json.Value>(std.sys.Fs.read_text(checkout.file("apps/seirei_tla/schema/check-1.json")?)?)?
+}
+
+/// The reason why the document is wrong, or nothing.
+fn mistake_in(rules: std.json.Value, document: str) -> str fails { std.json.Bad } {
+    let found = std.json.decode<std.json.Value>(document)?
+    match try validate(rules, rules, found, "document") {
+        .Ok(_) => ""
+        .Err(error) => error.reason
+    }
+}
+
+test "every document of check fits the schema" {
+    provide { std.sys.Host } {
+        let rules = schema()?
+        let models = corpus_models()?
+        let verdicts: Set<str> = Set.new()
+        for one in all_cases()? {
+            let ran = run_case(one, models, ["--format", "json"])?.0
+            // One document and nothing around it, also on the error output.
+            assert ran.out.ends_with("}\n") && ran.out.lines().len() == 1
+            assert ran.err == ""
+            assert mistake_in(rules, ran.out)? == ""
+            verdicts.insert("${std.json.decode<Document>(ran.out)?.verdict}")
+        }
+        assert verdicts.len() == 3
+        let model = Case { name: "", arguments: ["-config", "Pass", "Counter"], file: .None, continued: .None }
+        let refused = run_case(model, models, ["-simulate", "-gzip", "--format=json"])?.0
+        assert refused.status == 1
+        assert mistake_in(rules, refused.out)? == ""
+        let document = std.json.decode<Document>(refused.out)?
+        assert document.verdict == .Refused
+        assert document.problems.len() == 2
+        assert mistake_in(rules, std.json.encode(failed_document("M.tla", 255, 1000, ["a trap"])))? == ""
+    }
+}
+
+test "the schema refuses a document with a mistake" {
+    provide { std.sys.Host } {
+        let rules = schema()?
+        let one = Case { name: "", arguments: ["-config", "Invariant", "Counter"], file: .None, continued: .None }
+        let good = run_case(one, corpus_models()?, ["--format", "json"])?.0.out
+        assert mistake_in(rules, good)? == ""
+        let changes: [(str, str, str); 9] = [
+            ("\"version\":1,", "\"version\":2,", "document.version: 2 is not 1"), ("\"version\":1,", "", "version is missing")
+            ("\"verdict\":\"fail\"", "\"verdict\":\"ok\"", "is not one of"), ("\"status\":12", "\"status\":256", "is above 255")
+            ("\"status\":12", "\"status\":1.5", "document.status: 1.5 is no"), ("\"problems\":[{", "\"problems\":[{\"more\":1,", "document.problems[0]: more is unknown")
+            ("\"distinct\":3", "\"distinct\":-3", "fits no choice"), ("\"number\":1,", "\"number\":0,", "document.behaviors[0].states[0].number: 0 is below 1")
+            ("\"complete\":false", "\"complete\":null", "document.complete: null is no")
+        ]
+        for (before, after, reason) in changes {
+            assert good.contains(before)
+            assert mistake_in(rules, good.replace(before, after))?.contains(reason)
+        }
+    }
+}
+
+test "the document has the verdict, the counts, the behavior and the output" {
+    provide { std.sys.Host } {
+        let models = corpus_models()?
+        let one = Case { name: "", arguments: ["-config", "Invariant", "Counter"], file: .None, continued: .None }
+        let failed = std.json.decode<Document>(run_case(one, models, ["--format", "json"])?.0.out)?
+        assert failed.verdict == .Fail
+        assert failed.module == .Some("Counter.tla")
+        assert failed.status == 12 && failed.code == 2110 && !failed.complete
+        assert failed.problems[0].text == "Invariant Small is violated."
+        assert failed.behaviors.len() == 1 && failed.behaviors[0].problem == .Some(0)
+        assert failed.behaviors[0].states.len() == 3 && failed.behaviors[0].states[2].state == "x = 2\n"
+        let printer = Case { name: "", arguments: ["Printer"], file: .None, continued: .None }
+        let passed = std.json.decode<Document>(run_case(printer, models, ["--format", "json"])?.0.out)?
+        assert passed.verdict == .Pass && passed.complete && passed.code == 0
+        assert passed.output[0] == "{1, 2, 3}"
+        let unknown = Case { name: "", arguments: ["Unknown"], file: .None, continued: .None }
+        let broken = std.json.decode<Document>(run_case(unknown, models, ["--format", "json"])?.0.out)?
+        assert broken.verdict == .Error && broken.status == 150
+        assert broken.problems[0].text.contains("`nowhere` is not defined")
+    }
+}

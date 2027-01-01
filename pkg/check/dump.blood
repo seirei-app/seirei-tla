@@ -1,0 +1,304 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/util/StateWriter.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/util/DotStateWriter.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/Action.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/TLC.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the files of -dump without those about liveness,
+// getInvocationSignature and getDumpFile only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// A file for the states that a search finds.
+@derive(Eq)
+pub struct Dump {
+    /// See `dump_path`. It can start with `METADIR`, which stands for `Options.folder`. The folder then stays with the file.
+    pub path: str
+    pub format: Dump.Format
+}
+
+@derive(Copy, Eq)
+pub enum Dump.Format {
+    /// Each distinct state, in the order in which the search finds them.
+    Plain
+    /// The graph of the states, for Graphviz.
+    Dot(DotOptions)
+}
+
+@derive(Copy, Eq)
+pub struct DotOptions {
+    /// A color for each action, and a legend if there are several.
+    pub colorize: bool = false
+    /// The name and the arguments of the action at each step.
+    pub action_labels: bool = false
+    /// Writes a whole graph beside the file after each step, with `_snapshot` in its name.
+    pub snapshot: bool = false
+    /// Shows the steps too that a constraint or the last conjuncts of an action cut, and what cut them.
+    pub constrained: bool = false
+    /// Shows steps that change nothing. TLC draws these only when it checks a temporal property, and `run` refuses those, so
+    /// this has no effect yet.
+    pub stuttering: bool = false
+    /// At most one step between two states.
+    pub strict: bool = false
+}
+
+pub const METADIR: str = "$${metadir}"
+
+/// `path` with the ending that TLC wants for the format.
+pub fn dump_path(path: str, format: Dump.Format) -> str {
+    let ending = if format == .Plain { ".dump" } else { ".dot" }
+    if path.ends_with(ending) { path.clone() } else { "$path$ending" }
+}
+
+/// The file of states.
+priv struct Dumper {
+    priv path: str
+    /// `.None` if nobody asked for the file.
+    priv format: Option<Dump.Format>
+    /// What is not written yet.
+    priv text: str
+    priv count: u64
+    /// The colors of the actions, by name.
+    priv colors: Map<str, u64>
+    /// The states of each level, which Graphviz puts on one line.
+    priv ranks: Map<u64, Vec<i64>>
+    priv ranked: Set<(u64, i64)>
+    /// The steps so far, if each pair of states gets only one.
+    priv steps: Set<i64>
+}
+
+priv const NO_DUMP: Dumper = Dumper {
+    path: "", format: Option.None, text: "", count: 0, colors: Map.new(), ranks: Map.new(), ranked: Set.new(), steps: Set.new()
+}
+
+priv const WRITE_SIZE: u64 = 65536
+
+priv const COLORS: str = "paired12"
+
+priv fn open_dump(dump: Dump, folder: str) -> Dumper needs { std.sys.Fs } fails { std.sys.IoError } {
+    // As in TLC it only counts at the start.
+    let path = if dump.path.starts_with(METADIR) { dump.path.replace(METADIR, folder) } else { dump.path.clone() }
+    write_file(path, [])?
+    let text = ""
+    if dump.format is .Dot(options) {
+        text.push("strict digraph DiskGraph {\nnode [shape=box,style=rounded]\n")
+        if options.colorize { text.push("edge [colorscheme=\"$COLORS\"]\n") }
+        text.push("nodesep=0.35;\nsubgraph cluster_graph {\ncolor=\"white\";\n")
+    }
+    Dumper { path, format: .Some(dump.format), text, ..NO_DUMP }
+}
+
+fn Dumper.flush(mut d: Dumper) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(d.path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(d.text))?
+    d.text = ""
+}
+
+fn Dumper.close(mut d: Dumper) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if d.format.is_none() { return }
+    if d.format is .Some(.Dot(options)) { d.text.push(ending_of(d, options)) }
+    d.flush()?
+}
+
+/// What ends the graph at this moment.
+priv fn ending_of(d: Dumper, options: DotOptions) -> str {
+    let result = ""
+    let levels = d.ranks.keys()
+    levels.sort()
+    for level in levels {
+        let prints = d.ranks.lookup(level) ?? []
+        result.push("{rank = same; ${std.text.join(["$print;" for print in prints], "")}}\n")
+    }
+    result.push("}\n")
+    if options.colorize && d.colors.len() > 1 {
+        result.push("subgraph cluster_legend {graph[style=bold];label = \"Next State Actions\" style=\"solid\"\n")
+        result.push("node [ labeljust=\"l\",colorscheme=\"$COLORS\",style=filled,shape=record ]\n")
+        for name in d.colors.keys() {
+            result.push("${name.replace("!", ":")} [label=\"$name\",fillcolor=${d.colors.lookup(name) ?? 1}]\n")
+        }
+        result.push("}")
+    }
+    result.push("}")
+    result
+}
+
+fn Dumper.rank(mut d: Dumper, level: u64, print: i64) {
+    if !d.ranked.insert((level, print)) { return }
+    let prints = d.ranks.lookup(level) ?? []
+    prints.push(print)
+    d.ranks.insert(level, prints)
+}
+
+/// Writes what has to be in the file now: everything after a step if the format wants snapshots, or a full buffer.
+fn Dumper.settle(mut d: Dumper) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if d.format is .Some(.Dot(options)) && options.snapshot {
+        d.flush()?
+        let copy = d.path.replace(".dot", "_snapshot.dot")
+        let whole = std.sys.Fs.read(d.path)?
+        whole.append_copy(std.bytes.of_str(ending_of(d, options)))
+        write_file(copy, whole)?
+        return
+    }
+    if d.text.len() >= WRITE_SIZE { d.flush()? }
+}
+
+/// Writes an initial state.
+priv fn dump_initial(
+    mut run: Run
+    mut bound: model.Model
+    found: Found
+) needs { Board, eval.World, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    let .Some(format) = run.dump.format else { return }
+    if format == .Plain { return dump_state(mut run, mut bound, found)? }
+    let shown = state_alias(mut run, mut bound, found)?
+    let label = dot_text(print_fields(mut bound, shown, .None)?)
+    let print = found.print.to_i64()
+    run.dump.text.push("$print [label=\"$label\",style = filled]\n")
+    run.dump.rank(found.level, print)
+    run.dump.settle()?
+}
+
+priv fn dump_state(
+    mut run: Run
+    mut bound: model.Model
+    found: Found
+) needs { eval.World, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    let shown = print_fields(mut bound, plain_fields(bound, found), .None)?
+    run.dump.count += 1
+    run.dump.text.push("State ${run.dump.count}:\n$shown\n")
+    run.dump.settle()?
+}
+
+/// A step that the search takes, or one that something cut.
+priv enum Edge {
+    /// `is_new` tells whether the search sees the state for the first time.
+    Inside { is_new: bool }
+    /// The place of the formula that does not hold, as text.
+    Cut(str)
+}
+
+/// Writes the step from `from` to `found`, which action `action` makes. Both have their fingerprints.
+priv fn dump_step(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    found: Found
+    action: u64
+    edge: Edge
+) needs { Board, eval.World, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    let .Some(format) = run.dump.format else { return }
+    let shows_state = match edge {
+        .Inside { is_new } => is_new
+        .Cut(_) => true
+    }
+    let .Dot(options) = format else {
+        if shows_state { dump_state(mut run, mut bound, found)? }
+        return
+    }
+    let before = from.print.to_i64()
+    let after = found.print.to_i64()
+    if options.strict {
+        // TLC takes two pairs of states for one if their fingerprints differ in the same bits.
+        if !run.dump.steps.insert(before ^ after) { return }
+    }
+    let label = if options.action_labels { dot_text(signature_of(run, mut bound, action)?) } else { "" }
+    if edge is .Cut(place) { label.push("\n$place") }
+    let state = if shows_state { dot_state(mut run, mut bound, from, found, edge)? } else { "" }
+    let name = action_name(run, bound, action)
+    let color = "black"
+    if options.colorize {
+        let fresh = run.dump.colors.len() + 2
+        let number = run.dump.colors.lookup(name) ?? fresh
+        run.dump.colors.insert(name, number)
+        color = "$number"
+    }
+    run.dump.text.push("$before -> $after [label=\"$label\",color=\"$color\",fontcolor=\"$color\"];\n$state")
+    run.dump.rank(from.level, before)
+    run.dump.settle()?
+}
+
+/// The line for a state after the first ones.
+priv fn dot_state(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    found: Found
+    edge: Edge
+) -> str needs { Board, eval.World } fails { Failure } {
+    let shown = state_alias(mut run, mut bound, found)?
+    let previous: Option<Fields> = .None
+    if run.options.only_changes {
+        previous = .Some(if shown.is_alias { state_alias(mut run, mut bound, from)? } else { plain_fields(bound, from) })
+    }
+    let label = dot_text(print_fields(mut bound, shown, previous)?)
+    let tooltip = dot_text(print_fields(mut bound, plain_fields(bound, found), .None)?)
+    let style = if edge is .Cut(_) { ",style = filled, fillcolor=lightyellow" } else { "" }
+    "${found.print.to_i64()} [label=\"$label\",tooltip=\"$tooltip\"$style];\n"
+}
+
+priv fn dot_text(text: str) -> str {
+    text.replace("\\", "\\\\").replace("\"", "\\\"").trim().replace("\n", "\\n")
+}
+
+priv fn action_name(run: Run, bound: model.Model, action: u64) -> str {
+    if run.actions[action].name is .Some(symbol) { bound.spec.name(symbol) } else { eval.UNNAMED_ACTION.clone() }
+}
+
+/// `Up(1)`. Unlike the label in a behavior it has no operators among the arguments.
+priv fn signature_of(run: Run, mut bound: model.Model, action: u64) -> str needs { eval.World } fails { Failure } {
+    let arguments: Vec<str> = []
+    for parameter in run.actions[action].parameters {
+        if parameter is .Value(known) {
+            arguments.push(eval.print(bound.program, mut bound.arena, known, bound.strings) catch { error => fail failure_of(mut bound, error) })
+        }
+    }
+    let name = action_name(run, bound, action)
+    if arguments.is_empty() { name } else { "$name(${std.text.join(arguments, ",")})" }
+}
+
+/// Writes the steps that a constraint cut, if the graph shows them: one for each constraint that does not hold.
+priv fn dump_cut(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    found: Found
+    action: u64
+) needs { Board, eval.World, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    if !shows_cut_steps(run) { return }
+    let known = Found { print: fingerprint(mut run, mut bound, found.state, found.level)?, ..found }
+    for i in 0..run.formulas.constraints.len() {
+        let formula = run.formulas.constraints[i]
+        if holds(mut run, mut bound, formula, found, .None)? { continue }
+        dump_step(mut run, mut bound, from, known, action, .Cut(eval.place_text(bound.program, formula.place)))?
+    }
+    for i in 0..run.loaded.len() {
+        if !agrees_with(run.loaded[i], mut bound, found)? {
+            let place = constraint_place(run.options.load_traces[i].format)
+            dump_step(mut run, mut bound, from, known, action, .Cut(place))?
+        }
+    }
+    for i in 0..run.formulas.action_constraints.len() {
+        let formula = run.formulas.action_constraints[i]
+        if holds(mut run, mut bound, formula, from, .Some(found))? { continue }
+        dump_step(mut run, mut bound, from, known, action, .Cut(eval.place_text(bound.program, formula.place)))?
+    }
+}
+
+priv fn shows_cut_steps(run: Run) -> bool { run.dump.format is .Some(.Dot(options)) && options.constrained }
+
+/// Writes the steps that `search` gave up since the last time, because a conjunct after the last assignment is false.
+priv fn dump_rejected(
+    mut run: Run
+    mut bound: model.Model
+    from: Found
+    action: u64
+    mut search: eval.Search
+) needs { Board, eval.World, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    for (state, place) in search.take_rejected() {
+        let found = Found { state, level: from.level + 1, print: 0, at: .None, complete: true }
+        found.print = fingerprint(mut run, mut bound, state, found.level)?
+        dump_step(mut run, mut bound, from, found, action, .Cut(eval.place_text(bound.program, place)))?
+    }
+}

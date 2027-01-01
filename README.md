@@ -10,24 +10,37 @@ blood run --release seirei_tla.main -- check -I path/to/library --config path/to
 
 It gives the counts, the behavior and the exit status of TLC: 0 if nothing is wrong, 10 for an assumption or a postcondition, 11 for a deadlock, 12 for an invariant, 13 for an action property, and 14 for an `Assert` in the next-state relation. [`pkg/check`](pkg/check/README.md) has the other statuses and every difference. A model with a temporal property, `SYMMETRY`, `VIEW`, `_PERIODIC` or `_POSSIBLE` is refused with 255 and a message that names the construct.
 
-| Option | Effect |
-|---|---|
-| `--config FILE` | The configuration. Without it, the `.cfg` file next to the module. |
-| `-I FOLDER` | Another folder with modules. The variable `TLA_LIBRARY` can hold more, separated by colons. |
-| `--deadlock` | Turns the check for deadlocks off |
-| `--continue` | Goes on after a violation. The status still tells of the first one. |
-| `--difftrace` | Shows only what changed in each state of a behavior |
-| `--verify-trace` | Evaluates the specification on each behavior that was found, and fails with 255 if it does not allow one |
-| `--seed N`, `--fp N` | Where `RandomElement` starts, and the polynomial for the fingerprints. Both are 0 if you do not give them. |
-| `--metadir FOLDER` | Where states go that do not fit in memory |
-| `--tool` | Writes the messages of TLC's `-tool` mode, for programs that read those |
+`check` takes the flags of TLC 1.8.0, with one dash or two. A flag that it cannot honor ends the run with 1 and the reason, and is never ignored. [`FLAGS.md`](apps/seirei_tla/FLAGS.md) lists every flag. These are the ones that you need most:
 
-`check` also takes the spelling of TLC with one dash, such as `-deadlock`, so [`oracle`](apps/oracle/README.md) can compare it:
+| Flag | Effect |
+|---|---|
+| `-config FILE` | The configuration. Without it, the `.cfg` file next to the module. |
+| `-I FOLDER` | Another folder with modules. The variable `TLA_LIBRARY` can hold more, separated by colons. |
+| `-deadlock` | Turns the check for deadlocks off |
+| `-continue` | Goes on after a violation. The status still tells of the first one. |
+| `-difftrace` | Shows only what changed in each state of a behavior |
+| `-inv FORMULA`, `-invlevel N`, `-postCondition MODULE!OPERATOR` | Checks one more invariant, looks for a behavior of N states, and checks one more postcondition |
+| `-dump FILE`, `-dump dot,actionlabels FILE` | Writes the states, or their graph for GraphViz |
+| `-dumpTrace json FILE`, `-loadTrace json FILE` | Writes the behavior of a violation, and checks only what agrees with such a file. `tlc` is the other format. |
+| `-noTE` | Writes no [trace exploration specification](apps/seirei_tla/README.md#trace-exploration-specifications) after a violation |
+| `--verify-trace` | Evaluates the specification on each behavior that was found, and fails with 255 if it does not allow one |
+| `--format json` | Writes one JSON document that [a schema](apps/seirei_tla/schema/check-1.json) describes |
+| `-tool` | Writes the messages of TLC's `-tool` mode, for programs that read those |
+
+[The README of the command](apps/seirei_tla/README.md) explains the formats, the times and the exit statuses. [`oracle`](apps/oracle/README.md) compares the command with TLC:
 
 ```sh
 blood build seirei_tla.main -o seirei-tla
 blood run oracle.main -- compare -- ./seirei-tla check
 ```
+
+`translate` puts the translation of a PlusCal algorithm into its module, and takes the flags of `pcal.trans`:
+
+```sh
+blood run seirei_tla.main -- translate path/to/Spec.tla
+```
+
+`check` warns when an algorithm has changed since then. `simulate` has its place, but refuses to run yet.
 
 Four other commands work on a specification. The first one only reads it:
 

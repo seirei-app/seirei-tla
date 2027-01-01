@@ -1,0 +1,238 @@
+// Compares our trace exploration specifications with those of TLC, for the models in `trace_spec`. The README there
+// describes the files.
+namespace seirei_tla
+
+/// Numbers the texts that no module contains. Nobody sees what a specification prints.
+layer SilentWorld: eval.World {
+    let numbers: std.sync.Mutex<Map<str, ()>> = std.sync.Mutex.new(no_late_texts())
+    fn print(text: str) fails { std.sys.IoError } {}
+    fn seconds() -> i64 { 1800000000 }
+    fn number(text: str) -> u32 { numbers.with { mut texts => texts.ensure_str(text, ()).to_u32() } }
+    fn stop() {}
+    fn is_stopped() -> bool { false }
+    fn has_registers() -> bool { true }
+    fn fact(mut a: value.Arena, name: str, at: eval.Viewpoint) -> eval.Fact {
+        if name == "level" && at == .Blank { .Known(a.int(1)) } else { .Unsupported }
+    }
+}
+
+fn no_late_texts() -> Map<str, ()> { Map.new() }
+
+/// Keeps what a run shows of a behavior, and the codes of its problems.
+shareable service Told {
+    fn add(line: str);
+    fn all() -> Vec<str>;
+}
+
+layer Told.Live: Told {
+    let lines: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new(no_lines())
+    fn add(line: str) { lines.with { mut list => list.push(line.clone()) } }
+    fn all() -> Vec<str> { lines.with { mut list => list.clone() } }
+}
+
+fn no_lines() -> Vec<str> { [] }
+
+layer Kept: check.Listener needs { Told } {
+    fn report(event: check.Event) fails { std.sys.IoError } {
+        match event {
+            .Problem { code, .. } => Told.add("$code")
+            .BehaviorState { number, state, .. } => Told.add("$number: ${state.trim()}")
+            .Finished(counts) => Told.add("${counts.generated} ${counts.distinct} ${counts.queued}")
+            _ => {}
+        }
+    }
+}
+
+fn read_fixture(name: str) -> str needs { std.sys.Fs } fails { checkout.Outside, std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(std.path.join(checkout.file("apps/seirei_tla/trace_spec")?, name))?
+}
+
+/// The modules and the configurations of the folder.
+fn sources() -> Vec<(str, str)> needs { std.sys.Fs } fails { checkout.Outside, std.sys.IoError, std.Malformed } {
+    let found: Vec<(str, str)> = []
+    for entry in std.sys.Fs.list(checkout.file("apps/seirei_tla/trace_spec")?)? {
+        if entry.name.ends_with(".tla") || entry.name.ends_with(".cfg") { found.push((entry.name.clone(), read_fixture(entry.name)?)) }
+    }
+    found
+}
+
+struct Broken { reason: str }
+
+/// What a run of the module with the configuration tells, and the specification that it leaves in the file.
+struct TraceRun {
+    told: Vec<str>
+    status: u8
+    end: TraceSpecEnd
+    text: str
+}
+
+fn run_sources(files: [(str, str)], module: str, settings: str, spec: TraceSpec) -> TraceRun fails { Broken } {
+    provide { std.sys.MemFs, SilentWorld, Told.Live, Kept } {
+        try {
+            std.sys.Fs.make_dir_all("/work")?
+            for (name, text) in files { std.sys.write_text("/work/$name", text)? }
+            let parsed = config.parse(std.bytes.of_str(settings)) catch { e => fail Broken { reason: "config: $e" } }
+            let root = sema.load("/work/$module.tla", []) catch { e => fail Broken { reason: "sema: $e" } }
+            let bound = model.bind(move root, parsed) catch { e => fail Broken { reason: "model: $e" } }
+            let summary = check.run(mut bound, check.Options { folder: "/work/states", seed: 1, fingerprint_memory: 1048576 })?
+            let end = write_trace_spec(spec, mut bound, parsed, summary.traces, "a day")?
+            let text = if end is .Written { path } { std.sys.Fs.read_text(path) catch { _ => fail Broken { reason: "the specification cannot be read" } } } else { "" }
+            TraceRun { told: Told.all(), status: summary.status, end, text }
+        } catch {
+            Broken { reason } => fail Broken { reason }
+            std.sys.IoError { path, .. } => fail Broken { reason: "file system: $path" }
+        }
+    }
+}
+
+fn run_model(files: [(str, str)], name: str) -> TraceRun fails { Broken } {
+    let settings = ""
+    for (file, text) in files { if file == "$name.cfg" { settings = text.clone() } }
+    let module = ""
+    for i in 1..name.len() { if module == "" && name.byte(i) >= 'A' && name.byte(i) <= 'Z' { module = name[0..i].clone() } }
+    run_sources(files, module, settings, trace_spec_for("/work/$module.tla", .Some("/work/${name}_TTrace.tla"), 0))?
+}
+
+/// The text with the modules of each EXTENDS in order, and the model values that the configuration adds. TLC has both in the
+/// order of a Java hash table.
+fn in_one_order(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let added: Vec<str> = []
+    for written in text.split("\n") {
+        let line = written.clone()
+        if line.starts_with("\\* Generated on ") { continue }
+        for start in ["EXTENDS ", "\\*EXTENDS "] {
+            if !line.starts_with(start) { continue }
+            let list = line[start.len()..].clone()
+            let modules = list.split(", ")
+            modules.sort()
+            line = "$start${std.text.join(modules, ", ")}"
+        }
+        let sides = line.split(" = ")
+        if line.starts_with("    ") && sides.len() == 2 && sides[0].trim() == sides[1] {
+            added.push(line.clone())
+            continue
+        }
+        if !added.is_empty() {
+            added.sort()
+            for one in added { lines.push(one.clone()) }
+            added = []
+        }
+        lines.push(line.clone())
+    }
+    while !lines.is_empty() && lines[lines.len() - 1] == "" { let _ = lines.try_pop() }
+    lines
+}
+
+const CASES: [str; 6] = ["PlainInvariant", "TurnsInvariant", "TurnsAlias", "TurnsDeadlock", "ValuesInvariant", "WideInvariant"]
+
+/// With SEIREI_TLA_RECORD this also writes our specifications, and then `trace_spec/record.sh` has to ask TLC again.
+test "our trace exploration specifications have the text of those of TLC" {
+    provide { std.sys.Host } {
+        let files = sources()?
+        for name in CASES {
+            let made = run_model(files, name)?
+            assert made.end is .Written { .. }
+            if std.sys.Env.var("SEIREI_TLA_RECORD").is_some() {
+                std.sys.write_text(std.path.join(checkout.file("apps/seirei_tla/trace_spec")?, "${name}_TTrace.tla"), made.text)?
+            }
+            let ours = in_one_order(made.text)
+            let theirs = in_one_order(read_fixture("$name.theirs")?)
+            // TLC forgets a model value that has the name of a LOCAL definition, and refuses its own specification then.
+            if name == "WideInvariant" { theirs = [if line == "CONSTANTS c" { "CONSTANTS b, c" } else { line.clone() } for line in theirs] }
+            for i in 0..std.num.min(ours.len(), theirs.len()) { assert ours[i] == theirs[i] }
+            assert ours.len() == theirs.len()
+            assert made.text == read_fixture("${name}_TTrace.tla")?
+        }
+    }
+}
+
+/// What TLC answered for one of our specifications, as in `TraceRun.told`.
+fn told_by_tlc(answer: str) -> Vec<str> {
+    let told: Vec<str> = []
+    let code = ""
+    let body = ""
+    for line in answer.split("\n") {
+        if line.starts_with("@!@!@STARTMSG ") {
+            code = line["@!@!@STARTMSG ".len().."@!@!@STARTMSG ".len() + 4].clone()
+            body = ""
+            if line.ends_with(":1 @!@!@") && code != "2121" { told.push(code.clone()) }
+        } else if line.starts_with("@!@!@ENDMSG ") {
+            if code == "2217" {
+                let number = body.split(":")[0].clone()
+                let at = body.find("\n") ?? 0
+                told.push("$number: ${body[at..].trim()}")
+            }
+            if code == "2199" {
+                let words = body.split(" ")
+                told.push("${words[0]} ${words[3]} ${words[7]}")
+            }
+        } else {
+            body.push("$line\n")
+        }
+    }
+    told
+}
+
+test "TLC and seirei-tla find the same behavior in our trace exploration specifications" {
+    provide { std.sys.Host } {
+        let files = sources()?
+        for name in CASES {
+            let module = "${name}_TTrace"
+            let .Some(settings) = embedded_config(read_fixture("$module.tla")?, module) else { assert false }
+            let ran = run_sources(files, module, settings, trace_spec_for("/work/$module.tla", .None, 0))?
+            let wanted = read_fixture("$name.out")?
+            assert ran.told == told_by_tlc(wanted)
+            assert wanted.trim().ends_with("status ${ran.status}")
+            // The behavior is the one that the specification was made of.
+            let first = run_model(files, name)?
+            assert ran.end is .Written { .. } && ran.status == 12
+            assert states_in(ran.text) == states_in(first.text)
+        }
+    }
+}
+
+/// The lines with the states of the behavior.
+fn states_in(text: str) -> Vec<str> {
+    [line.clone() for line in text.split("\n") if line.starts_with("    ([")]
+}
+
+test "the expressions that a trace exploration specification suggests can be used" {
+    provide { std.sys.Host } {
+        let files: Vec<(str, str)> = []
+        for (name, text) in sources()? {
+            let used = text.replace("\\* ,_stateNumber |->", ",_stateNumber |->").replace("\\* ,_lastUnchanged |->", ",_lastUnchanged |->")
+            files.push((name.clone(), used))
+        }
+        let .Some(settings) = embedded_config(read_fixture("TurnsInvariant_TTrace.tla")?, "TurnsInvariant_TTrace") else { assert false }
+        let ran = run_sources(files, "TurnsInvariant_TTrace", settings, trace_spec_for("/work/A.tla", .None, 0))?
+        assert ran.told[1].contains("_stateNumber = 1") && ran.told[4].contains("_stateNumber = 4")
+        assert ran.told[1].contains("_lastUnchanged = FALSE")
+    }
+}
+
+test "a module can hold a configuration" {
+    let source = "---- MODULE A ----\n====\n---- CONFIG B ----\nINIT No\n====\n---- CONFIG  A -----\nINIT Init\n=====\nmore"
+    assert embedded_config(source, "A") == .Some("\n\n\n\n\n\nINIT Init\n")
+    assert embedded_config(source, "C").is_none()
+}
+
+test "nothing is written for a violation in an initial state or for an incomplete one" {
+    provide { std.sys.Host } {
+        let files = sources()?
+        assert run_model(files, "PlainInitial")?.end is .NoBehavior
+        assert run_model(files, "TurnsPartial")?.end is .Incomplete
+    }
+}
+
+test "the files of a trace exploration specification have the names of TLC" {
+    let plain = trace_spec_for("specs/Turns.tla", .None, 1798811880)
+    assert plain.folder == "specs" && plain.name == "Turns_TTrace_1798811880"
+    assert trace_spec_for("Turns", .None, 5).folder == "." && trace_spec_for("Turns", .None, 5).name == "Turns_TTrace_5"
+    let inside = trace_spec_for("specs/Turns.tla", .Some("out/deep"), 5)
+    assert inside.folder == "out/deep" && inside.name == "Turns_TTrace_5"
+    let named = trace_spec_for("specs/Turns.tla", .Some("Mine.tla"), 5)
+    assert named.folder == "." && named.name == "Mine"
+    assert named.binary(2).path == "./Mine.bin" && named.binary(2).is_silent && named.binary(2).after == 2
+    assert is_trace_spec("specs/Turns_TTrace_5.tla") && is_trace_spec("A_TTrace") && !is_trace_spec("Turns_TTrace/Turns.tla")
+}

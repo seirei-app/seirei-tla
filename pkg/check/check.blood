@@ -25,6 +25,12 @@ pub struct Options {
     pub only_changes: bool = false
     /// Evaluates the specification on each behavior that was reported, and fails if it does not allow one.
     pub verify_traces: bool = false
+    /// Where to write the states, if anywhere.
+    pub dump: Option<Dump> = .None
+    /// Files for the behavior of a violation.
+    pub trace_files: Vec<TraceFile> = []
+    /// Behaviors that the search follows: it explores only states that agree with all of them.
+    pub load_traces: Vec<TraceFile> = []
 }
 
 pub struct Summary {
@@ -121,15 +127,35 @@ priv fn run_in(
         actions: actions.to_vec(), labels, formulas: formulas_of(bound), fingerprints: fingerprints.clone()
         seen: fpset.Set.new(options.folder, options.fingerprint_memory, 1), states, mark: bound.arena.mark(), carried: 0, tally: EMPTY_TALLY, degrees: new_buckets()
         stop: .None, passed: .None, finished: false, replaying: false, traces: [], bytes: std.bytes.Bytes.new()
+        loaded: [], dump: NO_DUMP
     }
-    let result = try search_and_verify(mut run, mut bound)
+    let result = try {
+        if options.dump is .Some(dump) { run.dump = open_dump(dump, options.folder)? }
+        search_and_verify(mut run, mut bound)?
+    }
     let counts = run.counts()
     let traces = std.mem.take(mut run.traces)
+    let written = try run.dump.close()
     let closed = try close(move run)
     let code = result?
     closed?
-    std.sys.Fs.remove_tree(options.folder)?
+    written?
+    remove_folder(options)?
     Summary { status: exit_status(code), code, counts, traces }
+}
+
+/// Removes the folder of the run, but for a dump in it.
+priv fn remove_folder(options: Options) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if options.dump is .Some(dump) && dump.path.starts_with("$METADIR/") {
+        let kept = std.path.file_name(dump.path) ?? dump.path.clone()
+        let stem = if kept.ends_with(".dot") { kept[0..kept.len() - 4].clone() } else { kept.clone() }
+        for entry in std.sys.Fs.list(options.folder)? {
+            if entry.name == kept || entry.name == "${stem}_snapshot.dot" { continue }
+            std.sys.Fs.remove_tree(std.path.join(options.folder, entry.name))?
+        }
+        return
+    }
+    std.sys.Fs.remove_tree(options.folder)?
 }
 
 /// Another error matters more than one here.
@@ -177,15 +203,21 @@ priv fn search(
         report_problem(code, assumption_text(error))?
         return code
     }
+    run.loaded = load_traces(run.options, mut bound)
     run.mark = bound.arena.mark()
     Listener.report(.ComputingInitial)?
     match compute_initial(mut run, mut bound)? {
         .Done => {}
-        .Violated(code) => {
-            let _ = check_postconditions(mut run, mut bound)?
+        .Violated { code, at } => {
+            let _ = check_postconditions(mut run, mut bound, .Some(Counterexample { states: [(plain_fields(bound, at), .None)] }))?
             return code
         }
         .Failed { failure, at } => return fail_initial(mut run, mut bound, failure, at)?
+    }
+    // No state was compared with the file, or that would have failed.
+    if loading_error(run) is .Some(text) {
+        report_problem(GENERAL, text)?
+        return GENERAL
     }
     Listener.report(.InitialDone { generated: run.tally.initial, distinct: run.tally.distinct })?
     if run.actions.is_empty() && run.tally.queued > 0 {
@@ -250,7 +282,7 @@ priv fn search_from_initial(
     }
     explore(mut run, mut bound)?
     if run.stop is .Some(stop) { return if stop.replays { replay(mut run, mut bound, stop.from)? } else { stop.code } }
-    let code = check_postconditions(mut run, mut bound)?
+    let code = check_postconditions(mut run, mut bound, .None)?
     if code == NO_ERROR && run.passed.is_none() { report_success(run)? }
     code
 }

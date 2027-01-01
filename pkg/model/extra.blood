@@ -1,0 +1,99 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/impl/ParameterizedSpecObj.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/TLC.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, getInvariants, getPostConditionSpecs and the formula of -invlevel
+// only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace model
+
+/// What a command line adds to a configuration.
+pub struct Extra {
+    /// They come after the invariants of the configuration.
+    pub invariants: Vec<Extra.Invariant>
+    /// A module and the name of an operator in it. They come before the postconditions of the configuration.
+    pub postconditions: Vec<(str, str)>
+}
+
+@derive(Eq)
+pub enum Extra.Invariant {
+    /// A formula in the scope of the root module.
+    Formula(str)
+    /// `TLCGet("level") < N`
+    BelowLevel(i32)
+}
+
+pub const NO_EXTRA: Extra = Extra { invariants: [], postconditions: [] }
+
+/// What `sema.load_with` has to read for `bind_with`.
+pub fn Extra.sources(extra: Extra) -> sema.Extra {
+    let modules: Vec<str> = []
+    for invariant in extra.invariants {
+        if invariant is .BelowLevel(_) && modules.is_empty() { modules = ["TLC", "Naturals"] }
+    }
+    for (module, _) in extra.postconditions { if !modules.contains(module) { modules.push(module.clone()) } }
+    sema.Extra { modules, formulas: [extra_source(invariant) for invariant in extra.invariants] }
+}
+
+priv fn extra_source(invariant: Extra.Invariant) -> sema.Extra.Formula {
+    match invariant {
+        .Formula(text) => sema.Extra.Formula { label: "-inv ${shown_name(invariant)}", text: text.clone() }
+        .BelowLevel(level) => sema.Extra.Formula {
+            label: "-invlevel $level"
+            text: "LET _T == INSTANCE TLC _N == INSTANCE Naturals IN _N!<(_T!TLCGet(\"level\"), $level)"
+        }
+    }
+}
+
+/// What messages call the invariant. TLC has a name with the time of day in it.
+priv fn shown_name(invariant: Extra.Invariant) -> str {
+    match invariant {
+        .Formula(text) => std.text.join([line.trim() for line in text.lines()], " ")
+        .BelowLevel(level) => "TLCGet(\"level\") < $level"
+    }
+}
+
+/// Like `bind`, and adds `extra`. `spec` has to come from `sema.load_with` with `extra.sources()`.
+///
+/// As in TLC, an extra invariant can have any level. An action has no value in a state, so a run fails when it
+/// evaluates `x'`.
+pub fn bind_with(
+    move spec: sema.Spec
+    settings: config.Config
+    extra: Extra
+) -> Model needs { eval.World } fails { Error } {
+    bind_in(value.Arena.new(), move spec, settings, extra)?
+}
+
+priv fn bind_extra_invariants(mut b: Binder, extra: Extra) fails { Error } {
+    for i in 0..extra.invariants.len() {
+        let id = b.spec.extra[i]
+        let name = shown_name(extra.invariants[i])
+        if b.spec.arity(.Definition(id)) > 0 { fail error_of(.FormulaNeedsArguments { role: .Invariant, name }) }
+        let part = definition_part(mut b, id, MODULE_SCOPE, false)?
+        b.parts.invariants.push(Property { name: name.clone(), listed_as: name, part })
+    }
+}
+
+/// Puts the extra postconditions before those of the configuration. TLC looks for a postcondition only when it needs it,
+/// and fails with the same status then.
+priv fn bind_extra_postconditions(mut b: Binder, extra: Extra) fails { Error } {
+    let parts: Vec<Part> = []
+    for (module, name) in extra.postconditions {
+        let found = module_named(b, module)
+        let entry: Option<sema.Scope.Entry> = if found is .Some(id) { b.spec.modules[id.index.to_u64()].scope.names.lookup(name) } else { .None }
+        let .Some(sema.Scope.Entry { named: .Symbol(.Definition(id)), .. }) = entry else {
+            fail error_of(.UnknownPostcondition { module: module.clone(), name: name.clone() })
+        }
+        if definition_of(b, id).kind != .Operator {
+            fail error_of(.UnknownPostcondition { module: module.clone(), name: name.clone() })
+        }
+        if b.spec.arity(.Definition(id)) > 0 {
+            fail error_of(.FormulaNeedsArguments { role: .Postcondition, name: "$module!$name" })
+        }
+        parts.push(definition_part(mut b, id, MODULE_SCOPE, false)?)
+    }
+    for part in b.parts.postconditions { parts.push(part.clone()) }
+    b.parts.postconditions = parts
+}

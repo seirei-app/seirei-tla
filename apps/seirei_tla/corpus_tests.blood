@@ -1,0 +1,239 @@
+// Replays what TLC 1.8.0 answered for the cases in `corpus`, which `oracle/record.sh` recorded. The README there
+// describes the files.
+namespace seirei_tla
+
+@derive(std.Json)
+struct Case {
+    name: str
+    arguments: Vec<str>
+    /// A file that the run writes and that belongs to the answer.
+    file: Option<str>
+    /// The only intended difference in a status: after a violation with `-continue` TLC ends with 0.
+    continued: Option<u8>
+}
+
+fn corpus_text(name: str) -> str needs { std.sys.Fs } fails { checkout.Outside, std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(checkout.file("apps/seirei_tla/corpus/$name")?)?
+}
+
+fn all_cases() -> Vec<Case> needs { std.sys.Fs } fails { checkout.Outside, std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<Vec<Case>>(corpus_text("cases.json")?)?
+}
+
+/// The modules and the configurations, by name.
+fn corpus_models() -> Vec<(str, str)> needs { std.sys.Fs } fails { checkout.Outside, std.sys.IoError, std.Malformed } {
+    let files: Vec<(str, str)> = []
+    for entry in std.sys.Fs.list(checkout.file("apps/seirei_tla/corpus")?)? {
+        if entry.name.ends_with(".tla") || entry.name.ends_with(".cfg") || entry.name.ends_with(".trace") { files.push((entry.name.clone(), corpus_text(entry.name)?)) }
+    }
+    files
+}
+
+/// Runs `check` on a copy of the models, with `format` before the arguments of the case.
+fn run_case(one: Case, models: [(str, str)], format: [str]) -> (Ran, str) fails { std.Malformed, std.sys.IoError } {
+    provide { std.sys.MemFs } { run_here(one, models, format)? }
+}
+
+/// The same in the files that the caller provides, and sees afterwards.
+fn run_here(one: Case, models: [(str, str)], format: [str]) -> (Ran, str) needs { std.sys.Fs } fails { std.Malformed, std.sys.IoError } {
+    for (name, text) in models {
+        if name.contains("/") { std.sys.Fs.make_dir_all(name.split("/")[0])? }
+        std.sys.write_text(name, text)?
+    }
+    let words = ["check"].to_vec()
+    for word in format { words.push(word.clone()) }
+    for word in one.arguments { words.push(word.clone()) }
+    let ran = run_captured(words)?
+    (ran, if one.file is .Some(path) { std.sys.Fs.read_text(path)? } else { "" })
+}
+
+/// Messages about the run, and a progress that depends on the time.
+const UNSTABLE: [str; 6] = ["2185", "2186", "2187", "2200", "2262", "2401"]
+
+/// These say the same in other words, or with a place. Only their code and class count.
+const REWORDED: [str; 16] = ["1000", "2102", "2103", "2147", "2171", "2222", "2229", "2253", "2265", "2227", "5001", "5003", "5004", "5005", "5006", "5007"]
+
+/// The lines of a `-tool` output that have to be the same.
+fn lines_of(output: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    // The codes of the messages around a line, from the outside in.
+    let open: Vec<str> = []
+    let in_parser = false
+    // TLC can begin a message inside of a line of another one.
+    for line in output.replace("failed.@!@!@STARTMSG", "failed.\n@!@!@STARTMSG").lines() {
+        if line.starts_with("@!@!@STARTMSG ") {
+            let header = line.split(" ")[1].clone()
+            open.push(header.split(":")[0].clone())
+            if open.len() == 1 && !is_one_of(UNSTABLE, open[0]) && open[0] != "2220" && open[0] != "2219" { lines.push("message $header") }
+            if open[0] == "2219" { in_parser = false }
+        } else if line.starts_with("@!@!@ENDMSG ") {
+            if open[0] == "2220" { in_parser = true }
+            let _ = try open.pop()
+        } else if open.is_empty() {
+            // TLC says this outside of a message, and then again in one.
+            if line.starts_with("Error: Unable to write to file ") { continue }
+            if in_parser { if line != "" { lines.push("parser: $line") } } else { lines.push(line.clone()) }
+        } else if !is_one_of(UNSTABLE, open[0]) && !is_one_of(REWORDED, open[0]) && open[0] != "2220" && open[0] != "2219" {
+            if !line.starts_with("Usage: ") { lines.push(without_time(line).replace("seirei-tla", "TLC")) }
+        }
+    }
+    lines
+}
+
+fn is_one_of(known: [str], word: str) -> bool { std.slice.any(known, { one => one == word }) }
+
+fn without_time(line: str) -> str {
+    let at = line.find(" at 20") ?? line.find(" at 19") ?? line.len()
+    if at + " at 2027-01-01 00:00:00.".len() == line.len() { "${line[0..at]}." } else { line.clone() }
+}
+
+/// What the recorded answer wants. The parser of TLC explains a mistake in its own way, so there only its warnings count.
+fn wanted_lines(recorded: str) -> Vec<str> {
+    let lines = lines_of(recorded)
+    let has_warnings = std.slice.any(lines, { line => line.starts_with("parser: Warnings (") })
+    [line.clone() for line in lines if has_warnings || !line.starts_with("parser: ")]
+}
+
+test "every recorded answer of TLC comes out the same with -tool" {
+    provide { std.sys.Host } {
+        let models = corpus_models()?
+        let mistakes: Vec<str> = []
+        let names = recorded_rows("codes.tsv")?
+        let cases = all_cases()?
+        for one in cases {
+            let recorded = corpus_text("${one.name}.out")?
+            let (ran, file) = run_case(one, models, ["-tool", "-noGenerateSpecTE"])?
+            let printed = std.text.join(["file: $line\n" for line in file.lines()], "")
+            let found = lines_of("${ran.out}${printed}status ${ran.status}\n")
+            let wanted = wanted_lines(with_codes(recorded, names))
+            if one.continued is .Some(status) {
+                assert wanted[wanted.len() - 1] == "status 0"
+                wanted = after_violation(wanted, status)
+            }
+            if found != wanted { mistakes.push("${one.name}: ${first_difference(wanted, found)}\n${ran.err}") }
+        }
+        for mistake in mistakes { std.sys.Stdio.eprintln(mistake) }
+        assert mistakes.is_empty()
+        assert cases.len() >= 159
+    }
+}
+
+/// TLC writes a code of its parser as a name in Java in one message.
+fn with_codes(recorded: str, names: [Vec<str>]) -> str {
+    let text = recorded.clone()
+    for row in names { if row[0] == "parser" && text.contains("[${row[2]}]") { text = text.replace(row[2], row[1]) } }
+    text
+}
+
+/// The answer that `-continue` gets here: without the message of success, and with the status of the violation.
+fn after_violation(wanted: [str], status: u8) -> Vec<str> {
+    let lines: Vec<str> = []
+    let hidden = false
+    for line in wanted {
+        if line.starts_with("message ") { hidden = line == "message 2193:0" }
+        if line.starts_with("status ") { lines.push("status $status") } else if !hidden { lines.push(line.clone()) }
+    }
+    lines
+}
+
+fn first_difference(wanted: [str], found: [str]) -> str {
+    for i in 0..std.num.max(wanted.len(), found.len()) {
+        let left = if i < wanted.len() { wanted[i].clone() } else { "(the end)" }
+        let right = if i < found.len() { found[i].clone() } else { "(the end)" }
+        if left != right { return "line ${i + 1}: TLC has `$left`, and not `$right`" }
+    }
+    "the same"
+}
+
+test "the parser for the output of TLC reads the same from ours, for passing and failing runs" {
+    provide { std.sys.Host } {
+        let models = corpus_models()?
+        let verdicts: Vec<str> = []
+        for one in all_cases()? {
+            if one.continued.is_some() { continue }
+            let recorded = corpus_text("${one.name}.out")?
+            let lines = recorded.trim().lines()
+            let status = std.num.parse_u64(lines[lines.len() - 1]["status ".len()..])?
+            let theirs = oracle.outcome_of(std.sys.Output { status: .Code(status.to_u8()), stdout: recorded, stderr: "" })
+            let (ran, _) = run_case(one, models, ["-tool"])?
+            let ours = oracle.outcome_of(std.sys.Output { status: .Code(ran.status), stdout: ran.out, stderr: "" })
+            if "$ours" != "$theirs" { std.sys.Stdio.eprintln("${one.name}: $theirs, and here $ours") }
+            assert "$ours" == "$theirs"
+            if ours is .Finished { verdict, .. } && !verdicts.contains(verdict.result()) { verdicts.push(verdict.result()) }
+        }
+        // Success, and every failure but the one of a state space that is too large, which TLC never has.
+        assert verdicts.len() == 11
+    }
+}
+
+test "the formats give the same status, also after -continue" {
+    provide { std.sys.Host } {
+        let models = corpus_models()?
+        for one in all_cases()? {
+            let status = run_case(one, models, ["-tool"])?.0.status
+            assert run_case(one, models, [])?.0.status == status
+            let json = run_case(one, models, ["--format", "json"])?.0
+            // The cases about mistakes before `--format` have it too, and it always wins.
+            assert json.status == status
+            assert std.json.decode<Document>(json.out)?.status == status
+            if one.continued is .Some(wanted) { assert status == wanted }
+        }
+    }
+}
+
+/// The lines of a recorded table, cut at the tabs.
+fn recorded_rows(name: str) -> Vec<Vec<str>> needs { std.sys.Fs } fails { checkout.Outside, std.sys.IoError, std.Malformed } {
+    [line.split("\t") for line in std.sys.Fs.read_text(checkout.file("apps/seirei_tla/recorded/$name")?)?.lines()]
+}
+
+test "the table of flags has exactly the flags that TLC's argument parser compares with" {
+    provide { std.sys.Host } {
+        let recorded = ["${row[0]} ${row[1]}" for row in recorded_rows("flags.tsv")?]
+        let ours = ["${flag.name} ${if flag.ignores_case { "any case" } else { "exact" }}" for flag in TLC_FLAGS]
+        recorded.sort()
+        ours.sort()
+        assert ours == recorded
+        assert ours.len() == 46
+    }
+}
+
+test "the codes that the flags for messages take are those of TLC and its parser" {
+    provide { std.sys.Host } {
+        let rows = recorded_rows("codes.tsv")?
+        let checker: Set<i32> = Set.new()
+        for row in rows { if row[0] == "code" { checker.insert(std.num.parse_i64(row[1])?.to_i32()) } }
+        assert checker.len() == CHECKER_CODES.len()
+        for code in CHECKER_CODES { assert checker.contains(code) }
+        let parser: u64 = 0
+        for row in rows {
+            if row[0] != "parser" { continue }
+            parser += 1
+            let code = std.num.parse_i64(row[1])?.to_i32()
+            assert if row[3] == "ERROR" { is_among(PARSER_ERRORS, code) } else { is_among(PARSER_WARNINGS, code) }
+        }
+        assert parser == PARSER_ERRORS.len() + PARSER_WARNINGS.len()
+    }
+}
+
+test "every code has the exit status of TLC, and no code has 152 or 153" {
+    provide { std.sys.Host } {
+        let statuses: Set<str> = Set.new()
+        let names: Set<str> = Set.new()
+        for row in recorded_rows("codes.tsv")? {
+            if row[0] == "status" { names.insert(row[1].clone()) }
+            if row[0] != "code" { continue }
+            statuses.insert(row[3].clone())
+            let code = std.num.parse_i64(row[1])?
+            // `model` and the parser have their own statuses for what never reaches `check.exit_status`.
+            if code < 0 || row[3] == "150" || row[3] == "151" || row[3] == "77" || is_one_of(NEVER_HERE, row[1]) { continue }
+            assert "$code ${check.exit_status(code.to_u32())}" == "$code ${row[3]}"
+        }
+        assert names.contains("152") && names.contains("153")
+        assert !statuses.contains("152") && !statuses.contains("153")
+        assert names.len() == statuses.len() + 2
+    }
+}
+
+/// Codes of TLC with a status of their own that nothing here reports: an unwitnessed `_POSSIBLE`, a level mistake of an
+/// invariant, which `model` refuses, and a temporal property.
+const NEVER_HERE: [str; 3] = ["2780", "2146", "2116"]

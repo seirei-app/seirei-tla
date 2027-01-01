@@ -57,6 +57,8 @@ while search.next(program, mut arena)? is .Some(state) {
 
 `search.blood` explains how a search works. `ENABLED A` is another search inside of an evaluation. It ends with the first state.
 
+`Search.keep_rejected` makes a search keep each state that has all its values and then fails at a later conjunct. `take_rejected` gives those with the place of the conjunct. A graph of states can show them.
+
 ## The world
 
 An evaluation reaches outside through the service `World`. All workers share one.

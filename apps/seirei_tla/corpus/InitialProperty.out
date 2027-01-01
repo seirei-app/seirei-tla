@@ -1,0 +1,12 @@
+@!@!@STARTMSG 2255:3 @!@!@
+The formula StartsAtOne is a state-level formula, but it was used as a PROPERTY (or PROPERTIES), where a temporal formula is typically expected. State-level formulas used as PROPERTY or PROPERTIES are only checked in the initial state. To verify that the formula StartsAtOne holds in all states of every behavior, use INVARIANT StartsAtOne instead. Alternatively, applying the "always" temporal operator ([]) to the state-level formula StartsAtOne changes it into a temporal formula, asserting that StartsAtOne holds in all states of every behavior. See https://explain.tlapl.us/invariants-and-properties for additional details.
+@!@!@ENDMSG 2255 @!@!@
+@!@!@STARTMSG 2189:0 @!@!@
+Computing initial states...
+@!@!@ENDMSG 2189 @!@!@
+@!@!@STARTMSG 2108:1 @!@!@
+Property StartsAtOne is violated by the initial state:
+x = 0
+
+@!@!@ENDMSG 2108 @!@!@
+status 13

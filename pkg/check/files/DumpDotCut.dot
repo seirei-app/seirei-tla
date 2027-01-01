@@ -1,0 +1,151 @@
+strict digraph DiskGraph {
+node [shape=box,style=rounded]
+nodesep=0.35;
+subgraph cluster_graph {
+color="white";
+6875307689820453732 [label="/\\ q = none\n/\\ s = {}\n/\\ x = 0",style = filled]
+8767192002973099604 [label="/\\ q = none\n/\\ s = {}\n/\\ x = 1",style = filled]
+6875307689820453732 -> 2485178375328412247 [label="Up(1,p1)",color="black",fontcolor="black"];
+2485178375328412247 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 1",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 1"];
+6875307689820453732 -> 5276766687520462087 [label="Up(2,p1)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+5276766687520462087 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+6875307689820453732 -> -8299332982352489779 [label="Up(1,p2)",color="black",fontcolor="black"];
+-8299332982352489779 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 1",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 1"];
+6875307689820453732 -> -1759448027927841379 [label="Up(2,p2)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+-1759448027927841379 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+6875307689820453732 -> 6875307689820453732 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+6875307689820453732 [label="/\\ q = none\n/\\ s = {}\n/\\ x = 0",tooltip="/\\ q = none\n/\\ s = {}\n/\\ x = 0",style = filled, fillcolor=lightyellow];
+8767192002973099604 -> 5276766687520462087 [label="Up(1,p1)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+5276766687520462087 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+8767192002973099604 -> 8068333010021025847 [label="Up(2,p1)",color="black",fontcolor="black"];
+8068333010021025847 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 3",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 3"];
+8767192002973099604 -> -1759448027927841379 [label="Up(1,p2)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+-1759448027927841379 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+8767192002973099604 -> -4514997093953148755 [label="Up(2,p2)",color="black",fontcolor="black"];
+-4514997093953148755 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 3",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 3"];
+8767192002973099604 -> 8767192002973099604 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+8767192002973099604 [label="/\\ q = none\n/\\ s = {}\n/\\ x = 1",tooltip="/\\ q = none\n/\\ s = {}\n/\\ x = 1",style = filled, fillcolor=lightyellow];
+2485178375328412247 -> 5276766687520462087 [label="Up(1,p1)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+5276766687520462087 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+2485178375328412247 -> 8068333010021025847 [label="Up(2,p1)",color="black",fontcolor="black"];
+2485178375328412247 -> -3481856702094967556 [label="Up(1,p2)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+-3481856702094967556 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+2485178375328412247 -> -1625983627851865652 [label="Up(2,p2)",color="black",fontcolor="black"];
+-1625983627851865652 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 3",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 3"];
+2485178375328412247 -> 2485178375328412247 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+2485178375328412247 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 1",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 1",style = filled, fillcolor=lightyellow];
+-8299332982352489779 -> 8458762298882269763 [label="Up(1,p1)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+8458762298882269763 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+-8299332982352489779 -> 6026135405609434995 [label="Up(2,p1)",color="black",fontcolor="black"];
+6026135405609434995 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 3",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 3"];
+-8299332982352489779 -> -1759448027927841379 [label="Up(1,p2)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+-1759448027927841379 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+-8299332982352489779 -> -4514997093953148755 [label="Up(2,p2)",color="black",fontcolor="black"];
+-8299332982352489779 -> -8299332982352489779 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+-8299332982352489779 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 1",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 1",style = filled, fillcolor=lightyellow];
+8068333010021025847 -> 342148051587542887 [label="Reset",color="black",fontcolor="black"];
+342148051587542887 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 0",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 0"];
+8068333010021025847 -> 8068333010021025847 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+8068333010021025847 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 3",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 3",style = filled, fillcolor=lightyellow];
+-4514997093953148755 -> -6192319915019776003 [label="Reset",color="black",fontcolor="black"];
+-6192319915019776003 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 0",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 0"];
+-4514997093953148755 -> -4514997093953148755 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+-4514997093953148755 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 3",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 3",style = filled, fillcolor=lightyellow];
+-1625983627851865652 -> -9067805118826363236 [label="Reset",color="black",fontcolor="black"];
+-9067805118826363236 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 0",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 0"];
+-1625983627851865652 -> -1625983627851865652 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+-1625983627851865652 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 3",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 3",style = filled, fillcolor=lightyellow];
+6026135405609434995 -> 4100199745176868899 [label="Reset",color="black",fontcolor="black"];
+4100199745176868899 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 0",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 0"];
+6026135405609434995 -> 6026135405609434995 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+6026135405609434995 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 3",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 3",style = filled, fillcolor=lightyellow];
+342148051587542887 -> 2485178375328412247 [label="Up(1,p1)",color="black",fontcolor="black"];
+342148051587542887 -> 5276766687520462087 [label="Up(2,p1)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+5276766687520462087 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+342148051587542887 -> -6563431247576835156 [label="Up(1,p2)",color="black",fontcolor="black"];
+-6563431247576835156 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 1",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 1"];
+342148051587542887 -> -3481856702094967556 [label="Up(2,p2)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+-3481856702094967556 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+342148051587542887 -> 342148051587542887 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+342148051587542887 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 0",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 0",style = filled, fillcolor=lightyellow];
+-6192319915019776003 -> 2171993645206668563 [label="Up(1,p1)",color="black",fontcolor="black"];
+2171993645206668563 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 1",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 1"];
+-6192319915019776003 -> 8458762298882269763 [label="Up(2,p1)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+8458762298882269763 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+-6192319915019776003 -> -8299332982352489779 [label="Up(1,p2)",color="black",fontcolor="black"];
+-6192319915019776003 -> -1759448027927841379 [label="Up(2,p2)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+-1759448027927841379 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+-6192319915019776003 -> -6192319915019776003 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+-6192319915019776003 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 0",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 0",style = filled, fillcolor=lightyellow];
+-9067805118826363236 -> 2171993645206668563 [label="Up(1,p1)",color="black",fontcolor="black"];
+-9067805118826363236 -> 8458762298882269763 [label="Up(2,p1)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+8458762298882269763 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+-9067805118826363236 -> -6563431247576835156 [label="Up(1,p2)",color="black",fontcolor="black"];
+-9067805118826363236 -> -3481856702094967556 [label="Up(2,p2)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+-3481856702094967556 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+-9067805118826363236 -> -9067805118826363236 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+-9067805118826363236 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 0",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 0",style = filled, fillcolor=lightyellow];
+4100199745176868899 -> 2171993645206668563 [label="Up(1,p1)",color="black",fontcolor="black"];
+4100199745176868899 -> 8458762298882269763 [label="Up(2,p1)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+8458762298882269763 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+4100199745176868899 -> -6563431247576835156 [label="Up(1,p2)",color="black",fontcolor="black"];
+4100199745176868899 -> -3481856702094967556 [label="Up(2,p2)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+-3481856702094967556 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+4100199745176868899 -> 4100199745176868899 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+4100199745176868899 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 0",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 0",style = filled, fillcolor=lightyellow];
+-6563431247576835156 -> 8458762298882269763 [label="Up(1,p1)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+8458762298882269763 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+-6563431247576835156 -> 6026135405609434995 [label="Up(2,p1)",color="black",fontcolor="black"];
+-6563431247576835156 -> -3481856702094967556 [label="Up(1,p2)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+-3481856702094967556 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+-6563431247576835156 -> -1625983627851865652 [label="Up(2,p2)",color="black",fontcolor="black"];
+-6563431247576835156 -> -6563431247576835156 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+-6563431247576835156 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 1",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 1",style = filled, fillcolor=lightyellow];
+2171993645206668563 -> 8458762298882269763 [label="Up(1,p1)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+8458762298882269763 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+2171993645206668563 -> 6026135405609434995 [label="Up(2,p1)",color="black",fontcolor="black"];
+2171993645206668563 -> -3481856702094967556 [label="Up(1,p2)
+line 21, col 15 to line 21, col 20 of module Steps",color="black",fontcolor="black"];
+-3481856702094967556 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",style = filled, fillcolor=lightyellow];
+2171993645206668563 -> -1625983627851865652 [label="Up(2,p2)",color="black",fontcolor="black"];
+2171993645206668563 -> 2171993645206668563 [label="Late
+line 11, col 39 to line 11, col 43 of module Steps",color="black",fontcolor="black"];
+2171993645206668563 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 1",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 1",style = filled, fillcolor=lightyellow];
+{rank = same; 6875307689820453732;8767192002973099604;}
+{rank = same; -8299332982352489779;2485178375328412247;-4514997093953148755;8068333010021025847;}
+{rank = same; 342148051587542887;6026135405609434995;-1625983627851865652;-6192319915019776003;}
+{rank = same; 2171993645206668563;-6563431247576835156;4100199745176868899;-9067805118826363236;}
+}
+}

@@ -1,0 +1,70 @@
+namespace seirei_tla
+
+/// The status of `pcal.trans` for every error.
+priv const NOT_TRANSLATED: u8 = 255
+
+priv const TRANSLATE_HELP: str = "Usage: seirei-tla translate [FLAG]... FILE
+
+Translates the PlusCal algorithm in a module to TLA+, and puts the translation into the module. It keeps the module from
+before with the extension .old, and writes a .cfg file.
+
+Flags:
+  -label              Adds the missing labels in every algorithm
+  -reportLabels       The same, and lists them
+  -labelRoot NAME     An added label is this name and a number
+  -wf, -sf, -wfNext   The fairness of the processes
+  -nof                No fairness
+  -termination        Checks termination, with -wf when no fairness is chosen
+  -noDoneDisjunct     Leaves out the step that stutters at the end
+  -version 1.N        The version of PlusCal that the algorithm is written for
+  -lineWidth N        The length that lines aim for, from 60
+  -nocfg              Writes no .cfg file
+  -noold              Keeps no .old file
+  -unixEOL            Changes nothing, because every line ends in a line feed
+  -help               Shows this help
+"
+
+/// Runs `translate` with the words after its name, and gives the exit status.
+priv fn translate(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if words.is_empty() { return not_translated("the name of a file is missing\nUsage: seirei-tla translate [FLAG]... FILE") }
+    let last = words[words.len() - 1]
+    for word in words {
+        if word == "-help" || word == "--help" || word == "-h" {
+            std.sys.Stdio.write_out(TRANSLATE_HELP)?
+            return 0
+        }
+    }
+    let settings = pcal.parse_flags(words[0..words.len() - 1]) catch { mistake => return not_translated("$mistake") }
+    let report = pcal.translate_file(last, settings) catch {
+        pcal.Error { place, kind } => return not_translated("$last:${pcal.Error { place, kind }}")
+        pcal.FileError.WrongExtension(path) => return not_translated("${pcal.FileError.WrongExtension(path)}")
+        pcal.FileError.InvalidConfig(path) => return not_translated("${pcal.FileError.InvalidConfig(path)}")
+        std.sys.IoError { path, kind } => return not_translated("$path: ${std.sys.IoKind.message(kind)}")
+    }
+    std.sys.Stdio.write_out(report_text(report))?
+    for warning in report.warnings {
+        std.sys.Stdio.eprintln("${report.module_path}:${warning.position.line}:${warning.position.column}: warning: ${warning.text}")
+    }
+    0
+}
+
+priv fn not_translated(text: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+    NOT_TRANSLATED
+}
+
+priv fn report_text(report: pcal.Report) -> str {
+    let text = ""
+    for label in report.added_labels { text.push("added the label ${label.name} at ${label.place.position.line}:${label.place.position.column}\n") }
+    if report.renamed { text.push("renamed what shares its name with something else in the algorithm\n") }
+    text.push("wrote ${report.module_path}\n")
+    if report.old_path is .Some(path) { text.push("kept the module from before as $path\n") }
+    match report.config {
+        .Off => {}
+        .Written { path, has_own_specification } => {
+            text.push(if has_own_specification { "wrote $path, which keeps its own SPECIFICATION\n" } else { "wrote $path\n" })
+        }
+        .ReadOnly(path) => text.push("left $path as it is, because its permissions do not allow a change\n")
+    }
+    text
+}

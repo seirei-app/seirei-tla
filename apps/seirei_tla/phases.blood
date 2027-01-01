@@ -1,0 +1,79 @@
+namespace seirei_tla
+
+/// What a run spends its time on. Each instant belongs to one phase.
+@derive(Copy, Eq)
+priv enum Phase {
+    /// Reading the configuration and the modules, and the search for a translation of PlusCal that is out of date.
+    Parse
+    /// Resolving the names, checking the levels, and fitting the configuration to the specification.
+    Semantics
+    /// The assumptions and the initial states.
+    Init
+    /// Everything from there to the last counts: the other states, the postconditions, and the behaviors.
+    Search
+    /// Temporal properties. Nothing checks them yet.
+    Liveness
+    Other
+}
+
+/// Nanoseconds.
+@derive(Copy, Eq)
+priv struct Times {
+    priv parse: u64 = 0
+    priv semantics: u64 = 0
+    priv init: u64 = 0
+    priv search: u64 = 0
+    priv liveness: u64 = 0
+    priv other: u64 = 0
+}
+
+fn Times.total(t: Times) -> u64 { t.parse + t.semantics + t.init + t.search + t.liveness + t.other }
+
+priv fn Times.add(mut t: Times, phase: Phase, time: u64) {
+    match phase {
+        .Parse => t.parse += time
+        .Semantics => t.semantics += time
+        .Init => t.init += time
+        .Search => t.search += time
+        .Liveness => t.liveness += time
+        .Other => t.other += time
+    }
+}
+
+/// One clock that changes hands, so that no instant counts twice and none is lost.
+priv shareable service Phases {
+    /// Ends the phase before, and starts this one.
+    fn enter(phase: Phase);
+    /// The times until now.
+    fn times() -> Times;
+}
+
+@derive(Copy)
+priv struct Running {
+    priv phase: Phase
+    priv since: u64
+    priv times: Times
+}
+
+/// It starts in the phase `Other`, at an instant of `std.sys.Clock.now`.
+layer Phases.Live(started: u64): Phases needs { std.sys.Clock } {
+    let running: std.sync.Mutex<Running> = running_since(started)
+    fn enter(phase: Phase) {
+        let now = std.sys.Clock.now()
+        running.with { mut r => r = Running { phase, since: now, times: times_at(r, now) } }
+    }
+    fn times() -> Times {
+        let now = std.sys.Clock.now()
+        running.with { mut r => times_at(r, now) }
+    }
+}
+
+priv fn running_since(started: u64) -> std.sync.Mutex<Running> {
+    std.sync.Mutex.new(Running { phase: .Other, since: started, times: Times {} })
+}
+
+priv fn times_at(r: Running, now: u64) -> Times {
+    let times = r.times
+    times.add(r.phase, now - r.since)
+    times
+}

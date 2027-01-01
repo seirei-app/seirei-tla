@@ -1,0 +1,46 @@
+namespace formats
+
+/// Why a value cannot be written.
+@derive(Eq)
+pub enum Unwritable {
+    /// A part of it could not be built or sorted.
+    Value(value.Error)
+    /// JSON has nothing for it, such as `Nat`.
+    NotInJson { kind: str }
+    /// TLC's own format keeps only the lower byte of a character. So TLC would read another string.
+    NotAscii { text: str }
+    /// A model value that the list of them does not have.
+    UnknownModelValue { name: str }
+}
+
+pub fn Unwritable.message(error: Unwritable, mut a: value.Arena, strings: value.Strings) -> str {
+    match error {
+        .Value(reason) => value.message(mut a, reason, strings)
+        .NotInJson { kind } => "JSON has no value for $kind."
+        .NotAscii { text } => "The format of TLC cannot hold the string \"$text\", because it has a character outside of ASCII."
+        .UnknownModelValue { name } => "The configuration does not have the model value $name, so the format of TLC has no number for it."
+    }
+}
+
+/// Why bytes stand for no value.
+@derive(Eq, Show)
+pub struct Unreadable {
+    /// `byte 7`, or the path of a part of a JSON value, such as `$.a[0]`. The format of TLC is compressed, and there the
+    /// bytes are those that came out.
+    pub place: str
+    pub reason: str
+}
+
+impl std.Show for Unwritable {
+    fn show(x: Self, mut s: str) {
+        s.push(match x {
+            .Value(_) => "a part of the value has no normal form"
+            .NotInJson { kind } => "JSON has no value for $kind"
+            .NotAscii { text } => "not ASCII: $text"
+            .UnknownModelValue { name } => "no model value $name"
+        })
+    }
+}
+
+/// The deepest value that the readers take. `store` has the same limit for a state.
+pub const MAX_DEPTH: u64 = 1000

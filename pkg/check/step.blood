@@ -35,11 +35,12 @@ priv fn explore(
         let known = run.tally.distinct
         expand(mut run, mut bound, from)?
         if run.checks_deadlock && run.tally.followers == before {
+            let is_first = run.stop.is_none()
             if run.set_error(DEADLOCK, from, false) {
                 report_problem(DEADLOCK, "Deadlock reached.")?
                 print_trace_and_stop(mut run, mut bound, from, .None)?
             }
-            recheck_postconditions(mut run, mut bound, from, .None)?
+            recheck_postconditions(mut run, mut bound, from, .None, is_first)?
         }
         run.degrees.add(run.tally.distinct - known)
     }
@@ -54,9 +55,21 @@ priv fn expand(
     restart_random(run, mut bound, from)
     for i in 0..run.actions.len() {
         let search = eval.next_states(bound.program, mut bound.arena, run.actions[i], from.state)
+        let shows_cut = shows_cut_steps(run)
+        if shows_cut { search.keep_rejected() }
         while true {
             run.look(from.level, from.level + 1)
-            let found = match try search.next(bound.program, mut bound.arena) {
+            let result = try search.next(bound.program, mut bound.arena)
+            if shows_cut {
+                try { dump_rejected(mut run, mut bound, from, i, mut search)? } catch {
+                    Failure { kind, text, calls } => {
+                        fail_next(mut run, mut bound, from, .None, Failure { kind, text, calls })?
+                        return
+                    }
+                    std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+                }
+            }
+            let found = match result {
                 .Ok(.None) => break
                 .Ok(.Some(state)) => Found { state, level: from.level + 1, print: 0, at: .None, complete: true }
                 .Err(error) => {
@@ -74,7 +87,7 @@ priv fn expand(
                 }
             }
             run.tally.followers += 1
-            let goes_on = try { visit(mut run, mut bound, from, mut found)? } catch {
+            let goes_on = try { visit(mut run, mut bound, from, mut found, i)? } catch {
                 Failure { kind, text, calls } => {
                     fail_next(mut run, mut bound, from, .Some(found), Failure { kind, text, calls })?
                     false
@@ -87,17 +100,18 @@ priv fn expand(
 }
 
 /// Checks a next state of `from`, and queues it if it is new. Gives false if the search has to end. Once the trace has
-/// the state, `found` knows its place, also when a check fails then.
+/// the state, `found` knows its place, also when a check fails then. `action` made the step.
 priv fn visit(
     mut run: Run
     mut bound: model.Model
     from: Found
     mut found: Found
+    action: u64
 ) -> bool needs { Board, eval.World, Listener, std.sys.Fs } fails { Failure, std.sys.IoError } {
     let inside = is_inside(mut run, mut bound, .Some(from), found)?
     let is_new = true
     if inside {
-        let print = fingerprint(mut run, mut bound, found.state)?
+        let print = fingerprint(mut run, mut bound, found.state, found.level)?
         is_new = run.seen.insert(0, print)?
         if is_new {
             run.tally.distinct += 1
@@ -105,6 +119,9 @@ priv fn visit(
             found.at = .Some(run.states.record(from.at, print)?)
             found.print = print
         }
+        if run.dump.format.is_some() { dump_step(mut run, mut bound, from, Found { print, ..found }, action, .Inside { is_new })? }
+    } else if !run.replaying {
+        dump_cut(mut run, mut bound, from, found, action)?
     }
     if is_new && !check_step(mut run, mut bound, from, found, .Invariant)? { return false }
     if !check_step(mut run, mut bound, from, found, .ActionProperty)? { return false }
@@ -152,11 +169,12 @@ priv fn check_step(
             print_checked(mut run, mut bound, from, found, kind, name)?
             return true
         }
+        let is_first = run.stop.is_none()
         if run.set_error(kind.violated(), from, false) {
             report_problem(kind.violated(), text)?
             print_trace_and_stop(mut run, mut bound, from, .Some(found))?
         }
-        if !run.replaying { recheck_postconditions(mut run, mut bound, from, .Some(found))? }
+        if !run.replaying { recheck_postconditions(mut run, mut bound, from, .Some(found), is_first)? }
         return false
     }
     true
@@ -283,7 +301,7 @@ priv fn replay_actions(
             }
             let state = found
             errdefer at_hand = .Some(state)
-            if !visit(mut run, mut bound, from, mut state)? { return }
+            if !visit(mut run, mut bound, from, mut state, i)? { return }
         }
         at_hand = .None
     }

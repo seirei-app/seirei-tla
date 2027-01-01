@@ -306,3 +306,17 @@ test "a view shows the form and the parts of a lazy set" {
     assert a.view(a.sequences(naturals)) == .Endless { which: .Sequences { range: naturals } }
     assert (try a.records([(b, naturals), (b, naturals)])) == .Err(.RepeatedSetField { name: b })
 }
+
+// `apps/seirei_tla/corpus/PrintTersely.out` has what TLC prints for more of them.
+test "a terse arena prints a lazy set the way it is written, also inside of another value" {
+    let a = Arena.new()
+    let strings = Strings.new()
+    let three = a.interval(1, 3)
+    let subsets = a.subset(three)
+    let pair = a.tuple([subsets, three])
+    assert print(mut a, pair, strings)? == "<<{{}, {1}, {2}, {3}, {1, 2}, {1, 3}, {2, 3}, {1, 2, 3}}, 1..3>>"
+    a.print_tersely()
+    assert print(mut a, pair, strings)? == "<<SUBSET (1..3), 1..3>>"
+    let listed = lazy_integers(mut a, 1, 2)
+    assert print(mut a, listed, strings)? == "UNION(SUBSET (1..2))"
+}

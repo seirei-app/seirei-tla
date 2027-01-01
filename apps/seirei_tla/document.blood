@@ -1,0 +1,198 @@
+namespace seirei_tla
+
+// The one JSON document of `--format json`. `schema/check-1.json` describes it. A change that a reader of version 1
+// could trip over needs a new version and a new schema.
+
+@derive(std.Json)
+priv struct Document {
+    priv version: u32 = 1
+    priv tool: Document.Tool
+    /// The file of the root module. `.None` if the command line names none.
+    priv module: Option<str>
+    priv verdict: Verdict
+    priv status: u8
+    priv code: u32
+    /// Every state was visited, and nothing was wrong.
+    priv complete: bool = false
+    priv counts: Option<Document.Counts> = .None
+    priv problems: Vec<Document.Problem> = []
+    priv warnings: Vec<Document.Warning> = []
+    priv behaviors: Vec<Document.Behavior> = []
+    priv output: Vec<str> = []
+    priv collision_probability: Option<Document.Collisions> = .None
+    priv out_degree: Option<Document.Degrees> = .None
+    priv time_us: Option<Document.Times> = .None
+    /// The file of the trace exploration specification, if the run wrote one.
+    priv trace_spec: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct Document.Tool { priv name: str, priv version: str }
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+priv enum Verdict {
+    Pass
+    /// The model is wrong.
+    Fail
+    /// There is no answer about the model.
+    Error
+    /// The model or a flag needs something that is not supported yet.
+    Refused
+}
+
+@derive(Copy, std.Json)
+priv struct Document.Counts { priv generated: u64, priv distinct: u64, priv queued: u64, priv depth: u64 }
+
+@derive(std.Json)
+priv struct Document.Problem { priv code: u32, priv text: str }
+
+@derive(std.Json)
+priv struct Document.Warning { priv code: Option<u32>, priv text: str }
+
+@derive(std.Json)
+priv struct Document.Behavior {
+    /// Which of `problems` it belongs to, from 0.
+    priv problem: Option<u64>
+    priv states: Vec<Document.State>
+}
+
+@derive(std.Json)
+priv struct Document.State {
+    priv number: u64
+    /// `.None` if nobody knows it.
+    priv action: Option<str>
+    priv state: str
+}
+
+@derive(Copy, std.Json)
+priv struct Document.Collisions { priv optimistic: f64, priv observed: Option<f64> }
+
+@derive(Copy, std.Json)
+priv struct Document.Degrees { priv minimum: u64, priv average: u64, priv percentile_95: u64, priv maximum: u64 }
+
+@derive(Copy, std.Json)
+priv struct Document.Times {
+    priv parse: u64
+    priv semantics: u64
+    priv init: u64
+    priv search: u64
+    priv liveness: u64
+    priv other: u64
+    priv total: u64
+}
+
+priv fn empty_document(module: str) -> Document {
+    Document {
+        tool: Document.Tool { name: "seirei-tla", version: VERSION.clone() }
+        module: if module == "" { .None } else { .Some(module.clone()) }, verdict: .Error, status: 255, code: check.GENERAL
+    }
+}
+
+/// A document for a run that ended before it began, or that did not reach its end.
+priv fn failed_document(module: str, status: u8, code: u32, problems: [str]) -> Document {
+    Document {
+        verdict: verdict_of(status, code), status, code, problems: [Document.Problem { code, text: text.clone() } for text in problems]
+        ..empty_document(module)
+    }
+}
+
+priv fn verdict_of(status: u8, code: u32) -> Verdict {
+    if status == 0 { return .Pass }
+    if code == check.UNSUPPORTED { return .Refused }
+    if status >= 10 && status <= 14 { .Fail } else { .Error }
+}
+
+priv fn write_document(document: Document) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${std.json.encode(document)}\n")?
+}
+
+priv fn shared_document(module: str) -> std.sync.Mutex<Document> { std.sync.Mutex.new(empty_document(module)) }
+
+/// Collects everything, and writes the document at the end.
+layer Json(module: str): Output needs { std.sys.Stdio } {
+    let whole: std.sync.Mutex<Document> = shared_document(module)
+    fn say(notice: Notice) fails { std.sys.IoError } {
+        whole.with { mut document => note(mut document, notice) }
+        if notice is .Finished(_) {
+            let text = whole.with { mut document => std.json.encode(document) }
+            std.sys.Stdio.write_out("$text\n")?
+        }
+    }
+}
+
+priv fn note(mut document: Document, notice: Notice) {
+    match notice {
+        .Started | .ParserStarts | .ParserEnds | .LastProgress(_) | .Totals(_) | .Depth(_) => {}
+        .Stale { code, path, text, is_error, .. } => {
+            let text = "$path: $text"
+            if is_error { document.problems.push(Document.Problem { code, text }) } else { document.warnings.push(Document.Warning { code: .Some(code), text }) }
+        }
+        .Malformed { text } => document.problems.push(Document.Problem { code: MALFORMED, text: text.clone() })
+        .Warning { code, text, .. } => document.warnings.push(Document.Warning { code, text: text.clone() })
+        .Problem { code, text } => document.problems.push(Document.Problem { code, text: text.clone() })
+        .Search(event) => note_event(mut document, event)
+        .Printed(text) => document.output.push(text.clone())
+        .Finished(ending) => {
+            document.status = ending.status
+            document.code = ending.code
+            document.verdict = verdict_of(ending.status, ending.code)
+            document.complete = document.verdict == .Pass && ending.counts is .Some(last) && last.queued == 0
+            if ending.counts is .Some(counts) { document.counts = .Some(counts_document(counts)) }
+            document.time_us = .Some(times_document(ending.times))
+            match ending.trace_spec {
+                .Nothing => {}
+                .Written(path) => document.trace_spec = .Some(path.clone())
+                .Failed(_) => {
+                    let text = trace_spec_text_of(ending.trace_spec) ?? ""
+                    document.warnings.push(Document.Warning { code: .Some(TRACE_SPEC_FAILED), text })
+                }
+            }
+        }
+    }
+}
+
+priv fn note_event(mut document: Document, event: check.Event) {
+    match event {
+        .ComputingInitial | .InitialProgress { .. } | .InitialDone { .. } | .Progress(_) | .Finished(_) => {}
+        .Problem { code, text } => document.problems.push(Document.Problem { code, text: text.clone() })
+        .BehaviorStarts => {
+            let count = document.problems.len()
+            document.behaviors.push(Document.Behavior { problem: if count == 0 { .None } else { .Some(count - 1) }, states: [] })
+        }
+        .BehaviorState { number, action, state } => add_state(mut document, number, .Some(action.clone()), state)
+        .LostState { state } => {
+            let shown = if document.behaviors.is_empty() { 0 } else { document.behaviors[document.behaviors.len() - 1].states.len() }
+            add_state(mut document, shown + 1, .None, state)
+        }
+        .Success(collisions) => {
+            document.collision_probability = .Some(Document.Collisions { optimistic: collisions.optimistic, observed: collisions.observed })
+        }
+        .OutDegree(d) => {
+            document.out_degree = .Some(Document.Degrees {
+                minimum: d.minimum, average: d.average, percentile_95: d.percentile_95, maximum: d.maximum
+            })
+        }
+    }
+}
+
+priv fn add_state(mut document: Document, number: u64, move action: Option<str>, state: str) {
+    if document.behaviors.is_empty() { return }
+    let last = document.behaviors.len() - 1
+    document.behaviors[last].states.push(Document.State { number, action, state: state.clone() })
+}
+
+priv fn counts_document(counts: check.Counts) -> Document.Counts {
+    Document.Counts { generated: counts.generated, distinct: counts.distinct, queued: counts.queued, depth: counts.depth }
+}
+
+/// The total is the sum of the rounded parts.
+priv fn times_document(t: Times) -> Document.Times {
+    let parse = t.parse / 1000
+    let semantics = t.semantics / 1000
+    let init = t.init / 1000
+    let search = t.search / 1000
+    let liveness = t.liveness / 1000
+    let other = t.other / 1000
+    Document.Times { parse, semantics, init, search, liveness, other, total: parse + semantics + init + search + liveness + other }
+}

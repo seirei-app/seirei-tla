@@ -73,7 +73,8 @@ CMD ARG... -tool -workers 1 -noGenerateSpecTE -seed 1 -fp 0 -metadir DIR -config
 - The working directory is the root of the command's own copy of the Examples.
 - `TLA_LIBRARY` holds two directories, separated by a colon: the TLAPS library and the
   CommunityModules.
-- The command must print TLC's `-tool` messages to standard output and exit with TLC's status.
+- The command must print TLC's `-tool` messages to standard output and exit with TLC's status. `seirei-tla check` does
+  that, see [its README](../seirei_tla/README.md).
 - A word of `CMD ARG...` that contains `/` and names an existing file is made absolute first.
 
 `fake/checker.sh` is a small second command for `DieHard.cfg`. It replays a recorded TLC run as it

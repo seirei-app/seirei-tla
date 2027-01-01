@@ -1,0 +1,27 @@
+namespace seirei_tla
+
+test "each instant belongs to one phase, and the times add up to the whole" {
+    provide { std.sys.Clock.Test } {
+        std.sys.Clock.sleep(std.time.nanos(5))
+        provide { Phases.Live(0) } {
+            for (phase, time) in [(Phase.Parse, 10u64), (.Semantics, 20), (.Init, 40), (.Parse, 80), (.Search, 160), (.Liveness, 320), (.Other, 640)] {
+                Phases.enter(phase)
+                std.sys.Clock.sleep(std.time.nanos(time))
+            }
+            let times = Phases.times()
+            assert times == Times { parse: 90, semantics: 20, init: 40, search: 160, liveness: 320, other: 645 }
+            assert times.total() == std.sys.Clock.now()
+            // Asking does not stop the clock.
+            std.sys.Clock.sleep(std.time.nanos(5))
+            assert Phases.times().total() == times.total() + 5
+        }
+    }
+}
+
+test "the times are shown in seconds, and in microseconds that add up" {
+    let times = Times { parse: 1_999_999, semantics: 12_345_000_000, other: 999 }
+    assert times_text(times) == "Finished in 12.347s: parse 0.001s, semantics 12.345s, init 0.000s, search 0.000s, liveness 0.000s, other 0.000s"
+    let document = times_document(times)
+    assert document.parse == 1999 && document.other == 0
+    assert document.total == document.parse + document.semantics
+}

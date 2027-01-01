@@ -44,7 +44,7 @@ priv fn follows(
     }
     let .Some(next) = bound.next else { return false }
     let formula = formula_of(next)
-    let print = fingerprint(mut run, mut bound, from.state)?
+    let print = fingerprint(mut run, mut bound, from.state, from.level)?
     restart_random(run, mut bound, Found { print, ..from })
     holds(mut run, mut bound, formula, from, .Some(found))?
 }

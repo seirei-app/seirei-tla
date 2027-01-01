@@ -1,0 +1,22 @@
+strict digraph DiskGraph {
+node [shape=box,style=rounded]
+edge [colorscheme="paired12"]
+nodesep=0.35;
+subgraph cluster_graph {
+color="white";
+6875307689820453732 [label="/\\ q = none\n/\\ s = {}\n/\\ x = 0",style = filled]
+8767192002973099604 [label="/\\ q = none\n/\\ s = {}\n/\\ x = 1",style = filled]
+6875307689820453732 -> 2485178375328412247 [label="",color="2",fontcolor="2"];
+2485178375328412247 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 1",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 1"];
+6875307689820453732 -> 5276766687520462087 [label="",color="2",fontcolor="2"];
+5276766687520462087 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 2"];
+6875307689820453732 -> -8299332982352489779 [label="",color="2",fontcolor="2"];
+-8299332982352489779 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 1",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 1"];
+6875307689820453732 -> -1759448027927841379 [label="",color="2",fontcolor="2"];
+-1759448027927841379 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 2"];
+8767192002973099604 -> 5276766687520462087 [label="",color="2",fontcolor="2"];
+8767192002973099604 -> 8068333010021025847 [label="",color="2",fontcolor="2"];
+8068333010021025847 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 3",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 3"];
+{rank = same; 6875307689820453732;8767192002973099604;}
+}
+}

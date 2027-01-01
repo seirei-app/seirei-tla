@@ -1,0 +1,272 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/module/Json.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, getNode and getValue with what they need only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace formats
+
+/// What one level of `push_json` and of `read_json` takes of `value.STACK_BUDGET`.
+priv const JSON_COST: u32 = 1600
+
+/// The JSON text that TLC has for a value, without spaces.
+///
+/// A set becomes an array in its order, and so does a function on `1..n`. Every other function and a record become an
+/// object, whose keys are strings as they are and other arguments as `ToString` has them. A model value becomes a string.
+/// The fields of a record keep their order.
+pub fn to_json(
+    mut a: value.Arena
+    v: value.Value
+    strings: value.Strings
+) -> str needs { value.Predicates } fails { Unwritable } {
+    let text = ""
+    push_json(mut a, v, strings, mut text)?
+    text
+}
+
+priv fn push_json(
+    mut a: value.Arena
+    given: value.Value
+    strings: value.Strings
+    mut out: str
+) needs { value.Predicates } fails { Unwritable } {
+    a.enter(JSON_COST) catch { e => fail .Value(e) }
+    defer a.leave(JSON_COST)
+    let v = value.built(mut a, given) catch { e => fail .Value(e) }
+    match a.view(v) {
+        .Bool { value: answer } => out.push(if answer { "true" } else { "false" })
+        .Int { value: number } => out.push("$number")
+        .Str { name } | .Model { name } => push_json_text(a.text(name, strings).to_owned(), mut out)
+        .Interval { .. } | .Set { .. } | .Lazy { .. } => {
+            let elements = value.sorted_elements(mut a, v) catch { e => fail .Value(e) }
+            let .Some(items) = elements else { fail .NotInJson { kind: a.kind_text(v) } }
+            push_array(mut a, items, strings, mut out)?
+        }
+        .Tuple { len } => push_array(mut a, [a.item(v, i) for i in 0..len], strings, mut out)?
+        .Record { len } => {
+            out.push("{")
+            for i in 0..len {
+                if i > 0 { out.push(",") }
+                push_json_text(a.text(a.field(v, i), strings).to_owned(), mut out)
+                out.push(":")
+                push_json(mut a, a.item(v, i), strings, mut out)?
+            }
+            out.push("}")
+        }
+        .Range { low, len } => {
+            if low == 1 { return push_array(mut a, [a.item(v, i) for i in 0..len], strings, mut out)? }
+            push_object(mut a, v, strings, mut out)?
+        }
+        .Function { .. } => push_object(mut a, v, strings, mut out)?
+        .Endless { .. } => fail .NotInJson { kind: a.kind_text(v) }
+    }
+}
+
+priv fn push_array(
+    mut a: value.Arena
+    items: [value.Value]
+    strings: value.Strings
+    mut out: str
+) needs { value.Predicates } fails { Unwritable } {
+    out.push("[")
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        push_json(mut a, items[i], strings, mut out)?
+    }
+    out.push("]")
+}
+
+priv fn push_object(
+    mut a: value.Arena
+    function: value.Value
+    strings: value.Strings
+    mut out: str
+) needs { value.Predicates } fails { Unwritable } {
+    let pairs = value.function_pairs(mut a, function) catch { e => fail .Value(e) } ?? []
+    if std.slice.all(pairs, { pair => a.view(pair.0) is .Int { .. } }) {
+        value.sort(mut a, function) catch { e => fail .Value(e) }
+        pairs = value.function_pairs(mut a, function) catch { e => fail .Value(e) } ?? []
+        if is_counted(a, pairs) { return push_array(mut a, [pair.1 for pair in pairs], strings, mut out)? }
+    }
+    // A model value and a string can have one text. Then the last value stays, in the place of the first.
+    let places: Map<str, u64> = Map.new()
+    let fields: Vec<(str, value.Value)> = []
+    for (argument, result) in pairs {
+        let key = match a.view(argument) {
+            .Str { name } => a.text(name, strings).to_owned()
+            _ => value.print_open(mut a, argument, strings) catch { e => fail .Value(e) }
+        }
+        if places.lookup(key) is .Some(at) {
+            fields[at] = (key, result)
+            continue
+        }
+        places.insert(key.clone(), fields.len())
+        fields.push((key, result))
+    }
+    out.push("{")
+    for i in 0..fields.len() {
+        if i > 0 { out.push(",") }
+        push_json_text(fields[i].0.clone(), mut out)
+        out.push(":")
+        push_json(mut a, fields[i].1, strings, mut out)?
+    }
+    out.push("}")
+}
+
+/// Whether the arguments are 1, 2 and so on.
+priv fn is_counted(a: value.Arena, pairs: [(value.Value, value.Value)]) -> bool {
+    for i in 0..pairs.len() {
+        let .Int { value: number } = a.view(pairs[i].0) else { return false }
+        if number.to_i64() != i.to_i64() + 1 { return false }
+    }
+    true
+}
+
+/// A JSON string as the library of TLC writes it.
+priv fn push_json_text(text: str, mut out: str) {
+    out.push("\"")
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let (escape, width) = escape_at(text, at)
+        if escape != "" {
+            out.push(text[from..at])
+            out.push(escape)
+            from = at + width
+        }
+        at += width
+    }
+    out.push(text[from..])
+    out.push("\"")
+}
+
+/// What stands for the character at `at`, or nothing if it stays as it is, and how many bytes to go on.
+priv fn escape_at(text: str, at: u64) -> (str, u64) {
+    let byte = text.byte(at)
+    match byte {
+        '"' => ("\\\"", 1)
+        '\\' => ("\\\\", 1)
+        '\t' => ("\\t", 1)
+        '\n' => ("\\n", 1)
+        '\r' => ("\\r", 1)
+        8 => ("\\b", 1)
+        12 => ("\\f", 1)
+        0xe2 if text[at..].starts_with("\u{2028}") => ("\\u2028", 3)
+        0xe2 if text[at..].starts_with("\u{2029}") => ("\\u2029", 3)
+        _ => {
+            if byte < 32 {
+                let digits = "0123456789abcdef"
+                let low = (byte % 16).to_u64()
+                return ("\\u00${if byte < 16 { "0" } else { "1" }}${digits[low..low + 1]}", 1)
+            }
+            // The other bytes of a character come right after its first one.
+            ("", if byte < 0x80 { 1 } else if byte < 0xe0 { 2 } else if byte < 0xf0 { 3 } else { 4 })
+        }
+    }
+}
+
+/// The value that TLC makes of a JSON text: an array becomes a tuple, and an object a record. `number` is that of
+/// `store.decode`.
+///
+/// It fails for `null` and for every number that is no integer of TLA+. Unlike the library of TLC, it takes only
+/// what the standard calls JSON.
+pub fn from_json(
+    mut a: value.Arena
+    strings: value.Strings
+    bytes: [u8]
+    number: |str| -> u32
+) -> value.Value fails { Unreadable } {
+    let documents = std.json.Cursor.new(bytes)
+    let first = documents.next_doc() catch { e => fail bad_json(e) }
+    let .Some(only) = first else { fail Unreadable { place: "byte 0", reason: "there is no JSON value" } }
+    let other = documents.next_doc() catch { e => fail bad_json(e) }
+    if other.is_some() { fail Unreadable { place: "the end", reason: "there is more after the JSON value" } }
+    read_json(mut a, strings, only, "$$", 0, number)?
+}
+
+priv fn bad_json(e: std.json.Bad) -> Unreadable {
+    Unreadable { place: "byte ${e.at}", reason: "this is not JSON, because ${e.expected} was expected" }
+}
+
+priv fn read_json(
+    mut a: value.Arena
+    strings: value.Strings
+    from: std.json.Cursor
+    path: str
+    depth: u64
+    number: |str| -> u32
+) -> value.Value fails { Unreadable } {
+    let place = path.clone()
+    if depth > MAX_DEPTH { fail Unreadable { place, reason: "values are nested more than $MAX_DEPTH levels deep" } }
+    a.enter(JSON_COST) catch { _ => fail Unreadable { place, reason: "values are nested too deeply" } }
+    defer a.leave(JSON_COST)
+    match from.kind() catch { e => fail bad_json(e) } {
+        .Null => fail Unreadable { place, reason: "TLA+ has no value for null" }
+        .Bool => a.bool(from.as_bool() catch { e => fail bad_json(e) })
+        .Number => {
+            let text = std.text.from_utf8_lossy(from.raw() catch { e => fail bad_json(e) }).trim()
+            let .Some(whole) = integer_of(text) else {
+                fail Unreadable { place, reason: "expected a 32-bit integer JSON number, but found $text" }
+            }
+            a.int(whole)
+        }
+        .Str => a.string(name_of(mut a, strings, from.as_str() catch { e => fail bad_json(e) }, number))
+        .Array => {
+            let items: Vec<value.Value> = []
+            let rest = from
+            while true {
+                let .Some(item) = rest.next_elem() catch { e => fail bad_json(e) } else { break }
+                items.push(read_json(mut a, strings, item, "$path[${items.len()}]", depth + 1, number)?)
+            }
+            a.tuple(items)
+        }
+        .Object => {
+            // The last value counts if a key comes twice.
+            let places: Map<str, u64> = Map.new()
+            let fields: Vec<(value.Name, value.Value)> = []
+            let rest = from
+            while true {
+                let .Some(field) = rest.next_field() catch { e => fail bad_json(e) } else { break }
+                let key = key_text(field.key_raw, path)?
+                let held = read_json(mut a, strings, field.value, "$path.$key", depth + 1, number)?
+                if places.lookup(key) is .Some(index) {
+                    fields[index] = (fields[index].0, held)
+                    continue
+                }
+                places.insert(key.clone(), fields.len())
+                fields.push((name_of(mut a, strings, key, number), held))
+            }
+            a.record(fields)
+        }
+    }
+}
+
+priv fn key_text(raw: [u8], path: str) -> str fails { Unreadable } {
+    let quoted = std.bytes.Bytes.new()
+    quoted.push_byte('"')
+    quoted.push_bytes(raw)
+    quoted.push_byte('"')
+    let start: u64 = 0
+    std.json.get_str(quoted.view_of(), mut start) catch {
+        _ => fail Unreadable { place: path.clone(), reason: "a key is not a string" }
+    }
+}
+
+/// The number if the text has only digits after an optional sign, and is a number of TLC.
+priv fn integer_of(text: str) -> Option<i32> {
+    let digits = if text.starts_with("-") { text[1..] } else { text[0..] }
+    if digits.is_empty() || digits.len() > 10 { return .None }
+    let result: i64 = 0
+    for i in 0..digits.len() {
+        let byte = digits.byte(i)
+        if byte < '0' || byte > '9' { return .None }
+        result = result * 10 + (byte - '0').to_i64()
+    }
+    if text.starts_with("-") { result = -result }
+    if result < std.i32.MIN.to_i64() || result > std.i32.MAX.to_i64() { return .None }
+    .Some(result.to_i32())
+}
+
+priv fn name_of(mut a: value.Arena, strings: value.Strings, text: str, number: |str| -> u32) -> value.Name {
+    if strings.find(text) is .Some(known) { known } else { a.late_name(number(text), text) }
+}

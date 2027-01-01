@@ -1,0 +1,158 @@
+namespace sema
+
+/// What a load adds to the root module. The text of the root stays as it is, and so do all places in it.
+pub struct Extra {
+    /// Modules to read too, after those that the root extends. The root does not see their names.
+    pub modules: Vec<str>
+    pub formulas: Vec<Extra.Formula>
+}
+
+/// An expression that can use every name that a module gets with `EXTENDS Root`.
+@derive(Eq)
+pub struct Extra.Formula {
+    /// Names the formula in messages, as the path of its file and the name of its module.
+    pub label: str
+    pub text: str
+}
+
+pub const NO_EXTRA: Extra = Extra { modules: [], formulas: [] }
+
+/// The name of the definition in the module around a formula.
+priv const FORMULA_NAME: str = "__seirei_extra_formula"
+
+/// The lines that come before a formula in its module.
+priv const LINES_BEFORE: u64 = 3
+
+/// Like `load`, and reads `extra` after the root. `Spec.extra` has the definition of each formula.
+///
+/// A formula that is only the name of a definition of the root is that definition. Every other one is at most an
+/// action. A mistake in the specification comes before one in a formula.
+pub fn load_with(root: str, library: [str], extra: Extra) -> Spec needs { std.sys.Fs } fails { Error } {
+    load_and_check(root, library, extra)?.0.spec
+}
+
+priv struct ParsedFormula {
+    priv formula: Extra.Formula
+    /// An error waits until the specification has no mistake.
+    priv file: Result<File, Error>
+}
+
+priv fn parse_formulas(extra: Extra, root: str) -> Vec<ParsedFormula> {
+    [ParsedFormula { formula: formula.clone(), file: try parse_formula(formula, root) } for formula in extra.formulas]
+}
+
+/// The module `EXTENDS root` with one definition, for the formula. The formula starts at the beginning of a line, so
+/// its columns are right, and its lines are corrected afterwards.
+priv fn parse_formula(formula: Extra.Formula, root: str) -> File fails { Error } {
+    let text = "---- MODULE $FORMULA_NAME ----\nEXTENDS $root\n$FORMULA_NAME ==\n${formula.text}\n"
+    let source = std.bytes.of_str("$text====")
+    let ast = syntax.parse(source) catch {
+        error => {
+            let shifted = syntax.ParseError { position: formula_position(error.position), ..error }
+            let location = syntax.Location { span: shifted.span, position: shifted.position }
+            fail Error { kind: .Syntax(shifted), path: formula.label.clone(), location: .Some(location) }
+        }
+    }
+    if !holds_one_expression(ast, source.len()) {
+        fail Error { kind: .NotOneExpression, path: formula.label.clone(), location: .None }
+    }
+    move_lines(mut ast)
+    File { name: formula.label.clone(), path: formula.label.clone(), bundled: false, source: source.clone(), ast }
+}
+
+/// Whether the text of a formula did not end its definition or its module, and add something of its own.
+priv fn holds_one_expression(ast: syntax.Ast, length: u64) -> bool {
+    let module = ast.nodes.modules[ast.root.index.to_u64()]
+    if ast.locations.modules[ast.root.index.to_u64()].span.end != length { return false }
+    if module.units.count != 1 || module.extends.count != 1 { return false }
+    for unit in ast.nodes.units.items(module.units) {
+        let .Definition(id) = unit else { return false }
+        return ast.nodes.definitions[id.index.to_u64()].kind is .Operator { .. }
+    }
+    false
+}
+
+priv fn formula_position(at: syntax.Position) -> syntax.Position {
+    syntax.Position { line: if at.line > LINES_BEFORE { at.line - LINES_BEFORE } else { 1 }, ..at }
+}
+
+priv fn moved_tokens(tokens: [syntax.Token]) -> Vec<syntax.Token> {
+    [syntax.Token { position: formula_position(token.position), ..token } for token in tokens]
+}
+
+priv fn move_lines(mut ast: syntax.Ast) {
+    for i in 0..ast.locations.names.len() { ast.locations.names[i].position = formula_position(ast.locations.names[i].position) }
+    for i in 0..ast.locations.exprs.len() { ast.locations.exprs[i].position = formula_position(ast.locations.exprs[i].position) }
+    for i in 0..ast.locations.modules.len() { ast.locations.modules[i].position = formula_position(ast.locations.modules[i].position) }
+    for i in 0..ast.locations.definitions.len() { ast.locations.definitions[i].position = formula_position(ast.locations.definitions[i].position) }
+    for i in 0..ast.locations.steps.len() { ast.locations.steps[i].position = formula_position(ast.locations.steps[i].position) }
+    for i in 0..ast.locations.units.len() { ast.locations.units[i].position = formula_position(ast.locations.units[i].position) }
+}
+
+/// The modules to read for `extra`: those that it lists, and those that the formulas instantiate.
+priv fn modules_of(extra: Extra, formulas: [ParsedFormula]) -> Vec<str> {
+    let names = extra.modules.clone()
+    for one in formulas {
+        if one.file is .Ok(file) {
+            for definition in file.ast.nodes.definitions {
+                if definition.kind is .Instance { instance, .. } { names.push(identifier(file.ast, instance.module)) }
+            }
+        }
+    }
+    let found: Vec<str> = []
+    for name in names { if !found.contains(name) { found.push(name.clone()) } }
+    found
+}
+
+/// The definition of the root that the text of a formula names.
+priv fn definition_in_root(spec: Spec, text: str) -> Option<Definition.Id> {
+    let .Some(entry) = spec.modules[spec.root.index.to_u64()].scope.names.lookup(text) else { return .None }
+    let .Symbol(.Definition(id)) = entry.named else { return .None }
+    if spec.definitions[id.index.to_u64()].kind == .Operator { .Some(id) } else { .None }
+}
+
+/// Whether the module is the one around a formula of `Extra`.
+pub fn Spec.is_extra(spec: Spec, id: Module.Id) -> bool {
+    id.index > spec.root.index && spec.modules[id.index.to_u64()].outer.is_none()
+}
+
+/// Resolves the formulas, whose modules come after all others.
+priv fn resolve_formulas(
+    mut files: Vec<File>
+    formulas: [ParsedFormula]
+    move given: Builder
+    mut c: Checker
+    finished: Map<str, Module.Id>
+) -> Builder fails { Error } {
+    let b = given
+    for one in formulas {
+        if definition_in_root(b.spec, one.formula.text) is .Some(id) {
+            b.spec.extra.push(id)
+            continue
+        }
+        let file = match one.file {
+            .Ok(parsed) => parsed.clone()
+            .Err(error) => fail error.clone()
+        }
+        let tokens = (try syntax.lex(file.source)).ok() ?? syntax.Lexed { tokens: [], trivia: [] }
+        b.paths.push(file.path.clone())
+        let (builder, id) = resolve_file(file, files.len(), moved_tokens(tokens.tokens), move b, mut c, finished)?
+        b = builder
+        files.push(file)
+        refuse_postponed(mut b)?
+        let definitions = b.spec.modules[id.index.to_u64()].definitions
+        b.spec.extra.push(definitions[definitions.len() - 1])
+    }
+    b
+}
+
+/// Refuses a formula about a whole behavior. The levels have to be published.
+priv fn refuse_temporal_formulas(spec: Spec, formulas: [ParsedFormula]) fails { Error } {
+    for i in 0..formulas.len() {
+        let id = spec.extra[i]
+        if definition_in_root(spec, formulas[i].formula.text).is_some() { continue }
+        let level = spec.levels_of(id).level
+        if level <= .Action { continue }
+        fail Error { kind: .FormulaLevel { level }, path: formulas[i].formula.label.clone(), location: .None }
+    }
+}

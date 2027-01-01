@@ -53,7 +53,13 @@ priv fn show(
 ) needs { value.Predicates, World } fails { value.Error } {
     let copies = [a.copy_deeply(v)? for v in values]
     for copy in copies { value.sort_deeply(mut a, copy)? }
-    let texts = [value.wrap(value.print_strictly(mut a, copy, p.strings)?, value.DEFAULT_WIDTH) for copy in copies]
+    // TLC gives its pretty printer the line break too when `PrintT` goes to a file, and then it changes nothing.
+    let wraps = copies.len() != 1 || !World.keeps_lines_long()
+    let texts: Vec<str> = []
+    for copy in copies {
+        let text = value.print_strictly(mut a, copy, p.strings)?
+        texts.push(if wraps { value.wrap(text, value.DEFAULT_WIDTH) } else { text })
+    }
     World.print(std.text.join(texts, "  ")) catch {
         std.sys.IoError { kind, .. } => fail m.refuse(.NotPrinted { reason: std.sys.IoKind.message(kind) })
     }

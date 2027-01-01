@@ -38,6 +38,24 @@ An invariant or a constraint that is the constant `TRUE` is left out. Every othe
 
 Each list keeps the order of the text. `warnings` has what probably is a mistake, such as a value for a name that does not exist.
 
+## What a command line adds
+
+`bind_with` adds invariants and postconditions that no configuration names, for the options `-inv`, `-invlevel` and `-postCondition` of TLC:
+
+```blood
+let extra = model.Extra { invariants: [.Formula("x < 3"), .BelowLevel(10)], postconditions: [("Checks", "Done")] }
+let spec = sema.load_with("specs/Root.tla", [], extra.sources())?
+let bound = model.bind_with(move spec, settings, extra)?
+```
+
+- The invariants come after those of the configuration, and the postconditions before. That is TLC's order.
+- `.BelowLevel(n)` is `TLCGet("level") < n`.
+- A postcondition is a module and an operator in it. The operator can be `LOCAL`. The constants of the module need no value until something reads them.
+- An extra invariant can have any level and can be constant. `x'` has no value in a state, so a run fails with 75 when it evaluates that.
+- A formula that is the name of a definition has the text of that definition, also if the configuration replaces it. Inside a longer formula the replacement counts.
+
+`Model.model_values` lists the model values in the order in which TLC numbers them. Its binary format has only the numbers.
+
 ## Constants and replacements
 
 | Line | Effect |
@@ -80,6 +98,10 @@ Two levels decide, as in TLC. SANY's level of a definition, from `spec.levels`, 
 | A subscript through instances, operators or definitions that have no end | The warning can be 2139, 2140 or none for the same kind of text | One rule: a warning for each variable that is not in a tuple of the subscript |
 | `\A n \in {m \in S : m > 1}`, where `S` holds model values | It crashes with status 255 | The formula stays as it is, and fails when it is evaluated |
 | `SYMMETRY S`, where `eval` does not have an operator in `S` yet | It evaluates `S` | Accepted with a warning |
+| The name of a formula from `-inv` | `__DebuggerExpr__` and the time of day | Its text. For `-invlevel 3` it is `TLCGet("level") < 3`. |
+| `-inv Op` or `-postCondition M!Op`, where `Op` has parameters | It runs, and fails when it evaluates a parameter | An error before the run, with the status that TLC ends with: 75 or 10 |
+| `-postCondition M!Op`, where `M` has no `Op` | It explores every state, and then ends with 255 | An error with 255 before the run |
+| A mistake in a formula from `-inv` together with one in the configuration | The one in the configuration, with 151 | The one in the formula, with 150 |
 
 The differences of the [parser of configurations](../config/README.md), of [sema](../sema/README.md#differences-from-sany) and of [eval](../eval/README.md#differences-from-tlc) apply too. Where TLC uses an operator that `eval` does not have yet, `bind` leaves the definition as it is, and `check_assumptions` fails with `Unsupported` and status 255.
 

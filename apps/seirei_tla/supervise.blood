@@ -1,0 +1,217 @@
+namespace seirei_tla
+
+// A trap ends a BLOOD program on the spot, and so does a signal such as the one for a stack overflow. No code of the
+// program runs after that. So every command runs in a child process, and its parent reports how the child ended.
+
+/// The first argument of a child. The second one is the stamp of the run, and the rest are the words of the user.
+priv const CHILD: str = "--supervised-child"
+
+/// The status of a program that ends by a trap.
+priv const TRAP: u8 = 101
+
+priv const INTERNAL_ERROR: u8 = 255
+
+/// How often the parent looks for signals, in nanoseconds.
+priv const TICK: u64 = 50000000
+
+/// What the parent has to know about the command.
+priv struct Plan {
+    /// `.None` for a command that has only one format.
+    priv format: Option<Format>
+    priv module: str
+    /// The folder with states, which the child removes unless it breaks down.
+    priv folder: Option<str>
+}
+
+priv fn plan_of(args: [str], stamp: str) -> Plan needs { std.sys.Env } {
+    if args.is_empty() || args[0] != "check" { return Plan { format: .None, module: "", folder: .None } }
+    match try read_arguments(args[1..]) {
+        .Ok(.Check(options)) => {
+            Plan { format: .Some(options.format), module: options.module.clone(), folder: .Some(states_folder(options, stamp)) }
+        }
+        .Ok(.Help(_)) => Plan { format: .Some(.Text), module: "", folder: .None }
+        .Err(misuse) => Plan { format: .Some(misuse.format), module: "", folder: .None }
+    }
+}
+
+/// How a child ended.
+@derive(Copy, Eq)
+priv enum End {
+    /// On its own, with this status.
+    Exited(u8)
+    /// By a signal that the parent got and passed on.
+    Interrupted(u8)
+    Trapped
+    Killed(u8)
+    Lost
+}
+
+priv fn end_of(exit: std.sys.Exit, passed_on: [i32]) -> End {
+    match exit {
+        .Code { code } => if code == TRAP { .Trapped } else { .Exited(code) }
+        .Signal { number } => {
+            if std.slice.any(passed_on, { signal => signal == number.to_i32() }) { .Interrupted(number) } else { .Killed(number) }
+        }
+        .Unknown => .Lost
+    }
+}
+
+/// Runs the command in a child process, and gives the exit status.
+priv fn supervise(
+    args: [str]
+) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+    let stamp = "${std.time.wall_ns()}-${std.sys.Process.pid()}"
+    let words: Vec<str> = [CHILD.clone(), stamp.clone()]
+    for word in args { words.push(word.clone()) }
+    let command = std.sys.Command { args: words, ..std.sys.command(std.sys.Process.self_path()?) }
+    watch(command, plan_of(args, stamp))?
+}
+
+priv fn watch(
+    command: std.sys.Command
+    plan: Plan
+) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+    let started = std.time.wall_ns()
+    let is_json = plan.format == .Some(.Json)
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup, .Quit])?
+    let run = try run_child(command, is_json, signals)
+    std.sys.Signals.close(move signals)?
+    let ChildRun { end, out, err } = (move run)?
+    if end is .Exited(status) {
+        if is_json { std.sys.Stdio.write_out(out)? }
+        return status
+    }
+    if plan.folder is .Some(folder) { remove_states(folder) }
+    if end is .Interrupted(number) {
+        // So that a shell sees what it would see without a child.
+        if (try std.sys.Process.kill(std.sys.Process.pid().to_u64(), number.to_i32())) is .Err(_) { return INTERNAL_ERROR }
+        return 128 + number
+    }
+    let text = breakdown_text(end, err)
+    match plan.format {
+        .None => std.sys.Stdio.eprintln(text)
+        .Some(.Text) => std.sys.Stdio.write_out("Error: $text\n")?
+        .Some(.Tool) => {
+            write_message(check.GENERAL, 1, text)?
+            write_message(FINISHED, 0, "Finished in ${elapsed_ms(started)}ms at (${now()})")?
+        }
+        // The child writes its document in the end, and it did not get there.
+        .Some(.Json) => write_document(failed_document(plan.module, INTERNAL_ERROR, check.GENERAL, [text]))?
+    }
+    INTERNAL_ERROR
+}
+
+priv struct ChildRun {
+    priv end: End
+    /// Only if it was captured.
+    priv out: str
+    /// The last lines of the error output.
+    priv err: str
+}
+
+/// Passes on the error output of the child, and the signals to it, until it ends.
+priv fn run_child(
+    command: std.sys.Command
+    captures: bool
+    signals: std.sys.SignalWatcher
+) -> ChildRun needs { std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
+        // Nothing here reads the input. The child reads the end of this pipe when its parent is gone.
+        stdin: .Pipe, stdout: if captures { .Capture } else { .Inherit }, stderr: .Capture, own_group: false, reset_sigpipe: false
+    })?
+    let passed_on: Vec<i32> = []
+    let tail = std.bytes.Bytes.new()
+    let is_open = true
+    let exit: Option<std.sys.Exit> = .None
+    while exit.is_none() {
+        if is_open {
+            let chunk = std.bytes.Bytes.new()
+            match try child.read_stderr_within(mut chunk, TICK) {
+                .Ok(0) => is_open = false
+                .Ok(_) => {
+                    keep_tail(mut tail, chunk.view_of())
+                    // Without a reader the child goes on, as it does when it writes there itself.
+                    if (try std.sys.Stdio.write_err_bytes(chunk.view_of())) is .Err(_) { continue }
+                }
+                .Err(error) => if error.kind != .TimedOut { is_open = false }
+            }
+        } else {
+            exit = child.wait_within(TICK) catch { error => if error.kind == .TimedOut { .None } else { .Some(.Unknown) } }
+        }
+        loop {
+            let arrived = std.sys.Signals.try_recv(signals) ?? .None
+            let .Some(signal) = arrived else { break }
+            passed_on.push(signal.number())
+            // It fails if the child is gone, which the next round finds out.
+            if (try std.sys.Process.kill(child.pid().to_u64(), signal.number())) is .Err(_) { break }
+        }
+    }
+    let output = child.close()?
+    ChildRun { end: end_of(exit ?? .Unknown, passed_on), out: output.stdout, err: std.text.from_utf8_lossy(tail.view_of()) }
+}
+
+priv const TAIL: u64 = 2048
+
+priv fn keep_tail(mut tail: std.bytes.Bytes, chunk: [u8]) {
+    tail.push_bytes(chunk)
+    if tail.len() <= 2 * TAIL { return }
+    let rest = tail.view_of()[tail.len() - TAIL..].to_vec()
+    tail.clear()
+    tail.push_bytes(rest)
+}
+
+priv fn breakdown_text(end: End, err: str) -> str {
+    let reason = match end {
+        .Trapped => {
+            let found = ""
+            for line in err.lines() { if line.starts_with("blood trap: ") { found = line["blood trap: ".len()..].trim() } }
+            if found == "" { "a trap" } else { "the trap $found" }
+        }
+        .Killed(number) => "the signal $number${signal_hint(number)}"
+        _ => "an unknown cause"
+    }
+    "This is an internal error of seirei-tla, and not a mistake in the specification. It was stopped by $reason.\nThere is no verdict. Please report this at https://github.com/seirei-app/seirei-tla/issues."
+}
+
+priv fn signal_hint(number: u8) -> str {
+    match number {
+        9 => ", which the system also sends when the memory is full"
+        11 => ", which comes from a stack overflow or a wrong memory access"
+        _ => ""
+    }
+}
+
+/// Nobody can use the states of a run that broke down. After the new name, nothing that still runs can add files.
+priv fn remove_states(folder: str) needs { std.sys.Fs } {
+    let gone = "$folder.gone"
+    let renamed = try std.sys.Fs.rename(folder, gone)
+    if renamed is .Ok(_) && (try std.sys.Fs.remove_tree(gone)) is .Err(_) { return }
+}
+
+/// Runs the command in the child. It never returns, because the watcher never ends before its parent.
+priv fn run_supervised(
+    args: [str]
+) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let stamp = if args.is_empty() { "" } else { args[0].clone() }
+    let words = if args.is_empty() { [] } else { args[1..].to_vec() }
+    let folder = plan_of(words, stamp).folder ?? ""
+    scope {
+        let watcher = fork { end_with_parent(folder) }
+        let status = run(words, stamp)
+        std.sys.Process.exit(status)
+        watcher.cancel()
+        status
+    }
+}
+
+/// Waits until the parent is gone, and ends this process then, so that nothing runs on without an owner.
+priv fn end_with_parent(folder: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let ignored = std.bytes.Bytes.new()
+    loop {
+        ignored.clear()
+        let count = std.sys.Stdio.read_in(mut ignored) ?? 0
+        if count == 0 { break }
+    }
+    if folder != "" { remove_states(folder) }
+    std.sys.Process.exit(INTERNAL_ERROR)
+}

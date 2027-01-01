@@ -38,6 +38,9 @@ pub struct Search {
     /// How many bindings there were before the search, and when it gave its last state.
     priv first_binding: u32
     priv last_binding: u32
+    /// See `keep_rejected`.
+    priv keeps_rejected: bool
+    priv rejected: Vec<(value.Value, sema.Place)>
 }
 
 /// The index of a goal or an entry plus one, or 0 for none.
@@ -128,7 +131,8 @@ priv fn new_search(
     Search {
         phase, machine, draft, frames_below, goals: [], choices: [], wheels: [], elements: [], middles: [], entries: []
         step: .Done, at: END, action: .None
-        first_binding: a.binding_count(), last_binding: a.binding_count()
+        first_binding: a.binding_count(), last_binding: a.binding_count(), keeps_rejected: false
+        rejected: []
     }
 }
 
@@ -162,6 +166,15 @@ pub fn initial_states(program: Program, mut a: value.Arena, init: [Root]) -> Sea
     // TLC looks into the first one even if there is nothing to assign.
     if next != END { s.step = .Expand(s.goals[s.goals.len() - 1]) }
     s
+}
+
+/// Keeps each complete state that the search gives up because something after the last assignment is false.
+pub fn Search.keep_rejected(mut s: Search) { s.keeps_rejected = true }
+
+/// The states that the search gave up since the last call, with the place of what is false in each. There are none without
+/// `keep_rejected`.
+pub fn Search.take_rejected(mut s: Search) -> Vec<(value.Value, sema.Place)> {
+    std.mem.take(mut s.rejected)
 }
 
 /// The next state, or none at the end. After an error there is no other state, unless the error is `Incomplete`.
@@ -239,7 +252,9 @@ priv fn take_step(
             let is_assigned = s.phase != .Enabled && s.machine.draft.missing == 0
             if !is_assigned || goal.kind != .Holds { return .Expand(goal) }
             s.at = goal.entry
-            settle_by_value(p, mut a, mut s, goal)?
+            let after = settle_by_value(p, mut a, mut s, goal)?
+            if after is .Retry && s.keeps_rejected { s.rejected.push((s.machine.draft.freeze(p, mut a), place_at(p, goal.code))) }
+            after
         }
         .Retry => retry(p, mut a, mut s)?
         .Done => .Done

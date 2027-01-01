@@ -1,0 +1,44 @@
+namespace model
+
+priv const OTHER: str = "EXTENDS TLC\nCONSTANT K\nFine == TRUE\nLOCAL Hidden == TRUE\nArg(a) == a\nLate == K = 1"
+
+/// Binds the counter of `support_tests.blood` with `extra`, and shows its invariants and postconditions or the error.
+fn bound_extra(definitions: str, settings: str, extra: Extra) -> str fails { Broken } {
+    provide { std.sys.MemFs, Quiet } {
+        let _ = load_modules([("M", "$COUNTER$definitions"), ("Other", OTHER.clone())])?
+        let spec = sema.load_with("/spec/M.tla", [], extra.sources()) catch { e => return "${e.exit_status()} $e" }
+        let parsed = config.parse(std.bytes.of_str("INIT Init\nNEXT Next\n$settings")) catch { e => fail Broken { reason: "config: $e" } }
+        let model = bind_with(move spec, parsed, extra) catch { e => return "${e.exit_status()} $e" }
+        let invariants = [one.name.clone() for one in model.invariants]
+        "${std.text.join(invariants, "; ")} | ${std.text.join([part.name.clone() for part in model.postconditions], "; ")}"
+    }
+}
+
+fn formulas(texts: [str]) -> Extra { Extra { invariants: [.Formula(text.clone()) for text in texts], postconditions: [] } }
+
+fn posts(names: [str]) -> Extra {
+    Extra { invariants: [], postconditions: [("Other", name.clone()) for name in names] }
+}
+
+test "extra invariants come after those of the configuration, and keep their text as their name" {
+    let extra = Extra { invariants: [.Formula("x <\n  3"), .BelowLevel(4), .Formula("Small")], postconditions: [] }
+    assert bound_extra("", "INVARIANT Small\n", extra)? == "Small; x < 3; TLCGet(\"level\") < 4; Small | "
+}
+
+test "extra postconditions come before those of the configuration" {
+    assert bound_extra("Post == 1 = 1 \\/ x = 1", "", posts(["Fine", "Hidden", "Late"]))? == " | Fine; Hidden; Late"
+    assert bound_extra("LOCAL INSTANCE TLC\nPost == TLCGet(\"level\") = 0", "POSTCONDITION Post\n", posts(["Fine"]))? == " | Fine; Post"
+}
+
+test "a formula that cannot be used fails with the status of TLC" {
+    assert bound_extra("", "", formulas(["y < 2"]))? == "150 -inv y < 2:1:1: `y` is not defined"
+    assert bound_extra("Arg(a) == a", "", formulas(["Arg"]))? == "75 the invariant `Arg` needs arguments"
+    assert bound_extra("", "", posts(["Arg"]))? == "10 the postcondition `Other!Arg` needs arguments"
+    assert bound_extra("", "", posts(["Nope"]))? == "255 the module `Other` has no operator `Nope` for a postcondition"
+    let missing = Extra { invariants: [], postconditions: [("Nope", "Op")] }
+    assert bound_extra("", "", missing)? == "150 /spec/M.tla: cannot find module `Nope`"
+}
+
+test "a mistake in the configuration comes before one of an extra postcondition" {
+    assert bound_extra("", "INVARIANT Unknown\n", posts(["Nope"]))?.starts_with("151 ")
+}

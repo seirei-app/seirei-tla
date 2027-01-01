@@ -61,6 +61,7 @@ priv struct Described {
 /// The world of a search: the given one, which also knows the facts.
 layer Facts(move about: About, move strings: value.Strings): eval.World needs { Board, eval.World } {
     fn print(text: str) fails { std.sys.IoError } { eval.World.print(text)? }
+    fn keeps_lines_long() -> bool { eval.World.keeps_lines_long() }
     fn seconds() -> i64 { eval.World.seconds() }
     fn number(text: str) -> u32 { eval.World.number(text) }
     fn stop() { eval.World.stop() }

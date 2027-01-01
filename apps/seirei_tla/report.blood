@@ -5,49 +5,120 @@
 namespace seirei_tla
 
 /// Writes the messages that TLC writes with `-tool`, for programs that read those.
-layer Messages(started: i64): check.Listener needs { std.sys.Clock, std.sys.Stdio } {
-    fn report(event: check.Event) fails { std.sys.IoError } {
-        match event {
-            .ComputingInitial => write_message(2189, 0, "Computing initial states...")?
-            .InitialProgress { count } => write_message(2269, 0, "Computed $count initial states...")?
-            .InitialDone { generated, distinct } => {
-                let code: u32 = if generated == distinct { 2190 } else { 2191 }
-                write_message(code, 0, "${initial_text(generated, distinct)} at ${now()}.")?
+layer Messages(started: i64): Output needs { std.sys.Clock, std.sys.Stdio } {
+    fn say(notice: Notice) fails { std.sys.IoError } {
+        let code = code_of(notice) ?? 0
+        match notice {
+            .Started => write_message(code, 0, "Starting... (${now()})")?
+            .ParserStarts => write_message(code, 0, "Starting SANY...")?
+            // The parser of TLC does not put its own messages between marks.
+            .Stale { module, tlc_text, is_error, .. } => {
+                let title = if is_error { "Warning treated as error: In module" } else { "In module" }
+                std.sys.Stdio.write_out("Warnings (1) during syntax parsing of $module:\n\n$title $module\n\n$tlc_text\n\n")?
             }
-            .Progress(counts) => write_message(2200, 0, progress_text(counts, started))?
+            .ParserEnds => write_message(code, 0, "SANY finished.")?
+            .Malformed { text } => {
+                write_message(code, 1, "Parsing or semantic analysis failed.")?
+                std.sys.Stdio.eprintln(text)
+            }
+            .Warning { code: known, text, tlc_text } => {
+                if known is .Some(code) { write_message(code, 3, tlc_text)? } else { std.sys.Stdio.eprintln(text) }
+            }
             .Problem { code, text } => write_message(code, 1, text)?
-            .BehaviorStarts => write_message(2121, 1, BEHAVIOR)?
-            .BehaviorState { number, action, state } => write_message(2217, 4, "$number: $action\n$state")?
-            .LostState { state } => write_message(2216, 4, ":\n$state")?
-            .Success(collisions) => write_message(2193, 0, success_text(collisions))?
-            .OutDegree(degrees) => write_message(2268, 0, degrees_text(degrees))?
-            .Finished(counts) => {
-                write_message(2200, 0, progress_text(counts, started))?
-                write_message(2199, 0, counts_text(counts))?
-                write_message(2194, 0, depth_text(counts))?
+            .Search(event) => write_event(code, event, started)?
+            .LastProgress(counts) => write_message(code, 0, progress_text(counts, started))?
+            .Totals(counts) => write_message(code, 0, counts_text(counts))?
+            .Depth(counts) => write_message(code, 0, depth_text(counts))?
+            .Printed(text) => std.sys.Stdio.write_out("$text\n")?
+            .Finished(ending) => {
+                if !ending.is_quiet { write_message(code, 0, "Finished in ${elapsed_ms(started)}ms at (${now()})")? }
+                if trace_spec_text_of(ending.trace_spec) is .Some(text) {
+                    write_message(if ending.trace_spec is .Written(_) { TRACE_SPEC_WRITTEN } else { TRACE_SPEC_FAILED }, 0, text)?
+                }
             }
         }
     }
 }
 
+priv fn write_event(code: u32, event: check.Event, started: i64) needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    match event {
+        .ComputingInitial => write_message(code, 0, "Computing initial states...")?
+        .InitialProgress { count } => write_message(code, 0, "Computed $count initial states...")?
+        .InitialDone { generated, distinct } => write_message(code, 0, "${initial_text(generated, distinct)} at ${now()}.")?
+        .Progress(counts) => write_message(code, 0, progress_text(counts, started))?
+        .Problem { text, .. } => write_message(code, 1, text)?
+        .BehaviorStarts => write_message(code, 1, BEHAVIOR)?
+        .BehaviorState { number, action, state } => write_message(code, 4, "$number: $action\n$state")?
+        .LostState { state } => write_message(code, 4, ":\n$state")?
+        .Success(collisions) => write_message(code, 0, success_text(collisions))?
+        .OutDegree(degrees) => write_message(code, 0, degrees_text(degrees))?
+        .Finished(_) => {}
+    }
+}
+
 /// Writes the same for people.
-layer Lines: check.Listener needs { std.sys.Stdio } {
-    fn report(event: check.Event) fails { std.sys.IoError } {
-        let text = match event {
-            .ComputingInitial => "Computing initial states..."
-            .InitialProgress { count } => "Computed $count initial states..."
-            .InitialDone { generated, distinct } => "${initial_text(generated, distinct)}."
-            .Progress(counts) => "Progress(${counts.depth}): ${counts_text(counts)}"
+layer Lines: Output needs { std.sys.Stdio } {
+    fn say(notice: Notice) fails { std.sys.IoError } {
+        let text = match notice {
+            .Started | .ParserStarts | .ParserEnds | .LastProgress(_) => return
+            .Stale { path, text, is_error, .. } => {
+                std.sys.Stdio.eprintln(if is_error { "$path: error: $text" } else { "$path: warning: $text" })
+                return
+            }
+            .Warning { text, .. } | .Malformed { text } => {
+                std.sys.Stdio.eprintln(text)
+                return
+            }
             .Problem { text, .. } => "Error: $text"
-            .BehaviorStarts => BEHAVIOR.clone()
-            .BehaviorState { number, action, state } => "State $number: $action\n$state"
-            .LostState { state } => "The last state is this one, by an unknown action:\n$state"
-            .Success(collisions) => success_text(collisions)
-            .OutDegree(degrees) => degrees_text(degrees)
-            .Finished(counts) => "${counts_text(counts)}\n${depth_text(counts)}"
+            .Search(event) => event_text(event)
+            .Totals(counts) => counts_text(counts)
+            .Depth(counts) => depth_text(counts)
+            .Printed(text) => text.clone()
+            .Finished(ending) => {
+                let lines: Vec<str> = []
+                if !ending.is_quiet { lines.push(times_text(ending.times)) }
+                if trace_spec_text_of(ending.trace_spec) is .Some(line) { lines.push(line) }
+                if lines.is_empty() { return }
+                std.text.join(lines, "\n")
+            }
         }
         std.sys.Stdio.write_out("$text\n")?
     }
+}
+
+priv fn trace_spec_text_of(notice: TraceSpecNotice) -> Option<str> {
+    match notice {
+        .Nothing => .None
+        .Written(path) => .Some("Trace exploration spec path: $path")
+        .Failed(reason) => .Some("Failed to generate trace exploration spec; error message: $reason")
+    }
+}
+
+priv fn event_text(event: check.Event) -> str {
+    match event {
+        .ComputingInitial => "Computing initial states..."
+        .InitialProgress { count } => "Computed $count initial states..."
+        .InitialDone { generated, distinct } => "${initial_text(generated, distinct)}."
+        .Progress(counts) => "Progress(${counts.depth}): ${counts_text(counts)}"
+        .Problem { text, .. } => "Error: $text"
+        .BehaviorStarts => BEHAVIOR.clone()
+        .BehaviorState { number, action, state } => "State $number: $action\n$state"
+        .LostState { state } => "The last state is this one, by an unknown action:\n$state"
+        .Success(collisions) => success_text(collisions)
+        .OutDegree(degrees) => degrees_text(degrees)
+        .Finished(counts) => counts_text(counts)
+    }
+}
+
+/// `Finished in 1.204s: parse 0.012s, semantics 0.003s, init 0.001s, search 1.180s, liveness 0.000s, other 0.008s`
+priv fn times_text(t: Times) -> str {
+    "Finished in ${seconds(t.total())}: parse ${seconds(t.parse)}, semantics ${seconds(t.semantics)}, init ${seconds(t.init)}, search ${seconds(t.search)}, liveness ${seconds(t.liveness)}, other ${seconds(t.other)}"
+}
+
+priv fn seconds(nanoseconds: u64) -> str {
+    let milliseconds = nanoseconds / 1000000
+    let rest = "${milliseconds % 1000}"
+    "${milliseconds / 1000}.${std.text.repeat("0", 3 - rest.len())}${rest}s"
 }
 
 priv const BEHAVIOR: str = "The behavior up to this point is:"

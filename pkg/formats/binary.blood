@@ -1,0 +1,357 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/ValueOutputStream.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/ValueInputStream.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/ValueConstants.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnRcdValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/util/UniqueString.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, the kinds of values, write, createFromExternal and readExternal
+// only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace formats
+
+priv const BOOL: u8 = 0
+priv const INT: u8 = 1
+priv const STRING: u8 = 3
+priv const RECORD: u8 = 4
+priv const SET: u8 = 5
+priv const TUPLE: u8 = 7
+priv const FUNCTION: u8 = 9
+priv const MODEL: u8 = 21
+priv const INTERVAL: u8 = 23
+/// The number of something that came before.
+priv const REPEATED: u8 = 26
+
+/// The arguments of a function are an interval, or they are listed. Of those TLC tells whether they are sorted.
+priv const RANGE: u8 = 0
+priv const SORTED: u8 = 1
+priv const UNSORTED: u8 = 2
+
+/// What one level of `push_binary` and of `read_binary` takes of `value.STACK_BUDGET`.
+priv const BINARY_COST: u32 = 1600
+
+/// The most bytes that `from_binary` unpacks.
+priv const MAX_UNPACKED: u64 = 2147483648
+
+priv struct Writer {
+    priv out: std.bytes.Bytes
+    /// TLC counts the strings, records, sets, tuples and functions, and the names of fields.
+    priv count: u32
+    priv values: Map<value.Value, u32>
+    priv fields: Map<str, u32>
+}
+
+/// The bytes that TLC has for a value in a file of its own, compressed with gzip.
+///
+/// The format has a number for each model value: its place among those that TLC met in the configuration, which
+/// `models` lists. TLC sorts the sets, records and functions again when it reads them, so the bytes never say that they
+/// are sorted.
+pub fn to_binary(
+    mut a: value.Arena
+    v: value.Value
+    strings: value.Strings
+    models: [str]
+) -> Vec<u8> needs { value.Predicates } fails { Unwritable } {
+    let w = Writer { out: std.bytes.Bytes.new(), count: 0, values: Map.new(), fields: Map.new() }
+    push_binary(mut a, v, strings, models, mut w)?
+    std.compress.gzip.compress(w.out.view_of())
+}
+
+priv fn push_binary(
+    mut a: value.Arena
+    given: value.Value
+    strings: value.Strings
+    models: [str]
+    mut w: Writer
+) needs { value.Predicates } fails { Unwritable } {
+    a.enter(BINARY_COST) catch { e => fail .Value(e) }
+    defer a.leave(BINARY_COST)
+    let v = value.built(mut a, given) catch { e => fail .Value(e) }
+    match a.view(v) {
+        .Bool { value: answer } => {
+            w.out.push_byte(BOOL)
+            w.out.push_byte(if answer { 1 } else { 0 })
+            return
+        }
+        .Int { value: number } => {
+            w.out.push_byte(INT)
+            w.out.push_u32_be(number.to_u32())
+            return
+        }
+        .Interval { low, high } => {
+            w.out.push_byte(INTERVAL)
+            w.out.push_u32_be(low.to_u32())
+            w.out.push_u32_be(high.to_u32())
+            return
+        }
+        .Model { name } => {
+            let text = a.text(name, strings).to_owned()
+            let .Some(index) = place_in(models, text) else { fail .UnknownModelValue { name: text } }
+            w.out.push_byte(MODEL)
+            w.out.push_u16_be(index.to_u16())
+            return
+        }
+        _ => {}
+    }
+    if w.values.lookup(v) is .Some(known) {
+        w.out.push_byte(REPEATED)
+        push_count(known, mut w.out)
+        return
+    }
+    w.values.insert(v, w.count)
+    w.count += 1
+    match a.view(v) {
+        .Str { name } => {
+            w.out.push_byte(STRING)
+            push_ascii(a.text(name, strings).to_owned(), mut w.out)?
+        }
+        .Set { len } => {
+            w.out.push_byte(SET)
+            push_unsorted(len, mut w.out)
+            for i in 0..len { push_binary(mut a, a.item(v, i), strings, models, mut w)? }
+        }
+        .Tuple { len } => {
+            w.out.push_byte(TUPLE)
+            push_count(len, mut w.out)
+            for i in 0..len { push_binary(mut a, a.item(v, i), strings, models, mut w)? }
+        }
+        .Record { len } => {
+            w.out.push_byte(RECORD)
+            push_unsorted(len, mut w.out)
+            for i in 0..len {
+                let field = a.text(a.field(v, i), strings).to_owned()
+                if w.fields.lookup(field) is .Some(known) {
+                    w.out.push_byte(REPEATED)
+                    push_count(known, mut w.out)
+                } else {
+                    w.fields.insert(field.clone(), w.count)
+                    w.count += 1
+                    w.out.push_byte(STRING)
+                    push_ascii(field, mut w.out)?
+                }
+                push_binary(mut a, a.item(v, i), strings, models, mut w)?
+            }
+        }
+        .Range { low, len } => {
+            w.out.push_byte(FUNCTION)
+            push_count(len, mut w.out)
+            w.out.push_byte(RANGE)
+            w.out.push_u32_be(low.to_u32())
+            w.out.push_u32_be((low.to_i64() + len.to_i64() - 1).to_i32().to_u32())
+            for i in 0..len { push_binary(mut a, a.item(v, i), strings, models, mut w)? }
+        }
+        .Function { len } => {
+            w.out.push_byte(FUNCTION)
+            push_count(len, mut w.out)
+            w.out.push_byte(UNSORTED)
+            for i in 0..len {
+                push_binary(mut a, a.key(v, i), strings, models, mut w)?
+                push_binary(mut a, a.item(v, i), strings, models, mut w)?
+            }
+        }
+        _ => fail .Value(.NoNormalForm { set: v })
+    }
+}
+
+priv fn place_in(models: [str], name: str) -> Option<u64> {
+    for i in 0..models.len() { if models[i] == name { return .Some(i) } }
+    .None
+}
+
+/// `writeNat`
+priv fn push_count(count: u32, mut out: std.bytes.Bytes) {
+    if count > 0x7fff { out.push_u32_be((-(count.to_i64())).to_i32().to_u32()) } else { out.push_u16_be(count.to_u16()) }
+}
+
+/// The negative count of something that is not sorted.
+priv fn push_unsorted(count: u32, mut out: std.bytes.Bytes) { out.push_u32_be((-(count.to_i64())).to_i32().to_u32()) }
+
+/// A text after two numbers that TLC only needs in the run that wrote them.
+priv fn push_ascii(text: str, mut out: std.bytes.Bytes) fails { Unwritable } {
+    for byte in std.bytes.of_str(text) { if byte >= 0x80 { fail .NotAscii { text: text.clone() } } }
+    out.push_u32_be(0)
+    out.push_u32_be(std.u32.MAX)
+    out.push_u32_be(text.len().to_u32())
+    out.push_str(text)
+}
+
+/// Something that has a number.
+@derive(Copy)
+priv enum Numbered {
+    /// Its parts come first.
+    Open
+    Whole(value.Value)
+    Field(value.Name)
+}
+
+/// The value in a file that TLC wrote with `-dumpTrace tlc`, or `to_binary`. `models` is that of `to_binary`, and `number`
+/// that of `store.decode`.
+pub fn from_binary(
+    mut a: value.Arena
+    strings: value.Strings
+    bytes: [u8]
+    models: [str]
+    number: |str| -> u32
+) -> value.Value fails { Unreadable } {
+    let plain = std.compress.gzip.decompress(bytes, MAX_UNPACKED) catch {
+        e => fail Unreadable { place: "byte 0", reason: "this is no whole gzip file ($e)" }
+    }
+    let from = std.bytes.Reader.new(plain)
+    let known: Vec<Numbered> = []
+    let found = read_binary(mut a, strings, mut from, models, mut known, 0, number)?
+    if !from.is_empty() { fail Unreadable { place: "byte ${from.pos()}", reason: "there is more after the value" } }
+    found
+}
+
+priv fn read_binary(
+    mut a: value.Arena
+    strings: value.Strings
+    mut from: std.bytes.Reader
+    models: [str]
+    mut known: Vec<Numbered>
+    depth: u64
+    number: |str| -> u32
+) -> value.Value fails { Unreadable } {
+    let at = from.pos()
+    if depth > MAX_DEPTH { fail Unreadable { place: "byte $at", reason: "values are nested more than $MAX_DEPTH levels deep" } }
+    a.enter(BINARY_COST) catch { _ => fail Unreadable { place: "byte $at", reason: "values are nested too deeply" } }
+    defer a.leave(BINARY_COST)
+    let kind = needed(from.u8(), at)?
+    match kind {
+        BOOL => return a.bool(needed(from.u8(), at)? != 0)
+        INT => return a.int(needed(from.i32_be(), at)?)
+        INTERVAL => {
+            let low = needed(from.i32_be(), at)?
+            return a.interval(low, needed(from.i32_be(), at)?)
+        }
+        MODEL => {
+            let index = needed(from.u16_be(), at)?.to_u64()
+            if index >= models.len() { fail Unreadable { place: "byte $at", reason: "the configuration has no model value number $index" } }
+            return a.model(name_of(mut a, strings, models[index], number), strings)
+        }
+        REPEATED => {
+            let index = read_number(mut from)?.to_u64()
+            if index < known.len() && known[index] is .Whole(found) { return found }
+            fail Unreadable { place: "byte $at", reason: "there is no value number $index before this" }
+        }
+        _ => {}
+    }
+    let place = known.len()
+    known.push(.Open)
+    let found = match kind {
+        STRING => a.string(name_of(mut a, strings, read_latin(mut from)?, number))
+        SET => {
+            let count = read_unsorted(mut from, 2)?
+            a.set([read_binary(mut a, strings, mut from, models, mut known, depth + 1, number)? for _ in 0..count])
+        }
+        TUPLE => {
+            let count = read_counted(mut from, 2)?
+            a.tuple([read_binary(mut a, strings, mut from, models, mut known, depth + 1, number)? for _ in 0..count])
+        }
+        RECORD => {
+            let fields: Vec<(value.Name, value.Value)> = []
+            for _ in 0..read_unsorted(mut from, 4)? {
+                let name = read_field(mut a, strings, mut from, mut known, number)?
+                fields.push((name, read_binary(mut a, strings, mut from, models, mut known, depth + 1, number)?))
+            }
+            a.record(fields)
+        }
+        FUNCTION => {
+            let count = read_counted(mut from, 2)?
+            let form = needed(from.u8(), at)?
+            if form == RANGE {
+                let low = needed(from.i32_be(), at)?
+                let high = needed(from.i32_be(), at)?
+                if high.to_i64() - low.to_i64() + 1 != count.to_i64() {
+                    fail Unreadable { place: "byte $at", reason: "a function has $count values for $low..$high" }
+                }
+                let items = [read_binary(mut a, strings, mut from, models, mut known, depth + 1, number)? for _ in 0..count]
+                a.function_from(low, items)
+            } else {
+                if form != SORTED && form != UNSORTED { fail Unreadable { place: "byte $at", reason: "there is no form $form of a function" } }
+                let pairs: Vec<(value.Value, value.Value)> = []
+                for _ in 0..count {
+                    let key = read_binary(mut a, strings, mut from, models, mut known, depth + 1, number)?
+                    pairs.push((key, read_binary(mut a, strings, mut from, models, mut known, depth + 1, number)?))
+                }
+                a.function(pairs)
+            }
+        }
+        _ => fail Unreadable { place: "byte $at", reason: "there is no kind $kind of value" }
+    }
+    known[place] = .Whole(found)
+    found
+}
+
+priv fn read_field(
+    mut a: value.Arena
+    strings: value.Strings
+    mut from: std.bytes.Reader
+    mut known: Vec<Numbered>
+    number: |str| -> u32
+) -> value.Name fails { Unreadable } {
+    let at = from.pos()
+    match needed(from.u8(), at)? {
+        STRING => {
+            let name = name_of(mut a, strings, read_latin(mut from)?, number)
+            known.push(.Field(name))
+            name
+        }
+        REPEATED => {
+            let index = read_number(mut from)?.to_u64()
+            if index < known.len() && known[index] is .Field(name) { return name }
+            fail Unreadable { place: "byte $at", reason: "there is no field number $index before this" }
+        }
+        kind => fail Unreadable { place: "byte $at", reason: "a field cannot have the kind $kind" }
+    }
+}
+
+priv fn needed<T>(move got: Option<T>, at: u64) -> T fails { Unreadable } {
+    match move got {
+        .Some(x) => x
+        .None => fail Unreadable { place: "byte $at", reason: "the file ends too early" }
+    }
+}
+
+/// `readNat`
+priv fn read_number(mut from: std.bytes.Reader) -> u32 fails { Unreadable } {
+    let at = from.pos()
+    let first = needed(from.i16_be(), at)?
+    if first >= 0 { return first.to_u32() }
+    let rest = needed(from.u16_be(), at)?
+    let whole = -(first.to_i64() * 65536 + rest.to_i64())
+    whole.to_u32()
+}
+
+/// A number of things that take `least` bytes each, if there is room for them.
+priv fn read_counted(mut from: std.bytes.Reader, least: u64) -> u64 fails { Unreadable } {
+    let at = from.pos()
+    let count = read_number(mut from)?.to_u64()
+    refuse_too_many(from, count, least, at)?
+}
+
+/// The same for a count that is negative if the things are not sorted.
+priv fn read_unsorted(mut from: std.bytes.Reader, least: u64) -> u64 fails { Unreadable } {
+    let at = from.pos()
+    let count = needed(from.i32_be(), at)?.to_i64()
+    refuse_too_many(from, (if count < 0 { -count } else { count }).to_u64(), least, at)?
+}
+
+priv fn refuse_too_many(from: std.bytes.Reader, count: u64, least: u64, at: u64) -> u64 fails { Unreadable } {
+    if count * least > from.remaining() { fail Unreadable { place: "byte $at", reason: "the file ends before $count values" } }
+    count
+}
+
+/// A text, whose characters have one byte each.
+priv fn read_latin(mut from: std.bytes.Reader) -> str fails { Unreadable } {
+    let at = from.pos()
+    needed(from.skip(8), at)?
+    let count = needed(from.u32_be(), at)?.to_u64()
+    let bytes = needed(from.take(count), at)?
+    for byte in bytes {
+        if byte >= 0x80 { fail Unreadable { place: "byte $at", reason: "a string has a character outside of ASCII, which TLC did not write right" } }
+    }
+    std.text.from_utf8_lossy(bytes)
+}

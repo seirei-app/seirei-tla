@@ -1,0 +1,46 @@
+strict digraph DiskGraph {
+node [shape=box,style=rounded]
+nodesep=0.35;
+subgraph cluster_graph {
+color="white";
+6875307689820453732 [label="/\\ q = none\n/\\ s = {}\n/\\ x = 0",style = filled]
+8767192002973099604 [label="/\\ q = none\n/\\ s = {}\n/\\ x = 1",style = filled]
+6875307689820453732 -> 2485178375328412247 [label="Up(1,p1)",color="black",fontcolor="black"];
+2485178375328412247 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 1",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 1"];
+6875307689820453732 -> 5276766687520462087 [label="Up(2,p1)",color="black",fontcolor="black"];
+5276766687520462087 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 2"];
+6875307689820453732 -> -8299332982352489779 [label="Up(1,p2)",color="black",fontcolor="black"];
+-8299332982352489779 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 1",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 1"];
+6875307689820453732 -> -1759448027927841379 [label="Up(2,p2)",color="black",fontcolor="black"];
+-1759448027927841379 [label="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p2\n/\\ s = {p2, \"a\\\"b\"}\n/\\ x = 2"];
+8767192002973099604 -> 5276766687520462087 [label="Up(1,p1)",color="black",fontcolor="black"];
+8767192002973099604 -> -1759448027927841379 [label="Up(1,p2)",color="black",fontcolor="black"];
+2485178375328412247 -> 5276766687520462087 [label="Up(1,p1)",color="black",fontcolor="black"];
+2485178375328412247 -> 8068333010021025847 [label="Up(2,p1)",color="black",fontcolor="black"];
+2485178375328412247 -> -3481856702094967556 [label="Up(1,p2)",color="black",fontcolor="black"];
+-3481856702094967556 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2"];
+2485178375328412247 -> -1625983627851865652 [label="Up(2,p2)",color="black",fontcolor="black"];
+-1625983627851865652 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 3",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 3"];
+5276766687520462087 -> 8068333010021025847 [label="Up(1,p1)",color="black",fontcolor="black"];
+5276766687520462087 -> -6938577211782603865 [label="Up(2,p1)",color="black",fontcolor="black"];
+-6938577211782603865 [label="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 4",tooltip="/\\ q = p1\n/\\ s = {p1, \"a\\\"b\"}\n/\\ x = 4"];
+5276766687520462087 -> -1625983627851865652 [label="Up(1,p2)",color="black",fontcolor="black"];
+5276766687520462087 -> 1811038961280660060 [label="Up(2,p2)",color="black",fontcolor="black"];
+1811038961280660060 [label="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 4",tooltip="/\\ q = p2\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 4"];
+-8299332982352489779 -> 8458762298882269763 [label="Up(1,p1)",color="black",fontcolor="black"];
+8458762298882269763 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 2"];
+-8299332982352489779 -> 6026135405609434995 [label="Up(2,p1)",color="black",fontcolor="black"];
+6026135405609434995 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 3",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 3"];
+-1759448027927841379 -> 6026135405609434995 [label="Up(1,p1)",color="black",fontcolor="black"];
+-1759448027927841379 -> -6634821569647579933 [label="Up(2,p1)",color="black",fontcolor="black"];
+-6634821569647579933 [label="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 4",tooltip="/\\ q = p1\n/\\ s = {p1, p2, \"a\\\"b\"}\n/\\ x = 4"];
+-3481856702094967556 -> 6026135405609434995 [label="Up(1,p1)",color="black",fontcolor="black"];
+-3481856702094967556 -> -6634821569647579933 [label="Up(2,p1)",color="black",fontcolor="black"];
+-9067805118826363236 -> 8458762298882269763 [label="Up(2,p1)",color="black",fontcolor="black"];
+-6563431247576835156 -> 8458762298882269763 [label="Up(1,p1)",color="black",fontcolor="black"];
+{rank = same; 6875307689820453732;8767192002973099604;}
+{rank = same; 5276766687520462087;-8299332982352489779;2485178375328412247;-1759448027927841379;}
+{rank = same; -3481856702094967556;}
+{rank = same; -6563431247576835156;-9067805118826363236;}
+}
+}
