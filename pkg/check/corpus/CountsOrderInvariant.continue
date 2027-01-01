@@ -1,0 +1,133 @@
+"constant definition"
+"assume a"
+"assume b"
+@!@!@STARTMSG 2189:0 @!@!@
+Computing initial states...
+@!@!@ENDMSG 2189 @!@!@
+<<"init", 0>>
+<<"constraint a", 0>>
+<<"wrong", 0>>
+<<"invariant a", 0>>
+<<"invariant b", 0>>
+<<"implied init a", 0>>
+<<"implied init b", 0>>
+<<"init", 1>>
+<<"constraint a", 1>>
+<<"wrong", 1>>
+<<"invariant a", 1>>
+<<"invariant b", 1>>
+<<"implied init a", 1>>
+<<"implied init b", 1>>
+<<"init", 5>>
+@!@!@STARTMSG 2269:0 @!@!@
+Computed 2 initial states...
+@!@!@ENDMSG 2269 @!@!@
+<<"constraint a", 5>>
+<<"wrong", 5>>
+<<"invariant a", 5>>
+<<"invariant b", 5>>
+<<"implied init a", 5>>
+<<"implied init b", 5>>
+@!@!@STARTMSG 2191:0 @!@!@
+Finished computing initial states: 3 states generated, with 2 of them distinct.
+@!@!@ENDMSG 2191 @!@!@
+<<"first", 0, 1>>
+<<"constraint a", 1>>
+<<"action constraint a", 0, 1>>
+<<"property a", 0, 1>>
+<<"property b", 0, 1>>
+<<"second", 0, 0>>
+<<"constraint a", 0>>
+<<"action constraint a", 0, 0>>
+<<"wrong", 0>>
+<<"invariant a", 0>>
+<<"invariant b", 0>>
+<<"property a", 0, 0>>
+<<"property b", 0, 0>>
+<<"second", 0, 5>>
+<<"constraint a", 5>>
+<<"wrong", 5>>
+<<"invariant a", 5>>
+<<"invariant b", 5>>
+<<"property a", 0, 5>>
+<<"property b", 0, 5>>
+<<"first", 1, 2>>
+<<"constraint a", 2>>
+<<"action constraint a", 1, 2>>
+<<"wrong", 2>>
+@!@!@STARTMSG 2110:1 @!@!@
+Invariant Wrong is violated.
+@!@!@ENDMSG 2110 @!@!@
+@!@!@STARTMSG 2121:1 @!@!@
+The behavior up to this point is:
+@!@!@ENDMSG 2121 @!@!@
+<<"alias", 1>>
+@!@!@STARTMSG 2217:4 @!@!@
+1: <Initial predicate>
+/\ x = 1
+/\ text = TRUE
+
+@!@!@ENDMSG 2217 @!@!@
+<<"first", 1, 2>>
+<<"alias", 2>>
+@!@!@STARTMSG 2217:4 @!@!@
+2: <First line 7, col 10 to line 7, col 55 of module CountsOrder>
+/\ x = 2
+/\ text = TRUE
+
+@!@!@ENDMSG 2217 @!@!@
+<<"property a", 1, 2>>
+<<"property b", 1, 2>>
+<<"second", 1, 0>>
+<<"constraint a", 0>>
+<<"action constraint a", 1, 0>>
+<<"property a", 1, 0>>
+<<"property b", 1, 0>>
+<<"second", 1, 1>>
+<<"constraint a", 1>>
+<<"action constraint a", 1, 1>>
+<<"wrong", 1>>
+<<"invariant a", 1>>
+<<"invariant b", 1>>
+<<"property a", 1, 1>>
+<<"property b", 1, 1>>
+<<"second", 1, 5>>
+<<"constraint a", 5>>
+<<"wrong", 5>>
+<<"invariant a", 5>>
+<<"invariant b", 5>>
+<<"property a", 1, 5>>
+<<"property b", 1, 5>>
+<<"first", 2, 3>>
+<<"constraint a", 3>>
+<<"action constraint a", 2, 3>>
+<<"wrong", 3>>
+<<"invariant a", 3>>
+<<"invariant b", 3>>
+<<"property a", 2, 3>>
+<<"property b", 2, 3>>
+<<"first", 3, 0>>
+<<"constraint a", 0>>
+<<"action constraint a", 3, 0>>
+<<"property a", 3, 0>>
+<<"property b", 3, 0>>
+<<"postcondition", 0, 4>>
+@!@!@STARTMSG 2193:0 @!@!@
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.7E-18
+@!@!@ENDMSG 2193 @!@!@
+@!@!@STARTMSG 2200:0 @!@!@
+Progress(3): 12 states generated, 4 distinct states found, 0 states left on queue.
+@!@!@ENDMSG 2200 @!@!@
+@!@!@STARTMSG 2199:0 @!@!@
+12 states generated, 4 distinct states found, 0 states left on queue.
+@!@!@ENDMSG 2199 @!@!@
+@!@!@STARTMSG 2194:0 @!@!@
+The depth of the complete state graph search is 3.
+@!@!@ENDMSG 2194 @!@!@
+@!@!@STARTMSG 2268:0 @!@!@
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 1 and the 95th percentile is 1).
+@!@!@ENDMSG 2268 @!@!@
+status 0

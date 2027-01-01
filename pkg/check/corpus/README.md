@@ -1,0 +1,80 @@
+# Checking corpus
+
+Small models, and what TLC 1.8.0 answers for each of them, recorded from the jar that [`oracle/runs.py`](../oracle/runs.py) pins. `oracle/record.sh` writes every `.out` and `.continue` file here. Edit the modules and the configurations, never the answers.
+
+```sh
+oracle/record.sh path/to/tla2tools.jar           # records again
+oracle/record.sh --check path/to/tla2tools.jar   # fails if TLC says something else
+```
+
+Each takes two to three minutes. `--only TEXT` takes only the cases with `TEXT` in their name.
+
+## Cases
+
+A case is a `.cfg`. A line `\* MODULE Other` names its module. Without it, the module has the name of the configuration. A line `\* OPTIONS -deadlock` adds options to the command.
+
+| Cases | Number | Show |
+|---|---|---|
+| `Counts*` | 37 | Duplicates, loops, empty initial predicates, constraints, and what is checked in a state that they cut. In `CountsOrder*` every check prints, which shows their order. |
+| `Verdicts*` | 53 | Each kind of violation, `CHECK_DEADLOCK`, `-deadlock`, and `POSTCONDITION` with and without a violation before it |
+| `Errors*` | 192 | 17 classes of evaluation errors in 8 places, and 4 of the classes in 14 more situations, such as in a state that is cut |
+| `States*` | 39 | States that lack a value or have no fingerprint |
+| `Several*` | 23 | More than one violation or error in a run |
+| `Traces*` | 55 | Names and places of actions, `ALIAS`, and `-difftrace` |
+| `Facts*` | 45 | `TLCGet` of each name in each place, under a prime, in `TLCEval`, and in a definition that looks constant |
+| `Registers*` | 8 | Registers that `ASSUME`, `Init` and `Next` write. Printing a trace writes them again. |
+| `Exit*` | 17 | `TLCSet("exit", TRUE)` in each place |
+| `Values*` | 71 | How a value is written after it went through the queue of states |
+
+In `Errors*` the configuration replaces the operator `Bad`, and the error comes when `x` is 2. The last part of the name is the class, and the part before it is the place. Recursion without end is not a case, because its message depends on the size of the Java stack.
+
+## Answers
+
+`NAME.out` is the output of this command, without what changes from run to run:
+
+```text
+java ... tlc2.TLC -tool -workers 1 -noGenerateSpecTE -seed 1 -fp 0 -metadir DIR [OPTIONS] -config NAME.cfg MODULE.tla
+```
+
+`NAME.continue` is the answer with `-continue`. It is only there if it differs from `NAME.out`. The last line of both is `status` with the exit status.
+
+The recorder drops:
+
+- the messages 2262, 2187, 2401, 2185 and 2186, with the version, the computer and the times
+- everything from the start to the end of the parser (2220 to 2219)
+- dates, rates per minute, and the folder of the model
+- each progress report (2200) but the last one, which comes right before the totals (2199). When `TLCSet("exit", TRUE)` wakes the main thread of TLC up, an extra report can come at any time.
+
+Lines outside of messages are what `Print` and `PrintT` wrote. Lines before the message 2189 come from constant definitions and assumptions.
+
+## Comparing a checker
+
+```sh
+oracle/compare.sh path/to/tla2tools.jar corpus -- path/to/checker check
+```
+
+This runs the checker with and without `-continue` on every case, with the arguments above, and compares each answer with the recorded one. It uses TLC itself for a case without a record, and for `--self` instead of a checker. It runs 3 cases at once unless `--jobs` says otherwise. Each run works on a copy of the models without the answers, and has 60 seconds (`--timeout`).
+
+| Result | Meaning |
+|---|---|
+| `agree` | The reduced answers are the same. |
+| `different` | They are not. The report shows the changed lines under `status`, `counts`, `depth`, `messages`, `trace`, `output` or `order`. `order` means that only the order of messages and output differs. |
+| `unsupported` | The checker refused the model with an error message (class 1) of code 2156, and TLC did not. The report shows the reason. |
+| `intended` | One of two differences that are right, and the report counts each. TLC prints the variables of a state in the order of a hash table, and a checker can use another order. The fields of an `ALIAS` must keep theirs, unless they include every variable. Also, with `-continue`, TLC ends with status 0 and the message 2193 although it found a violation. A checker that leaves out 2193 and ends with 12 for an invariant or 13 for an action property is right. It can leave out 2268 as well. Everything else must be the same. |
+
+The exit status is 1 if there is a difference, and 2 for a wrong call. Only `different` counts as one. `--ignore 2255,2268` leaves messages out on both sides, and the summary names them.
+
+`oracle/random.sh` does the same for random models. The same seed always gives the same model:
+
+```sh
+oracle/random.sh path/to/tla2tools.jar 1000 200 -- path/to/checker check   # seeds 1000 to 1199
+oracle/random.sh --keep folder path/to/tla2tools.jar 1042 1 -- path/to/checker check
+```
+
+`oracle/test.sh path/to/tla2tools.jar` checks that `compare.sh` finds planted differences of each kind. `oracle/fake.sh` is the checker that plants them.
+
+## What the scripts need
+
+Python 3 and a Java 21 runtime, as `java` on `PATH` or in `JAVA`. A JDK is not necessary.
+
+Each run of TLC has a JVM of its own, because TLC keeps its state in static fields. Two things make that fast enough, and neither changes an answer. The JVMs share an archive of loaded classes. TLC's execution statistics are turned off in a home folder of its own, because their DNS query makes the JVM wait for 0.3 seconds at its end.

@@ -1,0 +1,15 @@
+@!@!@STARTMSG 2255:3 @!@!@
+The formula Implied is a state-level formula, but it was used as a PROPERTY (or PROPERTIES), where a temporal formula is typically expected. State-level formulas used as PROPERTY or PROPERTIES are only checked in the initial state. To verify that the formula Implied holds in all states of every behavior, use INVARIANT Implied instead. Alternatively, applying the "always" temporal operator ([]) to the state-level formula Implied changes it into a temporal formula, asserting that Implied holds in all states of every behavior. See https://explain.tlapl.us/invariants-and-properties for additional details.
+@!@!@ENDMSG 2255 @!@!@
+@!@!@STARTMSG 2105:1 @!@!@
+Evaluating assumption line 42, col 8 to line 42, col 20 of module Facts failed.
+@!@!@STARTMSG 2154:0 @!@!@
+Attempted to apply the operator overridden by the Java method
+public static tlc2.value.impl.Value tlc2.module.TLCGetSet.TLCGetEval(tlc2.tool.impl.Tool,tla2sany.semantic.ExprOrOpArgNode[],tlc2.util.Context,tlc2.tool.TLCState,tlc2.tool.TLCState,int,tlc2.tool.coverage.CostModel),
+but it produced the following error:
+@!@!@STARTMSG 2145:0 @!@!@
+TLCGet(initial) was undefined.
+@!@!@ENDMSG 2145 @!@!@
+@!@!@ENDMSG 2154 @!@!@
+@!@!@ENDMSG 2105 @!@!@
+status 10

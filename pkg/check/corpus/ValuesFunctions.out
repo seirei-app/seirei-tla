@@ -1,0 +1,64 @@
+@!@!@STARTMSG 2189:0 @!@!@
+Computing initial states...
+@!@!@ENDMSG 2189 @!@!@
+{<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>}
+<<"text", "{<<\"a\", \"a\">>, <<\"a\", \"b\">>, <<\"b\", \"a\">>, <<\"b\", \"b\">>}">>
+@!@!@STARTMSG 2190:0 @!@!@
+Finished computing initial states: 1 distinct state generated.
+@!@!@ENDMSG 2190 @!@!@
+<< "next",
+   {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>},
+   {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>} >>
+{<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>}
+<<"text", "{<<\"a\", \"a\">>, <<\"a\", \"b\">>, <<\"b\", \"a\">>, <<\"b\", \"b\">>}">>
+<< "next",
+   {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>},
+   {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>} >>
+{<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>}
+<<"text", "{<<\"a\", \"a\">>, <<\"a\", \"b\">>, <<\"b\", \"a\">>, <<\"b\", \"b\">>}">>
+@!@!@STARTMSG 2110:1 @!@!@
+Invariant Wrong is violated.
+@!@!@ENDMSG 2110 @!@!@
+@!@!@STARTMSG 2121:1 @!@!@
+The behavior up to this point is:
+@!@!@ENDMSG 2121 @!@!@
+@!@!@STARTMSG 2217:4 @!@!@
+1: <Initial predicate>
+/\ v = {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>}
+/\ step = 0
+
+@!@!@ENDMSG 2217 @!@!@
+<< "next",
+   {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>},
+   {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>} >>
+@!@!@STARTMSG 2217:4 @!@!@
+2: <Next line 50, col 9 to line 50, col 85 of module Values>
+/\ v = {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>}
+/\ step = 1
+
+@!@!@ENDMSG 2217 @!@!@
+<< "next",
+   {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>},
+   {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>} >>
+@!@!@STARTMSG 2217:4 @!@!@
+3: <Next line 50, col 9 to line 50, col 85 of module Values>
+/\ v = {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>}
+/\ step = 2
+
+@!@!@ENDMSG 2217 @!@!@
+<< "next",
+   {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>},
+   {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>} >>
+<< "next",
+   {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>},
+   {<<"a", "a">>, <<"a", "b">>, <<"b", "a">>, <<"b", "b">>} >>
+@!@!@STARTMSG 2200:0 @!@!@
+Progress(3): 3 states generated, 3 distinct states found, 0 states left on queue.
+@!@!@ENDMSG 2200 @!@!@
+@!@!@STARTMSG 2199:0 @!@!@
+3 states generated, 3 distinct states found, 0 states left on queue.
+@!@!@ENDMSG 2199 @!@!@
+@!@!@STARTMSG 2194:0 @!@!@
+The depth of the complete state graph search is 3.
+@!@!@ENDMSG 2194 @!@!@
+status 12

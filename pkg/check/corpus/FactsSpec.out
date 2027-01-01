@@ -1,0 +1,2620 @@
+@!@!@STARTMSG 2255:3 @!@!@
+The formula Implied is a state-level formula, but it was used as a PROPERTY (or PROPERTIES), where a temporal formula is typically expected. State-level formulas used as PROPERTY or PROPERTIES are only checked in the initial state. To verify that the formula Implied holds in all states of every behavior, use INVARIANT Implied instead. Alternatively, applying the "always" temporal operator ([]) to the state-level formula Implied changes it into a temporal formula, asserting that Implied holds in all states of every behavior. See https://explain.tlapl.us/invariants-and-properties for additional details.
+@!@!@ENDMSG 2255 @!@!@
+<< "assume",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+@!@!@STARTMSG 2189:0 @!@!@
+Computing initial states...
+@!@!@ENDMSG 2189 @!@!@
+<< "init",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "constraint",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "invariant",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "implied init",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "init",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "constraint",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "invariant",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "implied init",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+@!@!@STARTMSG 2190:0 @!@!@
+Finished computing initial states: 2 distinct states generated.
+@!@!@ENDMSG 2190 @!@!@
+<< "next",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "constraint",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "action constraint",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "property",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "next",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "constraint",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "action constraint",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "invariant",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "property",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "next",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "constraint",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "action constraint",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "invariant",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "property",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "back",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "constraint",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "action constraint",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "property",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "back",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "constraint",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "action constraint",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "property",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+<< "postcondition",
+   [ impliedinits |->
+         { [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 15,
+                   beginColumn |-> 12,
+                   endLine |-> 15,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Implied",
+             location |->
+                 [ beginLine |-> 38,
+                   beginColumn |-> 12,
+                   endLine |-> 38,
+                   endColumn |-> 17,
+                   module |-> "Facts" ] ] },
+     impliedactions |->
+         { [ name |-> "Property",
+             location |->
+                 [ beginLine |-> 37,
+                   beginColumn |-> 15,
+                   endLine |-> 37,
+                   endColumn |-> 33,
+                   module |-> "Facts" ] ] },
+     invariants |->
+         { [ name |-> "Invariant",
+             location |->
+                 [ beginLine |-> 36,
+                   beginColumn |-> 14,
+                   endLine |-> 36,
+                   endColumn |-> 29,
+                   module |-> "Facts" ] ] },
+     impliedtemporals |-> {},
+     temporals |-> {},
+     actions |->
+         { [ name |-> "Up",
+             location |->
+                 [ beginLine |-> 31,
+                   beginColumn |-> 7,
+                   endLine |-> 31,
+                   endColumn |-> 40,
+                   module |-> "Facts" ] ],
+           [ name |-> "Back",
+             location |->
+                 [ beginLine |-> 32,
+                   beginColumn |-> 9,
+                   endLine |-> 32,
+                   endColumn |-> 45,
+                   module |-> "Facts" ] ] },
+     inits |->
+         { [ name |-> "Init",
+             location |->
+                 [ beginLine |-> 30,
+                   beginColumn |-> 9,
+                   endLine |-> 30,
+                   endColumn |-> 35,
+                   module |-> "Facts" ] ] },
+     variables |->
+         { [ name |-> "x",
+             location |->
+                 [ beginLine |-> 5,
+                   beginColumn |-> 10,
+                   endLine |-> 5,
+                   endColumn |-> 10,
+                   module |-> "Facts" ] ] },
+     actionconstraints |->
+         { [ name |-> "ActionConstraint",
+             location |->
+                 [ beginLine |-> 35,
+                   beginColumn |-> 1,
+                   endLine |-> 35,
+                   endColumn |-> 44,
+                   module |-> "Facts" ] ] },
+     constraints |->
+         { [ name |-> "Constraint",
+             location |->
+                 [ beginLine |-> 34,
+                   beginColumn |-> 1,
+                   endLine |-> 34,
+                   endColumn |-> 31,
+                   module |-> "Facts" ] ] } ] >>
+@!@!@STARTMSG 2193:0 @!@!@
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 6.5E-19
+@!@!@ENDMSG 2193 @!@!@
+@!@!@STARTMSG 2200:0 @!@!@
+Progress(3): 7 states generated, 4 distinct states found, 0 states left on queue.
+@!@!@ENDMSG 2200 @!@!@
+@!@!@STARTMSG 2199:0 @!@!@
+7 states generated, 4 distinct states found, 0 states left on queue.
+@!@!@ENDMSG 2199 @!@!@
+@!@!@STARTMSG 2194:0 @!@!@
+The depth of the complete state graph search is 3.
+@!@!@ENDMSG 2194 @!@!@
+@!@!@STARTMSG 2268:0 @!@!@
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 1 and the 95th percentile is 1).
+@!@!@ENDMSG 2268 @!@!@
+status 0

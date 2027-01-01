@@ -1,0 +1,30 @@
+"constant definition"
+@!@!@STARTMSG 2255:3 @!@!@
+The formula WrongStart is a state-level formula, but it was used as a PROPERTY (or PROPERTIES), where a temporal formula is typically expected. State-level formulas used as PROPERTY or PROPERTIES are only checked in the initial state. To verify that the formula WrongStart holds in all states of every behavior, use INVARIANT WrongStart instead. Alternatively, applying the "always" temporal operator ([]) to the state-level formula WrongStart changes it into a temporal formula, asserting that WrongStart holds in all states of every behavior. See https://explain.tlapl.us/invariants-and-properties for additional details.
+@!@!@ENDMSG 2255 @!@!@
+"assume a"
+"assume b"
+@!@!@STARTMSG 2189:0 @!@!@
+Computing initial states...
+@!@!@ENDMSG 2189 @!@!@
+<<"init", 0>>
+<<"constraint a", 0>>
+<<"invariant a", 0>>
+<<"invariant b", 0>>
+<<"wrong implied init", 0>>
+<<"implied init a", 0>>
+<<"implied init b", 0>>
+<<"init", 1>>
+<<"constraint a", 1>>
+<<"invariant a", 1>>
+<<"invariant b", 1>>
+<<"wrong implied init", 1>>
+<<"alias", 1>>
+@!@!@STARTMSG 2108:1 @!@!@
+Property line 20, col 54 to line 20, col 58 of module CountsOrder is violated by the initial state:
+/\ x = 1
+/\ text = TRUE
+
+@!@!@ENDMSG 2108 @!@!@
+<<"postcondition", 0, 2>>
+status 13
