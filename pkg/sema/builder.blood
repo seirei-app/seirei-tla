@@ -2,7 +2,7 @@ namespace sema
 
 /// The most nodes from the root of an expression to a leaf, also through the definitions of a `LET`.
 /// Code that walks an expression can recurse. At the limits `load` uses up to 5 MiB of stack in a dev
-/// build and up to 2 MiB in a release build.
+/// build and up to 3 MiB in a release build.
 pub const MAX_HEIGHT: u32 = 1000
 
 /// The most expression nodes of a `Spec`. An `INSTANCE` copies definitions, so a short text can ask

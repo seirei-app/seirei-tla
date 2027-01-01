@@ -85,7 +85,7 @@ TLC 1.8.0 evaluates one kind of expression differently from the semantics of TLA
 | `MAX_LET_DEPTH` | 99 | `LET`s inside each other's definitions. SANY has the same limit. |
 | `MAX_EXPRS` | 1,000,000 | Expression nodes of the whole `Spec`. An `INSTANCE` copies definitions, so a short text can ask for many. The largest specification in `tlaplus/Examples` has 8224. |
 
-Code that walks an expression can recurse. At the limits, `load` uses up to 5 MiB of stack in a dev build and up to 2 MiB in a release build. The default stack of 8 MiB is enough.
+Code that walks an expression can recurse. At the limits, `load` uses up to 5 MiB of stack in a dev build and up to 3 MiB in a release build. The default stack of 8 MiB is enough.
 
 ## Checks
 
