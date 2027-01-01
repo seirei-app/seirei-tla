@@ -1,0 +1,4 @@
+---- MODULE RootNamedLikeOuter ----
+---- MODULE RootNamedLikeOuter ----
+====
+====

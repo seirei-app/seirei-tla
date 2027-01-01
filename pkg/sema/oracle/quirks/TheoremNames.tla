@@ -1,0 +1,9 @@
+---- MODULE TheoremNames ----
+THEOREM T == TRUE
+ASSUME S == TRUE
+LEMMA L == T
+A == <<T, S>>
+COROLLARY TRUE
+PROPOSITION TRUE
+AXIOM X == TRUE
+====

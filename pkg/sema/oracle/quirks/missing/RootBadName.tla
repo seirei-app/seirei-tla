@@ -1,0 +1,3 @@
+---- MODULE RootBadName ----
+EXTENDS OtherName
+====

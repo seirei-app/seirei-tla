@@ -1,0 +1,3 @@
+---- MODULE RootBadSyntax ----
+EXTENDS Broken
+====

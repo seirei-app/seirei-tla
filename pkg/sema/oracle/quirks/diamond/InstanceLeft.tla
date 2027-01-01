@@ -1,0 +1,3 @@
+---- MODULE InstanceLeft ----
+INSTANCE Naturals
+====
