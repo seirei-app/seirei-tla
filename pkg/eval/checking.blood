@@ -18,13 +18,13 @@ priv enum Checking {
     Trace, CounterExample, ToTrace, State, Counts
 }
 
-priv const CHECKINGS: [(str, str, Checking); 13] = [
-    ("TLCExt", "TLCNoOp", .NoOp), ("TLCExt", "TLCFP", .Fingerprint), ("TLCExt", "TLCModelValue", .ModelValue)
-    ("TLCExt", "TLCGetOrDefault", .GetOrDefault)
-    ("Randomization", "RandomSubset", .RandomSubset), ("Randomization", "RandomSetOfSubsets", .RandomSetOfSubsets)
-    ("Randomization", "RandomSubsetSet", .RandomSubsetSet)
-    ("TLCExt", "Trace", .Trace), ("TLCExt", "CounterExample", .CounterExample), ("TLCExt", "ToTrace", .ToTrace)
-    ("_TLCTrace", "_TLCState", .State), ("_JsonTrace", "_TLCState", .State), ("_Possible", "_Counts", .Counts)
+priv const CHECKINGS: [(str, str, str, Checking); 13] = [
+    ("TLCExt", "TLCNoOp", "0", .NoOp), ("TLCExt", "TLCFP", "0", .Fingerprint), ("TLCExt", "TLCModelValue", "0", .ModelValue)
+    ("TLCExt", "TLCGetOrDefault", "00", .GetOrDefault)
+    ("Randomization", "RandomSubset", "00", .RandomSubset), ("Randomization", "RandomSetOfSubsets", "000", .RandomSetOfSubsets)
+    ("Randomization", "RandomSubsetSet", "000", .RandomSubsetSet)
+    ("TLCExt", "Trace", "", .Trace), ("TLCExt", "CounterExample", "", .CounterExample), ("TLCExt", "ToTrace", "0", .ToTrace)
+    ("_TLCTrace", "_TLCState", "", .State), ("_JsonTrace", "_TLCState", "", .State), ("_Possible", "_Counts", "", .Counts)
 ]
 
 /// Whether it depends on a register, a random number or the search.

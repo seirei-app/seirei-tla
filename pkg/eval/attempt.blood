@@ -8,10 +8,10 @@
 namespace eval
 
 /// The operators that Java code replaces for some operands only. For the others the text of the definition counts.
-priv const ATTEMPTED: [(str, str, Library); 4] = [
-    ("SequencesExt", "ReplaceFirstSubSeq", .Collection(.ReplaceFirstSubSeq))
-    ("SequencesExt", "ReplaceAllSubSeqs", .Collection(.ReplaceAllSubSeqs))
-    ("IOUtils", "Serialize", .Transfer(.Serialize)), ("IOUtils", "Deserialize", .Transfer(.Deserialize))
+priv const ATTEMPTED: [(str, str, str, Library); 4] = [
+    ("SequencesExt", "ReplaceFirstSubSeq", "000", .Collection(.ReplaceFirstSubSeq))
+    ("SequencesExt", "ReplaceAllSubSeqs", "000", .Collection(.ReplaceAllSubSeqs))
+    ("IOUtils", "Serialize", "000", .Transfer(.Serialize)), ("IOUtils", "Deserialize", "00", .Transfer(.Deserialize))
 ]
 
 /// The value for `values`, or none if the text has to give it.

@@ -13,21 +13,21 @@ priv enum Applying {
 }
 
 /// The module and the name of each.
-priv const APPLYING: [(str, str, Applying); 17] = [
-    ("SequencesExt", "FoldSeq", .FoldSeq), ("SequencesExt", "FoldLeft", .FoldLeft)
-    ("SequencesExt", "FoldRight", .FoldRight), ("SequencesExt", "FoldLeftDomain", .FoldLeftDomain)
-    ("SequencesExt", "FoldRightDomain", .FoldRightDomain)
-    ("SequencesExt", "SelectInSeq", .SelectInSeq), ("SequencesExt", "SelectInSubSeq", .SelectInSubSeq)
-    ("SequencesExt", "SelectLastInSeq", .SelectLastInSeq), ("SequencesExt", "SelectLastInSubSeq", .SelectLastInSubSeq)
-    ("SequencesExt", "RemoveFirstMatch", .RemoveFirstMatch)
-    ("FiniteSetsExt", "Quantify", .Quantify), ("FiniteSetsExt", "FoldSet", .FoldSet)
-    ("Functions", "FoldFunction", .FoldFunction), ("Functions", "FoldFunctionOnSet", .FoldFunctionOnSet)
-    ("BagsExt", "FoldBag", .FoldBag)
-    ("VectorClocks", "CausalOrder", .CausalOrder), ("GraphViz", "DotDiGraph", .DotDiGraph)
+priv const APPLYING: [(str, str, str, Applying); 17] = [
+    ("SequencesExt", "FoldSeq", "200", .FoldSeq), ("SequencesExt", "FoldLeft", "200", .FoldLeft)
+    ("SequencesExt", "FoldRight", "200", .FoldRight), ("SequencesExt", "FoldLeftDomain", "200", .FoldLeftDomain)
+    ("SequencesExt", "FoldRightDomain", "200", .FoldRightDomain)
+    ("SequencesExt", "SelectInSeq", "01", .SelectInSeq), ("SequencesExt", "SelectInSubSeq", "0001", .SelectInSubSeq)
+    ("SequencesExt", "SelectLastInSeq", "01", .SelectLastInSeq), ("SequencesExt", "SelectLastInSubSeq", "0001", .SelectLastInSubSeq)
+    ("SequencesExt", "RemoveFirstMatch", "01", .RemoveFirstMatch)
+    ("FiniteSetsExt", "Quantify", "01", .Quantify), ("FiniteSetsExt", "FoldSet", "200", .FoldSet)
+    ("Functions", "FoldFunction", "200", .FoldFunction), ("Functions", "FoldFunctionOnSet", "2000", .FoldFunctionOnSet)
+    ("BagsExt", "FoldBag", "200", .FoldBag)
+    ("VectorClocks", "CausalOrder", "0111", .CausalOrder), ("GraphViz", "DotDiGraph", "011", .DotDiGraph)
 ]
 
 fn Applying.name(operator: Applying) -> str {
-    for (_, name, known) in APPLYING { if known == operator { return name.clone() } }
+    for (_, name, _, known) in APPLYING { if known == operator { return name.clone() } }
     ""
 }
 

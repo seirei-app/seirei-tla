@@ -15,9 +15,9 @@ priv enum Special {
     PickSuccessor
 }
 
-priv const SPECIALS: [(str, str, Special); 5] = [
-    ("TLCExt", "TLCDefer", .Defer), ("TLCExt", "AssertError", .AssertError), ("TLCExt", "TLCCache", .Cache(.Constant))
-    ("TLCExt", "TLCEvalDefinition", .EvalDefinition), ("TLCExt", "PickSuccessor", .PickSuccessor)
+priv const SPECIALS: [(str, str, str, Special); 5] = [
+    ("TLCExt", "TLCDefer", "0", .Defer), ("TLCExt", "AssertError", "00", .AssertError), ("TLCExt", "TLCCache", "00", .Cache(.Constant))
+    ("TLCExt", "TLCEvalDefinition", "0", .EvalDefinition), ("TLCExt", "PickSuccessor", "0", .PickSuccessor)
 ]
 
 /// What the definition that a `TLCEvalDefinition` names does is not known before it runs.
@@ -167,6 +167,8 @@ priv fn resume_cache(
 ) -> Focus needs { value.Predicates } fails { value.Error } {
     let operator = Special.Cache(level)
     if level == .State {
+        // TLC asks for the hash of the key, which a set without end does not have.
+        if stage == 0 { let _ = tlc_fingerprint(p, mut a, result, 0)? }
         // Nobody can tell how often it is evaluated if nothing has an effect.
         if stage == 1 || !p.has_effects { return m.descend(.Special { task, operator, stage: LAST_STAGE }, task, first)? }
         return m.descend(.Special { task, operator, stage: 1 }, task, first)?

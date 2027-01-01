@@ -56,8 +56,8 @@ fn operators_of(module: str) -> Vec<Listed> fails { Refused } {
             let name = spec.text(definition.name)
             // A definition of a `LET` is in no module.
             if !is_at_top(spec, definition) || !seen.insert(name.clone()) { continue }
-            let implementation = match native(module, name, true) {
-                .Some(.Missing) => "refused"
+            let implementation = match native_of(spec, definition, true) {
+                .Some(.Missing | .Unwritten) => "refused"
                 .Some(.Attempt(_)) => "native for some operands, else pure TLA+"
                 .Some(_) => "native"
                 .None => "pure TLA+"

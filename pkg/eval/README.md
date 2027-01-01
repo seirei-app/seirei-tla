@@ -106,7 +106,7 @@ The bundled modules beyond the standard ones, such as `SequencesExt`, `Json` and
 | `attempt.blood` | Java answers for some operands, and the text of the definition for the others. |
 | `special.blood` | They decide which of their operands are evaluated. |
 
-`MISSING` names the operators that TLC has in Java and that are refused. An operator must be in one of the tables: without an entry its text counts, and that of `CSVWrite` is only `TRUE`.
+Each entry also has the shape of the parameters, so that an operator of the user with the same name does not get code that does not fit it. See [Modules of the user](library/README.md#modules-of-the-user). An operator that TLC has in Java must be in a table, also if it is refused: without an entry its text counts, and that of `CSVWrite` is only `TRUE`.
 
 ## When something is evaluated
 
@@ -132,7 +132,7 @@ Nothing is skipped. Each of these fails with `Error.Kind.Unsupported` when somet
 
 | Construct | Issue |
 |---|---|
-| Operators of other modules that TLC runs in Java, such as `NodesOfDirectedMultiGraph` of `SVG`. `MISSING` in `native.blood` lists them. | None yet |
+| Operators of other modules that TLC runs in Java, such as `NodesOfDirectedMultiGraph` of `SVG`. `listed` in `native.blood` names them. | None yet |
 | `TLCGet("revision")`, which describes a build of TLC, and every other name that `World.fact` does not support | None |
 | `TLCSet("pause", TRUE)`, and `TLCGet` and `TLCSet` of a Java property, such as `"-Dname"` | None |
 | `Tail`, `SubSeq`, `ReplaceAllSubSeqs` or `LongestCommonPrefix` of strings where it cuts a character beyond `U+FFFF` in half | None |
@@ -199,6 +199,7 @@ Beyond the first two an evaluation fails with `TooDeep`, in every build and on e
 | `transfer_tests.blood` | Values of every kind as JSON, the bytes of `IOSerialize`, broken files, and that no specification starts a program unless it may |
 | `world_tests.blood` | Output, strings made by several workers, registers, and operators of the language as arguments |
 | `graph_differences_tests.blood` | Where the operators on graphs, numbers and drawings differ from TLC on purpose |
+| `shapes_tests.blood` | Operators of the user with the name of one in a table of `native.blood`, but other parameters |
 | `given_tests.blood` | What a configuration gives the names, and definitions that are added later |
 | `recursion_tests.blood` | Recursion without end and deep values, on the main thread and on a worker |
 | `fuzz_tests.blood` | Random expressions end with a value or a message |

@@ -33,7 +33,7 @@ A case is a `.cfg`. A line `\* MODULE Other` names its module. Without it, the m
 
 A line `\* COMMUNITY` is for a model that needs the community modules. To record it, give their jar with `--community path/to/CommunityModules-deps.jar`.
 
-The folder [`own`](own) has modules with the names of some of TLC, as a user can have them, and 41 cases that use them. TLC goes by the names, and has Java code for operators that its own modules lack or hide: `TLCExt!Trace`, `Randomization!RandomSubsetSet`, and `_TLCState`. Record and compare it like the other one, with its path as the last argument.
+The folder [`own`](own) has modules with the names of some of TLC, as a user can have them, and 42 cases that use them. TLC goes by the names, and has Java code for operators that its own modules lack or hide: `TLCExt!Trace`, `Randomization!RandomSubsetSet`, and `_TLCState`. Record and compare it like the other one, with its path as the last argument.
 
 In `Errors*` the configuration replaces the operator `Bad`, and the error comes when `x` is 2. The last part of the name is the class, and the part before it is the place. Recursion without end is not a case, because its message depends on the size of the Java stack.
 

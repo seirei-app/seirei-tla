@@ -86,6 +86,7 @@ priv fn module_code(error: eval.Error) -> u32 {
         .Arithmetic(.NotPositive { .. } | .NegativeExponent { .. }) => 2169
         .Arithmetic(_) | .CountTooBig { .. } | .OperatorRefused { operator: "choose", .. } => 2178
         .OperatorRefused { operator: "TransitiveClosure", .. } => 2157
+        .OperatorRefused { .. } => GENERAL
         .NoCardinality { .. } => 2181
         .NotAnIndex { .. } => 2183
         .EmptySequence { .. } => 2184

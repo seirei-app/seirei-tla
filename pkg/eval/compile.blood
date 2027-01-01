@@ -232,7 +232,9 @@ priv fn native_of(spec: sema.Spec, definition: sema.Definition, has_integers: bo
     let module = spec.modules[source.module.index.to_u64()]
     // TLC looks only at the modules that have a file.
     if module.outer.is_some() { return .None }
-    native(module.name, spec.text(source.name), has_integers)
+    let shape = ""
+    for parameter in spec.local_lists.items(source.parameters) { shape.push("${spec.locals[parameter.index.to_u64()].arity}") }
+    native(module.name, spec.text(source.name), shape, has_integers)
 }
 
 priv fn new_operator(spec: sema.Spec, definition: sema.Definition) -> Operator {

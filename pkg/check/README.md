@@ -72,7 +72,7 @@ The modules that export a behavior, such as `_JsonTrace`, are made of these oper
 
 ## Random numbers
 
-The random numbers of the initial states start from the seed. Those for the next states of a state start from the seed and the fingerprint of that state, as in TLC. So the same states come up again for a behavior. The fingerprints are not those of TLC, so `RandomElement` and `Randomization` give other values in the next-state relation than there. In an assumption and in the initial states they give the same ones.
+The random numbers of the initial states start from the seed. Those for the next states of a state start from the seed and the fingerprint of that state, as in TLC. So the same states come up again for a behavior. The fingerprints are not those of TLC, so `RandomElement` and `Randomization` give other values in the next-state relation than there. In an assumption and in the initial states they give the same ones, unless a constant definition has a random value too.
 
 ## Facts
 
@@ -118,7 +118,8 @@ These are not in the corpus:
 | A state with values nested more than 1000 levels deep | It goes on | An error that names the limit, with 255 |
 | `TLCGet("action")` in a definition that replaces a constant | The record of an unnamed action | An error that names it |
 | A warning about an `EXCEPT` outside the domain, and the other warnings of an evaluation | Printed | Nothing |
-| `RandomElement` in a constant definition | Starts from the seed | Starts from 0, because `model` evaluates those before it knows a seed |
+| `RandomElement` in a constant definition | Starts from the seed, and what comes later goes on from there | Starts from 0, because `model` evaluates those before it knows a seed. The assumptions and the initial states start from the seed again, so their random values differ from those of TLC. |
+| A constant that the configuration replaces with a definition that prints | Prints once less | Prints once more |
 
 The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval`](../eval/README.md#differences-from-tlc) apply too.
 

@@ -18,19 +18,19 @@ priv enum Transfer {
     Serialize, Deserialize
 }
 
-priv const TRANSFERS: [(str, str, Transfer); 25] = [
-    ("Json", "ToJson", .ToJson), ("Json", "ToJsonArray", .ToJsonArray), ("Json", "ToJsonObject", .ToJsonObject)
-    ("Json", "JsonDeserialize", .JsonDeserialize), ("Json", "ndJsonDeserialize", .NdJsonDeserialize)
-    ("Json", "JsonSerialize", .JsonSerialize), ("Json", "ndJsonSerialize", .NdJsonSerialize)
-    ("CSV", "CSVWrite", .CsvWrite), ("CSV", "CSVWriteRecord", .CsvWriteRecord), ("CSV", "CSVRead", .CsvRead)
-    ("CSV", "CSVRecords", .CsvRecords)
-    ("CBOR", "ToCBOR", .ToCbor), ("CBOR", "FromCBOR", .FromCbor), ("CBOR", "CBORSerialize", .CborSerialize)
-    ("CBOR", "CBORDeserialize", .CborDeserialize)
-    ("IOUtils", "atoi", .Atoi), ("IOUtils", "IOEnv", .Environment), ("IOUtils", "IOSerialize", .IoSerialize)
-    ("IOUtils", "IODeserialize", .IoDeserialize)
-    ("IOUtils", "IOExec", .Exec), ("IOUtils", "IOEnvExec", .EnvExec), ("IOUtils", "IOExecTemplate", .ExecTemplate)
-    ("IOUtils", "IOEnvExecTemplate", .EnvExecTemplate)
-    ("_TLCTrace", "_TLCTraceSerialize", .TraceSerialize), ("_TLCTrace", "_TLCTraceDeserialize", .TraceDeserialize)
+priv const TRANSFERS: [(str, str, str, Transfer); 25] = [
+    ("Json", "ToJson", "0", .ToJson), ("Json", "ToJsonArray", "0", .ToJsonArray), ("Json", "ToJsonObject", "0", .ToJsonObject)
+    ("Json", "JsonDeserialize", "0", .JsonDeserialize), ("Json", "ndJsonDeserialize", "0", .NdJsonDeserialize)
+    ("Json", "JsonSerialize", "00", .JsonSerialize), ("Json", "ndJsonSerialize", "00", .NdJsonSerialize)
+    ("CSV", "CSVWrite", "000", .CsvWrite), ("CSV", "CSVWriteRecord", "0000", .CsvWriteRecord), ("CSV", "CSVRead", "000", .CsvRead)
+    ("CSV", "CSVRecords", "0", .CsvRecords)
+    ("CBOR", "ToCBOR", "0", .ToCbor), ("CBOR", "FromCBOR", "0", .FromCbor), ("CBOR", "CBORSerialize", "00", .CborSerialize)
+    ("CBOR", "CBORDeserialize", "0", .CborDeserialize)
+    ("IOUtils", "atoi", "0", .Atoi), ("IOUtils", "IOEnv", "", .Environment), ("IOUtils", "IOSerialize", "000", .IoSerialize)
+    ("IOUtils", "IODeserialize", "00", .IoDeserialize)
+    ("IOUtils", "IOExec", "0", .Exec), ("IOUtils", "IOEnvExec", "00", .EnvExec), ("IOUtils", "IOExecTemplate", "00", .ExecTemplate)
+    ("IOUtils", "IOEnvExecTemplate", "000", .EnvExecTemplate)
+    ("_TLCTrace", "_TLCTraceSerialize", "00", .TraceSerialize), ("_TLCTrace", "_TLCTraceDeserialize", "0", .TraceDeserialize)
 ]
 
 /// Whether it depends on something outside of the specification, or changes it. The environment stays the same.

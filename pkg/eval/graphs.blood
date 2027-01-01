@@ -28,17 +28,17 @@ priv enum Edges {
     Undirected
 }
 
-priv const GRAPHS: [(str, str, GraphOperator); 18] = [
-    ("Graphs", "SimplePath", .SimplePath(.Directed)), ("Graphs", "AreConnectedIn", .AreConnectedIn(.Directed))
-    ("Graphs", "IsStronglyConnected", .IsStronglyConnected)
-    ("UndirectedGraphs", "SimplePath", .SimplePath(.Undirected))
-    ("UndirectedGraphs", "AreConnectedIn", .AreConnectedIn(.Undirected))
-    ("UndirectedGraphs", "ConnectedComponents", .ConnectedComponents)
-    ("TransitiveClosure", "Warshall", .Warshall)
-    ("Bitwise", "And", .BitAnd), ("Bitwise", "Or", .BitOr), ("Bitwise", "Xor", .BitXor), ("Bitwise", "Not", .BitNot)
-    ("Bitwise", "shiftR", .ShiftRight)
-    ("Combinatorics", "choose", .Choose), ("DyadicRationals", "Reduce", .Reduce), ("Statistics", "ChiSquare", .ChiSquare)
-    ("SVG", "SVGElemToString", .SvgText), ("SVG", "NodeOfRingNetwork", .RingNode), ("SVG", "PointOnLine", .PointOnLine)
+priv const GRAPHS: [(str, str, str, GraphOperator); 18] = [
+    ("Graphs", "SimplePath", "0", .SimplePath(.Directed)), ("Graphs", "AreConnectedIn", "000", .AreConnectedIn(.Directed))
+    ("Graphs", "IsStronglyConnected", "0", .IsStronglyConnected)
+    ("UndirectedGraphs", "SimplePath", "0", .SimplePath(.Undirected))
+    ("UndirectedGraphs", "AreConnectedIn", "000", .AreConnectedIn(.Undirected))
+    ("UndirectedGraphs", "ConnectedComponents", "0", .ConnectedComponents)
+    ("TransitiveClosure", "Warshall", "0", .Warshall)
+    ("Bitwise", "And", "0000", .BitAnd), ("Bitwise", "Or", "0000", .BitOr), ("Bitwise", "Xor", "0000", .BitXor), ("Bitwise", "Not", "0", .BitNot)
+    ("Bitwise", "shiftR", "00", .ShiftRight)
+    ("Combinatorics", "choose", "00", .Choose), ("DyadicRationals", "Reduce", "0", .Reduce), ("Statistics", "ChiSquare", "000", .ChiSquare)
+    ("SVG", "SVGElemToString", "0", .SvgText), ("SVG", "NodeOfRingNetwork", "00000", .RingNode), ("SVG", "PointOnLine", "000", .PointOnLine)
 ]
 
 priv fn graph_value(

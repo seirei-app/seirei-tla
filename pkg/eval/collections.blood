@@ -17,13 +17,13 @@ priv enum Collection {
     ReplaceFirstSubSeq, ReplaceAllSubSeqs
 }
 
-priv const COLLECTIONS: [(str, str, Collection); 11] = [
-    ("SequencesExt", "Contains", .Contains), ("SequencesExt", "SetToSeq", .SetToSeq)
-    ("SequencesExt", "SetToSeqs", .SetToSeqs), ("SequencesExt", "LongestCommonPrefix", .LongestCommonPrefix)
-    ("SequencesExt", "IsPrefix", .IsPrefix), ("SequencesExt", "RemoveFirst", .RemoveFirst)
-    ("SequencesExt", "Suffixes", .Suffixes), ("SequencesExt", "AllSubSeqs", .AllSubSeqs)
-    ("FiniteSetsExt", "kSubset", .KSubset)
-    ("Functions", "IsInjective", .IsInjective), ("Functions", "AntiFunction", .AntiFunction)
+priv const COLLECTIONS: [(str, str, str, Collection); 11] = [
+    ("SequencesExt", "Contains", "00", .Contains), ("SequencesExt", "SetToSeq", "0", .SetToSeq)
+    ("SequencesExt", "SetToSeqs", "0", .SetToSeqs), ("SequencesExt", "LongestCommonPrefix", "0", .LongestCommonPrefix)
+    ("SequencesExt", "IsPrefix", "00", .IsPrefix), ("SequencesExt", "RemoveFirst", "00", .RemoveFirst)
+    ("SequencesExt", "Suffixes", "0", .Suffixes), ("SequencesExt", "AllSubSeqs", "0", .AllSubSeqs)
+    ("FiniteSetsExt", "kSubset", "00", .KSubset)
+    ("Functions", "IsInjective", "0", .IsInjective), ("Functions", "AntiFunction", "0", .AntiFunction)
 ]
 
 priv fn collection_value(

@@ -6,6 +6,17 @@ The cases read and write files in the folder `files`. The recorder gives each mo
 
 `cast` names an operator whose operand has the wrong class for Java, and `crash` also stands for `IOExec(<<>>)`.
 
+## Modules of the user
+
+TLC goes by the names of the module and the operator, and so do we. If a module of the user has an operator with the name of one in Java, the parameters decide:
+
+| The operator of the user | TLC | Here |
+|---|---|---|
+| It has the same parameters | The Java code counts, not the text | The same |
+| It has another number of parameters | The text counts. But Java code that evaluates its operands itself, such as `AssertError` and `Serialize`, and that of TLC's own modules is applied, and fails. | The text counts for the same ones. The others are refused by name. |
+| It has as many parameters, but an operator where Java takes a value, or the other way around | The Java code is applied, and fails | It is refused by name |
+| The module gets it from another module, as with `EXTENDS JsonBase` in a `Json.tla` of the user | The Java code counts | The text counts, because the operator belongs to the other module |
+
 ## Graphs, numbers and drawings
 
 The cases leave these differences out. `graph_differences_tests.blood` checks what happens here.
@@ -88,6 +99,8 @@ The same seed gives the same random sets as in TLC. So `RandomSets.tla` compares
 | Case | TLC | Here |
 |---|---|---|
 | `TLCCache(e, Nat)`, where the second operand is a set without end | A Java class cast | The error that `TLCCache(Nat, 1)` has too, which names the set |
+| `TLCCache(1, {TRUE})`, where the first operand is a number or a string as written | It crashes | The value |
+| `TLCCache(e, k)` in a module that is instantiated twice, where `e` has a constant of the module | The instances share what is remembered, so the second one can get the value of the first | Each has its own value |
 | `AssertError` with a text that starts like a message about a Java method | Compares it with the signature of the method | An error that says so, because there is no such method here |
 | `AssertError("..", e)`, where this tool refuses `e` or reaches one of its own limits | `e` has a value, or another error | The error of `e` |
 | `TLCEvalDefinition("Nat")`, and the other definitions without parameters that TLC replaces with Java code | The value of the text, which is only there for the parser: `{}` | The value that the name has: `Nat` |
