@@ -43,7 +43,6 @@ priv fn load_and_check(root: str, library: [str]) -> (Builder, Checker) needs { 
     }
     let postponed = std.mem.replace(mut b.postponed, .None)
     if postponed is .Some(error) { fail error }
-    refuse_reentry(b)?
     publish_levels(mut b, mut c)?
     publish_selections(mut b)
     b.spec.files = loaded.files
@@ -606,7 +605,6 @@ priv fn resolve_open_instance(
                 Definition { module: r.module, origin: .Some(Origin { instance: id, source: original }), ..definition }
             }
             copy = add_definition(mut r.b, again)
-            if r.b.binders.contains(original) { r.b.binders.insert(copy) }
             made.created.push(copy)
             let replacing: Option<Instance.Id> = if is_shared { .None } else { .Some(id) }
             r.b.outline.remade.insert(copy, Remade { original, instance: replacing, extra: syntax.List { start: 0, count: 0 } })
@@ -764,9 +762,7 @@ priv fn make_shadows(mut b: Builder, instance: Instance.Id, substitutions: Vec<S
         if !is_replaced { uses.insert(id, (uses.lookup(id) ?? 0) + 1) }
     }
     // With `Op(p) == ENABLED (p /\ u' = 1)` and `u <- x`, the two primed variables in `I!Op(x' = 2)` differ.
-    let takes_actions = std.slice.any(exports, { id =>
-        binding.contains(id) && definition_of(b.spec, id).parameters.count > 0
-    })
+    let takes_actions = std.slice.any(exports, { id => binding.contains(id) && takes_values(b.spec, id, binding) })
     for substitution in substitutions {
         let .Variable(id) = substitution.target else { continue }
         if value_variable(b.spec, substitution) is .Some(value) && (uses.lookup(value) ?? 0) == 1 {
@@ -780,6 +776,45 @@ priv fn make_shadows(mut b: Builder, instance: Instance.Id, substitutions: Vec<S
         shadows.insert(id, shadow)
     }
     shadows
+}
+
+/// Whether text from outside can put a value into a state that the definition binds: as an argument, or through a path
+/// such as `Op!(x' = 2)`, which gives it to a bound variable, a `LAMBDA` or a definition of a `LET`. `binding` has every
+/// definition that can bind a state.
+priv fn takes_values(spec: Spec, root: Definition.Id, binding: Set<Definition.Id>) -> bool {
+    // Each with whether it can read such a value.
+    let pending: Vec<(Expr.Id, bool)> = []
+    push_parts(spec, mut pending, root, false)
+    while pending.try_pop() is .Some((id, reads)) {
+        let expr = expr_of(spec, id)
+        let inner = reads
+        match expr {
+            .Apply { operator, arguments } => {
+                let binds = binds_state(operator)
+                    || operator is .Definition(called) && arguments.count > 0 && binding.contains(called)
+                if reads && binds { return true }
+                for argument in spec.arguments.items(arguments) {
+                    if argument is .Lambda { .. } { inner = true }
+                }
+            }
+            .Fairness { .. } => if reads { return true }
+            .Let { definitions, .. } => {
+                for definition in spec.definition_lists.items(definitions) {
+                    push_parts(spec, mut pending, definition, reads)
+                }
+            }
+            .SetFilter { .. } | .SetMap { .. } | .Function { .. } | .Quantified { .. } | .Unbounded { .. }
+                | .Temporal { .. } | .Choose { .. } => inner = true
+            _ => {}
+        }
+        for child in children(spec, expr) { pending.push((child, inner)) }
+    }
+    false
+}
+
+priv fn push_parts(spec: Spec, mut pending: Vec<(Expr.Id, bool)>, id: Definition.Id, reads: bool) {
+    let definition = definition_of(spec, id)
+    for part in body_parts(spec, definition.body) { pending.push((part, reads || definition.parameters.count > 0)) }
 }
 
 /// The variables that an inner module can name without declaring them.

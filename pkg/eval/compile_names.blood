@@ -62,14 +62,17 @@ priv fn compile_call(
         if kind is .Primitive(.Standard(.TlcEval)) { return compile_evaluated(spec, mut c, mut a, strings, arguments)? }
         let operands = compile_operands(spec, mut c, mut a, strings, .Some(id), arguments)?
         return match kind {
-            .Primitive(primitive) => .Primitive { operator: primitive, operands, shadows: 0 }
+            .Primitive(primitive) => .Primitive { operator: primitive, operands, binds: NO_BINDS }
             .Refused(refusal) => .Refused(refusal)
             .Body(body) => code_at(c.program, body)
         }
     }
     let list = compile_list(spec, mut c, mut a, strings, .Some(id), arguments)?
     let callee = callee_of(c, id)
-    if arguments.count == 0 && callee.hops.is_none() { return .Definition { operator: id.index, memo: .None } }
+    let has_only_uses = !std.slice.any(c.program.arguments.items(list), { argument => !(argument is .Use { .. }) })
+    if has_only_uses && (arguments.count > 0 || callee.hops.is_none()) {
+        return .Definition { callee, uses: list, memo: .None }
+    }
     .Call { callee, arguments: list }
 }
 
@@ -100,7 +103,7 @@ priv fn compile_evaluated(
     let operands = compile_operands(spec, mut c, mut a, strings, .None, arguments)?
     let is_constant = !c.is_above_constant
     c.is_above_constant = was_above || !is_constant
-    if !is_constant { return .Primitive { operator: .Standard(.TlcEval), operands, shadows: 0 } }
+    if !is_constant { return .Primitive { operator: .Standard(.TlcEval), operands, binds: NO_BINDS } }
     let .Expr(operand) = spec.arguments[arguments.start.to_u64()] else { return .Refused(.NotAnExpression) }
     if c.once.lookup(operand.index) is .Some(memo) { return .EvaluatedOnce { operands, memo } }
     let code = c.program.code_lists[operands.start.to_u64()].index
@@ -189,6 +192,12 @@ priv fn argument_of(c: Compiler, code: CodeId) -> Argument {
     }
 }
 
+/// The use of an instance that an expression passes on.
+priv fn use_in(spec: sema.Spec, id: sema.Expr.Id) -> Option<sema.Local.Id> {
+    let .Apply { operator: .Local(local), .. } = spec.exprs[id.index.to_u64()] else { return .None }
+    if spec.locals[local.index.to_u64()].kind == .Use { .Some(local) } else { .None }
+}
+
 priv fn compile_argument(
     spec: sema.Spec
     mut c: Compiler
@@ -198,6 +207,7 @@ priv fn compile_argument(
 ) -> Argument fails { Error } {
     match argument {
         .Expr(id) => {
+            if use_in(spec, id) is .Some(use) { return .Use { hops: hops_to(c, .Local(use)) ?? 0 } }
             let code = compile_expr(spec, mut c, mut a, strings, id)?
             argument_of(c, code)
         }
@@ -285,7 +295,7 @@ priv fn builtin_code(
         .PlusArrow => return refuse_temporal(mut c, "a -+-> formula")
     }
     if operator is .Prime | .Enabled | .Unchanged | .Compose { vary(mut c) }
-    .Primitive { operator, operands, shadows: 0 }
+    .Primitive { operator, operands, binds: NO_BINDS }
 }
 
 priv fn push_names(spec: sema.Spec, mut c: Compiler, binder: sema.Binder) {

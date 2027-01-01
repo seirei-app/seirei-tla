@@ -187,7 +187,8 @@ pub struct Variable {
 pub enum Variable.Owner {
     Module(Module.Id)
     /// It is a variable of the instantiated module in the states that an `Expr.Binds` of this instance
-    /// binds. Its name holds a `$`, so no module can contain it. It occurs only in an `Expr.Replaced`.
+    /// binds. Each use of the instance has one of its own. Its name holds a `$`, so no module can contain it. It
+    /// occurs only in an `Expr.Replaced`.
     Shadow(Instance.Id)
 }
 
@@ -198,7 +199,8 @@ pub struct Definition {
     pub kind: Definition.Kind
     /// The module whose text, or whose `INSTANCE` statement, creates it.
     pub module: Module.Id
-    /// The parameters of `I(x) == INSTANCE M` come first in `I!Op`.
+    /// The parameters of `I(x) == INSTANCE M` come first in `I!Op`. In a copy for the text of `M` itself, the use of
+    /// `I` comes after them.
     pub parameters: syntax.List<Local.Id>
     pub body: Body
     pub local: bool
@@ -253,6 +255,9 @@ pub enum Local.Kind {
     At
     /// `NEW x`
     New(syntax.Level)
+    /// A use of an `INSTANCE`, which an `Expr.Enters` or a parameter binds. It occurs only in an `Expr.Binds`, an
+    /// `Expr.Replaced` and an argument for another such parameter.
+    Use
 }
 
 /// An `INSTANCE` statement.
@@ -359,13 +364,16 @@ pub enum Expr {
     Choose { binder: Binder, domain: Option<Expr.Id>, body: Expr.Id }
     /// `name(x, y) :: body`. The parameters are the bound variables around it.
     Label { name: Text, parameters: syntax.List<Local.Id>, body: Expr.Id }
-    /// A use of a variable of an instantiated module. It reads `shadow` in a state that has that shadow,
-    /// because a `Binds` of the same instance bound the state. In every other state it is `value`.
-    Replaced { shadow: Variable.Id, value: Expr.Id }
+    /// Text from outside of an instantiated module comes to text of that module here. In `body`, `use` is a use of
+    /// the instance that differs from every other one, also from the last time that this expression got a value.
+    Enters { use: Local.Id, body: Expr.Id }
+    /// A variable of an instantiated module. It reads `shadow` in a state that has that shadow for `use`, because a
+    /// `Binds` with the same use bound the state. In every other state it is `value`.
+    Replaced { shadow: Variable.Id, use: Local.Id, value: Expr.Id }
     /// An `ENABLED`, a `\cdot` or a fairness condition from the text of the module that `instance`
-    /// instantiates. The states that it binds also have the shadows of `instance`. `body` is another `Binds`
-    /// when that module came through several instances.
-    Binds { instance: Instance.Id, body: Expr.Id }
+    /// instantiates. The states that it binds also have the shadows of `instance` for `use`. `body` is another
+    /// `Binds` when that module came through several instances.
+    Binds { instance: Instance.Id, use: Local.Id, body: Expr.Id }
 }
 
 @derive(Copy, Eq, Show)

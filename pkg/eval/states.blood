@@ -11,7 +11,7 @@ namespace eval
 @derive(Copy, Eq)
 priv enum State {
     Nowhere
-    /// A tuple with a value for each slot of `Program.slots`. The shadows are absent if it ends before them.
+    /// A tuple with a value for each slot, see `Program.slots`. The shadows are absent if it ends before them.
     Fixed(value.Value)
     /// The one that the search of this machine is assigning.
     Draft
@@ -50,13 +50,55 @@ priv struct Assignment {
 
 priv fn no_draft() -> Draft { Draft { slots: [], trail: [], missing: 0 } }
 
-/// A draft with the variables of the root module and the slots of `shadows`.
-priv fn new_draft(p: Program, mut a: value.Arena, shadows: [u32]) -> Draft {
-    let slots: Vec<value.Value> = Vec.filled(p.slots.len(), p.absent)
+/// The shadows of a new state: those of `Program.shadowed[shadowed]` for `use`.
+@derive(Copy)
+priv struct Mark {
+    priv shadowed: u32
+    priv use: value.Value
+}
+
+/// `env` and a binding for a new use of an instance. The use is the place of its own binding, so it differs from every
+/// other one whose binding is there. That is enough, although a place gets used again after `Arena.release`:
+///
+/// - A name reads a shadow only if its own use, which is a binding of its scope, is the one of the current state. So
+///   the question is whether a state can be current after its use is gone. A state that a search makes ends before the
+///   scope of the `ENABLED` or the `\cdot` does. One that a set or a function captured keeps all bindings, see
+///   `Arena.scope`, and so does an `Action`.
+/// - A remembered value knows its states, and a new state can equal one of them although its use is another one. But
+///   the uses in the scope of the value are older than both and still there, so both states look the same to it.
+priv fn enter_use(mut a: value.Arena, env: value.Env) -> value.Env {
+    let place = a.binding_count() + 1
+    let use = a.int(place.to_i32())
+    a.bind(env, .Value { value: use })
+}
+
+/// The use of an instance that is `hops` bindings away.
+priv fn use_at(p: Program, a: value.Arena, env: value.Env, hops: u32) -> value.Value {
+    if a.binding(a.outer(env, hops)) is .Value { value: use } { use } else { p.unassigned }
+}
+
+/// What `binds` means in the scope `env`.
+priv fn marks_of(p: Program, a: value.Arena, binds: syntax.List<Bind>, env: value.Env) -> Vec<Mark> {
+    [Mark { shadowed: bind.shadowed, use: use_at(p, a, env, bind.hops) } for bind in p.binds.items(binds)]
+}
+
+/// Whether `state` has `shadow`, which a name in the scope `env` reads.
+priv fn has_shadow(p: Program, a: value.Arena, m: Machine, state: State, env: value.Env, shadow: Shadow) -> bool {
+    content(p, a, m, state, shadow.mark) == use_at(p, a, env, shadow.hops)
+}
+
+/// A draft with the variables of the root module and the shadows that `marks` tells.
+priv fn new_draft(p: Program, mut a: value.Arena, marks: [Mark]) -> Draft {
+    let slots: Vec<value.Value> = Vec.filled(p.slot_count.to_u64(), p.absent)
     for slot in 0..p.variable_count.to_u64() { slots[slot] = p.unassigned }
-    for slot in shadows { slots[slot.to_u64()] = p.unassigned }
+    let missing = p.variable_count
+    for mark in marks {
+        slots[p.shadowed[mark.shadowed.to_u64()].mark.to_u64()] = mark.use
+        for slot in p.shadowed[mark.shadowed.to_u64()].slots { slots[slot.to_u64()] = p.unassigned }
+        missing += p.shadowed[mark.shadowed.to_u64()].slots.len().to_u32()
+    }
     let start = Assignment { slot: 0, number: a.next_number(), copy: .None }
-    Draft { slots, trail: [start], missing: p.variable_count + shadows.len().to_u32() }
+    Draft { slots, trail: [start], missing }
 }
 
 fn Draft.assign(mut d: Draft, mut a: value.Arena, slot: u32, new: value.Value) {
@@ -308,7 +350,7 @@ priv fn is_part(
             tuple
         }
     }
-    for slot in 0..p.slots.len().to_u32() {
+    for slot in 0..p.slot_count {
         let wanted = content(p, a, m, .Fixed(earlier), slot)
         let found = content(p, a, m, state, slot)
         // What replaces a variable was read where its shadow is absent, and the shadow is read where it is there.

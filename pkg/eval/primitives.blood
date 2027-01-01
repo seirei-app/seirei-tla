@@ -17,13 +17,13 @@ priv fn start_primitive(
     task: Task
     operator: Primitive
     items: syntax.List<CodeId>
-    shadows: u32
+    binds: syntax.List<Bind>
 ) -> Focus needs { Log, value.Predicates, World } fails { value.Error } {
     if operator == .And || operator == .Or || operator == .Implies {
         return m.descend(.Left { task, operator, right: item_at(p, items, 1) }, task, item_at(p, items, 0))?
     }
     if operator is .Prime | .Unchanged | .Square | .Angle | .Enabled | .Compose {
-        return start_action_operator(p, mut a, mut m, task, operator, items, shadows)?
+        return start_action_operator(p, mut a, mut m, task, operator, items, binds)?
     }
     operands(p, mut a, mut m, task, .Some(operator), items, 0)?
 }
@@ -35,7 +35,7 @@ priv fn start_action_operator(
     task: Task
     operator: Primitive
     items: syntax.List<CodeId>
-    shadows: u32
+    binds: syntax.List<Bind>
 ) -> Focus needs { Log, World } fails { value.Error } {
     let first = item_at(p, items, 0)
     match operator {
@@ -49,8 +49,8 @@ priv fn start_action_operator(
             m.push(.Acted { task, operator, subscript: item_at(p, items, 1) })?
             .Evaluate(Task { code: first, env: task.env, lazy: false })
         }
-        .Enabled => .Return(a.bool(enabled(p, mut a, mut m, task, first, shadows)?))
-        _ => .Return(a.bool(compose_step(p, mut a, mut m, task, first, item_at(p, items, 1), shadows)?))
+        .Enabled => .Return(a.bool(enabled(p, mut a, mut m, task, first, binds)?))
+        _ => .Return(a.bool(compose_step(p, mut a, mut m, task, first, item_at(p, items, 1), binds)?))
     }
 }
 
@@ -91,7 +91,7 @@ priv fn start_primitive_call(
     operator: Primitive
 ) -> Focus needs { Log, value.Predicates, World } fails { value.Error } {
     let .CallBound { operands: items, .. } = code_at(p, task.code) else { fail m.refuse(.NotAnExpression) }
-    start_primitive(p, mut a, mut m, task, operator, items, 0)?
+    start_primitive(p, mut a, mut m, task, operator, items, NO_BINDS)?
 }
 
 /// Evaluates operand `next`, or finishes `task` when all are there.

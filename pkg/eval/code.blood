@@ -41,8 +41,11 @@ pub struct Program {
     /// A scope with a name that nothing refers to. See `global_scope`.
     priv occupied: value.Env
     priv files: Vec<Source>
-    /// What a state has: the variables of the root module, and then the shadows, see `sema.Variable.Owner`.
+    /// What a state has: the variables of the root module, and then the shadows, see `sema.Variable.Owner`. After
+    /// these comes one more slot for each of `shadowed`.
     priv slots: Vec<sema.Variable.Id>
+    /// The number of all slots.
+    priv slot_count: u32
     priv slot_names: Vec<sema.Text>
     /// How many of `slots` are variables of the root module.
     priv variable_count: u32
@@ -50,13 +53,41 @@ pub struct Program {
     /// that are not part of it.
     priv unassigned: value.Value
     priv absent: value.Value
-    /// Sets of shadows, as slots. The first one is empty.
-    priv shadow_sets: Vec<Vec<u32>>
+    /// The instances that have shadows.
+    priv shadowed: Vec<Shadowed>
+    priv binds: Vec<Bind>
     /// Those of `sema.Spec`.
     priv levels: Vec<sema.Definition.Levels>
     priv parameter_levels: Vec<sema.Definition.ParameterLevel>
     /// See `allow_composition`.
     priv composes: bool
+}
+
+/// An instance with shadows.
+priv struct Shadowed {
+    priv instance: sema.Instance.Id
+    /// The slot that tells for which use of the instance a state has the shadows. It is absent in a state without
+    /// them.
+    priv mark: u32
+    /// The slots of the shadows.
+    priv slots: Vec<u32>
+}
+
+/// A state that an operator binds has the shadows of `Program.shadowed[shadowed]`, for the use that is `hops` bindings
+/// away.
+@derive(Copy)
+priv struct Bind {
+    priv shadowed: u32
+    priv hops: u32
+}
+
+/// Which slot has the value of a variable of an instantiated module, in the states that have the shadows for the use
+/// that is `hops` bindings away. Those have the use in the slot `mark`.
+@derive(Copy)
+priv struct Shadow {
+    priv slot: u32
+    priv mark: u32
+    priv hops: u32
 }
 
 /// A definition that TLC evaluates before it starts.
@@ -89,17 +120,20 @@ priv enum Code {
     Bound { hops: u32 }
     /// The value of a slot of `Program.slots` in the current state.
     Variable { slot: u32, name: sema.Text }
-    /// The value of the shadow in `slot`, or `value` if the current state does not have it.
-    Replaced { slot: u32, name: sema.Text, value: CodeId }
-    /// A definition without parameters. `memo` is where its value is remembered, if it is constant.
-    Definition { operator: u32, memo: Option<value.Env> }
+    /// `body` in the scope with one more binding, which is a new use of an instance. See `enter_use`.
+    Enters { body: CodeId }
+    /// The value of `shadow`, or `value` if the current state does not have it.
+    Replaced { shadow: Shadow, name: sema.Text, value: CodeId }
+    /// A definition that the text uses without arguments. `uses` are the uses of instances that it gets from around
+    /// it. `memo` is where its value is remembered, if it is constant.
+    Definition { callee: Callee, uses: syntax.List<Argument>, memo: Option<value.Env> }
     Call { callee: Callee, arguments: syntax.List<Argument> }
     /// The call of an operator that is a parameter. An operator without a body takes the `operands`, which
     /// are the same expressions.
     CallBound { hops: u32, arguments: syntax.List<Argument>, operands: syntax.List<CodeId> }
-    /// An operator of the language, or one that TLC implements in Java.
-    /// The states that it binds have the shadows of this entry in `Program.shadow_sets`.
-    Primitive { operator: Primitive, operands: syntax.List<CodeId>, shadows: u32 }
+    /// An operator of the language, or one that TLC implements in Java. `binds` tells the shadows of the states that
+    /// it binds.
+    Primitive { operator: Primitive, operands: syntax.List<CodeId>, binds: syntax.List<Bind> }
     /// An operator that applies `argument` to the elements of `operand`.
     Repeated { operator: Repeated, operand: CodeId, argument: Argument }
     /// `TLCEval(e)` for an `e` of the constant level. Where no name is bound, `memo` remembers its value for good.
@@ -173,8 +207,14 @@ priv enum Argument {
     Delayed(CodeId)
     /// It is a parameter or a bound variable itself, so it passes on what that stands for.
     Same { hops: u32 }
+    /// It passes on a use of an instance. The text has no such argument.
+    Use { hops: u32 }
     Operator(Callee)
 }
+
+priv const NO_BINDS: syntax.List<Bind> = syntax.List { start: 0, count: 0 }
+
+priv const NO_ARGUMENTS: syntax.List<Argument> = syntax.List { start: 0, count: 0 }
 
 /// `names` is the number of names, which one element of the domain gives together if `pattern`.
 @derive(Copy)

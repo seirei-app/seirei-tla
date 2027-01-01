@@ -358,12 +358,13 @@ priv fn evaluate_code(
         .Literal(result) | .Given(result) => .Return(result)
         .Bound { hops } => evaluate_bound(p, mut a, mut m, task, hops)?
         .Variable { slot, name } => .Return(read_variable(p, a, mut m, slot, name)?)
-        .Replaced { slot, name, value: replacement } => {
+        .Replaced { shadow, name, value: replacement } => {
             m.look.reads.now = true
-            if content(p, a, m, m.look.now, slot) == p.absent { return .Evaluate(Task { code: replacement, ..task }) }
-            .Return(read_variable(p, a, mut m, slot, name)?)
+            if !has_shadow(p, a, m, m.look.now, task.env, shadow) { return .Evaluate(Task { code: replacement, ..task }) }
+            .Return(read_variable(p, a, mut m, shadow.slot, name)?)
         }
-        .Definition { operator, memo } => evaluate_definition(p, mut a, mut m, task, operator, memo)?
+        .Enters { body } => .Evaluate(Task { code: body, env: enter_use(mut a, task.env), lazy: task.lazy })
+        .Definition { callee, uses, memo } => evaluate_definition(p, mut a, mut m, task, callee, uses, memo)?
         .Call { callee, arguments } => {
             call(p, mut a, mut m, task, callee.operator, callee_scope(p, a, task.env, callee), arguments)?
         }
@@ -373,7 +374,7 @@ priv fn evaluate_code(
         }
         .Repeated { operand, .. } => m.descend(.Repeated { task }, task, operand)?
         .EvaluatedOnce { operands, memo } => evaluate_once(p, mut a, mut m, task, operands, memo)?
-        .Primitive { operator, operands, shadows } => start_primitive(p, mut a, mut m, task, operator, operands, shadows)?
+        .Primitive { operator, operands, binds } => start_primitive(p, mut a, mut m, task, operator, operands, binds)?
         .Conjunction(items) => junction(p, mut a, mut m, task, items, 0, true)?
         .Disjunction(items) => junction(p, mut a, mut m, task, items, 0, false)?
         .Tuple(items) | .Set(items) | .Product(items) | .FunctionSet(items) => {
@@ -442,14 +443,15 @@ priv fn evaluate_definition(
     mut a: value.Arena
     mut m: Machine
     task: Task
-    operator: u32
+    callee: Callee
+    uses: syntax.List<Argument>
     memo: Option<value.Env>
 ) -> Focus needs { Log, value.Predicates, World } fails { value.Error } {
     if memo is .Some(env) {
         match a.binding(env) {
             .Value { value: result } => return .Return(result)
             .Delayed { code, env: scope, .. } => {
-                m.push(.Constant { task, operator, memo: env })?
+                m.push(.Constant { task, operator: callee.operator, memo: env })?
                 m.look_at(.Nowhere, .Nowhere, .Plain)
                 m.heights.push(Heights {
                     operands: m.operands.len()
@@ -464,7 +466,7 @@ priv fn evaluate_definition(
             .Operator { .. } => {}
         }
     }
-    call(p, mut a, mut m, task, operator, global_scope(p, a, operator, task.env), syntax.List<Argument> { start: 0, count: 0 })?
+    call(p, mut a, mut m, task, callee.operator, callee_scope(p, a, task.env, callee), uses)?
 }
 
 priv fn callee_scope(p: Program, a: value.Arena, env: value.Env, callee: Callee) -> value.Env {
@@ -545,7 +547,7 @@ priv fn bind_arguments(
                 a.bind(inner, if as_written { expression } else { .Value { value: known } })
             }
             .Delayed(code) => a.bind(inner, .Delayed { code: code.index, env: outer, shared: true })
-            .Same { hops } => a.bind_same(inner, a.outer(outer, hops))
+            .Same { hops } | .Use { hops } => a.bind_same(inner, a.outer(outer, hops))
             .Operator(callee) => a.bind(inner, .Operator { code: callee.operator, env: callee_scope(p, a, outer, callee) })
         }
     }

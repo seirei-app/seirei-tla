@@ -19,15 +19,16 @@ priv fn expand(
         .Literal(_) => fail mistaken(p, s, goal.code, .NotAFormula)
         .Given(found) => settle(p, a, s, goal, found)?
         .Bound { hops } => expand_bound(p, mut a, mut s, goal, a.outer(goal.env, hops))?
-        .Replaced { slot, value: replacement, .. } => {
-            if content(p, a, s.machine, goal.now, slot) != p.absent { return settle_by_value(p, mut a, mut s, goal)? }
+        .Replaced { shadow, value: replacement, .. } => {
+            if has_shadow(p, a, s.machine, goal.now, goal.env, shadow) { return settle_by_value(p, mut a, mut s, goal)? }
             .Expand(Goal { code: replacement, ..goal })
         }
-        .Definition { operator, memo } => {
-            if constant_formula(p, mut a, operator, memo, s.frames()) is .Some(found) {
+        .Enters { body } => .Expand(Goal { code: body, env: enter_use(mut a, goal.env), ..goal })
+        .Definition { callee, uses, memo } => {
+            if constant_formula(p, mut a, callee.operator, memo, s.frames()) is .Some(found) {
                 return settle(p, a, s, goal, found)?
             }
-            expand_call(p, mut a, mut s, goal, operator, global_scope(p, a, operator, goal.env), syntax.List<Argument> { start: 0, count: 0 })?
+            expand_call(p, mut a, mut s, goal, callee.operator, callee_scope(p, a, goal.env, callee), uses)?
         }
         .Call { callee, arguments } => {
             expand_call(p, mut a, mut s, goal, callee.operator, callee_scope(p, a, goal.env, callee), arguments)?
@@ -38,8 +39,8 @@ priv fn expand(
             }
             expand_call(p, mut a, mut s, goal, code, env, arguments)?
         }
-        .Primitive { operator, operands, shadows } => {
-            expand_primitive(p, mut a, mut s, goal, operator, operands, shadows)?
+        .Primitive { operator, operands, binds } => {
+            expand_primitive(p, mut a, mut s, goal, operator, operands, binds)?
         }
         .Conjunction(items) => expand_items(p, mut s, goal, items)
         .Disjunction(items) => alternatives(p, a, mut s, goal, items)
@@ -149,7 +150,7 @@ priv fn expand_call(
         .Refused(_) => settle_by_value(p, mut a, mut s, goal)?
         .Primitive(primitive) => {
             let .CallBound { operands, .. } = code_at(p, goal.code) else { return settle_by_value(p, mut a, mut s, goal)? }
-            expand_primitive(p, mut a, mut s, goal, primitive, operands, 0)?
+            expand_primitive(p, mut a, mut s, goal, primitive, operands, NO_BINDS)?
         }
         .Body(code) => {
             let entry = s.enter(goal, .Some(target(p, operator)))?
@@ -165,7 +166,7 @@ priv fn expand_primitive(
     goal: Goal
     operator: Primitive
     operands: syntax.List<CodeId>
-    shadows: u32
+    binds: syntax.List<Bind>
 ) -> Step needs { Log, value.Predicates, World } fails { Error } {
     if operands.count == 0 { return settle_by_value(p, mut a, mut s, goal)? }
     let first = Goal { code: item_at(p, operands, 0), ..goal }
@@ -189,7 +190,7 @@ priv fn expand_primitive(
         }
         .Compose => {
             let frames = s.frames()
-            let middles = try middles_of(p, mut a, mut s.machine, goal.now, first.code, goal.env, shadows, frames)
+            let middles = try middles_of(p, mut a, mut s.machine, goal.now, first.code, goal.env, binds, frames)
             s.middles.push(s.checked(p, mut a, move middles)?)
             s.choose(a, .Middles { goal: Goal { code: item_at(p, operands, 1), ..goal }, next: 0 })
             .Retry

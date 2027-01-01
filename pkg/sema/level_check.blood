@@ -374,6 +374,10 @@ priv fn read_definition(b: Builder, mut c: Checker, id: Definition.Id) -> Meanin
     if instance.substitutions.count > 0 { learn_values(b, mut c, origin.instance)? }
     let .Some(source) = c.meanings.get_view(origin.source) else { return no_meaning() }
     let (formals, arities) = formals_of(b, instance.parameters)
+    if own_use(b, id) is .Some(use) {
+        formals.push(.Local(use))
+        arities.push(0)
+    }
     formals.append_copy(source.formals)
     arities.append_copy(source.arities)
     let body = match c.values.get_view(origin.instance.index) {
@@ -381,6 +385,15 @@ priv fn read_definition(b: Builder, mut c: Checker, id: Definition.Id) -> Meanin
         _ => body_levels(source)
     }
     close_body(formals, arities, body, is_fact)
+}
+
+/// The parameter of a copy for the use of the instance that made it. See `Form.Inner`.
+priv fn own_use(b: Builder, id: Definition.Id) -> Option<Local.Id> {
+    let definition = definition_of(b.spec, id)
+    let .Some(origin) = definition.origin else { return .None }
+    let before = instance_of(b, origin.instance).parameters.count
+    if definition.parameters.count == before + definition_of(b.spec, origin.source).parameters.count { return .None }
+    .Some(b.spec.local_lists.items(definition.parameters)[before.to_u64()])
 }
 
 /// The levels of a copy in a `LET`. Its own body can hold the values of an `INSTANCE`, and SANY checks
@@ -827,7 +840,9 @@ priv fn enter_expr(b: Builder, c: Checker, id: Expr.Id, mut visits: Vec<Visit>) 
             next.push(.Learn(id))
             next.push(.Enter(body))
         }
-        .Label { body, .. } | .Replaced { value: body, .. } | .Binds { body, .. } => next.push(.Enter(body))
+        .Label { body, .. } | .Enters { body, .. } | .Replaced { value: body, .. } | .Binds { body, .. } => {
+            next.push(.Enter(body))
+        }
         .Except { function, updates } => {
             next.push(.Enter(function))
             let index: u32 = 0
@@ -887,7 +902,9 @@ priv fn finish_expr(b: Builder, mut c: Checker, mut done: Map<u32, Levels>, id: 
             levels
         }
         // The text has no such node, so it has the levels of the part.
-        .Replaced { value: part, .. } | .Binds { body: part, .. } => take_levels(b, mut c, mut done, part)?
+        .Enters { body: part, .. } | .Replaced { value: part, .. } | .Binds { body: part, .. } => {
+            take_levels(b, mut c, mut done, part)?
+        }
         .Except { function, updates } => {
             let list = b.spec.updates.items(updates).to_vec()
             let operands: Vec<Levels> = [take_levels(b, mut c, mut done, function)?]
@@ -1185,6 +1202,8 @@ priv fn finish_use(
     id: Expr.Id,
 ) -> Levels fails { Error } {
     if operator is .Local(local) && local_of(b, local).kind == .At { return levels_of_at(b, mut c, local)? }
+    // The text has no such argument.
+    if operator is .Local(local) && local_of(b, local).kind == .Use { return constant_levels() }
     let operands: Vec<Operand> = []
     for argument in b.spec.arguments.items(arguments) { operands.push(read_argument(b, mut c, mut done, argument)?) }
     match operator {

@@ -1534,31 +1534,6 @@ level	RootOperatorParameterForVariable	A	0	3,1,1,0,	-
 level	RootOperatorParameterForVariable	J!Op	1	3,1,1,,	-
 module	Inner	other
 module	RootOperatorParameterForVariable	other
-differences/RootReentry.tla	ok	oracle/quirks/differences/RootReentry.tla	oracle/quirks/differences	840
-RootReentry:5:11	builtin	=
-RootReentry:5:15	builtin	\land
-RootReentry:5:18	builtin	ENABLED
-RootReentry:5:27	variable	u	RootReentry:4:10
-RootReentry:5:28	builtin	'
-RootReentry:5:30	builtin	=
-RootReentry:5:8	variable	u	RootReentry:4:10
-RootReentry:5:9	builtin	'
-RootReentry:6:13	builtin	ENABLED
-RootReentry:6:22	local	p	RootReentry:6:7
-RootReentry:6:24	builtin	\land
-RootReentry:6:27	variable	u	RootReentry:4:10
-RootReentry:6:28	builtin	'
-RootReentry:6:30	builtin	=
-RootReentry:8:27	variable	x	RootReentry:2:10
-RootReentry:9:12	definition	I!Given	RootReentry:6:1
-RootReentry:9:20	definition	I!Can	RootReentry:5:1
-level	M	Can	2	-	;u=1;;;u;u
-level	M	Given	1	2,0,0,,	;u=1;;;u;u
-level	RootReentry	Entered	1	-	;x=1;;;x;x
-level	RootReentry	I!Can	2	-	;x=1;;;x;x
-level	RootReentry	I!Given	1	2,0,0,,	;x=1;;;x;x
-module	M	other
-module	RootReentry	other
 differences/RootSelectorOfAnUnfinishedFunction.tla	ok	oracle/quirks/differences/RootSelectorOfAnUnfinishedFunction.tla	oracle/quirks/differences	377
 RootSelectorOfAnUnfinishedFunction:3:17	definition	F	RootSelectorOfAnUnfinishedFunction:3:1
 RootSelectorOfAnUnfinishedFunction:3:17	selection	F	RootSelectorOfAnUnfinishedFunction:3:1
@@ -3893,6 +3868,1969 @@ level	RootRecursive	I!Can	2	-	;x=1;;;x;x
 level	RootRecursive	I!Go	1	2,1,0,,	-
 module	M	other
 module	RootRecursive	other
+enabled/RootReentry.tla	ok	oracle/quirks/enabled/RootReentry.tla	oracle/quirks/enabled	840
+RootReentry:5:11	builtin	=
+RootReentry:5:15	builtin	\land
+RootReentry:5:18	builtin	ENABLED
+RootReentry:5:27	variable	u	RootReentry:4:10
+RootReentry:5:28	builtin	'
+RootReentry:5:30	builtin	=
+RootReentry:5:8	variable	u	RootReentry:4:10
+RootReentry:5:9	builtin	'
+RootReentry:6:13	builtin	ENABLED
+RootReentry:6:22	local	p	RootReentry:6:7
+RootReentry:6:24	builtin	\land
+RootReentry:6:27	variable	u	RootReentry:4:10
+RootReentry:6:28	builtin	'
+RootReentry:6:30	builtin	=
+RootReentry:8:27	variable	x	RootReentry:2:10
+RootReentry:9:12	definition	I!Given	RootReentry:6:1
+RootReentry:9:20	definition	I!Can	RootReentry:5:1
+level	M	Can	2	-	;u=1;;;u;u
+level	M	Given	1	2,0,0,,	;u=1;;;u;u
+level	RootReentry	Entered	1	-	;x=1;;;x;x
+level	RootReentry	I!Can	2	-	;x=1;;;x;x
+level	RootReentry	I!Given	1	2,0,0,,	;x=1;;;x;x
+module	M	other
+module	RootReentry	other
+enabled/RootUses.tla	ok	oracle/quirks/enabled/RootUses.tla	oracle/quirks/enabled	29903
+RootUses:10:38	local	z	RootUses:10:3
+RootUses:11:33	variable	x	RootUses:6:10
+RootUses:11:35	definition	+	Naturals:15:2
+RootUses:11:37	local	w	RootUses:11:3
+RootUses:12:12	definition	I!Given	Uses:11:1
+RootUses:12:20	local	q	RootUses:12:6
+RootUses:13:17	definition	I!Call	Uses:12:1
+RootUses:13:24	local	F	RootUses:13:8
+RootUses:14:20	definition	I!CallOne	Uses:13:1
+RootUses:14:30	local	F	RootUses:14:11
+RootUses:15:16	definition	I!Given	Uses:11:1
+RootUses:15:24	local	a	RootUses:15:10
+RootUses:15:26	builtin	\land
+RootUses:15:29	variable	x	RootUses:6:10
+RootUses:15:30	builtin	'
+RootUses:15:32	builtin	=
+RootUses:16:19	local	F	RootUses:16:7
+RootUses:16:21	local	F	RootUses:16:7
+RootUses:16:23	local	p	RootUses:16:13
+RootUses:18:12	local	n	RootUses:18:3
+RootUses:18:14	builtin	=
+RootUses:18:23	builtin	TRUE
+RootUses:18:33	definition	I!Mix	Uses:19:1
+RootUses:18:39	definition	R	RootUses:18:1
+RootUses:18:41	local	n	RootUses:18:3
+RootUses:18:43	definition	-	Naturals:17:2
+RootUses:20:12	local	n	RootUses:20:3
+RootUses:20:14	builtin	=
+RootUses:20:23	builtin	TRUE
+RootUses:20:33	definition	I!MixOne	Uses:20:1
+RootUses:20:45	local	n	RootUses:20:3
+RootUses:20:47	builtin	=
+RootUses:20:56	builtin	TRUE
+RootUses:20:66	variable	x	RootUses:6:10
+RootUses:20:67	builtin	'
+RootUses:20:69	builtin	=
+RootUses:20:73	builtin	\land
+RootUses:20:76	definition	S	RootUses:20:1
+RootUses:20:78	local	n	RootUses:20:3
+RootUses:20:80	definition	-	Naturals:17:2
+RootUses:22:14	definition	I!Given	Uses:11:1
+RootUses:22:22	definition	I!Two	Uses:5:1
+RootUses:23:13	definition	I!Given	Uses:11:1
+RootUses:23:21	definition	I!One	Uses:6:1
+RootUses:23:27	builtin	\land
+RootUses:23:30	variable	x	RootUses:6:10
+RootUses:23:31	builtin	'
+RootUses:23:33	builtin	=
+RootUses:24:15	definition	I!Given	Uses:11:1
+RootUses:24:23	variable	x	RootUses:6:10
+RootUses:24:24	builtin	'
+RootUses:24:26	builtin	=
+RootUses:24:30	builtin	\land
+RootUses:24:34	builtin	ENABLED
+RootUses:24:43	definition	I!HasTwo	Uses:7:1
+RootUses:24:52	builtin	\land
+RootUses:24:55	variable	x	RootUses:6:10
+RootUses:24:56	builtin	'
+RootUses:24:58	builtin	=
+RootUses:24:63	builtin	'
+RootUses:25:14	definition	I!Given	Uses:11:1
+RootUses:25:22	variable	x	RootUses:6:10
+RootUses:25:23	builtin	'
+RootUses:25:25	builtin	=
+RootUses:25:29	builtin	\land
+RootUses:25:33	builtin	ENABLED
+RootUses:25:42	definition	I!HasOne	Uses:8:1
+RootUses:25:51	builtin	\land
+RootUses:25:54	variable	x	RootUses:6:10
+RootUses:25:55	builtin	'
+RootUses:25:57	builtin	=
+RootUses:25:62	builtin	'
+RootUses:26:16	definition	Mine	RootUses:12:1
+RootUses:26:21	definition	I!Two	Uses:5:1
+RootUses:27:15	definition	Mine	RootUses:12:1
+RootUses:27:20	definition	I!One	Uses:6:1
+RootUses:27:26	builtin	\land
+RootUses:27:29	variable	x	RootUses:6:10
+RootUses:27:30	builtin	'
+RootUses:27:32	builtin	=
+RootUses:28:12	definition	I!Keep	Uses:14:1
+RootUses:28:19	definition	I!Given	Uses:11:1
+RootUses:28:28	definition	I!Two	Uses:5:1
+RootUses:29:11	definition	I!Keep	Uses:14:1
+RootUses:29:18	definition	I!Given	Uses:11:1
+RootUses:29:27	definition	I!One	Uses:6:1
+RootUses:29:33	builtin	\land
+RootUses:29:36	variable	x	RootUses:6:10
+RootUses:29:37	builtin	'
+RootUses:29:39	builtin	=
+RootUses:30:12	definition	I!Call	Uses:12:1
+RootUses:30:19	definition	I!Given	Uses:11:1
+RootUses:31:11	definition	I!CallOne	Uses:13:1
+RootUses:31:21	definition	GivenTwo	RootUses:15:1
+RootUses:32:14	definition	I!Call	Uses:12:1
+RootUses:32:32	definition	I!Given	Uses:11:1
+RootUses:32:40	local	a	RootUses:32:28
+RootUses:33:13	definition	I!CallOne	Uses:13:1
+RootUses:33:34	definition	I!Given	Uses:11:1
+RootUses:33:42	local	a	RootUses:33:30
+RootUses:33:44	builtin	\land
+RootUses:33:47	variable	x	RootUses:6:10
+RootUses:33:48	builtin	'
+RootUses:33:50	builtin	=
+RootUses:34:18	definition	I!Keep	Uses:14:1
+RootUses:34:36	definition	I!Given	Uses:11:1
+RootUses:34:44	local	a	RootUses:34:32
+RootUses:34:48	definition	I!Two	Uses:5:1
+RootUses:35:17	definition	I!Keep	Uses:14:1
+RootUses:35:35	definition	I!Given	Uses:11:1
+RootUses:35:43	local	a	RootUses:35:31
+RootUses:35:47	definition	I!One	Uses:6:1
+RootUses:35:53	builtin	\land
+RootUses:35:56	variable	x	RootUses:6:10
+RootUses:35:57	builtin	'
+RootUses:35:59	builtin	=
+RootUses:36:14	definition	Passed	RootUses:13:1
+RootUses:36:21	definition	I!Given	Uses:11:1
+RootUses:37:13	definition	PassedOne	RootUses:14:1
+RootUses:37:23	definition	GivenTwo	RootUses:15:1
+RootUses:38:25	definition	I!Given	Uses:11:1
+RootUses:38:33	local	y	RootUses:38:19
+RootUses:38:39	definition	I!Keep	Uses:14:1
+RootUses:38:46	definition	D	RootUses:38:17
+RootUses:38:49	definition	I!Two	Uses:5:1
+RootUses:39:24	definition	I!Given	Uses:11:1
+RootUses:39:32	local	y	RootUses:39:18
+RootUses:39:34	builtin	\land
+RootUses:39:37	variable	x	RootUses:6:10
+RootUses:39:38	builtin	'
+RootUses:39:40	builtin	=
+RootUses:39:48	definition	I!Keep	Uses:14:1
+RootUses:39:55	definition	D	RootUses:39:16
+RootUses:39:58	definition	I!One	Uses:6:1
+RootUses:40:20	definition	K!Given	Uses:11:1
+RootUses:40:28	variable	x	RootUses:6:10
+RootUses:40:29	builtin	'
+RootUses:40:31	builtin	=
+RootUses:40:35	builtin	\land
+RootUses:40:39	definition	I!Given	Uses:11:1
+RootUses:40:47	definition	K!HasTwo	Uses:7:1
+RootUses:40:57	builtin	'
+RootUses:41:19	definition	K!Given	Uses:11:1
+RootUses:41:27	variable	x	RootUses:6:10
+RootUses:41:28	builtin	'
+RootUses:41:30	builtin	=
+RootUses:41:34	builtin	\land
+RootUses:41:38	definition	I!Given	Uses:11:1
+RootUses:41:46	definition	K!HasOne	Uses:8:1
+RootUses:41:56	builtin	'
+RootUses:42:13	definition	O!J!Given	Uses:11:1
+RootUses:42:23	definition	O!J!Two	Uses:5:1
+RootUses:43:12	definition	O!J!Given	Uses:11:1
+RootUses:43:22	definition	O!J!One	Uses:6:1
+RootUses:43:30	builtin	\land
+RootUses:43:33	variable	x	RootUses:6:10
+RootUses:43:34	builtin	'
+RootUses:43:36	builtin	=
+RootUses:44:13	definition	I!InLet	Uses:16:1
+RootUses:44:21	definition	I!Two	Uses:5:1
+RootUses:45:12	definition	I!InLet	Uses:16:1
+RootUses:45:20	definition	I!One	Uses:6:1
+RootUses:45:26	builtin	\land
+RootUses:45:29	variable	x	RootUses:6:10
+RootUses:45:30	builtin	'
+RootUses:45:32	builtin	=
+RootUses:46:15	definition	I!Through	Uses:17:1
+RootUses:46:25	definition	I!Two	Uses:5:1
+RootUses:47:14	definition	I!Through	Uses:17:1
+RootUses:47:24	definition	I!One	Uses:6:1
+RootUses:47:30	builtin	\land
+RootUses:47:33	variable	x	RootUses:6:10
+RootUses:47:34	builtin	'
+RootUses:47:36	builtin	=
+RootUses:48:13	definition	I!Named	Uses:18:1
+RootUses:48:21	definition	I!Two	Uses:5:1
+RootUses:49:12	definition	I!Named	Uses:18:1
+RootUses:49:20	definition	I!One	Uses:6:1
+RootUses:49:26	builtin	\land
+RootUses:49:29	variable	x	RootUses:6:10
+RootUses:49:30	builtin	'
+RootUses:49:32	builtin	=
+RootUses:51:17	builtin	ENABLED
+RootUses:51:25	definition	R	RootUses:18:1
+RootUses:52:16	builtin	ENABLED
+RootUses:52:24	definition	S	RootUses:20:1
+RootUses:53:13	builtin	ENABLED
+RootUses:53:21	definition	Twice	RootUses:16:1
+RootUses:53:27	definition	I!Mix	Uses:19:1
+RootUses:53:34	builtin	TRUE
+RootUses:54:12	builtin	ENABLED
+RootUses:54:20	definition	Twice	RootUses:16:1
+RootUses:54:37	definition	I!MixOne	Uses:20:1
+RootUses:54:46	local	p	RootUses:54:33
+RootUses:54:48	builtin	\land
+RootUses:54:51	variable	x	RootUses:6:10
+RootUses:54:52	builtin	'
+RootUses:54:54	builtin	=
+RootUses:54:60	builtin	TRUE
+RootUses:55:14	definition	I!Given	Uses:11:1
+RootUses:55:22	definition	I!Beside	Uses:15:1
+RootUses:55:31	definition	I!Two	Uses:5:1
+RootUses:56:13	definition	I!Given	Uses:11:1
+RootUses:56:21	definition	I!Beside	Uses:15:1
+RootUses:56:30	definition	I!One	Uses:6:1
+RootUses:56:37	builtin	\land
+RootUses:56:40	variable	x	RootUses:6:10
+RootUses:56:41	builtin	'
+RootUses:56:43	builtin	=
+RootUses:57:12	definition	I!Down	Uses:26:1
+RootUses:57:19	definition	I!Two	Uses:5:1
+RootUses:58:11	definition	I!Down	Uses:26:1
+RootUses:58:18	definition	I!One	Uses:6:1
+RootUses:58:24	builtin	\land
+RootUses:58:27	variable	x	RootUses:6:10
+RootUses:58:28	builtin	'
+RootUses:58:30	builtin	=
+RootUses:59:13	definition	I!Round	Uses:21:1
+RootUses:59:32	local	a	RootUses:59:28
+RootUses:59:35	definition	I!Two	Uses:5:1
+RootUses:60:12	definition	I!Round	Uses:21:1
+RootUses:60:31	local	a	RootUses:60:27
+RootUses:60:33	builtin	\land
+RootUses:60:36	variable	x	RootUses:6:10
+RootUses:60:37	builtin	'
+RootUses:60:39	builtin	=
+RootUses:60:44	definition	I!One	Uses:6:1
+RootUses:61:12	definition	I!Back	Uses:22:1
+RootUses:61:30	local	a	RootUses:61:26
+RootUses:61:32	builtin	\land
+RootUses:61:35	definition	I!Two	Uses:5:1
+RootUses:62:11	definition	I!Back	Uses:22:1
+RootUses:62:29	local	a	RootUses:62:25
+RootUses:62:31	builtin	\land
+RootUses:62:34	definition	I!One	Uses:6:1
+RootUses:62:40	builtin	\land
+RootUses:62:43	variable	x	RootUses:6:10
+RootUses:62:44	builtin	'
+RootUses:62:46	builtin	=
+RootUses:63:11	definition	N!Own	UsesOuter:6:1
+RootUses:63:13	variable	x	RootUses:6:10
+RootUses:64:10	definition	N!OwnOne	UsesOuter:7:1
+RootUses:64:12	variable	x	RootUses:6:10
+RootUses:65:14	definition	N!J!Given	Uses:11:1
+RootUses:65:16	variable	x	RootUses:6:10
+RootUses:65:27	definition	N!J!Two	Uses:5:1
+RootUses:65:29	variable	x	RootUses:6:10
+RootUses:66:13	definition	N!J!Given	Uses:11:1
+RootUses:66:15	variable	x	RootUses:6:10
+RootUses:66:26	definition	N!J!One	Uses:6:1
+RootUses:66:28	variable	x	RootUses:6:10
+RootUses:66:37	builtin	\land
+RootUses:66:40	variable	x	RootUses:6:10
+RootUses:66:41	builtin	'
+RootUses:66:43	builtin	=
+RootUses:67:14	definition	N!Give	UsesOuter:8:1
+RootUses:67:16	variable	x	RootUses:6:10
+RootUses:67:24	definition	N!J!Two	Uses:5:1
+RootUses:67:26	variable	x	RootUses:6:10
+RootUses:68:13	definition	N!Give	UsesOuter:8:1
+RootUses:68:15	variable	x	RootUses:6:10
+RootUses:68:23	definition	N!J!One	Uses:6:1
+RootUses:68:25	variable	x	RootUses:6:10
+RootUses:68:34	builtin	\land
+RootUses:68:37	variable	x	RootUses:6:10
+RootUses:68:38	builtin	'
+RootUses:68:40	builtin	=
+RootUses:69:18	definition	P!Given	Uses:11:1
+RootUses:69:29	variable	x	RootUses:6:10
+RootUses:69:30	builtin	'
+RootUses:69:32	builtin	=
+RootUses:69:36	builtin	\land
+RootUses:69:39	definition	P!Two	Uses:5:1
+RootUses:70:17	definition	P!Given	Uses:11:1
+RootUses:70:28	variable	x	RootUses:6:10
+RootUses:70:29	builtin	'
+RootUses:70:31	builtin	=
+RootUses:70:35	builtin	\land
+RootUses:70:38	definition	P!One	Uses:6:1
+RootUses:71:13	definition	I!First	Uses:23:1
+RootUses:71:21	definition	I!Two	Uses:5:1
+RootUses:72:12	definition	I!First	Uses:23:1
+RootUses:72:20	definition	I!One	Uses:6:1
+RootUses:72:26	builtin	\land
+RootUses:72:29	variable	x	RootUses:6:10
+RootUses:72:30	builtin	'
+RootUses:72:32	builtin	=
+RootUses:73:14	definition	I!Second	Uses:24:1
+RootUses:73:23	variable	x	RootUses:6:10
+RootUses:73:24	builtin	'
+RootUses:73:26	builtin	=
+RootUses:73:31	definition	I!HasTwo	Uses:7:1
+RootUses:74:13	definition	I!Second	Uses:24:1
+RootUses:74:22	variable	x	RootUses:6:10
+RootUses:74:23	builtin	'
+RootUses:74:25	builtin	=
+RootUses:74:30	definition	I!HasOne	Uses:8:1
+RootUses:75:16	definition	I!Given	Uses:11:1
+RootUses:75:24	definition	I!Composed	Uses:9:1
+RootUses:76:15	definition	I!Given	Uses:11:1
+RootUses:76:23	variable	x	RootUses:6:10
+RootUses:76:24	builtin	'
+RootUses:76:26	builtin	=
+RootUses:76:30	builtin	\land
+RootUses:76:33	definition	I!ComposedOne	Uses:10:1
+RootUses:78:12	definition	I!Fair	Uses:27:1
+RootUses:78:19	definition	I!Two	Uses:5:1
+RootUses:79:11	definition	I!Fair	Uses:27:1
+RootUses:79:18	definition	I!One	Uses:6:1
+RootUses:79:24	builtin	\land
+RootUses:79:27	variable	x	RootUses:6:10
+RootUses:79:28	builtin	'
+RootUses:79:30	builtin	=
+RootUses:7:30	variable	x	RootUses:6:10
+RootUses:80:20	definition	I!Given	Uses:11:1
+RootUses:80:28	definition	I!Two	Uses:5:1
+RootUses:82:11	builtin	\in
+RootUses:82:16	definition	..	Naturals:35:3
+RootUses:82:9	variable	x	RootUses:6:10
+RootUses:83:19	variable	x	RootUses:6:10
+RootUses:83:9	builtin	UNCHANGED
+RootUses:84:15	definition	ToString	TLC:126:1
+RootUses:84:34	variable	x	RootUses:6:10
+RootUses:84:8	definition	PrintT	TLC:18:1
+RootUses:85:106	definition	LambdaYes	RootUses:32:1
+RootUses:85:14	definition	DirectNo	RootUses:23:1
+RootUses:85:24	definition	EnabledYes	RootUses:24:1
+RootUses:85:3	definition	DirectYes	RootUses:22:1
+RootUses:85:36	definition	EnabledNo	RootUses:25:1
+RootUses:85:47	definition	OperatorYes	RootUses:26:1
+RootUses:85:60	definition	OperatorNo	RootUses:27:1
+RootUses:85:72	definition	KeepYes	RootUses:28:1
+RootUses:85:81	definition	KeepNo	RootUses:29:1
+RootUses:85:89	definition	CallYes	RootUses:30:1
+RootUses:85:98	definition	CallNo	RootUses:31:1
+RootUses:86:13	definition	KeepLambdaYes	RootUses:34:1
+RootUses:86:28	definition	KeepLambdaNo	RootUses:35:1
+RootUses:86:3	definition	LambdaNo	RootUses:33:1
+RootUses:86:42	definition	PassedYes	RootUses:36:1
+RootUses:86:53	definition	PassedNo	RootUses:37:1
+RootUses:86:63	definition	LocalYes	RootUses:38:1
+RootUses:86:73	definition	LocalNo	RootUses:39:1
+RootUses:86:82	definition	TwoInstancesYes	RootUses:40:1
+RootUses:86:99	definition	TwoInstancesNo	RootUses:41:1
+RootUses:87:13	definition	ChainNo	RootUses:43:1
+RootUses:87:22	definition	InLetYes	RootUses:44:1
+RootUses:87:3	definition	ChainYes	RootUses:42:1
+RootUses:87:32	definition	InLetNo	RootUses:45:1
+RootUses:87:41	definition	ThroughYes	RootUses:46:1
+RootUses:87:53	definition	ThroughNo	RootUses:47:1
+RootUses:87:64	definition	NamedYes	RootUses:48:1
+RootUses:87:74	definition	NamedNo	RootUses:49:1
+RootUses:87:83	definition	RecursionYes	RootUses:51:1
+RootUses:87:97	definition	RecursionNo	RootUses:52:1
+RootUses:88:104	definition	OwnNo	RootUses:64:1
+RootUses:88:13	definition	TwiceNo	RootUses:54:1
+RootUses:88:22	definition	BesideYes	RootUses:55:1
+RootUses:88:3	definition	TwiceYes	RootUses:53:1
+RootUses:88:33	definition	BesideNo	RootUses:56:1
+RootUses:88:43	definition	DownYes	RootUses:57:1
+RootUses:88:52	definition	DownNo	RootUses:58:1
+RootUses:88:60	definition	RoundYes	RootUses:59:1
+RootUses:88:70	definition	RoundNo	RootUses:60:1
+RootUses:88:79	definition	BackYes	RootUses:61:1
+RootUses:88:88	definition	BackNo	RootUses:62:1
+RootUses:88:96	definition	OwnYes	RootUses:63:1
+RootUses:89:104	definition	SecondNo	RootUses:74:1
+RootUses:89:14	definition	NestedNo	RootUses:66:1
+RootUses:89:24	definition	AcrossYes	RootUses:67:1
+RootUses:89:3	definition	NestedYes	RootUses:65:1
+RootUses:89:35	definition	AcrossNo	RootUses:68:1
+RootUses:89:45	definition	ParametersYes	RootUses:69:1
+RootUses:89:60	definition	ParametersNo	RootUses:70:1
+RootUses:89:74	definition	FirstYes	RootUses:71:1
+RootUses:89:84	definition	FirstNo	RootUses:72:1
+RootUses:89:93	definition	SecondYes	RootUses:73:1
+RootUses:8:30	variable	x	RootUses:6:10
+RootUses:90:16	definition	ComposedNo	RootUses:76:1
+RootUses:90:28	definition	Claimed	RootUses:80:9
+RootUses:90:3	definition	ComposedYes	RootUses:75:1
+RootUses:9:35	variable	x	RootUses:6:10
+Uses:10:17	variable	u	Uses:4:10
+Uses:10:18	builtin	'
+Uses:10:20	builtin	=
+Uses:10:25	builtin	\cdot
+Uses:10:32	variable	u	Uses:4:10
+Uses:10:34	builtin	=
+Uses:10:38	builtin	\land
+Uses:10:41	variable	u	Uses:4:10
+Uses:10:42	builtin	'
+Uses:10:44	builtin	=
+Uses:11:13	builtin	ENABLED
+Uses:11:22	local	p	Uses:11:7
+Uses:11:24	builtin	\land
+Uses:11:27	variable	u	Uses:4:10
+Uses:11:28	builtin	'
+Uses:11:30	builtin	=
+Uses:12:15	local	F	Uses:12:6
+Uses:12:17	variable	u	Uses:4:10
+Uses:12:18	builtin	'
+Uses:12:20	builtin	=
+Uses:12:25	builtin	\land
+Uses:12:28	builtin	ENABLED
+Uses:12:37	variable	u	Uses:4:10
+Uses:12:38	builtin	'
+Uses:12:40	builtin	=
+Uses:13:18	local	F	Uses:13:9
+Uses:13:20	variable	u	Uses:4:10
+Uses:13:21	builtin	'
+Uses:13:23	builtin	=
+Uses:13:28	builtin	\land
+Uses:13:31	builtin	ENABLED
+Uses:13:40	variable	u	Uses:4:10
+Uses:13:41	builtin	'
+Uses:13:43	builtin	=
+Uses:14:18	local	F	Uses:14:6
+Uses:14:20	local	q	Uses:14:12
+Uses:15:14	local	p	Uses:15:8
+Uses:15:16	builtin	\land
+Uses:15:19	builtin	ENABLED
+Uses:15:28	variable	u	Uses:4:10
+Uses:15:29	builtin	'
+Uses:15:31	builtin	=
+Uses:16:22	local	p	Uses:16:7
+Uses:16:27	builtin	ENABLED
+Uses:16:36	definition	D	Uses:16:17
+Uses:16:38	builtin	\land
+Uses:16:41	variable	u	Uses:4:10
+Uses:16:42	builtin	'
+Uses:16:44	builtin	=
+Uses:17:15	definition	Keep	Uses:14:1
+Uses:17:31	builtin	ENABLED
+Uses:17:40	local	a	Uses:17:27
+Uses:17:42	builtin	\land
+Uses:17:45	variable	u	Uses:4:10
+Uses:17:46	builtin	'
+Uses:17:48	builtin	=
+Uses:17:54	local	p	Uses:17:9
+Uses:18:25	builtin	ENABLED
+Uses:18:34	local	a	Uses:18:19
+Uses:18:36	builtin	\land
+Uses:18:39	variable	u	Uses:4:10
+Uses:18:40	builtin	'
+Uses:18:42	builtin	=
+Uses:18:50	definition	Keep	Uses:14:1
+Uses:18:55	definition	D	Uses:18:17
+Uses:18:58	local	p	Uses:18:7
+Uses:19:11	variable	u	Uses:4:10
+Uses:19:12	builtin	'
+Uses:19:14	builtin	=
+Uses:19:18	builtin	\land
+Uses:19:21	builtin	ENABLED
+Uses:19:30	local	p	Uses:19:5
+Uses:19:32	builtin	\land
+Uses:19:35	variable	u	Uses:4:10
+Uses:19:36	builtin	'
+Uses:19:38	builtin	=
+Uses:20:14	variable	u	Uses:4:10
+Uses:20:15	builtin	'
+Uses:20:17	builtin	=
+Uses:20:21	builtin	\land
+Uses:20:24	builtin	ENABLED
+Uses:20:33	local	p	Uses:20:8
+Uses:20:35	builtin	\land
+Uses:20:38	variable	u	Uses:4:10
+Uses:20:39	builtin	'
+Uses:20:41	builtin	=
+Uses:21:28	local	F	Uses:21:7
+Uses:21:30	local	p	Uses:21:13
+Uses:21:36	builtin	ENABLED
+Uses:21:45	definition	D	Uses:21:23
+Uses:21:47	builtin	\land
+Uses:21:50	variable	u	Uses:4:10
+Uses:21:51	builtin	'
+Uses:21:53	builtin	=
+Uses:22:24	variable	u	Uses:4:10
+Uses:22:25	builtin	'
+Uses:22:27	builtin	=
+Uses:22:34	builtin	ENABLED
+Uses:22:43	local	F	Uses:22:6
+Uses:22:45	definition	D	Uses:22:19
+Uses:22:48	builtin	\land
+Uses:22:51	variable	u	Uses:4:10
+Uses:22:52	builtin	'
+Uses:22:54	builtin	=
+Uses:23:13	builtin	ENABLED
+Uses:23:23	local	p	Uses:23:7
+Uses:23:25	builtin	\land
+Uses:23:28	variable	u	Uses:4:10
+Uses:23:29	builtin	'
+Uses:23:31	builtin	=
+Uses:23:36	builtin	\cdot
+Uses:23:43	variable	u	Uses:4:10
+Uses:23:45	builtin	=
+Uses:24:17	builtin	ENABLED
+Uses:24:27	local	q	Uses:24:8
+Uses:24:29	builtin	\land
+Uses:24:32	variable	u	Uses:4:10
+Uses:24:33	builtin	'
+Uses:24:35	builtin	=
+Uses:24:40	builtin	\cdot
+Uses:24:47	local	p	Uses:24:11
+Uses:24:49	builtin	\land
+Uses:24:52	variable	u	Uses:4:10
+Uses:24:54	builtin	=
+Uses:26:18	local	n	Uses:26:9
+Uses:26:20	builtin	=
+Uses:26:29	builtin	ENABLED
+Uses:26:38	local	p	Uses:26:6
+Uses:26:40	builtin	\land
+Uses:26:43	variable	u	Uses:4:10
+Uses:26:44	builtin	'
+Uses:26:46	builtin	=
+Uses:26:56	definition	Down	Uses:26:1
+Uses:26:61	local	p	Uses:26:6
+Uses:26:64	local	n	Uses:26:9
+Uses:26:66	definition	-	Naturals:17:2
+Uses:27:15	variable	u	Uses:4:10
+Uses:27:17	local	p	Uses:27:6
+Uses:27:19	builtin	\land
+Uses:27:22	variable	u	Uses:4:10
+Uses:27:23	builtin	'
+Uses:27:25	builtin	=
+Uses:5:11	builtin	=
+Uses:5:15	builtin	\land
+Uses:5:18	builtin	ENABLED
+Uses:5:27	variable	u	Uses:4:10
+Uses:5:28	builtin	'
+Uses:5:30	builtin	=
+Uses:5:8	variable	u	Uses:4:10
+Uses:5:9	builtin	'
+Uses:6:11	builtin	=
+Uses:6:15	builtin	\land
+Uses:6:18	builtin	ENABLED
+Uses:6:27	variable	u	Uses:4:10
+Uses:6:28	builtin	'
+Uses:6:30	builtin	=
+Uses:6:8	variable	u	Uses:4:10
+Uses:6:9	builtin	'
+Uses:7:11	variable	u	Uses:4:10
+Uses:7:13	builtin	=
+Uses:7:17	builtin	\land
+Uses:7:20	builtin	ENABLED
+Uses:7:29	variable	u	Uses:4:10
+Uses:7:30	builtin	'
+Uses:7:32	builtin	=
+Uses:8:11	variable	u	Uses:4:10
+Uses:8:13	builtin	=
+Uses:8:17	builtin	\land
+Uses:8:20	builtin	ENABLED
+Uses:8:29	variable	u	Uses:4:10
+Uses:8:30	builtin	'
+Uses:8:32	builtin	=
+Uses:9:14	variable	u	Uses:4:10
+Uses:9:15	builtin	'
+Uses:9:17	builtin	=
+Uses:9:22	builtin	\cdot
+Uses:9:29	variable	u	Uses:4:10
+Uses:9:31	builtin	=
+Uses:9:35	builtin	\land
+Uses:9:38	variable	u	Uses:4:10
+Uses:9:39	builtin	'
+Uses:9:41	builtin	=
+UsesOuter:5:30	variable	y	UsesOuter:4:10
+UsesOuter:6:16	definition	J!Two	Uses:5:1
+UsesOuter:6:8	definition	J!Given	Uses:11:1
+UsesOuter:7:11	definition	J!Given	Uses:11:1
+UsesOuter:7:19	variable	y	UsesOuter:4:10
+UsesOuter:7:20	builtin	'
+UsesOuter:7:22	builtin	=
+UsesOuter:7:26	builtin	\land
+UsesOuter:7:29	definition	J!One	Uses:6:1
+UsesOuter:8:12	builtin	ENABLED
+UsesOuter:8:21	local	p	UsesOuter:8:6
+UsesOuter:8:23	builtin	\land
+UsesOuter:8:26	variable	y	UsesOuter:4:10
+UsesOuter:8:27	builtin	'
+UsesOuter:8:29	builtin	=
+level	RootUses	AcrossNo	1	-	;x=1;;;x;x
+level	RootUses	AcrossYes	1	-	;x=1;;;x;x
+level	RootUses	BackNo	1	-	;x=1;;;x;
+level	RootUses	BackYes	1	-	;x=1;;;x;
+level	RootUses	BesideNo	1	-	;x=1;;;x;x
+level	RootUses	BesideYes	1	-	;x=1;;;x;x
+level	RootUses	CallNo	2	-	;x=1;;;x;x
+level	RootUses	CallYes	2	-	;x=1;;;x;x
+level	RootUses	ChainNo	1	-	;x=1;;;x;x
+level	RootUses	ChainYes	1	-	;x=1;;;x;x
+level	RootUses	Claimed	1	-	;x=1;;;x;x
+level	RootUses	ComposedNo	1	-	;x=1;;;x;x
+level	RootUses	ComposedYes	1	-	;x=1;;;x;x
+level	RootUses	DirectNo	1	-	;x=1;;;x;x
+level	RootUses	DirectYes	1	-	;x=1;;;x;x
+level	RootUses	DownNo	2	-	;n=2,x=1;;;x;x
+level	RootUses	DownYes	2	-	;n=2,x=1;;;x;x
+level	RootUses	EnabledNo	1	-	;x=1;;;x;x
+level	RootUses	EnabledYes	1	-	;x=1;;;x;x
+level	RootUses	FairNo	3	-	;x=1;;;x;x
+level	RootUses	FairYes	3	-	;x=1;;;x;x
+level	RootUses	FirstNo	1	-	;x=1;;;x;x
+level	RootUses	FirstYes	1	-	;x=1;;;x;x
+level	RootUses	GivenTwo	1	2,0,0,,	;x=1;;;x;x
+level	RootUses	I!Back	1	2,0,1,2,	;x=1;;;x;
+level	RootUses	I!Beside	1	3,1,1,,	;x=1;;;x;x
+level	RootUses	I!Call	2	3,1,1,2,	;x=1;;;x;x
+level	RootUses	I!CallOne	2	3,1,1,2,	;x=1;;;x;x
+level	RootUses	I!Composed	2	-	;x=1;;;x;x
+level	RootUses	I!ComposedOne	2	-	;x=1;;;x;x
+level	RootUses	I!Down	1	2,1,0,,;2,1,1,,	;n=2,x=1;;;x;x
+level	RootUses	I!Fair	3	2,0,0,,	;x=1;;;x;x
+level	RootUses	I!First	1	2,0,0,,	;x=1;;;x;x
+level	RootUses	I!Given	1	2,0,0,,	;x=1;;;x;x
+level	RootUses	I!HasOne	1	-	x;x=1;;;x;x
+level	RootUses	I!HasTwo	1	-	x;x=1;;;x;x
+level	RootUses	I!InLet	1	2,0,1,,	;x=1;;;x;
+level	RootUses	I!Keep	0	3,1,1,0,1/0;3,1,1,,	-
+level	RootUses	I!Mix	2	2,0,0,,	;x=1;;;x;x
+level	RootUses	I!MixOne	2	2,0,0,,	;x=1;;;x;x
+level	RootUses	I!Named	1	2,1,1,,	;x=1;;;x;
+level	RootUses	I!One	2	-	;x=1;;;x;x
+level	RootUses	I!Round	1	2,0,1,0,1/0;2,0,1,,	;x=1;;;x;
+level	RootUses	I!Second	1	2,0,0,,;2,0,0,,	;x=1;;;x;x
+level	RootUses	I!Through	1	2,1,0,,	;x=1;;;x;
+level	RootUses	I!Two	2	-	;x=1;;;x;x
+level	RootUses	InLetNo	1	-	;x=1;;;x;x
+level	RootUses	InLetYes	1	-	;x=1;;;x;x
+level	RootUses	Init	1	-	x;x=2;;;x;
+level	RootUses	Inv	0	-	;n=2,x=1;;;x;x
+level	RootUses	K!Back	1	2,0,1,2,	;x=1;;;x;
+level	RootUses	K!Beside	1	3,1,1,,	;x=1;;;x;x
+level	RootUses	K!Call	2	3,1,1,2,	;x=1;;;x;x
+level	RootUses	K!CallOne	2	3,1,1,2,	;x=1;;;x;x
+level	RootUses	K!Composed	2	-	;x=1;;;x;x
+level	RootUses	K!ComposedOne	2	-	;x=1;;;x;x
+level	RootUses	K!Down	1	2,1,0,,;2,1,1,,	;n=2,x=1;;;x;x
+level	RootUses	K!Fair	3	2,0,0,,	;x=1;;;x;x
+level	RootUses	K!First	1	2,0,0,,	;x=1;;;x;x
+level	RootUses	K!Given	1	2,0,0,,	;x=1;;;x;x
+level	RootUses	K!HasOne	1	-	x;x=1;;;x;x
+level	RootUses	K!HasTwo	1	-	x;x=1;;;x;x
+level	RootUses	K!InLet	1	2,0,1,,	;x=1;;;x;
+level	RootUses	K!Keep	0	3,1,1,0,1/0;3,1,1,,	-
+level	RootUses	K!Mix	2	2,0,0,,	;x=1;;;x;x
+level	RootUses	K!MixOne	2	2,0,0,,	;x=1;;;x;x
+level	RootUses	K!Named	1	2,1,1,,	;x=1;;;x;
+level	RootUses	K!One	2	-	;x=1;;;x;x
+level	RootUses	K!Round	1	2,0,1,0,1/0;2,0,1,,	;x=1;;;x;
+level	RootUses	K!Second	1	2,0,0,,;2,0,0,,	;x=1;;;x;x
+level	RootUses	K!Through	1	2,1,0,,	;x=1;;;x;
+level	RootUses	K!Two	2	-	;x=1;;;x;x
+level	RootUses	KeepLambdaNo	2	-	;x=1;;;x;x
+level	RootUses	KeepLambdaYes	2	-	;x=1;;;x;x
+level	RootUses	KeepNo	2	-	;x=1;;;x;x
+level	RootUses	KeepYes	2	-	;x=1;;;x;x
+level	RootUses	LambdaNo	2	-	;x=1;;;x;x
+level	RootUses	LambdaYes	2	-	;x=1;;;x;x
+level	RootUses	LocalNo	2	-	;x=1;;;x;
+level	RootUses	LocalYes	2	-	;x=1;;;x;
+level	RootUses	Mine	1	2,0,0,,	;x=1;;;x;x
+level	RootUses	N!Give	1	1,0,0,,;2,0,0,,	-
+level	RootUses	N!J!Back	1	1,0,1,,;2,0,1,2,	-
+level	RootUses	N!J!Beside	1	1,0,0,,;3,1,1,,	-
+level	RootUses	N!J!Call	2	1,0,0,,;3,1,1,2,	-
+level	RootUses	N!J!CallOne	2	1,0,0,,;3,1,1,2,	-
+level	RootUses	N!J!Composed	2	1,0,0,,	-
+level	RootUses	N!J!ComposedOne	2	1,0,0,,	-
+level	RootUses	N!J!Down	1	1,0,0,,;2,1,0,,;2,1,1,,	;n=2;;;;
+level	RootUses	N!J!Fair	3	1,0,0,,;2,0,0,,	-
+level	RootUses	N!J!First	1	1,0,0,,;2,0,0,,	-
+level	RootUses	N!J!Given	1	1,0,0,,;2,0,0,,	-
+level	RootUses	N!J!HasOne	1	1,1,0,,	-
+level	RootUses	N!J!HasTwo	1	1,1,0,,	-
+level	RootUses	N!J!InLet	1	1,0,1,,;2,0,1,,	-
+level	RootUses	N!J!Keep	0	3,0,1,,;3,1,1,0,2/0;3,1,1,,	-
+level	RootUses	N!J!Mix	2	1,0,0,,;2,0,0,,	-
+level	RootUses	N!J!MixOne	2	1,0,0,,;2,0,0,,	-
+level	RootUses	N!J!Named	1	1,0,1,,;2,1,1,,	-
+level	RootUses	N!J!One	2	1,0,0,,	-
+level	RootUses	N!J!Round	1	1,0,1,,;2,0,1,0,2/0;2,0,1,,	-
+level	RootUses	N!J!Second	1	1,0,0,,;2,0,0,,;2,0,0,,	-
+level	RootUses	N!J!Through	1	1,0,1,,;2,1,0,,	-
+level	RootUses	N!J!Two	2	1,0,0,,	-
+level	RootUses	N!Own	1	1,0,0,,	-
+level	RootUses	N!OwnOne	1	1,0,0,,	-
+level	RootUses	NamedNo	2	-	;x=1;;;x;x
+level	RootUses	NamedYes	2	-	;x=1;;;x;x
+level	RootUses	NestedNo	1	-	;x=1;;;x;x
+level	RootUses	NestedYes	1	-	;x=1;;;x;x
+level	RootUses	Next	2	-	;x=1;;;x;x
+level	RootUses	O!Give	1	2,0,0,,	;x=1;;;x;x
+level	RootUses	O!J!Back	1	2,0,1,2,	;x=1;;;x;
+level	RootUses	O!J!Beside	1	3,1,1,,	;x=1;;;x;x
+level	RootUses	O!J!Call	2	3,1,1,2,	;x=1;;;x;x
+level	RootUses	O!J!CallOne	2	3,1,1,2,	;x=1;;;x;x
+level	RootUses	O!J!Composed	2	-	;x=1;;;x;x
+level	RootUses	O!J!ComposedOne	2	-	;x=1;;;x;x
+level	RootUses	O!J!Down	1	2,1,0,,;2,1,1,,	;n=2,x=1;;;x;x
+level	RootUses	O!J!Fair	3	2,0,0,,	;x=1;;;x;x
+level	RootUses	O!J!First	1	2,0,0,,	;x=1;;;x;x
+level	RootUses	O!J!Given	1	2,0,0,,	;x=1;;;x;x
+level	RootUses	O!J!HasOne	1	-	x;x=1;;;x;x
+level	RootUses	O!J!HasTwo	1	-	x;x=1;;;x;x
+level	RootUses	O!J!InLet	1	2,0,1,,	;x=1;;;x;
+level	RootUses	O!J!Keep	0	3,1,1,0,1/0;3,1,1,,	-
+level	RootUses	O!J!Mix	2	2,0,0,,	;x=1;;;x;x
+level	RootUses	O!J!MixOne	2	2,0,0,,	;x=1;;;x;x
+level	RootUses	O!J!Named	1	2,1,1,,	;x=1;;;x;
+level	RootUses	O!J!One	2	-	;x=1;;;x;x
+level	RootUses	O!J!Round	1	2,0,1,0,1/0;2,0,1,,	;x=1;;;x;
+level	RootUses	O!J!Second	1	2,0,0,,;2,0,0,,	;x=1;;;x;x
+level	RootUses	O!J!Through	1	2,1,0,,	;x=1;;;x;
+level	RootUses	O!J!Two	2	-	;x=1;;;x;x
+level	RootUses	O!Own	1	-	;x=1;;;x;x
+level	RootUses	O!OwnOne	1	-	;x=1;;;x;x
+level	RootUses	OperatorNo	1	-	;x=1;;;x;x
+level	RootUses	OperatorYes	1	-	;x=1;;;x;x
+level	RootUses	OwnNo	1	-	;x=1;;;x;x
+level	RootUses	OwnYes	1	-	;x=1;;;x;x
+level	RootUses	P!Back	1	1,0,1,,;2,0,1,2,	;x=1;;;x;
+level	RootUses	P!Beside	1	1,0,0,,;3,1,1,,	;x=1;;;x;x
+level	RootUses	P!Call	2	1,0,0,,;3,1,1,2,	;x=1;;;x;x
+level	RootUses	P!CallOne	2	1,0,0,,;3,1,1,2,	;x=1;;;x;x
+level	RootUses	P!Composed	2	1,0,0,,	;x=1;;;x;x
+level	RootUses	P!ComposedOne	2	1,0,0,,	;x=1;;;x;x
+level	RootUses	P!Down	1	1,0,0,,;2,1,0,,;2,1,1,,	;n=2,x=1;;;x;x
+level	RootUses	P!Fair	3	1,0,0,,;2,0,0,,	;x=1;;;x;x
+level	RootUses	P!First	1	1,0,0,,;2,0,0,,	;x=1;;;x;x
+level	RootUses	P!Given	1	1,0,0,,;2,0,0,,	;x=1;;;x;x
+level	RootUses	P!HasOne	1	1,1,0,,	x;x=1;;;x;x
+level	RootUses	P!HasTwo	1	1,1,0,,	x;x=1;;;x;x
+level	RootUses	P!InLet	1	1,0,1,,;2,0,1,,	;x=1;;;x;
+level	RootUses	P!Keep	0	3,0,1,,;3,1,1,0,2/0;3,1,1,,	-
+level	RootUses	P!Mix	2	1,0,0,,;2,0,0,,	;x=1;;;x;x
+level	RootUses	P!MixOne	2	1,0,0,,;2,0,0,,	;x=1;;;x;x
+level	RootUses	P!Named	1	1,0,1,,;2,1,1,,	;x=1;;;x;
+level	RootUses	P!One	2	1,0,0,,	;x=1;;;x;x
+level	RootUses	P!Round	1	1,0,1,,;2,0,1,0,2/0;2,0,1,,	;x=1;;;x;
+level	RootUses	P!Second	1	1,0,0,,;2,0,0,,;2,0,0,,	;x=1;;;x;x
+level	RootUses	P!Through	1	1,0,1,,;2,1,0,,	;x=1;;;x;
+level	RootUses	P!Two	2	1,0,0,,	;x=1;;;x;x
+level	RootUses	ParametersNo	1	-	;x=1;;;x;x
+level	RootUses	ParametersYes	1	-	;x=1;;;x;x
+level	RootUses	Passed	2	3,1,1,2,	;x=1;;;x;x
+level	RootUses	PassedNo	2	-	;x=1;;;x;x
+level	RootUses	PassedOne	2	3,1,1,2,	;x=1;;;x;x
+level	RootUses	PassedYes	2	-	;x=1;;;x;x
+level	RootUses	R	2	2,1,0,,	;n=2,x=1;;;x;x
+level	RootUses	RecursionNo	1	-	;n=2,x=1;;;x;x
+level	RootUses	RecursionYes	1	-	;n=2,x=1;;;x;x
+level	RootUses	RoundNo	1	-	;x=1;;;x;x
+level	RootUses	RoundYes	1	-	;x=1;;;x;x
+level	RootUses	S	2	2,1,0,,	;n=2,x=1;;;x;x
+level	RootUses	SecondNo	1	-	;x=1;;;x;x
+level	RootUses	SecondYes	1	-	;x=1;;;x;x
+level	RootUses	ThroughNo	2	-	;x=1;;;x;x
+level	RootUses	ThroughYes	2	-	;x=1;;;x;x
+level	RootUses	Twice	0	3,1,1,0,0/0+1/0;3,1,1,,	-
+level	RootUses	TwiceNo	1	-	;x=1;;;x;x
+level	RootUses	TwiceYes	1	-	;x=1;;;x;x
+level	RootUses	TwoInstancesNo	1	-	;x=1;;;x;x
+level	RootUses	TwoInstancesYes	1	-	;x=1;;;x;x
+level	Uses	Back	1	2,0,1,2,	;u=1;;;u;
+level	Uses	Beside	1	3,1,1,,	;u=1;;;u;u
+level	Uses	Call	2	3,1,1,2,	;u=1;;;u;u
+level	Uses	CallOne	2	3,1,1,2,	;u=1;;;u;u
+level	Uses	Composed	2	-	;u=1;;;u;u
+level	Uses	ComposedOne	2	-	;u=1;;;u;u
+level	Uses	Down	1	2,1,0,,;2,1,1,,	;n=2,u=1;;;u;u
+level	Uses	Fair	3	2,0,0,,	;u=1;;;u;u
+level	Uses	First	1	2,0,0,,	;u=1;;;u;u
+level	Uses	Given	1	2,0,0,,	;u=1;;;u;u
+level	Uses	HasOne	1	-	u;u=1;;;u;u
+level	Uses	HasTwo	1	-	u;u=1;;;u;u
+level	Uses	InLet	1	2,0,1,,	;u=1;;;u;
+level	Uses	Keep	0	3,1,1,0,1/0;3,1,1,,	-
+level	Uses	Mix	2	2,0,0,,	;u=1;;;u;u
+level	Uses	MixOne	2	2,0,0,,	;u=1;;;u;u
+level	Uses	Named	1	2,1,1,,	;u=1;;;u;
+level	Uses	One	2	-	;u=1;;;u;u
+level	Uses	Round	1	2,0,1,0,1/0;2,0,1,,	;u=1;;;u;
+level	Uses	Second	1	2,0,0,,;2,0,0,,	;u=1;;;u;u
+level	Uses	Through	1	2,1,0,,	;u=1;;;u;
+level	Uses	Two	2	-	;u=1;;;u;u
+level	UsesOuter	Give	1	2,0,0,,	;y=1;;;y;y
+level	UsesOuter	J!Back	1	2,0,1,2,	;y=1;;;y;
+level	UsesOuter	J!Beside	1	3,1,1,,	;y=1;;;y;y
+level	UsesOuter	J!Call	2	3,1,1,2,	;y=1;;;y;y
+level	UsesOuter	J!CallOne	2	3,1,1,2,	;y=1;;;y;y
+level	UsesOuter	J!Composed	2	-	;y=1;;;y;y
+level	UsesOuter	J!ComposedOne	2	-	;y=1;;;y;y
+level	UsesOuter	J!Down	1	2,1,0,,;2,1,1,,	;n=2,y=1;;;y;y
+level	UsesOuter	J!Fair	3	2,0,0,,	;y=1;;;y;y
+level	UsesOuter	J!First	1	2,0,0,,	;y=1;;;y;y
+level	UsesOuter	J!Given	1	2,0,0,,	;y=1;;;y;y
+level	UsesOuter	J!HasOne	1	-	y;y=1;;;y;y
+level	UsesOuter	J!HasTwo	1	-	y;y=1;;;y;y
+level	UsesOuter	J!InLet	1	2,0,1,,	;y=1;;;y;
+level	UsesOuter	J!Keep	0	3,1,1,0,1/0;3,1,1,,	-
+level	UsesOuter	J!Mix	2	2,0,0,,	;y=1;;;y;y
+level	UsesOuter	J!MixOne	2	2,0,0,,	;y=1;;;y;y
+level	UsesOuter	J!Named	1	2,1,1,,	;y=1;;;y;
+level	UsesOuter	J!One	2	-	;y=1;;;y;y
+level	UsesOuter	J!Round	1	2,0,1,0,1/0;2,0,1,,	;y=1;;;y;
+level	UsesOuter	J!Second	1	2,0,0,,;2,0,0,,	;y=1;;;y;y
+level	UsesOuter	J!Through	1	2,1,0,,	;y=1;;;y;
+level	UsesOuter	J!Two	2	-	;y=1;;;y;y
+level	UsesOuter	Own	1	-	;y=1;;;y;y
+level	UsesOuter	OwnOne	1	-	;y=1;;;y;y
+module	RootUses	other
+module	Uses	other
+module	UsesOuter	other
+enabled/RootUsesExpanded.tla	ok	oracle/quirks/enabled/RootUsesExpanded.tla	oracle/quirks/enabled	47884
+RootUsesExpanded:10:16	builtin	ENABLED
+RootUsesExpanded:10:26	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:10:27	builtin	'
+RootUsesExpanded:10:29	builtin	=
+RootUsesExpanded:10:33	builtin	\land
+RootUsesExpanded:10:36	builtin	ENABLED
+RootUsesExpanded:10:45	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:10:46	builtin	'
+RootUsesExpanded:10:48	builtin	=
+RootUsesExpanded:10:54	builtin	\land
+RootUsesExpanded:10:57	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:10:58	builtin	'
+RootUsesExpanded:10:60	builtin	=
+RootUsesExpanded:11:15	builtin	ENABLED
+RootUsesExpanded:11:26	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:11:27	builtin	'
+RootUsesExpanded:11:29	builtin	=
+RootUsesExpanded:11:33	builtin	\land
+RootUsesExpanded:11:36	builtin	ENABLED
+RootUsesExpanded:11:45	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:11:46	builtin	'
+RootUsesExpanded:11:48	builtin	=
+RootUsesExpanded:11:54	builtin	\land
+RootUsesExpanded:11:57	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:11:58	builtin	'
+RootUsesExpanded:11:60	builtin	=
+RootUsesExpanded:11:65	builtin	\land
+RootUsesExpanded:11:68	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:11:69	builtin	'
+RootUsesExpanded:11:71	builtin	=
+RootUsesExpanded:12:12	builtin	ENABLED
+RootUsesExpanded:12:22	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:12:23	builtin	'
+RootUsesExpanded:12:25	builtin	=
+RootUsesExpanded:12:29	builtin	\land
+RootUsesExpanded:12:32	builtin	ENABLED
+RootUsesExpanded:12:41	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:12:42	builtin	'
+RootUsesExpanded:12:44	builtin	=
+RootUsesExpanded:12:50	builtin	\land
+RootUsesExpanded:12:53	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:12:54	builtin	'
+RootUsesExpanded:12:56	builtin	=
+RootUsesExpanded:13:11	builtin	ENABLED
+RootUsesExpanded:13:22	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:13:23	builtin	'
+RootUsesExpanded:13:25	builtin	=
+RootUsesExpanded:13:29	builtin	\land
+RootUsesExpanded:13:32	builtin	ENABLED
+RootUsesExpanded:13:41	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:13:42	builtin	'
+RootUsesExpanded:13:44	builtin	=
+RootUsesExpanded:13:50	builtin	\land
+RootUsesExpanded:13:53	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:13:54	builtin	'
+RootUsesExpanded:13:56	builtin	=
+RootUsesExpanded:13:61	builtin	\land
+RootUsesExpanded:13:64	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:13:65	builtin	'
+RootUsesExpanded:13:67	builtin	=
+RootUsesExpanded:14:12	builtin	ENABLED
+RootUsesExpanded:14:21	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:14:22	builtin	'
+RootUsesExpanded:14:24	builtin	=
+RootUsesExpanded:14:28	builtin	\land
+RootUsesExpanded:14:31	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:14:32	builtin	'
+RootUsesExpanded:14:34	builtin	=
+RootUsesExpanded:14:39	builtin	\land
+RootUsesExpanded:14:42	builtin	ENABLED
+RootUsesExpanded:14:51	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:14:52	builtin	'
+RootUsesExpanded:14:54	builtin	=
+RootUsesExpanded:15:11	builtin	ENABLED
+RootUsesExpanded:15:21	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:15:22	builtin	'
+RootUsesExpanded:15:24	builtin	=
+RootUsesExpanded:15:28	builtin	\land
+RootUsesExpanded:15:31	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:15:32	builtin	'
+RootUsesExpanded:15:34	builtin	=
+RootUsesExpanded:15:39	builtin	\land
+RootUsesExpanded:15:42	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:15:43	builtin	'
+RootUsesExpanded:15:45	builtin	=
+RootUsesExpanded:15:50	builtin	\land
+RootUsesExpanded:15:53	builtin	ENABLED
+RootUsesExpanded:15:62	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:15:63	builtin	'
+RootUsesExpanded:15:65	builtin	=
+RootUsesExpanded:16:14	builtin	ENABLED
+RootUsesExpanded:16:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:16:24	builtin	'
+RootUsesExpanded:16:26	builtin	=
+RootUsesExpanded:16:30	builtin	\land
+RootUsesExpanded:16:33	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:16:34	builtin	'
+RootUsesExpanded:16:36	builtin	=
+RootUsesExpanded:16:41	builtin	\land
+RootUsesExpanded:16:44	builtin	ENABLED
+RootUsesExpanded:16:53	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:16:54	builtin	'
+RootUsesExpanded:16:56	builtin	=
+RootUsesExpanded:17:13	builtin	ENABLED
+RootUsesExpanded:17:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:17:24	builtin	'
+RootUsesExpanded:17:26	builtin	=
+RootUsesExpanded:17:30	builtin	\land
+RootUsesExpanded:17:33	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:17:34	builtin	'
+RootUsesExpanded:17:36	builtin	=
+RootUsesExpanded:17:41	builtin	\land
+RootUsesExpanded:17:44	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:17:45	builtin	'
+RootUsesExpanded:17:47	builtin	=
+RootUsesExpanded:17:52	builtin	\land
+RootUsesExpanded:17:55	builtin	ENABLED
+RootUsesExpanded:17:64	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:17:65	builtin	'
+RootUsesExpanded:17:67	builtin	=
+RootUsesExpanded:18:18	builtin	ENABLED
+RootUsesExpanded:18:28	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:18:29	builtin	'
+RootUsesExpanded:18:31	builtin	=
+RootUsesExpanded:18:35	builtin	\land
+RootUsesExpanded:18:38	builtin	ENABLED
+RootUsesExpanded:18:47	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:18:48	builtin	'
+RootUsesExpanded:18:50	builtin	=
+RootUsesExpanded:18:56	builtin	\land
+RootUsesExpanded:18:59	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:18:60	builtin	'
+RootUsesExpanded:18:62	builtin	=
+RootUsesExpanded:19:17	builtin	ENABLED
+RootUsesExpanded:19:28	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:19:29	builtin	'
+RootUsesExpanded:19:31	builtin	=
+RootUsesExpanded:19:35	builtin	\land
+RootUsesExpanded:19:38	builtin	ENABLED
+RootUsesExpanded:19:47	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:19:48	builtin	'
+RootUsesExpanded:19:50	builtin	=
+RootUsesExpanded:19:56	builtin	\land
+RootUsesExpanded:19:59	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:19:60	builtin	'
+RootUsesExpanded:19:62	builtin	=
+RootUsesExpanded:19:67	builtin	\land
+RootUsesExpanded:19:70	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:19:71	builtin	'
+RootUsesExpanded:19:73	builtin	=
+RootUsesExpanded:20:14	builtin	ENABLED
+RootUsesExpanded:20:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:20:24	builtin	'
+RootUsesExpanded:20:26	builtin	=
+RootUsesExpanded:20:30	builtin	\land
+RootUsesExpanded:20:33	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:20:34	builtin	'
+RootUsesExpanded:20:36	builtin	=
+RootUsesExpanded:20:41	builtin	\land
+RootUsesExpanded:20:44	builtin	ENABLED
+RootUsesExpanded:20:53	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:20:54	builtin	'
+RootUsesExpanded:20:56	builtin	=
+RootUsesExpanded:21:13	builtin	ENABLED
+RootUsesExpanded:21:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:21:24	builtin	'
+RootUsesExpanded:21:26	builtin	=
+RootUsesExpanded:21:30	builtin	\land
+RootUsesExpanded:21:33	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:21:34	builtin	'
+RootUsesExpanded:21:36	builtin	=
+RootUsesExpanded:21:41	builtin	\land
+RootUsesExpanded:21:44	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:21:45	builtin	'
+RootUsesExpanded:21:47	builtin	=
+RootUsesExpanded:21:52	builtin	\land
+RootUsesExpanded:21:55	builtin	ENABLED
+RootUsesExpanded:21:64	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:21:65	builtin	'
+RootUsesExpanded:21:67	builtin	=
+RootUsesExpanded:22:13	builtin	ENABLED
+RootUsesExpanded:22:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:22:24	builtin	'
+RootUsesExpanded:22:26	builtin	=
+RootUsesExpanded:22:30	builtin	\land
+RootUsesExpanded:22:33	builtin	ENABLED
+RootUsesExpanded:22:42	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:22:43	builtin	'
+RootUsesExpanded:22:45	builtin	=
+RootUsesExpanded:22:51	builtin	\land
+RootUsesExpanded:22:54	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:22:55	builtin	'
+RootUsesExpanded:22:57	builtin	=
+RootUsesExpanded:23:12	builtin	ENABLED
+RootUsesExpanded:23:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:23:24	builtin	'
+RootUsesExpanded:23:26	builtin	=
+RootUsesExpanded:23:30	builtin	\land
+RootUsesExpanded:23:33	builtin	ENABLED
+RootUsesExpanded:23:42	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:23:43	builtin	'
+RootUsesExpanded:23:45	builtin	=
+RootUsesExpanded:23:51	builtin	\land
+RootUsesExpanded:23:54	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:23:55	builtin	'
+RootUsesExpanded:23:57	builtin	=
+RootUsesExpanded:23:62	builtin	\land
+RootUsesExpanded:23:65	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:23:66	builtin	'
+RootUsesExpanded:23:68	builtin	=
+RootUsesExpanded:24:20	builtin	ENABLED
+RootUsesExpanded:24:30	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:24:31	builtin	'
+RootUsesExpanded:24:33	builtin	=
+RootUsesExpanded:24:37	builtin	\land
+RootUsesExpanded:24:41	builtin	ENABLED
+RootUsesExpanded:24:51	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:24:53	builtin	=
+RootUsesExpanded:24:57	builtin	\land
+RootUsesExpanded:24:60	builtin	ENABLED
+RootUsesExpanded:24:69	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:24:70	builtin	'
+RootUsesExpanded:24:72	builtin	=
+RootUsesExpanded:24:78	builtin	\land
+RootUsesExpanded:24:81	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:24:82	builtin	'
+RootUsesExpanded:24:84	builtin	=
+RootUsesExpanded:24:89	builtin	'
+RootUsesExpanded:24:92	builtin	\land
+RootUsesExpanded:24:95	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:24:96	builtin	'
+RootUsesExpanded:24:98	builtin	=
+RootUsesExpanded:25:19	builtin	ENABLED
+RootUsesExpanded:25:29	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:25:30	builtin	'
+RootUsesExpanded:25:32	builtin	=
+RootUsesExpanded:25:36	builtin	\land
+RootUsesExpanded:25:40	builtin	ENABLED
+RootUsesExpanded:25:50	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:25:52	builtin	=
+RootUsesExpanded:25:56	builtin	\land
+RootUsesExpanded:25:59	builtin	ENABLED
+RootUsesExpanded:25:68	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:25:69	builtin	'
+RootUsesExpanded:25:71	builtin	=
+RootUsesExpanded:25:77	builtin	\land
+RootUsesExpanded:25:80	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:25:81	builtin	'
+RootUsesExpanded:25:83	builtin	=
+RootUsesExpanded:25:88	builtin	'
+RootUsesExpanded:25:91	builtin	\land
+RootUsesExpanded:25:94	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:25:95	builtin	'
+RootUsesExpanded:25:97	builtin	=
+RootUsesExpanded:26:13	builtin	ENABLED
+RootUsesExpanded:26:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:26:24	builtin	'
+RootUsesExpanded:26:26	builtin	=
+RootUsesExpanded:26:30	builtin	\land
+RootUsesExpanded:26:33	builtin	ENABLED
+RootUsesExpanded:26:42	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:26:43	builtin	'
+RootUsesExpanded:26:45	builtin	=
+RootUsesExpanded:26:51	builtin	\land
+RootUsesExpanded:26:54	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:26:55	builtin	'
+RootUsesExpanded:26:57	builtin	=
+RootUsesExpanded:27:12	builtin	ENABLED
+RootUsesExpanded:27:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:27:24	builtin	'
+RootUsesExpanded:27:26	builtin	=
+RootUsesExpanded:27:30	builtin	\land
+RootUsesExpanded:27:33	builtin	ENABLED
+RootUsesExpanded:27:42	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:27:43	builtin	'
+RootUsesExpanded:27:45	builtin	=
+RootUsesExpanded:27:51	builtin	\land
+RootUsesExpanded:27:54	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:27:55	builtin	'
+RootUsesExpanded:27:57	builtin	=
+RootUsesExpanded:27:62	builtin	\land
+RootUsesExpanded:27:65	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:27:66	builtin	'
+RootUsesExpanded:27:68	builtin	=
+RootUsesExpanded:28:13	builtin	ENABLED
+RootUsesExpanded:28:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:28:24	builtin	'
+RootUsesExpanded:28:26	builtin	=
+RootUsesExpanded:28:30	builtin	\land
+RootUsesExpanded:28:33	builtin	ENABLED
+RootUsesExpanded:28:42	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:28:43	builtin	'
+RootUsesExpanded:28:45	builtin	=
+RootUsesExpanded:28:51	builtin	\land
+RootUsesExpanded:28:54	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:28:55	builtin	'
+RootUsesExpanded:28:57	builtin	=
+RootUsesExpanded:29:12	builtin	ENABLED
+RootUsesExpanded:29:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:29:24	builtin	'
+RootUsesExpanded:29:26	builtin	=
+RootUsesExpanded:29:30	builtin	\land
+RootUsesExpanded:29:33	builtin	ENABLED
+RootUsesExpanded:29:42	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:29:43	builtin	'
+RootUsesExpanded:29:45	builtin	=
+RootUsesExpanded:29:51	builtin	\land
+RootUsesExpanded:29:54	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:29:55	builtin	'
+RootUsesExpanded:29:57	builtin	=
+RootUsesExpanded:29:62	builtin	\land
+RootUsesExpanded:29:65	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:29:66	builtin	'
+RootUsesExpanded:29:68	builtin	=
+RootUsesExpanded:30:15	builtin	ENABLED
+RootUsesExpanded:30:25	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:30:26	builtin	'
+RootUsesExpanded:30:28	builtin	=
+RootUsesExpanded:30:32	builtin	\land
+RootUsesExpanded:30:35	builtin	ENABLED
+RootUsesExpanded:30:44	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:30:45	builtin	'
+RootUsesExpanded:30:47	builtin	=
+RootUsesExpanded:30:53	builtin	\land
+RootUsesExpanded:30:56	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:30:57	builtin	'
+RootUsesExpanded:30:59	builtin	=
+RootUsesExpanded:31:14	builtin	ENABLED
+RootUsesExpanded:31:25	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:31:26	builtin	'
+RootUsesExpanded:31:28	builtin	=
+RootUsesExpanded:31:32	builtin	\land
+RootUsesExpanded:31:35	builtin	ENABLED
+RootUsesExpanded:31:44	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:31:45	builtin	'
+RootUsesExpanded:31:47	builtin	=
+RootUsesExpanded:31:53	builtin	\land
+RootUsesExpanded:31:56	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:31:57	builtin	'
+RootUsesExpanded:31:59	builtin	=
+RootUsesExpanded:31:64	builtin	\land
+RootUsesExpanded:31:67	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:31:68	builtin	'
+RootUsesExpanded:31:70	builtin	=
+RootUsesExpanded:32:13	builtin	ENABLED
+RootUsesExpanded:32:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:32:24	builtin	'
+RootUsesExpanded:32:26	builtin	=
+RootUsesExpanded:32:30	builtin	\land
+RootUsesExpanded:32:33	builtin	ENABLED
+RootUsesExpanded:32:42	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:32:43	builtin	'
+RootUsesExpanded:32:45	builtin	=
+RootUsesExpanded:32:51	builtin	\land
+RootUsesExpanded:32:54	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:32:55	builtin	'
+RootUsesExpanded:32:57	builtin	=
+RootUsesExpanded:33:12	builtin	ENABLED
+RootUsesExpanded:33:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:33:24	builtin	'
+RootUsesExpanded:33:26	builtin	=
+RootUsesExpanded:33:30	builtin	\land
+RootUsesExpanded:33:33	builtin	ENABLED
+RootUsesExpanded:33:42	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:33:43	builtin	'
+RootUsesExpanded:33:45	builtin	=
+RootUsesExpanded:33:51	builtin	\land
+RootUsesExpanded:33:54	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:33:55	builtin	'
+RootUsesExpanded:33:57	builtin	=
+RootUsesExpanded:33:62	builtin	\land
+RootUsesExpanded:33:65	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:33:66	builtin	'
+RootUsesExpanded:33:68	builtin	=
+RootUsesExpanded:36:100	builtin	\land
+RootUsesExpanded:36:103	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:36:104	builtin	'
+RootUsesExpanded:36:106	builtin	=
+RootUsesExpanded:36:12	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:36:13	builtin	'
+RootUsesExpanded:36:15	builtin	=
+RootUsesExpanded:36:19	builtin	\land
+RootUsesExpanded:36:22	builtin	ENABLED
+RootUsesExpanded:36:3	builtin	ENABLED
+RootUsesExpanded:36:32	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:36:33	builtin	'
+RootUsesExpanded:36:35	builtin	=
+RootUsesExpanded:36:39	builtin	\land
+RootUsesExpanded:36:42	builtin	ENABLED
+RootUsesExpanded:36:52	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:36:53	builtin	'
+RootUsesExpanded:36:55	builtin	=
+RootUsesExpanded:36:59	builtin	\land
+RootUsesExpanded:36:62	builtin	ENABLED
+RootUsesExpanded:36:71	builtin	TRUE
+RootUsesExpanded:36:76	builtin	\land
+RootUsesExpanded:36:79	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:36:80	builtin	'
+RootUsesExpanded:36:82	builtin	=
+RootUsesExpanded:36:88	builtin	\land
+RootUsesExpanded:36:91	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:36:92	builtin	'
+RootUsesExpanded:36:94	builtin	=
+RootUsesExpanded:38:12	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:38:13	builtin	'
+RootUsesExpanded:38:15	builtin	=
+RootUsesExpanded:38:19	builtin	\land
+RootUsesExpanded:38:22	builtin	ENABLED
+RootUsesExpanded:38:3	builtin	ENABLED
+RootUsesExpanded:38:32	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:38:33	builtin	'
+RootUsesExpanded:38:35	builtin	=
+RootUsesExpanded:38:39	builtin	\land
+RootUsesExpanded:38:42	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:38:43	builtin	'
+RootUsesExpanded:38:45	builtin	=
+RootUsesExpanded:39:18	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:39:19	builtin	'
+RootUsesExpanded:39:21	builtin	=
+RootUsesExpanded:39:25	builtin	\land
+RootUsesExpanded:39:28	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:39:29	builtin	'
+RootUsesExpanded:39:31	builtin	=
+RootUsesExpanded:39:35	builtin	\land
+RootUsesExpanded:39:38	builtin	ENABLED
+RootUsesExpanded:39:47	builtin	TRUE
+RootUsesExpanded:39:5	builtin	\land
+RootUsesExpanded:39:52	builtin	\land
+RootUsesExpanded:39:55	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:39:56	builtin	'
+RootUsesExpanded:39:58	builtin	=
+RootUsesExpanded:39:64	builtin	\land
+RootUsesExpanded:39:67	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:39:68	builtin	'
+RootUsesExpanded:39:70	builtin	=
+RootUsesExpanded:39:76	builtin	\land
+RootUsesExpanded:39:79	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:39:8	builtin	ENABLED
+RootUsesExpanded:39:80	builtin	'
+RootUsesExpanded:39:82	builtin	=
+RootUsesExpanded:40:13	builtin	ENABLED
+RootUsesExpanded:40:22	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:40:23	builtin	'
+RootUsesExpanded:40:25	builtin	=
+RootUsesExpanded:40:29	builtin	\land
+RootUsesExpanded:40:32	builtin	ENABLED
+RootUsesExpanded:40:42	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:40:43	builtin	'
+RootUsesExpanded:40:45	builtin	=
+RootUsesExpanded:40:49	builtin	\land
+RootUsesExpanded:40:52	builtin	ENABLED
+RootUsesExpanded:40:61	builtin	TRUE
+RootUsesExpanded:40:66	builtin	\land
+RootUsesExpanded:40:69	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:40:70	builtin	'
+RootUsesExpanded:40:72	builtin	=
+RootUsesExpanded:40:78	builtin	\land
+RootUsesExpanded:40:81	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:40:82	builtin	'
+RootUsesExpanded:40:84	builtin	=
+RootUsesExpanded:41:101	builtin	\land
+RootUsesExpanded:41:104	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:41:105	builtin	'
+RootUsesExpanded:41:107	builtin	=
+RootUsesExpanded:41:12	builtin	ENABLED
+RootUsesExpanded:41:21	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:41:22	builtin	'
+RootUsesExpanded:41:24	builtin	=
+RootUsesExpanded:41:28	builtin	\land
+RootUsesExpanded:41:31	builtin	ENABLED
+RootUsesExpanded:41:42	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:41:43	builtin	'
+RootUsesExpanded:41:45	builtin	=
+RootUsesExpanded:41:49	builtin	\land
+RootUsesExpanded:41:52	builtin	ENABLED
+RootUsesExpanded:41:62	builtin	TRUE
+RootUsesExpanded:41:67	builtin	\land
+RootUsesExpanded:41:70	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:41:71	builtin	'
+RootUsesExpanded:41:73	builtin	=
+RootUsesExpanded:41:78	builtin	\land
+RootUsesExpanded:41:81	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:41:82	builtin	'
+RootUsesExpanded:41:84	builtin	=
+RootUsesExpanded:41:90	builtin	\land
+RootUsesExpanded:41:93	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:41:94	builtin	'
+RootUsesExpanded:41:96	builtin	=
+RootUsesExpanded:42:14	builtin	ENABLED
+RootUsesExpanded:42:25	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:42:26	builtin	'
+RootUsesExpanded:42:28	builtin	=
+RootUsesExpanded:42:32	builtin	\land
+RootUsesExpanded:42:35	builtin	ENABLED
+RootUsesExpanded:42:44	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:42:45	builtin	'
+RootUsesExpanded:42:47	builtin	=
+RootUsesExpanded:42:53	builtin	\land
+RootUsesExpanded:42:56	builtin	ENABLED
+RootUsesExpanded:42:65	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:42:66	builtin	'
+RootUsesExpanded:42:68	builtin	=
+RootUsesExpanded:42:74	builtin	\land
+RootUsesExpanded:42:77	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:42:78	builtin	'
+RootUsesExpanded:42:80	builtin	=
+RootUsesExpanded:43:13	builtin	ENABLED
+RootUsesExpanded:43:25	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:43:26	builtin	'
+RootUsesExpanded:43:28	builtin	=
+RootUsesExpanded:43:32	builtin	\land
+RootUsesExpanded:43:35	builtin	ENABLED
+RootUsesExpanded:43:44	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:43:45	builtin	'
+RootUsesExpanded:43:47	builtin	=
+RootUsesExpanded:43:53	builtin	\land
+RootUsesExpanded:43:56	builtin	ENABLED
+RootUsesExpanded:43:65	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:43:66	builtin	'
+RootUsesExpanded:43:68	builtin	=
+RootUsesExpanded:43:74	builtin	\land
+RootUsesExpanded:43:77	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:43:78	builtin	'
+RootUsesExpanded:43:80	builtin	=
+RootUsesExpanded:43:85	builtin	\land
+RootUsesExpanded:43:88	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:43:89	builtin	'
+RootUsesExpanded:43:91	builtin	=
+RootUsesExpanded:44:12	builtin	ENABLED
+RootUsesExpanded:44:22	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:44:23	builtin	'
+RootUsesExpanded:44:25	builtin	=
+RootUsesExpanded:44:29	builtin	\land
+RootUsesExpanded:44:32	builtin	ENABLED
+RootUsesExpanded:44:41	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:44:42	builtin	'
+RootUsesExpanded:44:44	builtin	=
+RootUsesExpanded:44:50	builtin	\land
+RootUsesExpanded:44:53	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:44:54	builtin	'
+RootUsesExpanded:44:56	builtin	=
+RootUsesExpanded:45:11	builtin	ENABLED
+RootUsesExpanded:45:22	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:45:23	builtin	'
+RootUsesExpanded:45:25	builtin	=
+RootUsesExpanded:45:29	builtin	\land
+RootUsesExpanded:45:32	builtin	ENABLED
+RootUsesExpanded:45:41	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:45:42	builtin	'
+RootUsesExpanded:45:44	builtin	=
+RootUsesExpanded:45:50	builtin	\land
+RootUsesExpanded:45:53	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:45:54	builtin	'
+RootUsesExpanded:45:56	builtin	=
+RootUsesExpanded:45:61	builtin	\land
+RootUsesExpanded:45:64	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:45:65	builtin	'
+RootUsesExpanded:45:67	builtin	=
+RootUsesExpanded:46:13	builtin	ENABLED
+RootUsesExpanded:46:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:46:24	builtin	'
+RootUsesExpanded:46:26	builtin	=
+RootUsesExpanded:46:30	builtin	\land
+RootUsesExpanded:46:33	builtin	ENABLED
+RootUsesExpanded:46:42	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:46:43	builtin	'
+RootUsesExpanded:46:45	builtin	=
+RootUsesExpanded:46:51	builtin	\land
+RootUsesExpanded:46:54	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:46:55	builtin	'
+RootUsesExpanded:46:57	builtin	=
+RootUsesExpanded:47:12	builtin	ENABLED
+RootUsesExpanded:47:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:47:24	builtin	'
+RootUsesExpanded:47:26	builtin	=
+RootUsesExpanded:47:30	builtin	\land
+RootUsesExpanded:47:33	builtin	ENABLED
+RootUsesExpanded:47:42	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:47:43	builtin	'
+RootUsesExpanded:47:45	builtin	=
+RootUsesExpanded:47:51	builtin	\land
+RootUsesExpanded:47:54	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:47:55	builtin	'
+RootUsesExpanded:47:57	builtin	=
+RootUsesExpanded:47:62	builtin	\land
+RootUsesExpanded:47:65	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:47:66	builtin	'
+RootUsesExpanded:47:68	builtin	=
+RootUsesExpanded:48:12	builtin	ENABLED
+RootUsesExpanded:48:22	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:48:23	builtin	'
+RootUsesExpanded:48:25	builtin	=
+RootUsesExpanded:48:29	builtin	\land
+RootUsesExpanded:48:33	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:48:34	builtin	'
+RootUsesExpanded:48:36	builtin	=
+RootUsesExpanded:48:40	builtin	\land
+RootUsesExpanded:48:43	builtin	ENABLED
+RootUsesExpanded:48:52	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:48:53	builtin	'
+RootUsesExpanded:48:55	builtin	=
+RootUsesExpanded:48:62	builtin	\land
+RootUsesExpanded:48:65	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:48:66	builtin	'
+RootUsesExpanded:48:68	builtin	=
+RootUsesExpanded:49:11	builtin	ENABLED
+RootUsesExpanded:49:21	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:49:22	builtin	'
+RootUsesExpanded:49:24	builtin	=
+RootUsesExpanded:49:28	builtin	\land
+RootUsesExpanded:49:32	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:49:33	builtin	'
+RootUsesExpanded:49:35	builtin	=
+RootUsesExpanded:49:39	builtin	\land
+RootUsesExpanded:49:42	builtin	ENABLED
+RootUsesExpanded:49:51	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:49:52	builtin	'
+RootUsesExpanded:49:54	builtin	=
+RootUsesExpanded:49:60	builtin	\land
+RootUsesExpanded:49:63	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:49:64	builtin	'
+RootUsesExpanded:49:66	builtin	=
+RootUsesExpanded:49:71	builtin	\land
+RootUsesExpanded:49:74	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:49:75	builtin	'
+RootUsesExpanded:49:77	builtin	=
+RootUsesExpanded:50:11	builtin	ENABLED
+RootUsesExpanded:50:21	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:50:22	builtin	'
+RootUsesExpanded:50:24	builtin	=
+RootUsesExpanded:50:28	builtin	\land
+RootUsesExpanded:50:31	builtin	ENABLED
+RootUsesExpanded:50:40	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:50:41	builtin	'
+RootUsesExpanded:50:43	builtin	=
+RootUsesExpanded:50:49	builtin	\land
+RootUsesExpanded:50:52	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:50:53	builtin	'
+RootUsesExpanded:50:55	builtin	=
+RootUsesExpanded:51:10	builtin	ENABLED
+RootUsesExpanded:51:20	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:51:21	builtin	'
+RootUsesExpanded:51:23	builtin	=
+RootUsesExpanded:51:27	builtin	\land
+RootUsesExpanded:51:31	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:51:32	builtin	'
+RootUsesExpanded:51:34	builtin	=
+RootUsesExpanded:51:38	builtin	\land
+RootUsesExpanded:51:41	builtin	ENABLED
+RootUsesExpanded:51:50	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:51:51	builtin	'
+RootUsesExpanded:51:53	builtin	=
+RootUsesExpanded:51:60	builtin	\land
+RootUsesExpanded:51:63	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:51:64	builtin	'
+RootUsesExpanded:51:66	builtin	=
+RootUsesExpanded:52:14	builtin	ENABLED
+RootUsesExpanded:52:24	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:52:25	builtin	'
+RootUsesExpanded:52:27	builtin	=
+RootUsesExpanded:52:31	builtin	\land
+RootUsesExpanded:52:34	builtin	ENABLED
+RootUsesExpanded:52:43	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:52:44	builtin	'
+RootUsesExpanded:52:46	builtin	=
+RootUsesExpanded:52:52	builtin	\land
+RootUsesExpanded:52:55	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:52:56	builtin	'
+RootUsesExpanded:52:58	builtin	=
+RootUsesExpanded:53:13	builtin	ENABLED
+RootUsesExpanded:53:24	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:53:25	builtin	'
+RootUsesExpanded:53:27	builtin	=
+RootUsesExpanded:53:31	builtin	\land
+RootUsesExpanded:53:34	builtin	ENABLED
+RootUsesExpanded:53:43	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:53:44	builtin	'
+RootUsesExpanded:53:46	builtin	=
+RootUsesExpanded:53:52	builtin	\land
+RootUsesExpanded:53:55	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:53:56	builtin	'
+RootUsesExpanded:53:58	builtin	=
+RootUsesExpanded:53:63	builtin	\land
+RootUsesExpanded:53:66	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:53:67	builtin	'
+RootUsesExpanded:53:69	builtin	=
+RootUsesExpanded:54:14	builtin	ENABLED
+RootUsesExpanded:54:24	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:54:25	builtin	'
+RootUsesExpanded:54:27	builtin	=
+RootUsesExpanded:54:31	builtin	\land
+RootUsesExpanded:54:34	builtin	ENABLED
+RootUsesExpanded:54:43	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:54:44	builtin	'
+RootUsesExpanded:54:46	builtin	=
+RootUsesExpanded:54:52	builtin	\land
+RootUsesExpanded:54:55	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:54:56	builtin	'
+RootUsesExpanded:54:58	builtin	=
+RootUsesExpanded:55:13	builtin	ENABLED
+RootUsesExpanded:55:24	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:55:25	builtin	'
+RootUsesExpanded:55:27	builtin	=
+RootUsesExpanded:55:31	builtin	\land
+RootUsesExpanded:55:34	builtin	ENABLED
+RootUsesExpanded:55:43	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:55:44	builtin	'
+RootUsesExpanded:55:46	builtin	=
+RootUsesExpanded:55:52	builtin	\land
+RootUsesExpanded:55:55	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:55:56	builtin	'
+RootUsesExpanded:55:58	builtin	=
+RootUsesExpanded:55:63	builtin	\land
+RootUsesExpanded:55:66	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:55:67	builtin	'
+RootUsesExpanded:55:69	builtin	=
+RootUsesExpanded:56:18	builtin	ENABLED
+RootUsesExpanded:56:28	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:56:29	builtin	'
+RootUsesExpanded:56:31	builtin	=
+RootUsesExpanded:56:35	builtin	\land
+RootUsesExpanded:56:39	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:56:40	builtin	'
+RootUsesExpanded:56:42	definition	+	Naturals:15:2
+RootUsesExpanded:56:46	builtin	=
+RootUsesExpanded:56:50	builtin	\land
+RootUsesExpanded:56:53	builtin	ENABLED
+RootUsesExpanded:56:62	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:56:63	builtin	'
+RootUsesExpanded:56:65	builtin	=
+RootUsesExpanded:56:72	builtin	\land
+RootUsesExpanded:56:75	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:56:76	builtin	'
+RootUsesExpanded:56:78	builtin	=
+RootUsesExpanded:57:17	builtin	ENABLED
+RootUsesExpanded:57:27	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:57:28	builtin	'
+RootUsesExpanded:57:30	builtin	=
+RootUsesExpanded:57:34	builtin	\land
+RootUsesExpanded:57:38	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:57:39	builtin	'
+RootUsesExpanded:57:41	definition	+	Naturals:15:2
+RootUsesExpanded:57:45	builtin	=
+RootUsesExpanded:57:49	builtin	\land
+RootUsesExpanded:57:52	builtin	ENABLED
+RootUsesExpanded:57:61	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:57:62	builtin	'
+RootUsesExpanded:57:64	builtin	=
+RootUsesExpanded:57:71	builtin	\land
+RootUsesExpanded:57:74	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:57:75	builtin	'
+RootUsesExpanded:57:77	builtin	=
+RootUsesExpanded:58:13	builtin	ENABLED
+RootUsesExpanded:58:24	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:58:25	builtin	'
+RootUsesExpanded:58:27	builtin	=
+RootUsesExpanded:58:31	builtin	\land
+RootUsesExpanded:58:34	builtin	ENABLED
+RootUsesExpanded:58:43	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:58:44	builtin	'
+RootUsesExpanded:58:46	builtin	=
+RootUsesExpanded:58:52	builtin	\land
+RootUsesExpanded:58:55	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:58:56	builtin	'
+RootUsesExpanded:58:58	builtin	=
+RootUsesExpanded:58:63	builtin	\cdot
+RootUsesExpanded:58:70	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:58:72	builtin	=
+RootUsesExpanded:59:12	builtin	ENABLED
+RootUsesExpanded:59:24	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:59:25	builtin	'
+RootUsesExpanded:59:27	builtin	=
+RootUsesExpanded:59:31	builtin	\land
+RootUsesExpanded:59:34	builtin	ENABLED
+RootUsesExpanded:59:43	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:59:44	builtin	'
+RootUsesExpanded:59:46	builtin	=
+RootUsesExpanded:59:52	builtin	\land
+RootUsesExpanded:59:55	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:59:56	builtin	'
+RootUsesExpanded:59:58	builtin	=
+RootUsesExpanded:59:63	builtin	\land
+RootUsesExpanded:59:66	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:59:67	builtin	'
+RootUsesExpanded:59:69	builtin	=
+RootUsesExpanded:59:74	builtin	\cdot
+RootUsesExpanded:59:81	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:59:83	builtin	=
+RootUsesExpanded:60:14	builtin	ENABLED
+RootUsesExpanded:60:24	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:60:25	builtin	'
+RootUsesExpanded:60:27	builtin	=
+RootUsesExpanded:60:31	builtin	\land
+RootUsesExpanded:60:34	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:60:35	builtin	'
+RootUsesExpanded:60:37	builtin	=
+RootUsesExpanded:60:42	builtin	\cdot
+RootUsesExpanded:60:50	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:60:52	builtin	=
+RootUsesExpanded:60:56	builtin	\land
+RootUsesExpanded:60:59	builtin	ENABLED
+RootUsesExpanded:60:68	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:60:69	builtin	'
+RootUsesExpanded:60:71	builtin	=
+RootUsesExpanded:60:77	builtin	\land
+RootUsesExpanded:60:80	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:60:82	builtin	=
+RootUsesExpanded:61:13	builtin	ENABLED
+RootUsesExpanded:61:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:61:24	builtin	'
+RootUsesExpanded:61:26	builtin	=
+RootUsesExpanded:61:30	builtin	\land
+RootUsesExpanded:61:33	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:61:34	builtin	'
+RootUsesExpanded:61:36	builtin	=
+RootUsesExpanded:61:41	builtin	\cdot
+RootUsesExpanded:61:49	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:61:51	builtin	=
+RootUsesExpanded:61:55	builtin	\land
+RootUsesExpanded:61:58	builtin	ENABLED
+RootUsesExpanded:61:67	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:61:68	builtin	'
+RootUsesExpanded:61:70	builtin	=
+RootUsesExpanded:61:76	builtin	\land
+RootUsesExpanded:61:79	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:61:81	builtin	=
+RootUsesExpanded:62:16	builtin	ENABLED
+RootUsesExpanded:62:27	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:62:28	builtin	'
+RootUsesExpanded:62:30	builtin	=
+RootUsesExpanded:62:35	builtin	\cdot
+RootUsesExpanded:62:42	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:62:44	builtin	=
+RootUsesExpanded:62:48	builtin	\land
+RootUsesExpanded:62:51	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:62:52	builtin	'
+RootUsesExpanded:62:54	builtin	=
+RootUsesExpanded:62:60	builtin	\land
+RootUsesExpanded:62:63	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:62:64	builtin	'
+RootUsesExpanded:62:66	builtin	=
+RootUsesExpanded:63:15	builtin	ENABLED
+RootUsesExpanded:63:25	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:63:26	builtin	'
+RootUsesExpanded:63:28	builtin	=
+RootUsesExpanded:63:32	builtin	\land
+RootUsesExpanded:63:37	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:63:38	builtin	'
+RootUsesExpanded:63:40	builtin	=
+RootUsesExpanded:63:45	builtin	\cdot
+RootUsesExpanded:63:52	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:63:54	builtin	=
+RootUsesExpanded:63:58	builtin	\land
+RootUsesExpanded:63:61	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:63:62	builtin	'
+RootUsesExpanded:63:64	builtin	=
+RootUsesExpanded:63:71	builtin	\land
+RootUsesExpanded:63:74	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:63:75	builtin	'
+RootUsesExpanded:63:77	builtin	=
+RootUsesExpanded:65:12	builtin	ENABLED
+RootUsesExpanded:65:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:65:24	builtin	'
+RootUsesExpanded:65:26	builtin	=
+RootUsesExpanded:65:30	builtin	\land
+RootUsesExpanded:65:33	builtin	ENABLED
+RootUsesExpanded:65:42	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:65:43	builtin	'
+RootUsesExpanded:65:45	builtin	=
+RootUsesExpanded:65:51	builtin	\land
+RootUsesExpanded:65:54	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:65:55	builtin	'
+RootUsesExpanded:65:57	builtin	=
+RootUsesExpanded:65:62	builtin	\land
+RootUsesExpanded:65:65	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:65:66	builtin	'
+RootUsesExpanded:65:68	builtin	/=
+RootUsesExpanded:65:70	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:66:11	builtin	ENABLED
+RootUsesExpanded:66:23	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:66:24	builtin	'
+RootUsesExpanded:66:26	builtin	=
+RootUsesExpanded:66:30	builtin	\land
+RootUsesExpanded:66:33	builtin	ENABLED
+RootUsesExpanded:66:42	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:66:43	builtin	'
+RootUsesExpanded:66:45	builtin	=
+RootUsesExpanded:66:51	builtin	\land
+RootUsesExpanded:66:54	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:66:55	builtin	'
+RootUsesExpanded:66:57	builtin	=
+RootUsesExpanded:66:62	builtin	\land
+RootUsesExpanded:66:65	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:66:66	builtin	'
+RootUsesExpanded:66:68	builtin	=
+RootUsesExpanded:66:73	builtin	\land
+RootUsesExpanded:66:76	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:66:77	builtin	'
+RootUsesExpanded:66:79	builtin	/=
+RootUsesExpanded:66:81	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:67:12	builtin	ENABLED
+RootUsesExpanded:67:22	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:67:23	builtin	'
+RootUsesExpanded:67:25	builtin	=
+RootUsesExpanded:67:29	builtin	\land
+RootUsesExpanded:67:32	builtin	ENABLED
+RootUsesExpanded:67:41	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:67:42	builtin	'
+RootUsesExpanded:67:44	builtin	=
+RootUsesExpanded:67:50	builtin	\land
+RootUsesExpanded:67:53	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:67:54	builtin	'
+RootUsesExpanded:67:56	builtin	=
+RootUsesExpanded:69:11	builtin	\in
+RootUsesExpanded:69:16	definition	..	Naturals:35:3
+RootUsesExpanded:69:20	builtin	\land
+RootUsesExpanded:69:23	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:69:25	builtin	=
+RootUsesExpanded:69:29	builtin	\land
+RootUsesExpanded:69:32	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:69:34	builtin	=
+RootUsesExpanded:69:38	builtin	\land
+RootUsesExpanded:69:41	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:69:43	builtin	=
+RootUsesExpanded:69:9	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:6:14	builtin	ENABLED
+RootUsesExpanded:6:24	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:6:25	builtin	'
+RootUsesExpanded:6:27	builtin	=
+RootUsesExpanded:6:31	builtin	\land
+RootUsesExpanded:6:34	builtin	ENABLED
+RootUsesExpanded:6:43	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:6:44	builtin	'
+RootUsesExpanded:6:46	builtin	=
+RootUsesExpanded:6:52	builtin	\land
+RootUsesExpanded:6:55	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:6:56	builtin	'
+RootUsesExpanded:6:58	builtin	=
+RootUsesExpanded:70:21	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:70:24	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:70:27	variable	b	RootUsesExpanded:5:17
+RootUsesExpanded:70:30	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:70:9	builtin	UNCHANGED
+RootUsesExpanded:71:15	definition	ToString	TLC:126:1
+RootUsesExpanded:71:34	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:71:8	definition	PrintT	TLC:18:1
+RootUsesExpanded:72:106	definition	LambdaYes	RootUsesExpanded:16:1
+RootUsesExpanded:72:14	definition	DirectNo	RootUsesExpanded:7:1
+RootUsesExpanded:72:24	definition	EnabledYes	RootUsesExpanded:8:1
+RootUsesExpanded:72:3	definition	DirectYes	RootUsesExpanded:6:1
+RootUsesExpanded:72:36	definition	EnabledNo	RootUsesExpanded:9:1
+RootUsesExpanded:72:47	definition	OperatorYes	RootUsesExpanded:10:1
+RootUsesExpanded:72:60	definition	OperatorNo	RootUsesExpanded:11:1
+RootUsesExpanded:72:72	definition	KeepYes	RootUsesExpanded:12:1
+RootUsesExpanded:72:81	definition	KeepNo	RootUsesExpanded:13:1
+RootUsesExpanded:72:89	definition	CallYes	RootUsesExpanded:14:1
+RootUsesExpanded:72:98	definition	CallNo	RootUsesExpanded:15:1
+RootUsesExpanded:73:13	definition	KeepLambdaYes	RootUsesExpanded:18:1
+RootUsesExpanded:73:28	definition	KeepLambdaNo	RootUsesExpanded:19:1
+RootUsesExpanded:73:3	definition	LambdaNo	RootUsesExpanded:17:1
+RootUsesExpanded:73:42	definition	PassedYes	RootUsesExpanded:20:1
+RootUsesExpanded:73:53	definition	PassedNo	RootUsesExpanded:21:1
+RootUsesExpanded:73:63	definition	LocalYes	RootUsesExpanded:22:1
+RootUsesExpanded:73:73	definition	LocalNo	RootUsesExpanded:23:1
+RootUsesExpanded:73:82	definition	TwoInstancesYes	RootUsesExpanded:24:1
+RootUsesExpanded:73:99	definition	TwoInstancesNo	RootUsesExpanded:25:1
+RootUsesExpanded:74:13	definition	ChainNo	RootUsesExpanded:27:1
+RootUsesExpanded:74:22	definition	InLetYes	RootUsesExpanded:28:1
+RootUsesExpanded:74:3	definition	ChainYes	RootUsesExpanded:26:1
+RootUsesExpanded:74:32	definition	InLetNo	RootUsesExpanded:29:1
+RootUsesExpanded:74:41	definition	ThroughYes	RootUsesExpanded:30:1
+RootUsesExpanded:74:53	definition	ThroughNo	RootUsesExpanded:31:1
+RootUsesExpanded:74:64	definition	NamedYes	RootUsesExpanded:32:1
+RootUsesExpanded:74:74	definition	NamedNo	RootUsesExpanded:33:1
+RootUsesExpanded:74:83	definition	RecursionYes	RootUsesExpanded:35:1
+RootUsesExpanded:74:97	definition	RecursionNo	RootUsesExpanded:37:1
+RootUsesExpanded:75:104	definition	OwnNo	RootUsesExpanded:51:1
+RootUsesExpanded:75:13	definition	TwiceNo	RootUsesExpanded:41:1
+RootUsesExpanded:75:22	definition	BesideYes	RootUsesExpanded:42:1
+RootUsesExpanded:75:3	definition	TwiceYes	RootUsesExpanded:40:1
+RootUsesExpanded:75:33	definition	BesideNo	RootUsesExpanded:43:1
+RootUsesExpanded:75:43	definition	DownYes	RootUsesExpanded:44:1
+RootUsesExpanded:75:52	definition	DownNo	RootUsesExpanded:45:1
+RootUsesExpanded:75:60	definition	RoundYes	RootUsesExpanded:46:1
+RootUsesExpanded:75:70	definition	RoundNo	RootUsesExpanded:47:1
+RootUsesExpanded:75:79	definition	BackYes	RootUsesExpanded:48:1
+RootUsesExpanded:75:88	definition	BackNo	RootUsesExpanded:49:1
+RootUsesExpanded:75:96	definition	OwnYes	RootUsesExpanded:50:1
+RootUsesExpanded:76:104	definition	SecondNo	RootUsesExpanded:61:1
+RootUsesExpanded:76:14	definition	NestedNo	RootUsesExpanded:53:1
+RootUsesExpanded:76:24	definition	AcrossYes	RootUsesExpanded:54:1
+RootUsesExpanded:76:3	definition	NestedYes	RootUsesExpanded:52:1
+RootUsesExpanded:76:35	definition	AcrossNo	RootUsesExpanded:55:1
+RootUsesExpanded:76:45	definition	ParametersYes	RootUsesExpanded:56:1
+RootUsesExpanded:76:60	definition	ParametersNo	RootUsesExpanded:57:1
+RootUsesExpanded:76:74	definition	FirstYes	RootUsesExpanded:58:1
+RootUsesExpanded:76:84	definition	FirstNo	RootUsesExpanded:59:1
+RootUsesExpanded:76:93	definition	SecondYes	RootUsesExpanded:60:1
+RootUsesExpanded:77:16	definition	ComposedNo	RootUsesExpanded:63:1
+RootUsesExpanded:77:28	definition	FairYes	RootUsesExpanded:65:1
+RootUsesExpanded:77:3	definition	ComposedYes	RootUsesExpanded:62:1
+RootUsesExpanded:77:37	definition	FairNo	RootUsesExpanded:66:1
+RootUsesExpanded:77:45	definition	Claimed	RootUsesExpanded:67:1
+RootUsesExpanded:7:13	builtin	ENABLED
+RootUsesExpanded:7:24	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:7:25	builtin	'
+RootUsesExpanded:7:27	builtin	=
+RootUsesExpanded:7:31	builtin	\land
+RootUsesExpanded:7:34	builtin	ENABLED
+RootUsesExpanded:7:43	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:7:44	builtin	'
+RootUsesExpanded:7:46	builtin	=
+RootUsesExpanded:7:52	builtin	\land
+RootUsesExpanded:7:55	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:7:56	builtin	'
+RootUsesExpanded:7:58	builtin	=
+RootUsesExpanded:7:63	builtin	\land
+RootUsesExpanded:7:66	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:7:67	builtin	'
+RootUsesExpanded:7:69	builtin	=
+RootUsesExpanded:8:15	builtin	ENABLED
+RootUsesExpanded:8:25	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:8:26	builtin	'
+RootUsesExpanded:8:28	builtin	=
+RootUsesExpanded:8:32	builtin	\land
+RootUsesExpanded:8:36	builtin	ENABLED
+RootUsesExpanded:8:46	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:8:48	builtin	=
+RootUsesExpanded:8:52	builtin	\land
+RootUsesExpanded:8:55	builtin	ENABLED
+RootUsesExpanded:8:64	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:8:65	builtin	'
+RootUsesExpanded:8:67	builtin	=
+RootUsesExpanded:8:73	builtin	\land
+RootUsesExpanded:8:76	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:8:77	builtin	'
+RootUsesExpanded:8:79	builtin	=
+RootUsesExpanded:8:84	builtin	'
+RootUsesExpanded:8:87	builtin	\land
+RootUsesExpanded:8:90	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:8:91	builtin	'
+RootUsesExpanded:8:93	builtin	=
+RootUsesExpanded:9:14	builtin	ENABLED
+RootUsesExpanded:9:24	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:9:25	builtin	'
+RootUsesExpanded:9:27	builtin	=
+RootUsesExpanded:9:31	builtin	\land
+RootUsesExpanded:9:35	builtin	ENABLED
+RootUsesExpanded:9:45	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:9:47	builtin	=
+RootUsesExpanded:9:51	builtin	\land
+RootUsesExpanded:9:54	builtin	ENABLED
+RootUsesExpanded:9:63	variable	c	RootUsesExpanded:5:20
+RootUsesExpanded:9:64	builtin	'
+RootUsesExpanded:9:66	builtin	=
+RootUsesExpanded:9:72	builtin	\land
+RootUsesExpanded:9:75	variable	x	RootUsesExpanded:5:11
+RootUsesExpanded:9:76	builtin	'
+RootUsesExpanded:9:78	builtin	=
+RootUsesExpanded:9:83	builtin	'
+RootUsesExpanded:9:86	builtin	\land
+RootUsesExpanded:9:89	variable	a	RootUsesExpanded:5:14
+RootUsesExpanded:9:90	builtin	'
+RootUsesExpanded:9:92	builtin	=
+level	RootUsesExpanded	AcrossNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	AcrossYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	BackNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	BackYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	BesideNo	1	-	;a=1,b=1,c=1,x=1;;;a,b,c,x;a,b,c,x
+level	RootUsesExpanded	BesideYes	1	-	;a=1,b=1,c=1,x=1;;;a,b,c,x;a,b,c,x
+level	RootUsesExpanded	CallNo	1	-	;a=1,b=1,x=1;;;a,b,x;a,b,x
+level	RootUsesExpanded	CallYes	1	-	;a=1,b=1,x=1;;;a,b,x;a,b,x
+level	RootUsesExpanded	ChainNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	ChainYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	Claimed	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	ComposedNo	1	-	;a=1,b=1,x=1;;;a,b,x;a,b,x
+level	RootUsesExpanded	ComposedYes	1	-	;a=1,b=1,x=1;;;a,b,x;a,b,x
+level	RootUsesExpanded	DirectNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	DirectYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	DownNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	DownYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	EnabledNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	EnabledYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	FairNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	FairYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	FirstNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	FirstYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	InLetNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	InLetYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	Init	1	-	a,b,c,x;a=2,b=2,c=2,x=2;;;a,b,c,x;
+level	RootUsesExpanded	Inv	0	-	;a=1,b=1,c=1,x=1;;;a,b,c,x;a,b,c,x
+level	RootUsesExpanded	KeepLambdaNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	KeepLambdaYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	KeepNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	KeepYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	LambdaNo	1	-	;a=1,b=1,x=1;;;a,b,x;a,b,x
+level	RootUsesExpanded	LambdaYes	1	-	;a=1,b=1,x=1;;;a,b,x;a,b,x
+level	RootUsesExpanded	LocalNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	LocalYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	NamedNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	NamedYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	NestedNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	NestedYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	Next	2	-	;a=1,b=1,c=1,x=1;;;a,b,c,x;a,b,c,x
+level	RootUsesExpanded	OperatorNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	OperatorYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	OwnNo	1	-	;a=1,b=1,c=1;;;a,b,c;a,b,c
+level	RootUsesExpanded	OwnYes	1	-	;a=1,b=1,c=1;;;a,b,c;a,b,c
+level	RootUsesExpanded	ParametersNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	ParametersYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	PassedNo	1	-	;a=1,b=1,x=1;;;a,b,x;a,b,x
+level	RootUsesExpanded	PassedYes	1	-	;a=1,b=1,x=1;;;a,b,x;a,b,x
+level	RootUsesExpanded	RecursionNo	1	-	;a=1,b=1,c=1,x=1;;;a,b,c,x;a,b,c,x
+level	RootUsesExpanded	RecursionYes	1	-	;a=1,b=1,c=1,x=1;;;a,b,c,x;a,b,c,x
+level	RootUsesExpanded	RoundNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	RoundYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	SecondNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	SecondYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	ThroughNo	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	ThroughYes	1	-	;a=1,c=1,x=1;;;a,c,x;a,c,x
+level	RootUsesExpanded	TwiceNo	1	-	;a=1,b=1,x=1;;;a,b,x;a,b,x
+level	RootUsesExpanded	TwiceYes	1	-	;a=1,b=1,x=1;;;a,b,x;a,b,x
+level	RootUsesExpanded	TwoInstancesNo	1	-	;a=1,b=1,c=1,x=1;;;a,b,c,x;a,b,c,x
+level	RootUsesExpanded	TwoInstancesYes	1	-	;a=1,b=1,c=1,x=1;;;a,b,c,x;a,b,c,x
+module	RootUsesExpanded	other
 inner/Root.tla	ok	oracle/quirks/inner/Root.tla	oracle/quirks/inner	654
 Root:10:6	definition	In	Root:6:1
 Root:11:31	definition	Before	Root:3:1

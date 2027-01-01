@@ -255,7 +255,7 @@ priv fn visit_children(spec: Spec, expr: Expr, visit: Expr.Id -> ()) {
             if other is .Some(id) { visit(id) }
         }
         .Let { body, .. } | .Unbounded { body, .. } | .Temporal { body, .. } | .Label { body, .. }
-            | .Replaced { value: body, .. } | .Binds { body, .. } => visit(body)
+            | .Enters { body, .. } | .Replaced { value: body, .. } | .Binds { body, .. } => visit(body)
         .Choose { domain, body, .. } => {
             if domain is .Some(id) { visit(id) }
             visit(body)

@@ -113,7 +113,7 @@ priv fn new_search(
     mut a: value.Arena
     phase: Phase
     now: State
-    shadows: [u32]
+    marks: [Mark]
     frames_below: u32
     place: sema.Place
 ) -> Search {
@@ -121,7 +121,7 @@ priv fn new_search(
         .Initial => new_machine(.Draft, .Nowhere, frames_below, place)
         _ => new_machine(now, .Draft, frames_below, place)
     }
-    machine.draft = new_draft(p, mut a, shadows)
+    machine.draft = new_draft(p, mut a, marks)
     Search {
         phase, machine, frames_below, goals: [], choices: [], wheels: [], elements: [], middles: [], entries: []
         step: .Done, at: END, action: .None
@@ -135,12 +135,12 @@ priv fn search_for(
     mut a: value.Arena
     phase: Phase
     now: State
-    shadows: [u32]
+    marks: [Mark]
     frames_below: u32
     code: CodeId
     env: value.Env
 ) -> Search {
-    let s = new_search(p, mut a, phase, now, shadows, frames_below, place_at(p, code))
+    let s = new_search(p, mut a, phase, now, marks, frames_below, place_at(p, code))
     s.step = .Expand(Goal { kind: .Holds, code, env, now: s.machine.look.now, entry: END, next: END })
     s
 }

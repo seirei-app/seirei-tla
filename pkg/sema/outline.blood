@@ -137,7 +137,7 @@ priv fn node_kind(b: Builder, id: Expr.Id) -> NodeKind {
         .AngleAction { .. } => .AngleAction
         .Apply { operator: .Local(local), .. } if local_of(b, local).kind == .At => .Other
         .Apply { operator, .. } => .Application(.Some(operator))
-        .Replaced { value: part, .. } | .Binds { body: part, .. } => node_kind(b, part)
+        .Enters { body: part, .. } | .Replaced { value: part, .. } | .Binds { body: part, .. } => node_kind(b, part)
         _ => .Application(.None)
     }
 }

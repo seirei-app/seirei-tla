@@ -115,15 +115,18 @@ priv fn new_compiler(
         occupied: a.bind(value.Env.empty(), .Value { value: a.bool(true) })
         files: [Source { module: file.name.clone(), bytes: file.source.clone() } for file in spec.files]
         slots: slots_of(spec)
+        slot_count: 0
         slot_names: [spec.variables[id.index.to_u64()].name for id in slots_of(spec)]
         variable_count: spec.modules[spec.root.index.to_u64()].variables.len().to_u32()
         unassigned: a.tuple([])
         absent: a.tuple([])
-        shadow_sets: [[]]
+        shadowed: []
+        binds: []
         levels: spec.levels.clone()
         parameter_levels: spec.parameter_levels.clone()
         composes: false
     }
+    add_shadowed(spec, mut program)
     let lambda = add_text(mut program, "LAMBDA")
     for id in spec.selected_operators.items_view() { program.operators[id.index.to_u64()].name = lambda }
     let uses = no_uses(count)
@@ -156,6 +159,24 @@ priv fn slots_of(spec: sema.Spec) -> Vec<sema.Variable.Id> {
         if spec.variables[i].owner is .Shadow(_) { slots.push(sema.Variable.Id { index: i.to_u32() }) }
     }
     slots
+}
+
+/// Finds the instances that have shadows, and gives each a slot for its use.
+priv fn add_shadowed(spec: sema.Spec, mut program: Program) {
+    for slot in program.variable_count..program.slots.len().to_u32() {
+        let .Shadow(instance) = spec.variables[program.slots[slot.to_u64()].index.to_u64()].owner else { continue }
+        let index = shadowed_index(program, instance) ?? program.shadowed.len()
+        if index == program.shadowed.len() {
+            let mark = (program.slots.len() + index).to_u32()
+            program.shadowed.push(Shadowed { instance, mark, slots: [] })
+        }
+        program.shadowed[index].slots.push(slot)
+    }
+    program.slot_count = (program.slots.len() + program.shadowed.len()).to_u32()
+}
+
+priv fn shadowed_index(program: Program, instance: sema.Instance.Id) -> Option<u64> {
+    program.shadowed.find_index { one => one.instance == instance }
 }
 
 /// Where a state has the variable. Only those of the root module and the shadows are there.
@@ -226,7 +247,7 @@ priv fn set_native(
         .Any => .Some(.Given(a.any()))
         .EmptyBag => .Some(.Given(a.sorted_function([])))
         .Primitive(primitive) if source.parameters.count == 0 => {
-            .Some(.Primitive { operator: primitive, operands: syntax.List<CodeId> { start: 0, count: 0 }, shadows: 0 })
+            .Some(.Primitive { operator: primitive, operands: syntax.List<CodeId> { start: 0, count: 0 }, binds: NO_BINDS })
         }
         _ => .None
     }
@@ -289,8 +310,8 @@ priv fn remember_constants(spec: sema.Spec, mut c: Compiler, mut a: value.Arena)
         c.program.startup.push(Startup { body, memo, only_seems })
     }
     for i in 0..c.program.codes.len() {
-        if c.program.codes[i] is .Definition { operator, .. } {
-            c.program.codes[i] = .Definition { operator, memo: memos.lookup(operator) }
+        if c.program.codes[i] is .Definition { callee, uses, .. } {
+            c.program.codes[i] = .Definition { callee, uses, memo: memos.lookup(callee.operator) }
         }
     }
 }
@@ -433,7 +454,7 @@ priv fn compile_node(
         }
         .Case { arms, other } => compile_case(spec, mut c, mut a, strings, arms, other)?
         .Let { definitions, body } => compile_let(spec, mut c, mut a, strings, definitions, body)?
-        .BoxAction { .. } | .AngleAction { .. } | .Replaced { .. } | .Binds { .. } => {
+        .BoxAction { .. } | .AngleAction { .. } | .Enters { .. } | .Replaced { .. } | .Binds { .. } => {
             compile_step(spec, mut c, mut a, strings, expr)?
         }
         .Unbounded { .. } | .Fairness { .. } | .Temporal { .. } => compile_refused(spec, mut c, mut a, strings, expr)?
@@ -455,20 +476,33 @@ priv fn compile_step(
     match expr {
         .BoxAction { action, subscript } => {
             vary(mut c)
-            .Primitive { operator: .Square, operands: compile_pair(spec, mut c, mut a, strings, action, subscript)?, shadows: 0 }
+            let operands = compile_pair(spec, mut c, mut a, strings, action, subscript)?
+            .Primitive { operator: .Square, operands, binds: NO_BINDS }
         }
         .AngleAction { action, subscript } => {
             vary(mut c)
-            .Primitive { operator: .Angle, operands: compile_pair(spec, mut c, mut a, strings, action, subscript)?, shadows: 0 }
+            let operands = compile_pair(spec, mut c, mut a, strings, action, subscript)?
+            .Primitive { operator: .Angle, operands, binds: NO_BINDS }
         }
-        .Replaced { shadow, value: part } => {
+        .Enters { use, body } => {
+            let depth = c.scope.len()
+            c.scope.push(.Local(use))
+            let code = compile_expr(spec, mut c, mut a, strings, body)?
+            c.scope.truncate(depth)
+            .Enters { body: code }
+        }
+        .Replaced { shadow, use, value: part } => {
             let code = compile_expr(spec, mut c, mut a, strings, part)?
+            let .Shadow(instance) = spec.variables[shadow.index.to_u64()].owner else { return .Refused(.NotAnExpression) }
             let .Some(slot) = slot_of(c.program, shadow) else { return .Refused(.NotAnExpression) }
+            let .Some(index) = shadowed_index(c.program, instance) else { return .Refused(.NotAnExpression) }
+            let .Some(hops) = hops_to(c, .Local(use)) else { return .Refused(.NotAnExpression) }
             // Even a constant in its place depends on whether the state has the shadow.
             vary(mut c)
-            .Replaced { slot, name: shown_name(spec, mut c, shadow), value: code }
+            let mark = c.program.shadowed[index].mark
+            .Replaced { shadow: Shadow { slot, mark, hops }, name: shown_name(spec, mut c, shadow), value: code }
         }
-        .Binds { instance, body } => compile_binds(spec, mut c, mut a, strings, instance, body)?
+        .Binds { .. } => compile_binds(spec, mut c, mut a, strings, expr)?
         _ => .Refused(.NotAnExpression)
     }
 }
@@ -522,27 +556,22 @@ priv fn compile_binds(
     mut c: Compiler
     mut a: value.Arena
     strings: value.Strings
-    instance: sema.Instance.Id
-    body: sema.Expr.Id
+    outermost: sema.Expr
 ) -> Code fails { Error } {
-    let shadows: Vec<u32> = []
-    let owner = instance
-    let inner = body
-    while true {
-        for slot in c.program.variable_count.to_u64()..c.program.slots.len() {
-            let id = c.program.slots[slot]
-            let is_new = !shadows.contains(slot.to_u32())
-            if is_new && spec.variables[id.index.to_u64()].owner == .Shadow(owner) { shadows.push(slot.to_u32()) }
-        }
-        let .Binds { instance: next, body: rest } = spec.exprs[inner.index.to_u64()] else { break }
-        owner = next
-        inner = rest
+    let binds: Vec<Bind> = []
+    let expr = outermost
+    let inner = sema.Expr.Id { index: 0 }
+    while expr is .Binds { instance, use, body } {
+        let .Some(index) = shadowed_index(c.program, instance) else { return .Refused(.NotAnExpression) }
+        let .Some(hops) = hops_to(c, .Local(use)) else { return .Refused(.NotAnExpression) }
+        binds.push(Bind { shadowed: index.to_u32(), hops })
+        inner = body
+        expr = spec.exprs[body.index.to_u64()]
     }
     let id = compile_expr(spec, mut c, mut a, strings, inner)?
     let code = code_at(c.program, id)
     let .Primitive { operator, operands, .. } = code else { return code }
-    c.program.shadow_sets.push(shadows)
-    .Primitive { operator, operands, shadows: (c.program.shadow_sets.len() - 1).to_u32() }
+    .Primitive { operator, operands, binds: add_all(mut c.program.binds, binds) }
 }
 
 priv fn refuse_temporal(mut c: Compiler, construct: str) -> Code {

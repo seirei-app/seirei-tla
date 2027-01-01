@@ -1,0 +1,313 @@
+// Random uses of instances inside of each other, compared with a module without `INSTANCE` that the generator expands
+// itself. There every use has variables of its own, so nothing can take those of one use for those of another.
+namespace eval
+
+/// A part of an action, of the root module or of the module `M` that it instantiates. Both have two variables, and a
+/// part only says which one.
+@derive(Copy)
+enum Part {
+    /// `v = n`
+    Is { variable: u64, number: u64 }
+    /// `v' = n`
+    Becomes { variable: u64, number: u64 }
+    /// `v' = w`
+    Copies { variable: u64, from: u64 }
+    /// `v' \in 0..1`
+    Any { variable: u64 }
+    Both { first: u64, second: u64 }
+    Either { first: u64, second: u64 }
+    /// `ENABLED body`. If `is_primed`, it is about the next state.
+    Enabled { body: u64, is_primed: bool }
+    /// `first \cdot second`
+    Composed { first: u64, second: u64 }
+    /// The parameter of the definition of `M` around it.
+    Given
+    /// A call of a definition of `M`: from the root a new use of an instance, and from `M` the same use.
+    Call { operator: u64, argument: u64, instance: u64, style: u64 }
+}
+
+/// The names of the instances, and the variables of the root that stand for those of `M`.
+const WOVEN_INSTANCES: [(str, [str; 2]); 3] = [("I", ["a", "a"]), ("K", ["b", "a"]), ("J", ["a", "b"])]
+
+struct Weaver {
+    tape: std.Tape
+    parts: Vec<Part>
+    /// The bodies of the definitions of `M`, and whether each reads its parameter through a `LET`.
+    operators: Vec<(u64, bool)>
+    uses: u64
+    /// How often the current definition can still read its parameter. Each time, the argument gets a value again, with
+    /// all uses in it.
+    readings: u64
+}
+
+/// Where a part stands in the expanded module: the use that its text belongs to, or 0 for the root, and the argument of
+/// the definition around it, with the place of that one.
+@derive(Copy)
+struct Home {
+    use: u64
+    instance: u64
+    argument: u64
+    outer: u64
+}
+
+/// How many uses the expanded module can have.
+const MAX_USES: u64 = 40
+
+fn Weaver.pick(mut w: Weaver, count: u64) -> u64 { w.tape.pick(count) }
+
+fn Weaver.add(mut w: Weaver, part: Part) -> u64 {
+    w.parts.push(part)
+    w.parts.len() - 1
+}
+
+/// An action of `M` if `in_module`, and else one of the root, where `calls` uses can be inside of each other.
+fn Weaver.action(mut w: Weaver, depth: u64, in_module: bool, calls: u64) -> u64 {
+    if depth == 0 { return w.leaf(in_module) }
+    let d = depth - 1
+    // The root has calls in every other place.
+    if !in_module && calls > 0 && w.pick(2) == 0 { return w.call(d, false, calls) }
+    let choice = w.pick(10)
+    match choice {
+        0 => w.leaf(in_module)
+        1 | 2 | 3 => {
+            let first = w.action(d, in_module, calls)
+            let second = w.action(d, in_module, calls)
+            w.add(.Both { first, second })
+        }
+        4 => {
+            let first = w.action(d, in_module, calls)
+            let second = w.action(d, in_module, calls)
+            w.add(.Either { first, second })
+        }
+        5 | 6 | 7 => {
+            let body = w.closed(d, in_module, calls)
+            w.add(.Enabled { body, is_primed: choice == 7 })
+        }
+        8 => {
+            let first = w.closed(d, in_module, calls)
+            let second = w.action(d, in_module, calls)
+            w.add(.Composed { first, second })
+        }
+        _ => if in_module && !w.operators.is_empty() { w.call(d, true, calls) } else { w.leaf(in_module) }
+    }
+}
+
+/// The body of definition `i` of `M`. The first two read their argument in a state that they bind, and the third one
+/// is an action that binds a state for something else. So as an argument it shows whose variables it reads.
+fn Weaver.operator(mut w: Weaver, i: u64) -> u64 {
+    w.readings = if i == 3 { 2 } else { 0 }
+    if i == 3 { return w.action(2, true, 0) }
+    let bound = w.closed(1, true, 0)
+    if i == 2 {
+        let first = w.leaf(true)
+        let second = w.add(.Enabled { body: bound, is_primed: false })
+        return w.add(.Both { first, second })
+    }
+    let given = w.add(.Given)
+    let first = if w.pick(2) == 0 { w.add(.Both { first: given, second: bound }) } else { w.add(.Both { first: bound, second: given }) }
+    if i == 0 { return w.add(.Enabled { body: first, is_primed: false }) }
+    let second = w.leaf(true)
+    w.add(.Composed { first, second })
+}
+
+fn Weaver.leaf(mut w: Weaver, in_module: bool) -> u64 {
+    let variable = w.pick(2)
+    let number = w.pick(2)
+    match w.pick(if in_module && w.readings > 0 { 9 } else { 6 }) {
+        0 => w.add(.Is { variable, number })
+        1 | 2 | 3 => w.add(.Becomes { variable, number })
+        4 => w.add(.Copies { variable, from: number % 2 })
+        5 => w.add(.Any { variable })
+        _ => {
+            w.readings -= 1
+            w.add(.Given)
+        }
+    }
+}
+
+/// An action that gives both variables of its module a value.
+fn Weaver.closed(mut w: Weaver, depth: u64, in_module: bool, calls: u64) -> u64 {
+    let action = w.action(depth, in_module, calls)
+    let first = w.add(.Any { variable: 0 })
+    let second = w.add(.Any { variable: 1 })
+    let both = w.add(.Both { first, second })
+    if w.pick(2) == 0 { w.add(.Both { first: both, second: action }) } else { w.add(.Both { first: action, second: both }) }
+}
+
+fn Weaver.call(mut w: Weaver, depth: u64, in_module: bool, calls: u64) -> u64 {
+    let operator = w.pick(w.operators.len())
+    let argument = w.leaf(in_module)
+    if in_module || calls <= 1 {
+        argument = w.action(depth, in_module, 0)
+    } else {
+        // Mostly one that takes its argument along into a state, and there another use next to text of the root.
+        if w.pick(4) > 0 { operator = w.pick(2) }
+        let first = w.call(depth, false, calls - 1)
+        let second = w.action(depth, false, calls - 1)
+        argument = if w.pick(3) == 0 { first } else if w.pick(2) == 0 { w.add(.Both { first, second }) } else {
+            w.add(.Both { first: second, second: first })
+        }
+    }
+    let instance = w.pick(WOVEN_INSTANCES.len())
+    let style = w.pick(4)
+    w.add(.Call { operator, argument, instance, style })
+}
+
+/// The part as the text with `INSTANCE` has it. `given` is the name of the parameter, and empty in the root.
+fn Weaver.written(w: Weaver, id: u64, given: str) -> str {
+    let names = if given.is_empty() { ["a", "b"] } else { ["u", "v"] }
+    match w.parts[id] {
+        .Is { .. } | .Becomes { .. } | .Copies { .. } | .Any { .. } => leaf_text(w.parts[id], names, names)
+        .Both { first, second } => "(${w.written(first, given)} /\\ ${w.written(second, given)})"
+        .Either { first, second } => "(${w.written(first, given)} \\/ ${w.written(second, given)})"
+        .Enabled { body, is_primed } => "(ENABLED ${w.written(body, given)})${if is_primed { "'" } else { "" }}"
+        .Composed { first, second } => "(${w.written(first, given)} \\cdot ${w.written(second, given)})"
+        .Given => given.clone()
+        .Call { operator, argument, instance, style } => {
+            let passed = w.written(argument, given)
+            if !given.is_empty() { return "O$operator($passed)" }
+            let name = WOVEN_INSTANCES[instance].0.clone()
+            match style {
+                0 => "$name!O$operator($passed)"
+                1 => "$name!Keep($name!O$operator, $passed)"
+                2 => "$name!Keep(LAMBDA q : $name!O$operator(q), $passed)"
+                _ => "(LET L$id(q) == $name!O$operator(q) IN $name!Keep(L$id, $passed))"
+            }
+        }
+    }
+}
+
+/// `now` and `next` are the names of the two variables in the current and in the next state.
+fn leaf_text(part: Part, now: [str; 2], next: [str; 2]) -> str {
+    match part {
+        .Is { variable, number } => "(${now[variable]} = $number)"
+        .Becomes { variable, number } => "(${next[variable]}' = $number)"
+        .Copies { variable, from } => "(${next[variable]}' = ${now[from]})"
+        .Any { variable } => "(${next[variable]}' \\in 0..1)"
+        _ => "FALSE"
+    }
+}
+
+/// The names that the variables of `home` have in a state that has those of the use `owner`.
+fn names_in(home: Home, owner: u64) -> [str; 2] {
+    if home.use == 0 { return ["a", "b"] }
+    if home.use == owner { ["u$owner", "v$owner"] } else { WOVEN_INSTANCES[home.instance].1.clone() }
+}
+
+/// The part without `INSTANCE`. `now` and `next` are the uses whose variables the two states have, or 0.
+fn Weaver.expanded(mut w: Weaver, mut homes: Vec<Home>, id: u64, at: u64, now: u64, next: u64) -> str {
+    let home = homes[at]
+    match w.parts[id] {
+        .Is { .. } | .Becomes { .. } | .Copies { .. } | .Any { .. } => {
+            leaf_text(w.parts[id], names_in(home, now), names_in(home, next))
+        }
+        .Both { first, second } => {
+            "(${w.expanded(mut homes, first, at, now, next)} /\\ ${w.expanded(mut homes, second, at, now, next)})"
+        }
+        .Either { first, second } => {
+            "(${w.expanded(mut homes, first, at, now, next)} \\/ ${w.expanded(mut homes, second, at, now, next)})"
+        }
+        .Enabled { body, is_primed: false } => "(ENABLED ${w.expanded(mut homes, body, at, now, home.use)})"
+        .Enabled { body, is_primed: true } => "(ENABLED ${w.expanded(mut homes, body, at, next, home.use)})'"
+        .Composed { first, second } => {
+            let start = w.expanded(mut homes, first, at, now, home.use)
+            "($start \\cdot ${w.expanded(mut homes, second, at, home.use, next)})"
+        }
+        .Given => w.expanded(mut homes, home.argument, home.outer, now, next)
+        .Call { operator, argument, instance, .. } => {
+            let inner = Home { use: home.use, instance: home.instance, argument, outer: at }
+            if home.use == 0 {
+                w.uses += 1
+                inner.use = w.uses
+                inner.instance = instance
+            }
+            homes.push(inner)
+            if w.uses >= MAX_USES { return "FALSE" }
+            w.expanded(mut homes, w.operators[operator].0, homes.len() - 1, now, next)
+        }
+    }
+}
+
+const WOVEN: u64 = 6
+
+/// The specification with `INSTANCE`, and the expanded one.
+fn woven_labs(seed: u64) -> (Lab, Lab) fails { Refused } {
+    let w = Weaver { tape: std.tape.fresh(seed), parts: [], operators: [], uses: 0, readings: 0 }
+    let inner = "EXTENDS Integers\nVARIABLES u, v\nKeep(F(_), q) == F(q)\n"
+    for i in 0..4 {
+        let body = w.operator(i)
+        let has_let = w.pick(3) == 0
+        w.operators.push((body, has_let))
+        let text = if has_let { "LET L == p IN ${w.written(body, "L")}" } else { w.written(body, "p") }
+        inner.push("O$i(p) == $text\n")
+    }
+    let root = "EXTENDS Integers\nVARIABLES a, b\n"
+    for (name, values) in WOVEN_INSTANCES { root.push("$name == INSTANCE M WITH u <- ${values[0]}, v <- ${values[1]}\n") }
+    let bodies = ""
+    for i in 0..WOVEN {
+        let called = w.call(1, false, 2 + w.pick(2))
+        let beside = w.closed(1, false, 1)
+        let action = w.add(.Both { first: beside, second: called })
+        root.push("A$i == ${w.written(action, "")}\nE$i == ENABLED A$i\n")
+        // Nothing else has these uses, so the next action can have the same names.
+        w.uses = 0
+        let homes = [Home { use: 0, instance: 0, argument: 0, outer: 0 }].to_vec()
+        bodies.push("A$i == ${w.expanded(mut homes, action, 0, 0, 0)}\nE$i == ENABLED A$i\n")
+    }
+    let names = std.text.join(["u$i, v$i" for i in 1..=MAX_USES], ", ")
+    let woven = weave([("Root", root), ("M", inner)])?
+    let expanded = weave([("Root", "EXTENDS Integers\nVARIABLES a, b, $names\n$bodies")])?
+    (woven, expanded)
+}
+
+fn weave(modules: [(str, str)]) -> Lab fails { Refused } {
+    let lab = lab(modules) catch {
+        Refused { message } => {
+            for (name, text) in modules { dbg("$message\n$name\n$text") }
+            fail Refused { message }
+        }
+    }
+    allow_composition(mut lab.program)
+    lab
+}
+
+/// A state of the expanded module. The variables of the uses are never read there.
+fn Lab.padded(mut lab: Lab, x: i32, y: i32) -> value.Value {
+    let numbers: Vec<i32> = [x, y]
+    for _ in 0..2 * MAX_USES { numbers.push(0) }
+    lab.numbers(numbers)
+}
+
+/// `blood test uses_fuzz_tests.blood --seeds START:COUNT` runs others.
+@timeout(ms: 120000)
+test "uses of instances inside of each other have the values of the expanded module" (seed: u64) {
+    let (woven, expanded) = woven_labs(seed)?
+    let states = woven.domain()
+    let wide: Vec<value.Value> = []
+    for x: i32 in 0..3 {
+        for y: i32 in 0..3 { wide.push(expanded.padded(x, y)) }
+    }
+    let compared: u64 = 0
+    for i in 0..WOVEN {
+        for from in 0..states.len() {
+            // An action can read a variable that has no value yet. Then both fail.
+            let wanted = expanded.verdict("E$i", wide[from])?
+            let found = woven.verdict("E$i", states[from])?
+            if found != wanted { dbg("E$i at $from: $found, and not $wanted") }
+            assert found == wanted
+            if wanted != "error" { compared += 1 }
+        }
+        // This tries nine next states.
+        for from in [(i * 5) % 9] {
+            let .Some(steps) = expanded.steps_from("A$i", wide[from], wide)? else { continue }
+            let same = woven.steps_from("A$i", states[from], states)?
+            if same != .Some(steps.clone()) { dbg("the steps of A$i differ at $from") }
+            assert same == .Some(steps.clone())
+            if woven.found_from("A$i", states[from], states)? is .Some(found) {
+                if found != steps { dbg("the next states of A$i differ at $from") }
+                assert found == steps
+            }
+        }
+    }
+    assert compared > 0
+}

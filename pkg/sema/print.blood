@@ -336,13 +336,22 @@ priv fn print_expr(spec: Spec, mut p: Printer, id: Expr.Id) {
             print_expr(spec, mut p, body)
             write(mut p, ")")
         }
-        .Replaced { shadow, value } => {
-            write(mut p, "(${shown_name(spec, p, .Variable(shadow))} | ")
+        .Replaced { shadow, use, value } => {
+            // The name of a shadow ends like that of the first use.
+            let variable = spec.name(.Variable(shadow)).split("$")[0].clone()
+            write(mut p, "($variable${shown_name(spec, p, .Local(use))} | ")
             print_expr(spec, mut p, value)
             write(mut p, ")")
         }
-        .Binds { instance, body } => {
-            write(mut p, "(binds $$${instance.index} : ")
+        .Enters { use, body } => {
+            with_names(spec, mut p, [use]) { mut p =>
+                write(mut p, "(enters ${shown_name(spec, p, .Local(use))} : ")
+                print_expr(spec, mut p, body)
+                write(mut p, ")")
+            }
+        }
+        .Binds { use, body, .. } => {
+            write(mut p, "(binds ${shown_name(spec, p, .Local(use))} : ")
             print_expr(spec, mut p, body)
             write(mut p, ")")
         }

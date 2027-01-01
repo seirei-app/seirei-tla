@@ -81,6 +81,31 @@ test "recursion, operators of the root and paths have the value of the expanded 
     }
 }
 
+/// The definitions of `RootUses` that have a value, without their `Yes` and `No`. `sema` has the same list.
+const USE_CASES: [str; 27] = [
+    "Direct", "Enabled", "Operator", "Keep", "Call", "Lambda", "KeepLambda", "Passed", "Local", "TwoInstances", "Chain"
+    "InLet", "Through", "Named", "Recursion", "Twice", "Beside", "Down", "Round", "Back", "Own", "Nested", "Across"
+    "Parameters", "First", "Second", "Composed"
+]
+
+test "uses of an instance inside of each other have the values of the module expanded by hand" {
+    provide { std.sys.Host } {
+        let root = fixture("RootUses")?
+        let expanded = fixture("RootUsesExpanded")?
+        for case in USE_CASES {
+            for (name, wanted) in [("${case}Yes", "TRUE"), ("${case}No", "FALSE")] {
+                for x: i32 in 0..3 {
+                    assert expanded.value_in(name, [x, 0, 0, 0])? == wanted
+                    let found = root.value_in(name, [x])?
+                    if found != wanted { dbg("$name at $x: $found") }
+                    assert found == wanted
+                }
+            }
+        }
+        assert root.value_in("Claimed", [0])? == "TRUE"
+    }
+}
+
 /// The value of `E` when `x` is 1, in a module that instantiates `Inner` as `I`.
 fn instance_value(substitution: str, inner: str, expression: str) -> str fails { Refused } {
     let root = "EXTENDS Integers\nVARIABLE x\nI == INSTANCE Inner WITH $substitution\nE == $expression"
@@ -190,4 +215,110 @@ Before == Turn(u = 0)"
     ])?
     allow_composition(mut lab.program)
     assert lab.value_in("I!Can", [0])? == "FALSE"
+}
+
+/// The next states of `Next` from a state, and the actions that it splits into.
+fn next_of(root: str, inner: str, state: [i32]) -> (str, str) fails { Refused } {
+    let lab = lab([("Root", "EXTENDS Integers\n$root"), ("M", "EXTENDS Integers\n$inner")])?
+    allow_composition(mut lab.program)
+    let now = lab.numbers(state)
+    let states = lab.successors(now)?
+    let names: Vec<str> = []
+    let next = root_named(lab, "Next")?
+    let split = lab.actions(next) catch { e => fail Refused { message: lab.message(e) } }
+    for action in split {
+        names.push(provide { World.Still } { print_action(lab.program, mut lab.arena, action, lab.strings) ?? "no name" })
+    }
+    (states, std.text.join(names, " "))
+}
+
+/// The state between the two actions has the `x` of `Other` and the `u` of `Step`.
+test "a use of an instance inside of another one generates next states" {
+    let inner = r"VARIABLE u
+Other == u' = 2 /\ ENABLED (u' = 3)
+Step(p, q) == (p /\ u' = 1) \cdot (q /\ u = 1 /\ u' = 5)
+Beside(p) == p /\ ENABLED (p /\ u' = 1)"
+    let root = "VARIABLE x\nI == INSTANCE M WITH u <- x"
+    for (next, wanted) in [
+        ("I!Step(I!Other, x = 2)", "<<5>>"), ("I!Step(I!Other, x = 1)", ""), ("I!Beside(I!Other)", "<<2>>")
+        ("I!Step(I!Step(I!Other, x = 2), x = 5)", "<<5>>"), ("I!Step(I!Other, TRUE) \\cdot I!Step(I!Other, x = 2)", "<<5>>")
+    ] {
+        let (found, _) = next_of("$root\nNext == $next", inner, [0])?
+        if found != wanted { dbg("$next: $found") }
+        assert found == wanted
+    }
+}
+
+/// Each `See` reads the same argument in a state of another use, or of the same use with another `x`.
+test "an argument keeps its own value in the states of several uses" {
+    let inner = r"VARIABLE u
+Has(n) == u = n /\ ENABLED (u' = 3)
+See(r, p) == ENABLED (r /\ u' = 1 /\ p')
+Out(F(_)) == LET D == u IN <<D, ENABLED (u' = 7 /\ D' = 7 /\ F(D)), D>>
+Three(p) == <<p, ENABLED (u' = 1 /\ p'), ENABLED (u' = 4 /\ p')>>"
+    let root = "VARIABLE x\nI == INSTANCE M WITH u <- x\nK == INSTANCE M WITH u <- x\nSum == x + 1"
+    for (expression, wanted) in [
+        (
+            "LET q == I!Has(2) IN <<K!See(x' = 2, q), I!See(x' = 2, q), I!See(x' = 1, q), I!See(x' = 2, q), q>>",
+            "<<TRUE, TRUE, FALSE, TRUE, FALSE>>"
+        ),
+        ("LET q == I!Has(1) IN <<I!See(x' = 2, q), q, I!See(x' = 1, q), q>>", "<<FALSE, TRUE, TRUE, TRUE>>")
+        // `D` is the `u` of `Out`, which is 7 in its state and `x` in that of `See`.
+        ("I!Out(LAMBDA d : I!See(x' = 4, d = 4))", "<<1, TRUE, 1>>"), ("I!Out(LAMBDA d : I!See(x' = 4, d = 1))", "<<1, FALSE, 1>>")
+        ("I!Out(LAMBDA d : d' = 7 /\\ I!See(x' = 4, d = 4))", "<<1, TRUE, 1>>")
+        ("<<I!See(x' = 3, Sum = 4), I!See(x' = 3, Sum = 2)>>", "<<TRUE, FALSE>>")
+    ] {
+        let lab = lab([("Root", "EXTENDS Integers\n$root\nE == $expression"), ("M", "EXTENDS Integers\n$inner")])?
+        let found = lab.value_in("E", [1])?
+        if found != wanted { dbg("$expression: $found") }
+        assert found == wanted
+    }
+}
+
+/// The sets and functions get their elements after the search, from the state between the actions that they captured.
+test "a lazy value keeps the use whose state it was made in" {
+    let inner = r"VARIABLES u, v
+Take(p) == ENABLED p
+Mid(p) == (u' = 2 /\ v' = 3 /\ p) \cdot (u' = {n \in 1..4 : n # v} /\ v' = [n \in {1, 4} |-> n + u])
+Keep(p, q) == (u' \in {7, 8} /\ v' = {n \in SUBSET {1, 2} : u \notin n} /\ p) \cdot (u' = <<u, v>> /\ v' = 0 /\ q)"
+    let root = "VARIABLES x, y\nI == INSTANCE M WITH u <- x, v <- y"
+    for (next, wanted) in [
+        ("I!Mid(TRUE)", "<<{1, 2, 4}, (1 :> 3 @@ 4 :> 6)>>")
+        ("I!Keep(TRUE, TRUE)", "<<<<7, {{}, {2}}>>, 0>> <<<<8, {{}, {2}}>>, 0>>")
+        // The set is made in the middle state for `x`, and its condition reads the `x` of the first state.
+        ("I!Mid(x' = {n \\in 1..3 : n # x}) /\\ TRUE", "<<{1, 2, 4}, (1 :> 3 @@ 4 :> 6)>>")
+        ("I!Keep(x' = {n \\in 1..3 : n # x}, x = {2, 3})", "<<<<7, {{}, {2}}>>, 0>> <<<<8, {{}, {2}}>>, 0>>")
+        ("I!Keep(x' = {n \\in 1..3 : n # x}, x = {1, 2})", "")
+    ] {
+        let (found, _) = next_of("$root\nNext == $next", inner, [1, 1])?
+        if found != wanted { dbg("$next: $found") }
+        assert found == wanted
+    }
+}
+
+/// `Inc` also has the use of `J` for a parameter, which no name of an action shows.
+test "a part that a path selects in a copy is a use of its own" {
+    let inner = r"VARIABLE u
+Inc(n) == u' = n /\ ENABLED (u' = 3)
+Any == \E n \in {1, 2} : Inc(n) \/ Inc(n + 1)
+Can == ENABLED (u' = 1 /\ u = 0)
+Alias == <<u, u>>
+Same == ENABLED (u' = 1 /\ Alias' = <<1, 1>>) /\ ENABLED (UNCHANGED Alias /\ u' = u)
+Near == LET D(n) == ENABLED (u' = n) IN D(1) /\ u = 0"
+    let root = "VARIABLE x\nOuter == <<LET J == INSTANCE M WITH u <- x, v <- x IN J!Any, 1>>\nQ == Outer!1"
+    let (states, names) = next_of("$root\nNext == Q!1!J!Any!(1)", "VARIABLE v\n$inner", [0])?
+    assert states == "<<1>> <<2>>"
+    assert names == "J!Inc(1) J!Inc(2)"
+    for (expression, wanted) in [
+        ("Q!1!J!Can", "TRUE"), ("ENABLED Q!1!J!Can!1", "TRUE"), ("ENABLED (Q!1!J!Can!1 /\\ x' = 2)", "FALSE")
+        ("Q!1!J!Same", "TRUE"), ("Q!1!J!Near", "TRUE"), ("Q!1!J!Near!:!D(1)", "TRUE")
+        ("ENABLED (Q!1!J!Near!:!D(1)!1 /\\ x' = 1)", "TRUE"), ("ENABLED (Q!1!J!Near!:!D(1)!1 /\\ x' = 2)", "FALSE")
+        // `Near!1` takes the `LET` along.
+        ("Q!1!J!Near!1", "TRUE"), ("Q!1!J!Near!1!1", "TRUE")
+    ] {
+        let lab = lab([("Root", "EXTENDS Integers\n$root\nE == $expression"), ("M", "EXTENDS Integers\nVARIABLE v\n$inner")])?
+        let found = lab.value_in("E", [0])?
+        if found != wanted { dbg("$expression: $found") }
+        assert found == wanted
+    }
 }

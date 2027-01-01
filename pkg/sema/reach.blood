@@ -60,10 +60,10 @@ priv fn follow_spots(b: Builder, mut reach: Reach, start: Expr.Id, instances: Ve
                     }
                 }
             }
-            .Binds { instance, body } => {
+            .Binds { instance, body, .. } => {
                 pending.push(Spot { id: body, instances: with_all(spot.instances, [instance.index]) })
             }
-            .Replaced { shadow, value } => {
+            .Replaced { shadow, value, .. } => {
                 // Nothing reads the value in a state that has the shadow.
                 let .Shadow(own) = b.spec.variables[shadow.index.to_u64()].owner else { continue }
                 pending.push(Spot { id: value, instances: [id for id in spot.instances if id != own.index] })

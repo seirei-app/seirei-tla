@@ -140,7 +140,7 @@ test "arguments that double in every call take no time" {
         text.push_str("Op == ENABLED P199(1, 2, u)")
         let root = "EXTENDS Naturals\nVARIABLE x\nI == INSTANCE M WITH u <- x + 1"
         let spec = resolve_modules([("Root", root), ("M", text.to_str()?)])?
-        assert printed(spec, "I!Op")? == "I!Op == (binds $0 : (ENABLED P199(1, 2, (u$0 | (x + 1)))))"
+        assert printed(spec, "I!Op")? == "I!Op == (enters $0 : (binds $0 : (ENABLED P199(1, 2, (u$0 | (x + 1))))))"
     }
 }
 
@@ -153,7 +153,7 @@ test "calls that double in every definition under ENABLED take no time" {
         let spec = resolve_modules([
             ("Root", "VARIABLE x\nINSTANCE M WITH u <- x, v <- x"), ("M", text.to_str()?),
         ])?
-        assert printed(spec, "Op")? == "Op == (binds $0 : (ENABLED P39((u$0 | x))))"
+        assert printed(spec, "Op")? == "Op == (enters $0 : (binds $0 : (ENABLED P39((u$0 | x)))))"
     }
 }
 

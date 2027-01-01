@@ -20,7 +20,7 @@ priv fn enabled(
     mut m: Machine
     task: Task
     action: CodeId
-    shadows: u32
+    binds: syntax.List<Bind>
 ) -> bool needs { Log, World } fails { value.Error } {
     a.enter(SEARCH_COST)?
     defer a.leave(SEARCH_COST)
@@ -32,7 +32,8 @@ priv fn enabled(
     // not through two.
     let is_nested = m.look.mode == .Enabled && task.env == value.Env.empty()
     let env = if is_nested { p.occupied } else { task.env }
-    let s = search_for(p, mut a, .Enabled, now, p.shadow_sets[shadows.to_u64()], frames, action, env)
+    let marks = marks_of(p, a, binds, task.env)
+    let s = search_for(p, mut a, .Enabled, now, marks, frames, action, env)
     let found = try advance(p, mut a, mut s)
     a.release(bindings)
     match found {
@@ -59,7 +60,7 @@ priv fn middles_of(
     now: State
     action: CodeId
     env: value.Env
-    shadows: u32
+    binds: syntax.List<Bind>
     frames: u32
 ) -> Vec<value.Value> needs { Log, World } fails { value.Error } {
     if !p.composes { fail m.refuse(.NoComposition) }
@@ -67,7 +68,7 @@ priv fn middles_of(
     defer a.leave(SEARCH_COST)
     let start = state_of(copy_of(p, mut a, mut m, now))
     let bindings = a.binding_count()
-    let s = search_for(p, mut a, .Next, start, p.shadow_sets[shadows.to_u64()], frames, action, env)
+    let s = search_for(p, mut a, .Next, start, marks_of(p, a, binds, env), frames, action, env)
     let middles: Vec<value.Value> = []
     while true {
         match try advance(p, mut a, mut s) {
@@ -91,11 +92,11 @@ priv fn compose_step(
     task: Task
     first: CodeId
     second: CodeId
-    shadows: u32
+    binds: syntax.List<Bind>
 ) -> bool needs { Log, World } fails { value.Error } {
     let frames = m.frames_below + m.frames.len().to_u32()
     let now = m.look.now
-    let middles = middles_of(p, mut a, mut m, now, first, task.env, shadows, frames)?
+    let middles = middles_of(p, mut a, mut m, now, first, task.env, binds, frames)?
     let next = state_of(copy_of(p, mut a, mut m, m.look.next))
     m.read(value.Reads { now: true, next: true })
     a.enter(SEARCH_COST)?

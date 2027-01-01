@@ -85,7 +85,14 @@ priv fn add_level(p: Program, mut a: value.Arena, mut l: Leveler, code: CodeId, 
         .Variable { .. } => l.raise(.State)
         .Bound { hops } => add_bound(a, mut l, a.outer(env, hops))
         .Replaced { value: replacement, .. } => l.visit(replacement, env)
-        .Definition { operator, .. } => l.raise(p.levels[operator.to_u64()].level)
+        .Enters { body } => l.visit(body, bind_constants(mut a, env, 1))
+        .Definition { callee, .. } => {
+            if callee.hops is .Some(hops) {
+                add_operator_level(p, mut a, mut l, callee.operator, a.outer(env, hops))
+            } else {
+                l.raise(p.levels[callee.operator.to_u64()].level)
+            }
+        }
         .Call { callee, arguments } => {
             if callee.hops is .Some(hops) {
                 add_operator_level(p, mut a, mut l, callee.operator, a.outer(env, hops))
@@ -202,7 +209,7 @@ priv fn visit_arguments(
 
 priv fn visit_argument(p: Program, mut a: value.Arena, mut l: Leveler, argument: Argument, env: value.Env) {
     match argument {
-        .Value { .. } => {}
+        .Value { .. } | .Use { .. } => {}
         .Delayed(code) => l.visit(code, env)
         .Same { hops } => match a.binding(a.outer(env, hops)) {
             .Operator { code, env: inner } => add_operator_level(p, mut a, mut l, code, inner)

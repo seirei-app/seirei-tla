@@ -38,12 +38,16 @@ priv fn variable_of(
                 let is_there = s.machine.draft.slots[slot.to_u64()] != p.absent
                 return if needs_prime || !is_there { .None } else { .Some(Target { slot, is_replaced }) }
             }
-            .Replaced { slot, value: replacement, .. } => {
+            .Replaced { shadow, value: replacement, .. } => {
                 is_replaced = true
-                if s.machine.draft.slots[slot.to_u64()] != p.absent {
-                    return if needs_prime { .None } else { .Some(Target { slot, is_replaced }) }
+                if has_shadow(p, a, s.machine, .Draft, env, shadow) {
+                    return if needs_prime { .None } else { .Some(Target { slot: shadow.slot, is_replaced }) }
                 }
                 code = replacement
+            }
+            .Enters { body } => {
+                env = enter_use(mut a, env)
+                code = body
             }
             .Primitive { operator: .Prime, operands, .. } if needs_prime => {
                 needs_prime = false
@@ -54,10 +58,10 @@ priv fn variable_of(
                 code = CodeId { index }
                 env = inner
             }
-            .Definition { operator, .. } => {
-                let .Body(body) = p.operators[operator.to_u64()].kind else { return .None }
+            .Definition { callee, uses, .. } => {
+                let .Body(body) = p.operators[callee.operator.to_u64()].kind else { return .None }
                 code = body
-                env = value.Env.empty()
+                env = bind_arguments(p, mut a, callee_scope(p, a, env, callee), uses, env, true)
             }
             .Let { definitions, body } => {
                 let codes = [item_at(p, definitions, i).index for i in 0..definitions.count]
@@ -134,14 +138,16 @@ priv fn expand_unchanged(
             let env = local_scope(p, mut a, bound, goal.env)
             .Expand(Goal { code: CodeId { index: code }, env, entry, ..goal })
         }
-        .Definition { operator, .. } => {
-            let .Body(body) = p.operators[operator.to_u64()].kind else { return compare_goal(p, mut a, mut s, goal)? }
-            let entry = s.enter(goal, .Some(target(p, operator)))?
-            .Expand(Goal { code: body, env: global_scope(p, a, operator, goal.env), entry, ..goal })
+        .Definition { callee, uses, .. } => {
+            let .Body(body) = p.operators[callee.operator.to_u64()].kind else { return compare_goal(p, mut a, mut s, goal)? }
+            let entry = s.enter(goal, .Some(target(p, callee.operator)))?
+            let env = bind_arguments(p, mut a, callee_scope(p, a, goal.env, callee), uses, goal.env, true)
+            .Expand(Goal { code: body, env, entry, ..goal })
         }
-        .Replaced { slot, value: replacement, .. } if content(p, a, s.machine, goal.now, slot) == p.absent => {
+        .Replaced { shadow, value: replacement, .. } if !has_shadow(p, a, s.machine, goal.now, goal.env, shadow) => {
             .Expand(Goal { code: replacement, ..goal })
         }
+        .Enters { body } => .Expand(Goal { code: body, env: enter_use(mut a, goal.env), ..goal })
         _ => compare_goal(p, mut a, mut s, goal)?
     }
 }

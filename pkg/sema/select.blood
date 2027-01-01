@@ -30,10 +30,9 @@ priv struct Entered {
     priv instances: Vec<Instance.Id>
     /// The parameters of `original`, and then the bound variables that the path left behind.
     priv names: Vec<Local.Id>
-    /// The `LET`s between the definition and the selected part.
-    priv lets: Vec<Expr.Id>
-    /// The functions around the selected part whose body uses their own name.
-    priv functions: Vec<Expr.Id>
+    /// What the selected part needs around it, from the outermost to the innermost: each `LET`, each function whose
+    /// body uses its own name, and each `Expr.Enters` between the definition and the part.
+    priv scopes: Vec<Expr.Id>
 }
 
 @derive(Copy, Eq)
@@ -490,7 +489,7 @@ priv fn open_level(r: Resolver, id: Definition.Id) -> Entered {
         original = origin.source
     }
     let names = r.b.spec.local_lists.items(definition_of(r.b.spec, original).parameters).to_vec()
-    Entered { definition: id, original, instances, names, lets: [], functions: [] }
+    Entered { definition: id, original, instances, names, scopes: [] }
 }
 
 /// Goes into the definition of the last level. It stops at the end of the path, or at a `LET` whose
@@ -508,6 +507,7 @@ priv fn follow(
         .Expr(id) => .Expr { id, layers: 0 }
         .Sequent(id) => .Sequent(id)
     }
+    target = enter_uses(r.b, mut w, target)
     let after_name = true
     if parts[w.at].kind is .Name(_) {
         while w.at < parts.len() && parts[w.at].kind is .Name(label) {
@@ -516,6 +516,7 @@ priv fn follow(
             target = follow_label(
                 ast, mut r, mut w, target, is_outer, label, part.arguments, arity, part.location
             )?
+            target = enter_uses(r.b, mut w, target)
             after_name = false
             w.at += 1
         }
@@ -533,7 +534,8 @@ priv fn follow(
                 fail refuse(r, .BadSelection(.MisplacedColon), part.location)
             }
         } else {
-            target = select(ast, mut r, mut w, target, parts)?
+            let selected = select(ast, mut r, mut w, target, parts)?
+            target = enter_uses(r.b, mut w, selected)
         }
         w.at += 1
         is_first = false
@@ -546,12 +548,23 @@ priv fn follow(
             if layers < layers_of(r.b, id) || !(expr_of(r.b.spec, id) is .Let { .. }) {
                 fail refuse(r, .BadSelection(.NoLet), part.location)
             }
-            w.levels[level].lets.push(id)
+            w.levels[level].scopes.push(id)
             w.inside = .Some(id)
             return .None
         }
     }
     .Some(target)
+}
+
+/// Passes each `Expr.Enters`, which the text does not have. The selected part gets it back around it.
+priv fn enter_uses(b: Builder, mut w: Walk, target: Target) -> Target {
+    let inner = target
+    while inner is .Expr { id, layers } && layers >= layers_of(b, id) && expr_of(b.spec, id) is .Enters { body, .. } {
+        let level = w.levels.len() - 1
+        w.levels[level].scopes.push(id)
+        inner = .Expr { id: body, layers: 0 }
+    }
+    inner
 }
 
 priv fn layers_of(b: Builder, id: Expr.Id) -> u64 {
@@ -579,8 +592,7 @@ priv fn without_labels(b: Builder, target: Target) -> Target {
 
 priv struct LabelHit {
     priv target: Target
-    priv lets: Vec<Expr.Id>
-    priv functions: Vec<Expr.Id>
+    priv scopes: Vec<Expr.Id>
     priv parameters: syntax.List<Local.Id>
     priv depends_on_new: bool
 }
@@ -622,31 +634,29 @@ priv fn follow_label(
     }
     let level = w.levels.len() - 1
     w.levels[level].names.append_copy(r.b.spec.local_lists.items(found.parameters).to_vec())
-    w.levels[level].lets.append_copy(found.lets)
-    w.levels[level].functions.append_copy(found.functions)
+    w.levels[level].scopes.append_copy(found.scopes)
     found.target
 }
 
 /// A label belongs to the nearest definition or label around it, so the search stops at both. What a
 /// path selected brings no labels along.
 priv fn find_label(b: Builder, root: Expr.Id, label: Text) -> Option<LabelHit> {
-    // Each with the `LET`s and the functions around it.
-    let pending: Vec<(Expr.Id, Vec<Expr.Id>, Vec<Expr.Id>)> = []
-    pending.push((root, [], []))
-    while (try pending.pop()).ok() is .Some((id, lets, functions)) {
+    // Each with what is around it, as in `Entered.scopes`.
+    let pending: Vec<(Expr.Id, Vec<Expr.Id>)> = []
+    pending.push((root, []))
+    while (try pending.pop()).ok() is .Some((id, scopes)) {
         if layers_of(b, id) > 0 || b.substituted.contains(id.index) { continue }
         let expr = expr_of(b.spec, id)
         if expr is .Label { name, parameters, .. } {
             if name == label {
                 return .Some(LabelHit {
-                    target: .Expr { id, layers: std.u64.MAX }, lets, functions, parameters, depends_on_new: false
+                    target: .Expr { id, layers: std.u64.MAX }, scopes, parameters, depends_on_new: false
                 })
             }
             continue
         }
-        if expr is .Let { .. } { lets.push(id) }
-        if expr is .Function { recursive: .Some(_), .. } { functions.push(id) }
-        for child in children(b.spec, expr) { pending.push((child, lets.clone(), functions.clone())) }
+        if expr is .Let { .. } | .Enters { .. } | .Function { recursive: .Some(_), .. } { scopes.push(id) }
+        for child in children(b.spec, expr) { pending.push((child, scopes.clone())) }
     }
     .None
 }
@@ -667,7 +677,7 @@ priv fn find_sequent_label(b: Builder, id: Sequent.Id, label: Text) -> Option<La
                 if inner_label == .Some(label) {
                     let none: syntax.List<Local.Id> = syntax.List { start: 0, count: 0 }
                     return .Some(LabelHit {
-                        target: .Sequent(inner), lets: [], functions: [], parameters: none, depends_on_new: has_new
+                        target: .Sequent(inner), scopes: [], parameters: none, depends_on_new: has_new
                     })
                 }
                 if inner_label.is_none() && find_sequent_label(b, inner, label) is .Some(hit) {
@@ -737,7 +747,7 @@ priv fn select(
 /// The values in `LET Op(x) == ... IN Op(value)`.
 priv fn values_of(b: Builder, id: Expr.Id) -> Vec<Argument> {
     let inner = id
-    while expr_of(b.spec, inner) is .Let { body, .. } { inner = body }
+    while expr_of(b.spec, inner) is .Let { body, .. } | .Enters { body, .. } { inner = body }
     let .Apply { arguments, .. } = expr_of(b.spec, inner) else { return [] }
     b.spec.arguments.items(arguments).to_vec()
 }
@@ -825,7 +835,7 @@ priv fn select_in_expr(
         }
         .Let { body, .. } => {
             let level = w.levels.len() - 1
-            w.levels[level].lets.push(id)
+            w.levels[level].scopes.push(id)
             [body]
         }
         .Integer { .. } | .Decimal(_) | .String(_) => []
@@ -835,7 +845,7 @@ priv fn select_in_expr(
             if part.kind == .At || part.kind == .Arguments {
                 if expr is .Function { recursive: .Some(_), .. } {
                     let level = w.levels.len() - 1
-                    w.levels[level].functions.push(id)
+                    w.levels[level].scopes.push(id)
                 }
                 return select_body(ast, mut r, mut w, names, body, part)?
             }
@@ -927,12 +937,16 @@ priv fn finish_at_name(mut r: Resolver, w: Walk, symbol: Symbol, arity: u32, who
         fail refuse(r, .SequentAsExpression, whole)
     }
     let parameters = r.b.spec.local_lists.items(definition_of(r.b.spec, id).parameters).to_vec()
-    if is_closed(w) {
+    if is_closed(r, w) {
         // Nothing but the `LET`s stands between the name and its definition, so this is a plain call.
         refer(mut r, whole, symbol)
         if arity == 0 {
             let call = add_call(mut r.b, symbol, w.values, place)?
-            let (copy, _) = refresh(mut r.b, put_in_lets(mut r.b, w.levels, call)?, [])?
+            let body = call
+            for i in 0..w.levels.len() {
+                body = put_in_scopes(mut r.b, w.levels[w.levels.len() - 1 - i].scopes, body)?
+            }
+            let (copy, _) = refresh(mut r.b, body, [])?
             add_layer(mut r.b, copy, .Applied)
             return .Expr(copy)
         }
@@ -947,9 +961,10 @@ priv fn finish_at_name(mut r: Resolver, w: Walk, symbol: Symbol, arity: u32, who
 
 /// Whether the selected part uses no bound variables of the definitions around it, and no instance has
 /// to change it.
-priv fn is_closed(w: Walk) -> bool {
+priv fn is_closed(r: Resolver, w: Walk) -> bool {
     !std.slice.any(w.levels, { level =>
-        level.names.len() > 0 || level.instances.len() > 0 || level.functions.len() > 0
+        level.names.len() > 0 || level.instances.len() > 0
+            || std.slice.any(level.scopes, { id => expr_of(r.b.spec, id) is .Function { .. } })
     })
 }
 
@@ -958,15 +973,19 @@ priv fn record(mut r: Resolver, w: Walk, place: Place, selected: Place) {
     r.b.spec.references.push(Reference { place, target: .Selection { definition, selected } })
 }
 
-priv fn put_in_lets(mut b: Builder, levels: Vec<Entered>, body: Expr.Id) -> Expr.Id fails { Error } {
+/// Puts the scopes of a level around `body`, which then needs nothing but the names of the level.
+priv fn put_in_scopes(mut b: Builder, scopes: Vec<Expr.Id>, body: Expr.Id) -> Expr.Id fails { Error } {
     let result = body
-    for i in 0..levels.len() {
-        let lets = levels[levels.len() - 1 - i].lets
-        for j in 0..lets.len() {
-            let let_id = lets[lets.len() - 1 - j]
-            let .Let { definitions, .. } = expr_of(b.spec, let_id) else { continue }
-            result = add_expr(mut b, .Let { definitions, body: result }, place_of(b.spec, let_id))?
-            b.outline.added_lets.insert(result.index)
+    for i in 0..scopes.len() {
+        let id = scopes[scopes.len() - 1 - i]
+        let place = place_of(b.spec, id)
+        match expr_of(b.spec, id) {
+            .Let { definitions, .. } => {
+                result = add_expr(mut b, .Let { definitions, body: result }, place)?
+                b.outline.added_lets.insert(result.index)
+            }
+            .Enters { use, .. } => result = add_expr(mut b, .Enters { use, body: result }, place)?
+            _ => result = without_function(mut b, result, id)?
         }
     }
     result
@@ -1034,15 +1053,15 @@ priv fn finish(mut r: Resolver, w: Walk, target: Target, arity: u32, whole: synt
                 (place, add_expr(mut r.b, .Apply { operator: symbol, arguments }, place)?)
             }
             // SANY uses the argument itself then, so the path leaves no trace.
-            if !is_closed(w) { record(mut r, w, place, selected) }
+            if !is_closed(r, w) { record(mut r, w, place, selected) }
             .Argument(build(mut r, w, body, names, arity, whole)?)
         }
     }
 }
 
 /// Makes an expression or an operator from the selected `body`, whose free locals are the names of the
-/// levels and `names`. From the last level to the first, it puts the `LET`s around the body, and lets
-/// the instances of the level copy the result.
+/// levels and `names`. From the last level to the first, it puts the scopes around the body, and lets the
+/// instances of the level copy the result.
 priv fn build(
     mut r: Resolver,
     w: Walk,
@@ -1058,8 +1077,7 @@ priv fn build(
     let made: Option<InstanceCopy> = .None
     for i in 0..w.levels.len() {
         let level = w.levels[w.levels.len() - 1 - i]
-        body = put_in_lets(mut r.b, [level.clone()], body)?
-        if level.functions.len() > 0 { body = without_functions(mut r.b, body, level.functions)? }
+        body = put_in_scopes(mut r.b, level.scopes, body)?
         let all = level.names.clone()
         all.append_copy(names)
         names = all

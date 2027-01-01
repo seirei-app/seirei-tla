@@ -22,8 +22,8 @@ fn inner_state(instance: str, x: i64) -> [(str, i64); 2] {
 @timeout(ms: 120000)
 test "ENABLED in an instance has the value that it has in the module itself" {
     provide { std.sys.Host } {
-        let inner = new_evaluator(load_fixture("Inner")?, false)
-        let root = new_evaluator(load_fixture("RootInstance")?, false)
+        let inner = new_evaluator(load_fixture("Inner")?, .Exact)
+        let root = new_evaluator(load_fixture("RootInstance")?, .Exact)
         for instance in INSTANCES {
             for x in 0i64..3 {
                 for part in PARTS {
@@ -39,8 +39,8 @@ test "ENABLED in an instance has the value that it has in the module itself" {
 @timeout(ms: 120000)
 test "ENABLED in an instance has the value of the module expanded by hand" {
     provide { std.sys.Host } {
-        let expanded = new_evaluator(load_fixture("RootExpanded")?, false)
-        let root = new_evaluator(load_fixture("RootInstance")?, false)
+        let expanded = new_evaluator(load_fixture("RootExpanded")?, .Exact)
+        let root = new_evaluator(load_fixture("RootInstance")?, .Exact)
         for instance in INSTANCES {
             for x in 0i64..3 {
                 let found = value_of(mut root, "$instance!All", [("x", x), ("y", 0)])?
@@ -53,8 +53,8 @@ test "ENABLED in an instance has the value of the module expanded by hand" {
 @timeout(ms: 120000)
 test "without shadows these values would be wrong" {
     provide { std.sys.Host } {
-        let root = new_evaluator(load_fixture("RootInstance")?, false)
-        let captured = new_evaluator(load_fixture("RootInstance")?, true)
+        let root = new_evaluator(load_fixture("RootInstance")?, .Exact)
+        let captured = new_evaluator(load_fixture("RootInstance")?, .WithoutShadows)
         // `x' = 1 /\ x' = 2` has no next state, and `x' = 1 /\ UNCHANGED x` has one only when `x` is 1.
         for part in ["E1", "E2", "E4", "E5", "E9", "Argument"] {
             let found = value_of(mut root, "Same!$part", [("x", 0), ("y", 0)])?
@@ -73,9 +73,9 @@ test "without shadows these values would be wrong" {
 @timeout(ms: 120000)
 test "the state between two composed actions is not captured either" {
     provide { std.sys.Host } {
-        let inner = new_evaluator(load_fixture("Inner")?, false)
-        let composed = new_evaluator(load_fixture("RootComposed")?, false)
-        let captured = new_evaluator(load_fixture("RootComposed")?, true)
+        let inner = new_evaluator(load_fixture("Inner")?, .Exact)
+        let composed = new_evaluator(load_fixture("RootComposed")?, .Exact)
+        let captured = new_evaluator(load_fixture("RootComposed")?, .WithoutShadows)
         for x in 0i64..3 {
             assert value_of(mut inner, "Composed", [("u", x), ("v", x)])? == .Bool(true)
             assert value_of(mut composed, "Same!Composed", [("x", x)])? == .Bool(true)
@@ -88,8 +88,8 @@ test "the state between two composed actions is not captured either" {
 @timeout(ms: 120000)
 test "a variable that the instantiated module can reach in two ways is not captured" {
     provide { std.sys.Host } {
-        let expanded = new_evaluator(load_fixture("RootReachExpanded")?, false)
-        let root = new_evaluator(load_fixture("RootReach")?, false)
+        let expanded = new_evaluator(load_fixture("RootReachExpanded")?, .Exact)
+        let root = new_evaluator(load_fixture("RootReach")?, .Exact)
         let extends = [Value.Bool(false), .Bool(true), .Bool(false), .Bool(false), .Bool(false)].to_vec()
         let nesting = [Value.Bool(true), .Bool(true), .Bool(false)].to_vec()
         let arguments = [Value.Bool(true), .Bool(true), .Bool(false)].to_vec()
@@ -123,18 +123,18 @@ test "fairness has the shadows in the states of its ENABLED" {
         assert printed(spec, "I!Plain")? == "I!Plain == I!Step(x)"
         let u = "(u$0 | x)"
         let v = "(v$0 | x)"
-        assert printed(spec, "I!Weak")? == "I!Weak == (binds $$0 : WF_(<<$u, $v>>)(I!Step($u)))"
-        assert printed(spec, "I!Strong")? == "I!Strong == (binds $$0 : SF_($v)((($v') = $u)))"
+        assert printed(spec, "I!Weak")? == "I!Weak == (enters $$0 : (binds $$0 : WF_(<<$u, $v>>)(I!Step($$0, $u))))"
+        assert printed(spec, "I!Strong")? == "I!Strong == (enters $$0 : (binds $$0 : SF_($v)((($v') = $u))))"
         assert printed(spec, "I!Box")? == "I!Box == ([][I!Step(x)]_(<<x, x>>))"
         // `evaluate` gives the `ENABLED <<A>>_v` of a fairness condition. `x' = x + 1 /\ x' = x` has no state.
-        let captured = new_evaluator(spec, true)
-        let e = new_evaluator(spec, false)
+        let captured = new_evaluator(spec, .WithoutShadows)
+        let e = new_evaluator(spec, .Exact)
         assert value_of(mut e, "I!Weak", [("x", 0)])? == .Bool(true)
         assert value_of(mut captured, "I!Weak", [("x", 0)])? == .Bool(false)
         // `v' = x /\ v' # x`
         assert value_of(mut e, "I!Strong", [("x", 0)])? == .Bool(false)
         // `v' = x + 1 /\ v' # x`
-        let other = new_evaluator(instance_with("u <- x + 1, v <- x", FAIR)?, false)
+        let other = new_evaluator(instance_with("u <- x + 1, v <- x", FAIR)?, .Exact)
         assert value_of(mut other, "I!Strong", [("x", 0)])? == .Bool(true)
     }
 }
@@ -146,9 +146,9 @@ test "an action composition gets shadows for the state between its parts" {
         let v = "(v$0 | x)"
         let first = "((($u') = 1) /\\ (($v') = $v))"
         let second = "(($u = $v) /\\ (($u') = $v))"
-        assert printed(spec, "I!Compose")? == "I!Compose == (binds $$0 : ($first \\cdot $second))"
+        assert printed(spec, "I!Compose")? == "I!Compose == (enters $$0 : (binds $$0 : ($first \\cdot $second)))"
         // Between the actions, `u` is 1 and `v` is the `x` from before.
-        let e = new_evaluator(spec, false)
+        let e = new_evaluator(spec, .Exact)
         assert value_of(mut e, "I!Can", [("x", 1)])? == .Bool(true)
         assert value_of(mut e, "I!Can", [("x", 0)])? == .Bool(false)
     }
@@ -179,11 +179,11 @@ test "a parameter of the instance gets a shadow, because its value can be any ex
         ])?
         // Nothing in `Go` binds a state, so a use from outside needs only the value.
         assert printed(spec, "I!Go")? == "I!Go(x) == ((x') = 1)"
-        assert printed(spec, "I!Can")? == "I!Can(x) == (binds $$0 : (ENABLED I!Go(x)))"
+        assert printed(spec, "I!Can")? == "I!Can(x) == (enters $$0 : (binds $$0 : (ENABLED I!Go(x, $$0))))"
         let hidden = [spec.print(id) for id in spec.modules[spec.root.index.to_u64()].definitions]
-        assert hidden.contains("I!Go(x) == (((u$0 | x)') = 1)")
+        assert hidden.contains("I!Go(x, $0) == (((u$0 | x)') = 1)")
         let u = "(u$0 | x)"
-        assert printed(spec, "I!Stay")? == "I!Stay(x) == (binds $$0 : (ENABLED (UNCHANGED <<$u, $u>>)))"
+        assert printed(spec, "I!Stay")? == "I!Stay(x) == (enters $$0 : (binds $$0 : (ENABLED (UNCHANGED <<$u, $u>>))))"
     }
 }
 
@@ -208,8 +208,8 @@ Still(p) == ENABLED (p = u)
 Unprimed == Still(u)"
         for with in [SAME_VALUE, "u <- x + 1, v <- x"] {
             let spec = instance_with(with, text)?
-            let e = new_evaluator(spec, false)
-            let captured = new_evaluator(spec, true)
+            let e = new_evaluator(spec, .Exact)
+            let captured = new_evaluator(spec, .WithoutShadows)
             for name in ["Direct", "Nested", "Lambda", "Named", "InLet", "Around", "Operator"] {
                 assert value_of(mut e, "I!$name", [("x", 0)])? == .Bool(true)
                 assert value_of(mut captured, "I!$name", [("x", 0)])? == .Bool(false)
@@ -219,13 +219,13 @@ Unprimed == Still(u)"
         let spec = instance_with(SAME_VALUE, text)?
         let u = "(u$0 | x)"
         let v = "(v$0 | x)"
-        assert printed(spec, "I!Direct")? == "I!Direct == (binds $$0 : (ENABLED (Go($u) /\\ (($v') = 2))))"
+        assert printed(spec, "I!Direct")? == "I!Direct == (enters $$0 : (binds $$0 : (ENABLED (Go($u) /\\ (($v') = 2)))))"
         let enabled = "(binds $$0 : (ENABLED (D /\\ (($v') = 2))))"
-        assert printed(spec, "I!Both")? == "I!Both == (LET D == (($u') = 1) IN (D /\\ $enabled))"
+        assert printed(spec, "I!Both")? == "I!Both == (enters $$0 : (LET D == (($u') = 1) IN (D /\\ $enabled)))"
         let operator = "LAMBDA a1 : (binds $$0 : (ENABLED a1))"
         assert printed(spec, "I!Operator")?.contains(operator)
         assert printed(spec, "I!Outside")? == "I!Outside == Go(x)"
-        assert printed(spec, "I!Unprimed")? == "I!Unprimed == I!Still($u)"
+        assert printed(spec, "I!Unprimed")? == "I!Unprimed == (enters $$0 : I!Still($$0, $u))"
     }
 }
 
@@ -235,7 +235,7 @@ test "a bound variable in an operator under ENABLED is its own in every call" {
 Some(p, q) == \E y \in {1} : p' = y /\ q
 Op == ENABLED Some(u, Some(u, TRUE))")?
         let u = "(u$0 | {x})"
-        assert printed(spec, "I!Op")? == "I!Op == (binds $$0 : (ENABLED Some($u, Some($u, TRUE))))"
+        assert printed(spec, "I!Op")? == "I!Op == (enters $$0 : (binds $$0 : (ENABLED Some($u, Some($u, TRUE)))))"
         assert defect(spec).is_none()
     }
 }
@@ -247,10 +247,10 @@ test "a parameter after an action composition gets the shadow too" {
 Mid(p) == (u' = 2 /\ v' = 3) \cdot (p = 2 /\ u' = u /\ v' = v)
 Op == ENABLED Mid(u)
 No == ENABLED Mid(v)")?
-        let e = new_evaluator(spec, false)
+        let e = new_evaluator(spec, .Exact)
         assert value_of(mut e, "I!Op", [("x", 0)])? == .Bool(true)
         assert value_of(mut e, "I!No", [("x", 0)])? == .Bool(false)
-        let captured = new_evaluator(spec, true)
+        let captured = new_evaluator(spec, .WithoutShadows)
         assert value_of(mut captured, "I!Op", [("x", 0)])? == .Bool(false)
     }
 }
@@ -261,7 +261,7 @@ test "an operator under ENABLED keeps the parameters of the instance" {
             ("Root", "VARIABLE x\nI(k) == INSTANCE M WITH u <- {x, k}"),
             ("M", "VARIABLE u\nGo(q) == q' = u\nOp == ENABLED Go(u)"),
         ])?
-        assert printed(spec, "I!Op")? == "I!Op(k) == (binds $$0 : (ENABLED I!Go(k, (u$0 | {x, k}))))"
+        assert printed(spec, "I!Op")? == "I!Op(k) == (enters $$0 : (binds $$0 : (ENABLED I!Go(k, $$0, (u$0 | {x, k})))))"
         assert defect(spec).is_none()
     }
 }
@@ -272,8 +272,8 @@ test "an operator under ENABLED keeps the parameters of the instance" {
 @timeout(ms: 120000)
 test "an argument that only the body of an operator binds gets the shadows" {
     provide { std.sys.Host } {
-        let expanded = new_evaluator(load_fixture("RootMovedExpanded")?, false)
-        let root = new_evaluator(load_fixture("RootMoved")?, false)
+        let expanded = new_evaluator(load_fixture("RootMovedExpanded")?, .Exact)
+        let root = new_evaluator(load_fixture("RootMoved")?, .Exact)
         let (yes, no): (Value, Value) = (.Bool(true), .Bool(false))
         let recursive: Value = .Tuple([yes.clone(), no.clone(), yes.clone(), no.clone()].to_vec())
         let outside: Value = .Tuple(
@@ -297,7 +297,7 @@ test "an argument that only the body of an operator binds gets the shadows" {
 @timeout(ms: 120000)
 test "without shadows those arguments would be captured" {
     provide { std.sys.Host } {
-        let captured = new_evaluator(load_fixture("RootMoved")?, true)
+        let captured = new_evaluator(load_fixture("RootMoved")?, .WithoutShadows)
         for name in ["Same!Recursive", "Next1!Recursive", "SameOutside", "Next1Outside", "SamePath", "Next1Path"] {
             let .Tuple(values) = value_of(mut captured, name, [("x", 0)])? else { fail Stuck { what: name.clone() } }
             assert values[0] == .Bool(false)
@@ -325,16 +325,16 @@ InnerClash == J!Given(u' = 2 /\ u' = 3)",
 test "an ENABLED binds the variables of its own module and of those that instantiate it" {
     provide { std.sys.MemFs } {
         let spec = resolve_modules(CHAIN)?
-        let e = new_evaluator(spec, false)
+        let e = new_evaluator(spec, .Exact)
         for (name, expected) in [
             ("I!Clash", false), ("I!Apart", true), ("I!Inner", true), ("I!InnerClash", false), ("I!J!Can", true)
             ("Free", false),
         ] {
             assert value_of(mut e, name, [("x", 0)])? == .Bool(expected)
         }
-        let captured = new_evaluator(spec, true)
+        let captured = new_evaluator(spec, .WithoutShadows)
         for name in ["I!Apart", "I!Inner"] { assert value_of(mut captured, name, [("x", 0)])? == .Bool(false) }
-        assert printed(spec, "I!J!Can")? == "I!J!Can == (binds $0 : (binds $1 : (ENABLED I!J!A)))"
+        assert printed(spec, "I!J!Can")? == "I!J!Can == (enters $1 : (enters $0 : (binds $0 : (binds $1 : (ENABLED I!J!A($1, $0))))))"
     }
 }
 
@@ -342,70 +342,107 @@ test "an ENABLED binds the variables of its own module and of those that instant
 test "an operator with only an ENABLED gets a copy that binds the shadows" {
     provide { std.sys.MemFs } {
         let spec = instance_with(SAME_VALUE, "VARIABLES u, v\nOp(p) == ENABLED p\nCan == Op(u' = 1 /\\ v' = 2)")?
-        assert printed(spec, "I!Op")? == "I!Op(p) == (binds $0 : (ENABLED p))"
-        let e = new_evaluator(spec, false)
+        assert printed(spec, "I!Op")? == "I!Op(p) == (enters $0 : (binds $0 : (ENABLED p)))"
+        let e = new_evaluator(spec, .Exact)
         assert value_of(mut e, "I!Can", [("x", 0)])? == .Bool(true)
     }
 }
 
-const REENTRY: str = r"EXTENDS Naturals
+const TAKERS: str = r"EXTENDS Naturals
 VARIABLE u
 Next == u' = 2
-Can == u' = 2 /\ ENABLED (u' = 3)
 Given(p) == ENABLED (p /\ u' = 1)
-Call(F(_)) == F(u' = 2) /\ ENABLED (u' = 3)
 Keep(F(_), q) == F(q)
 CanOnly == ENABLED (u' = 3)
 Beside(p) == p /\ ENABLED (u' = 1)
 Under(p) == ENABLED (u' = 1) => p
-InLet(p) == LET D == p IN ENABLED (D /\ u' = 1)
-Through(p) == Keep(LAMBDA a : ENABLED (a /\ u' = 1), p)
-Named(p) == LET D(a) == ENABLED (a /\ u' = 1) IN Keep(D, p)"
+Through(p) == Keep(LAMBDA a : ENABLED (a /\ u' = 1), p)"
 
 /// In the state of the `ENABLED` in `Given`, the `u'` from outside is `x'`, which can be 2.
 test "an argument from outside keeps the real variables in another use of the instance" {
     provide { std.sys.MemFs } {
         for (use, expected) in [
             ("I!Given(x' = 2)", true), ("I!Given(I!Next)", true), ("I!Given(I!Next /\\ x' = 1)", false)
-            ("I!Keep(I!Given, I!Next)", true), ("K!Given(I!Can)", true),
-            // These do not read their argument in the state that they bind.
-            ("I!Beside(I!CanOnly)", true), ("I!Under(I!CanOnly)", true), ("I!Beside(x = 1 /\\ I!CanOnly)", false),
-            ("P(IF P(x)!CanOnly THEN 1 ELSE 0)!CanOnly", true), ("I!Through(I!Next)", true),
+            ("I!Keep(I!Given, I!Next)", true), ("K!Given(I!Next)", true), ("I!Through(I!Next)", true)
+            ("I!Beside(I!CanOnly)", true), ("I!Under(I!CanOnly)", true), ("I!Beside(x = 1 /\\ I!CanOnly)", false)
+            ("P(IF P(x)!CanOnly THEN 1 ELSE 0)!CanOnly", true)
         ] {
             let spec = resolve_modules([
                 ("Root", "EXTENDS Naturals\nVARIABLE x\nI == INSTANCE M WITH u <- x\nK == INSTANCE M WITH u <- x\nP(w) == INSTANCE M WITH u <- w\nA == $use"),
-                ("M", REENTRY),
+                ("M", TAKERS),
             ])?
-            let e = new_evaluator(spec, false)
+            let e = new_evaluator(spec, .Exact)
             assert value_of(mut e, "A", [("x", 0)])? == .Bool(expected)
         }
     }
 }
 
-test "two uses of an instance that one state cannot tell apart are refused by name" {
+/// The definitions of `RootUses`, without their `Yes` and `No`.
+const USE_CASES: [str; 28] = [
+    "Direct", "Enabled", "Operator", "Keep", "Call", "Lambda", "KeepLambda", "Passed", "Local", "TwoInstances", "Chain"
+    "InLet", "Through", "Named", "Recursion", "Twice", "Beside", "Down", "Round", "Back", "Own", "Nested", "Across"
+    "Parameters", "First", "Second", "Composed", "Fair"
+]
+
+/// `RootUsesExpanded` is `RootUses` expanded by hand, with other variables for each use. `oracle/enabled.sh` shows that
+/// the reference checker gives it these values. Each `Yes` and each `No` would be the other one if a name read the shadow
+/// of any use that the state has one for.
+@timeout(ms: 120000)
+test "uses of an instance inside of each other have the values of the module expanded by hand" {
+    provide { std.sys.Host } {
+        let root = load_fixture("RootUses")?
+        assert defect(root).is_none()
+        let e = new_evaluator(root, .Exact)
+        let expanded = new_evaluator(load_fixture("RootUsesExpanded")?, .Exact)
+        let mistaken = new_evaluator(root, .AnyUse)
+        for case in USE_CASES {
+            for (name, is_yes) in [("${case}Yes", true), ("${case}No", false)] {
+                for x in 0i64..3 {
+                    let wanted = value_of(mut expanded, name, [("x", x), ("a", 0), ("b", 0), ("c", 0)])?
+                    // `a' # x` in the meaning of `WF_u` is false for 1.
+                    assert wanted == .Bool(is_yes && !(case == "Fair" && x == 1))
+                    let found = value_of(mut e, name, [("x", x)])?
+                    if found != wanted { dbg("$name at $x") }
+                    assert found == wanted
+                }
+                let wrong = value_of(mut mistaken, name, [("x", 0)])?
+                if wrong == .Bool(is_yes) { dbg("$name does not show the mistake") }
+                assert wrong == .Bool(!is_yes)
+            }
+        }
+        assert value_of(mut e, "Claimed", [("x", 0)])? == .Bool(true)
+    }
+}
+
+/// No definition of `M` has a parameter, so only a path can bring the `x'` in. It is not the `u'` of `M`.
+test "a value that a path gives to a name in an instance is not captured" {
     provide { std.sys.MemFs } {
-        for (uses, name) in [
-            ("A == I!Given(I!Can)", "I!Given"),
-            ("A == I!Given(ENABLED I!Can)", "I!Given"),
-            ("Mine(q) == I!Given(q)\nA == Mine(I!Can)", "I!Given"),
-            ("A == I!Keep(I!Given, I!Can)", "I!Given"),
-            ("A == I!Call(I!Given)", "I!Given"),
-            ("A == I!Call(LAMBDA a : I!Given(a))", "I!Given"),
-            ("A == I!Keep(LAMBDA a : I!Given(a), I!Can)", "I!Given"),
-            ("Mine(F(_)) == I!Call(F)\nA == Mine(I!Given)", "I!Given"),
-            ("A == LET D(y) == I!Given(y) IN I!Keep(D, I!Can)", "I!Given"),
-            ("A == K!Given(I!Given(K!Can))", "K!Given"),
-            ("O == INSTANCE Outer\nA == O!J!Given(O!J!Can)", "O!J!Given"),
-            ("THEOREM I!Given(I!Can)", "I!Given"),
-            ("A == I!InLet(I!Can)", "I!InLet"), ("A == I!Through(I!Can)", "I!Through"), ("A == I!Named(I!Can)", "I!Named"),
+        for (definition, path) in [
+            ("Op == \\E p \\in {TRUE} : ENABLED (p /\\ u' = 1)", "Op!(#)")
+            ("Op == \\E p \\in {TRUE} : lab(p) :: ENABLED (p /\\ u' = 1)", "Op!lab(#)")
+            ("LOCAL Keep(F(_)) == F(TRUE)\nOp == Keep(LAMBDA p : ENABLED (p /\\ u' = 1))", "Op!1!(#)")
+            ("Op == LET D(p) == ENABLED (p /\\ u' = 1) IN D(TRUE)", "Op!:!D(#)")
+            ("LOCAL Can(p) == ENABLED (p /\\ u' = 1)\nOp == \\E p \\in {TRUE} : Can(p)", "Op!(#)")
+            ("Op == \\E p \\in {TRUE} : WF_u(p /\\ u' = 1)", "Op!(#)")
         ] {
-            let root = "EXTENDS Naturals\nVARIABLE x\nI == INSTANCE M WITH u <- x\nK == INSTANCE M WITH u <- x\n$uses"
-            let text = refusal([
-                ("Root", root), ("M", REENTRY), ("Outer", "VARIABLE x\nJ == INSTANCE M WITH u <- x"),
-            ])?
-            let construct = "an argument of `$name` that uses `ENABLED`, `\\cdot` or fairness of the same `INSTANCE`"
-            if !text.ends_with("not supported: $construct") { dbg("$uses: $text") }
-            assert text.ends_with("not supported: $construct")
+            for (prefix, text) in [
+                ("I!", "I == INSTANCE M WITH u <- x")
+                ("Q!1!J!", "P == <<LET J == INSTANCE M WITH u <- x IN 1, 1>>\nQ == P!1")
+            ] {
+                let first = path.replace("#", "x' = 2")
+                let second = path.replace("#", "x' = 2 /\\ x' = 3")
+                let spec = resolve_modules([
+                    ("Root", "VARIABLE x\n$text\nYes == $prefix$first\nNo == $prefix$second"), ("M", "VARIABLE u\n$definition"),
+                ])?
+                assert defect(spec).is_none()
+                let e = new_evaluator(spec, .Exact)
+                let yes: Option<Value> = try value_of(mut e, "Yes", [("x", 0)])
+                if yes != .Some(.Bool(true)) {
+                    dbg("$prefix$first: ${printed(spec, "Yes")?}")
+                }
+                assert value_of(mut e, "Yes", [("x", 0)])? == .Bool(true)
+                assert value_of(mut e, "No", [("x", 0)])? == .Bool(false)
+            }
         }
     }
 }
