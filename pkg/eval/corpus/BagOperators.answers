@@ -1,0 +1,122 @@
+EEmptyBag1	value	<<>>
+EEmptyBag2	value	TRUE
+EEmptyBag3	value	{}
+EIsABag1	value	TRUE
+EIsABag2	value	TRUE
+EIsABag3	value	FALSE
+EIsABag4	value	FALSE
+EIsABag5	value	FALSE
+EIsABag6	value	FALSE
+EIsABag7	value	TRUE
+EIsABag8	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EIsABag9	value	TRUE
+EIsABag10	error	eval	The second argument of \div is 0.
+EIsABag11	error	eval	The second argument of \div is 0.
+EBagToSet1	value	{1, 2}
+EBagToSet2	value	{"b", "a"}
+EBagToSet3	value	1..3
+EBagToSet4	error	eval	Applying BagToSet to the following value,%0Awhich is not a function with a finite domain:%0A5
+EBagToSet5	error	eval	Applying BagToSet to the following value,%0Awhich is not a function with a finite domain:%0A{1}
+EBagToSet6	value	{{}, {1}}
+EBagToSet7	error	eval	The second argument of \div is 0.
+EBagToSet9	error	assert	Attempted to compare the function <<1>> with the value:%0A"a"
+EBagToSet8	value	{}
+ESetToBag1	value	(1 :> 1 @@ 3 :> 1)
+ESetToBag2	value	<<>>
+ESetToBag3	value	<<1, 1, 1>>
+ESetToBag4	value	({} :> 1 @@ {1} :> 1)
+ESetToBag5	value	[b |-> 1, a |-> 1]
+ESetToBag6	error	eval	Applying BagToSet to the following value,%0Awhich is not a function with a finite domain:%0A1
+ESetToBag7	error	eval	Applying BagToSet to the following value,%0Awhich is not a function with a finite domain:%0ANat
+ESetToBag8	error	assert	Attempted to compare string "a" with non-string:%0A1
+ESetToBag9	error	eval	Applying BagToSet to the following value,%0Awhich is not a function with a finite domain:%0A<<1>>
+ESetToBag10	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+EBagIn1	value	TRUE
+EBagIn2	value	FALSE
+EBagIn3	value	TRUE
+EBagIn4	error	assert	Attempted to check equality of string "a" with non-string:%0A1
+EBagIn5	error	eval	The second argument of BagIn should be a function with a finite domain, but instead it is:%0A5
+EBagIn6	value	FALSE
+EBagIn7	error	eval	The second argument of BagIn should be a function with a finite domain, but instead it is:%0A{1}
+ECopiesIn1	value	2
+ECopiesIn2	value	0
+ECopiesIn3	crash	CopiesIn
+ECopiesIn4	error	eval	The second argument of CopiesIn should be a bag, but instead it is:%0A<<"a">>
+ECopiesIn5	value	0
+ECopiesIn6	error	assert	Attempted to check equality of string "a" with non-string:%0A1
+ECopiesIn7	value	-4
+EBagCup1	value	<<4, 2>>
+EBagCup2	value	<<2, 2, 1>>
+EBagCup3	value	<<>>
+EBagCup4	crash	\oplus
+EBagCup5	crash	\oplus
+EBagCup6	error	eval	The first argument of (+) should be a bag, but instead it is:%0A<<0>>
+EBagCup7	error	eval	The second argument of (+) should be a bag, but instead it is:%0A<<"a">>
+EBagCup8	error	eval	Overflow when computing 2147483647+1
+EBagCup9	error	assert	Attempted to check equality of string "b" with non-string:%0A1
+EBagCup10	value	[b |-> 2, a |-> 6, c |-> 1]
+EBagCup11	value	<<4, 2>>
+EBagCup12	value	({} :> 2 @@ {1} :> 2)
+EBagCup13	value	(1 :> 1 @@ 3 :> 1 @@ 4 :> 1 @@ 5 :> 1)
+EBagCup14	value	({3} :> 2 @@ {5} :> 1 @@ {4} :> 1)
+EBagDiff1	value	<<1, 1>>
+EBagDiff2	value	<<>>
+EBagDiff3	value	<<>>
+EBagDiff4	value	<<2, 1>>
+EBagDiff5	error	eval	The first argument of (-) should be a bag, but instead it is:%0A5
+EBagDiff6	error	eval	The second argument of (-) should be a bag, but instead it is:%0A5
+EBagDiff7	cast	\ominus
+EBagDiff8	cast	\ominus
+EBagDiff9	value	<<4, 2>>
+EBagDiff10	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"b"
+EBagDiff11	value	<<>>
+EBagDiff12	value	<<>>
+EBagDiff13	value	[a |-> 2, c |-> 3]
+ESubsetEq1	value	TRUE
+ESubsetEq2	value	FALSE
+ESubsetEq3	value	TRUE
+ESubsetEq4	error	eval	Applying \sqsubseteq to the following value,%0Awhich is not a function with a finite domain:%0A5
+ESubsetEq5	error	eval	Applying \sqsubseteq to the following value,%0Awhich is not a function with a finite domain:%0A5
+ESubsetEq6	cast	\sqsubseteq
+ESubsetEq7	cast	\sqsubseteq
+ESubsetEq8	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"b"
+ESubsetEq9	value	FALSE
+EBagUnion1	value	<<2, 2, 1>>
+EBagUnion2	value	<<2, 1>>
+EBagUnion3	value	<<>>
+EBagUnion4	value	5
+EBagUnion5	error	eval	Attempted to apply BagUnion to the following set, whose%0Aelement is not a bag:%0A{5, 6}
+EBagUnion6	error	eval	Applying BagUnion to the following value,%0Awhich is not a finite enumerable set:%0A5
+EBagUnion7	value	<<8, 7, 6>>
+EBagUnion8	cast	BagUnion
+EBagUnion9	error	eval	Overflow when computing 1+2147483647
+EBagUnion10	value	<<1, 1, 1, 1>>
+EBagUnion11	error	assert	Attempted to compare integer 2 with non-integer:%0A<<1>>
+EBagUnion12	error	assert	Attempted to compare integer with non-integer%0A"a".
+EBagUnion13	error	eval	Applying BagUnion to the following value,%0Awhich is not a finite enumerable set:%0ANat
+EBagUnion14	value	<<3, 1>>
+ESubBag1	value	{<<>>, <<1>>}
+ESubBag2	value	{<<>>, <<1>>, <<2>>, (2 :> 1), <<1, 1>>, <<2, 1>>}
+ESubBag3	value	{<<>>}
+ESubBag4	error	assert	Attempted to apply the operator DOMAIN to a non-function%0A(an integer)%0Aline 106, col 58 to line 106, col 65 of module Bags
+ESubBag5	value	{<<>>, [b |-> 1], [b |-> 2], [a |-> 1], [b |-> 1, a |-> 1], [b |-> 2, a |-> 1]}
+EBagOfAll1	value	(0 :> 1 @@ 1 :> 2 @@ 2 :> 2)
+EBagOfAll2	value	(10 :> 2 @@ 20 :> 1)
+EBagOfAll3	value	<<>>
+EBagOfAll4	error	eval	The second argument of BagOfAll should be a function with a finite domain, but instead it is:%0A5
+EBagOfAll5	cast	\div
+EBagOfAll6	error	eval	Overflow when computing 1+2147483647
+EBagOfAll7	cast	BagOfAll
+EBagOfAll8	value	(0 :> "a")
+EBagOfAll9	error	assert	Attempted to check equality of integer 2 with non-integer:%0A"a"
+EBagOfAll10	value	(4 :> 2 @@ 5 :> 1)
+EBagOfAll11	value	({1, 3} :> 1 @@ {2, 3} :> 2 @@ {3} :> 3)
+EBagOfAll12	value	<<>>
+EBagCardinality1	value	3
+EBagCardinality2	value	0
+EBagCardinality3	value	6
+EBagCardinality4	error	eval	Applying BagCardinality to the following value,%0Awhich is not a function with a finite domain:%0A5
+EBagCardinality5	error	eval	Applying BagCardinality to the following value,%0Awhich is not a bag:%0A<<"a">>
+EBagCardinality6	error	eval	Applying BagCardinality to the following value,%0Awhich is not a bag:%0A<<1, 0>>
+EBagCardinality7	error	eval	Overflow when computing 2147483647+1
+EBagCardinality8	value	3

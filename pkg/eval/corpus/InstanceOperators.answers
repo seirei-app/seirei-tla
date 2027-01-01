@@ -1,0 +1,14 @@
+ELen	value	2
+ELenFails	error	eval	The argument of Len should be a sequence, but instead it is:%0A5
+EConcat	value	<<1, 2>>
+ESelectSeq	value	<<2>>
+ESelectNamed	error	eval	The second argument of SelectSeq should be a boolean-valued operator, but instead it is:%0A<Operator I!Inc>
+EAny	value	ANY
+EEmptyBag	value	<<>>
+EMakeFunction	value	<<2>>
+EEvaluated	value	<<{1, 2}, {1, 2}>>
+EEvaluatedFails	error	assert	Attempted to apply Head to the empty sequence.
+ESelected	value	<<3, 4>>
+ETimes	value	<<4>>
+ETimesOnce	value	<<{1, 2, 3}, {1, 2}>>
+ELet	value	<<2>>

@@ -9,11 +9,13 @@ oracle/record.sh --check path/to/tla2tools.jar   # fails if TLC says something e
 
 ## Modules
 
-A module is part of the corpus when it has a `.cfg`. In its root module, every definition without parameters whose name starts with `E` is a case. TLC evaluates the body of the definition in the only initial state.
+A module is part of the corpus when it has a `.cfg`. Every definition without parameters that the root module itself writes and whose name starts with `E` is a case. TLC evaluates the body of the definition in the only initial state, on a thread with registers for `TLCSet`. Before each case the random numbers start over from the seed 0. Registers keep what TLC stored at startup and in earlier cases, so a case may only read those that a definition sets at startup or that it sets itself.
 
 A module with variables has `Init == /\ x = Value_x /\ y = Value_y`, so a test can build the state from the definitions named `Value_`. TLC normalizes the values of constant definitions, so the test has to normalize them too. A module without a `.cfg`, such as `InstanceTarget`, is only there for another one.
 
-`Random.tla` comes from `oracle/RandomExpressions.java`. The other modules are written by hand.
+`Random.tla` and `RandomStandard.tla` come from `oracle/RandomExpressions.java`. The second one also uses the standard modules. The other modules are written by hand.
+
+`coverage_tests.blood` checks that every operator of the standard modules has a case with a value and one with an error. In a case for the error of an operator, that operator is the outermost one. `1 \div 0` stands for an operand that fails, so such a case covers no operator but `\div`.
 
 TLC evaluates and caches every constant definition when it starts, and a cached function remembers that it was built. A later message can show that. No case here depends on which other cases exist. Keep it that way: when a case needs a function that stays unevaluated, do not share it between cases that build it.
 
@@ -26,10 +28,15 @@ Each line of `.answers` has the name of a case and its outcome, separated by tab
 | `value TEXT` | The text that TLC prints for the value, before it breaks long lines |
 | `error eval TEXT` | TLC throws an `EvalException` with this message |
 | `error assert TEXT` | TLC fails in another way, mostly through `Assert.fail`, with this message |
-| `cast OPERATOR` | An operator of `Naturals` or `Integers` got a value that is not an integer, and Java refuses the cast |
+| `cast OPERATOR` | An operator of `Naturals`, `Integers` or `Bags` got a value that is not an integer, and Java refuses the cast |
+| `crash OPERATOR` | An operator met a null pointer, or an index out of bounds |
 | `overflow` | The recursion does not end, and Java runs out of stack |
 
-An error can come from evaluating or from printing. `record.sh` refuses a case when TLC crashes in another way or prints the identity of a Java object, as it does for `UNION 1`.
+If a case prints something, with `PrintT` for example, `printed TEXT` comes after the outcome on the same line.
+
+TLC puts a message about a Java method around an error that comes up in one of its operators in Java. `record.sh` removes it, and the line says `error assert`, whatever the error inside was.
+
+An error can come from evaluating or from printing. `record.sh` refuses a case when TLC crashes in another way or prints a Java object or method, as it does for `UNION 1`.
 
 ## Names
 
