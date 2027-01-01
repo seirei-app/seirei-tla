@@ -43,17 +43,17 @@ priv fn compiled(
     let program = eval.compile(spec, [], mut arena, strings) catch {
         error => {
             std.sys.Stdio.eprintln(eval.compile_message(error))
-            fail Refused { status: error.exit_status() ?? 1 }
+            fail Refused { status: error.exit_status(arena) }
         }
     }
     if allow_composition { eval.allow_composition(mut program) }
     Ready { program, arena, strings }
 }
 
-/// Shows the error, and gives the exit status after it. TLC has another one than 1 for some errors without a status.
+/// Shows the error, and gives the exit status after it.
 fn Ready.report(mut ready: Ready, error: eval.Error) -> u8 needs { eval.World, std.sys.Stdio } {
     std.sys.Stdio.eprintln(eval.message(ready.program, mut ready.arena, error, ready.strings))
-    error.exit_status() ?? 1
+    error.exit_status(ready.arena)
 }
 
 priv fn refuse_name(name: str) -> u8 needs { std.sys.Stdio } {

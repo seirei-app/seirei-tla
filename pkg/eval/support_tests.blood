@@ -25,7 +25,7 @@ layer World.Still: World {
     fn stop() { assert false }
     fn is_stopped() -> bool { false }
     fn has_registers() -> bool { true }
-    fn fact(mut a: value.Arena, name: str) -> Option<value.Value> { .None }
+    fn fact(mut a: value.Arena, name: str, at: Viewpoint) -> Fact { .Unsupported }
 }
 
 /// Loads modules, given as names and bodies, from a file system in memory. The first one is the root.

@@ -68,11 +68,13 @@ An evaluation reaches outside through the service `World`. All workers share one
 | `number` | Strings that no source contains, such as the value of `"a" \o "b"`. Each new text gets a number, the same one for every worker. Strings order by it, after those of the sources. |
 | `stop`, `is_stopped` | `TLCSet("exit", TRUE)`. Whoever evaluates has to ask. In `prepare` it stops nothing, as in TLC. |
 | `has_registers` | Whether `TLCSet` has registers to store in. Only `prepare_search` and `actions` go without. |
-| `fact` | `TLCGet("level")`, `TLCGet("distinct")` and the other names that TLC knows itself. They are about a search for states, so `World.Live` knows none. Without an answer the evaluation fails with `Unsupported`. |
+| `fact` | `TLCGet("level")`, `TLCGet("distinct")` and the other names that TLC knows itself. They are about a search for states, so `World.Live` knows none, and [`check`](../check/README.md) has a layer that does. |
 
 `World.Live` prints to the standard output and reads the clock.
 
-What belongs to one worker is in its arena: the registers of `TLCSet` and the random numbers of `RandomElement`. A clone starts with the same ones. So a `TLCSet` in an initial predicate counts for all workers, as in TLC. `Arena.seed_random` starts the random numbers over.
+`fact` gets a `Viewpoint`: whether the expression looks at no state, at the current one, or at the next one inside of `'`. The state of an initial predicate does not count, because the predicate still makes it. The answer is a `Fact`. `Undefined` fails like a register that nothing was stored in, and `Unsupported` with the error of that name. While `prepare`, `prepare_search` and `actions` run, only `"level"`, `"action"`, `"duration"` and `"revision"` reach the world. The others are undefined, because TLC has no checker yet at that time.
+
+What belongs to one worker is in its arena: the registers of `TLCSet` and the random numbers of `RandomElement`. A clone starts with the same ones. So a `TLCSet` in an initial predicate counts for all workers, as in TLC. `TLCGet("all")` and `TLCGet("all:named")` list the registers of the arena, as TLC does with one worker. `Arena.seed_random` starts the random numbers over.
 
 ## Standard modules
 
@@ -94,7 +96,7 @@ What belongs to one worker is in its arena: the registers of `TLCSet` and the ra
 
 `Error.kind` is typed and holds the values involved. `Error.place` is the expression that the message names. `Error.calls` lists the operators and functions that were being applied, innermost first. It stops at `MAX_CALLS`, and `omitted` counts the rest. `message` gives TLC's text.
 
-`Error.phase` tells if the error ended a search for states. `Error.exit_status` is the status with which TLC ends. It has none for most errors with a phase, because TLC has several for them. Issue #21 decides those. It has one for an incomplete state, 255 for an initial and 75 for a next one.
+`Error.phase` tells if the error ended a search for states. `Error.exit_status` is the status with which TLC ends. After an error in a next-state relation that is 14 for `Assert`, 255 for the other errors that `Error.undecided` tells, and 75 for the rest. An incomplete state has 255 if it is an initial one, and 75 if not.
 
 `Error.undecided` tells what TLC throws as an `EvalException`, which a membership test in a filtered set reports in its own words.
 
@@ -105,7 +107,7 @@ Nothing is skipped. Each of these fails with `Error.Kind.Unsupported` when somet
 | Construct | Issue |
 |---|---|
 | Operators of other modules that TLC runs in Java, such as `TLCExt`, `Json` and `Randomization`. `MISSING` in `native.blood` lists them. | None yet |
-| `TLCGet` of a name that `World.fact` does not know | #21 |
+| `TLCGet("revision")`, which describes a build of TLC, and every other name that `World.fact` does not support | None |
 | `TLCSet("pause", TRUE)`, and `TLCGet` and `TLCSet` of a Java property, such as `"-Dname"` | None |
 | `Tail` or `SubSeq` of a string where it cuts a character beyond `U+FFFF` in half | None |
 

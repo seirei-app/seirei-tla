@@ -24,7 +24,7 @@ The third one prints the actions of a specification, its initial states, and the
 blood run seirei_tla.main -- states [-I FOLDER] [--init Init] [--next Next] [--allow-composition] path/to/Spec.tla
 ```
 
-It takes the definitions `Init` and `Next` unless you name others. It reads no configuration, so a constant has no value. When a state lacks the value of a variable it exits with 255 for an initial state and with 75 for a next one, as TLC does. It exits with 1 after another error while it generates states. `--allow-composition` evaluates `A \cdot B`.
+It takes the definitions `Init` and `Next` unless you name others. It reads no configuration, so a constant has no value. When a state lacks the value of a variable it exits with 255 for an initial state and with 75 for a next one. After another error it has the status of TLC too: 14 for an `Assert` in the next-state relation, 255 for an error of a standard module there, and 75 for the rest. `--allow-composition` evaluates `A \cdot B`.
 
 The fourth one fits a TLC configuration file to a specification:
 

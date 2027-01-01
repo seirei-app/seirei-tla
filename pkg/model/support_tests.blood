@@ -9,7 +9,7 @@ layer Quiet: eval.World {
     fn stop() {}
     fn is_stopped() -> bool { false }
     fn has_registers() -> bool { true }
-    fn fact(mut a: value.Arena, name: str) -> Option<value.Value> { .None }
+    fn fact(mut a: value.Arena, name: str, at: eval.Viewpoint) -> eval.Fact { .Unsupported }
 }
 
 fn no_texts() -> Map<str, ()> { Map.new() }

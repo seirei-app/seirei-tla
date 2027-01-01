@@ -261,9 +261,9 @@ fn compare_recording(mut lab: Lab, text: str, limit: u64, differs: bool) -> Vec<
             lab.check_events(r, "$from\t${i + 1}", events, mut mistakes)
         }
     }
-    if !differs && r.stop == "incomplete" {
-        let found = if first_stop is .Some(.Some(number)) { "$number" } else { "no status" }
-        if found != r.status { mistakes.push(difference("status", r.status, found)) }
+    // There is no status where only sorting a state fails.
+    if !differs && first_stop is .Some(found) && "$found" != r.status {
+        mistakes.push(difference("status", r.status, "$found"))
     }
     mistakes
 }
@@ -318,9 +318,9 @@ fn Lab.events_of(
     r: Recording
     slots: [u32]
     mut values: Map<str, value.Value>
-) -> (Vec<str>, Option<Option<u8>>) needs { World, World.Recorded } {
+) -> (Vec<str>, Option<u8>) needs { World, World.Recorded } {
     let events: Vec<str> = []
-    let stop: Option<Option<u8>> = .None
+    let stop: Option<u8> = .None
     while true {
         match try search.next(lab.program, mut lab.arena) {
             .Ok(.None) => {
@@ -344,7 +344,7 @@ fn Lab.events_of(
                 }
             }
             .Err(e) => {
-                if stop.is_none() { stop = .Some(e.exit_status()) }
+                if stop.is_none() { stop = .Some(e.exit_status(lab.arena)) }
                 events.append_move(with_output(lab.event_of(e)))
                 if !(e.kind is .Incomplete { .. }) { break }
             }

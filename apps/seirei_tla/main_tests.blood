@@ -128,7 +128,7 @@ test "states takes other names, and allows composition only on request" {
     provide { std.sys.MemFs } {
         let body = "Start == x = 1 /\\ y = 1\nDouble == (x' = x + 1) \\cdot (x' = x + 1 /\\ y' = 0)"
         let refused = states_of(body, ["--init", "Start", "--next", "Double"])?
-        assert refused.status == 1
+        assert refused.status == 75
         assert refused.err.contains("only if that is allowed")
         let allowed = states_of(body, ["--init", "Start", "--next", "Double", "--allow-composition"])?
         assert allowed.status == 0
@@ -151,7 +151,7 @@ test "states prints what the actions print before the state, and uses registers 
 test "states stops at an assertion after the states before it, and at TLCSet exit after the state at work" {
     provide { std.sys.MemFs } {
         let failed = states_of("LOCAL INSTANCE TLC\nInit == x \\in 1..3 /\\ y = 0 /\\ Assert(x < 2, \"no\")\nNext == x' = 1", [])?
-        assert failed.status == 1
+        assert failed.status == 75
         assert failed.out.ends_with("initial state 1:\n/\\ x = 1\n/\\ y = 0\n")
         assert failed.err == "The first argument of Assert evaluated to FALSE; the second argument was:\n\"no\"\n"
         let stopped = states_of("LOCAL INSTANCE TLC\nInit == x \\in 1..2 /\\ y = 0\nNext == x' \\in 5..6 /\\ y' = y /\\ TLCSet(\"exit\", x' = 5)", [])?
@@ -164,7 +164,7 @@ test "states refuses what has no states" {
     provide { std.sys.MemFs } {
         let cases: Vec<(str, u8, str)> = [
             ("Init == x = 0", 1, "`Next` is not a definition"), ("Init == x = 0\nNext == FALSE", 151, "Next cannot be a constant"),
-            ("CONSTANT C\nInit == x = C /\\ y = 0\nNext == x' = 1", 1, "the identifier C is either undefined"),
+            ("CONSTANT C\nInit == x = C /\\ y = 0\nNext == x' = 1", 75, "the identifier C is either undefined"),
             ("Init == x = 99999999999\nNext == x' = 1", 255, "TLC can't handle a number this big.\n99999999999"),
             ("Init == nowhere\nNext == x' = 1", 150, "`nowhere` is not defined"),
         ]
