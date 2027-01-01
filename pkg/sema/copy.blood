@@ -1,0 +1,1091 @@
+namespace sema
+
+/// Which variables stand for what in the copy of an expression.
+///
+/// `ENABLED A` binds the primed variables of `A`, so they must not become part of a value from the
+/// instantiating module: with `u <- x` and `v <- x`, `ENABLED (u' # v')` is not `ENABLED (x' # x')`.
+/// There a variable becomes its shadow.
+@derive(Copy, Eq, Hash)
+priv struct Mode {
+    /// Whether an unprimed variable becomes its shadow.
+    priv now: bool
+    /// Whether a primed variable becomes its shadow.
+    priv next: bool
+    /// Whether the expression belongs to the instantiated module. If not, it is a substituted value,
+    /// in which nothing is replaced.
+    priv inside: bool
+}
+
+const REAL: Mode = Mode { now: false, next: false, inside: true }
+const VALUE: Mode = Mode { now: false, next: false, inside: false }
+
+priv fn Mode.pick(mode: Mode, slot: Slot) -> bool {
+    match slot {
+        .Now => mode.now
+        .Next => mode.next
+        .Bound => true
+    }
+}
+
+@derive(Copy, Eq, Hash)
+priv struct CopyKey {
+    priv definition: Definition.Id
+    priv now: bool
+    priv next: bool
+}
+
+/// What the locals and the `LET` definitions of the original stand for. It is a list that grows at
+/// its head, and `parent` is the rest. Index 0 is the empty list.
+@derive(Copy)
+priv struct Link {
+    priv parent: u32
+    priv binding: Binding
+}
+
+@derive(Copy)
+priv enum Binding {
+    Empty
+    Renamed { from: Local.Id, to: Local.Id }
+    /// A parameter of a definition that is written out. Its value is an original, which still has to
+    /// be copied with the links in `links`.
+    Given { from: Local.Id, value: Argument, links: u32 }
+    /// An index into `Copier.lets`.
+    Let(u32)
+}
+
+/// A `LET` that is being copied.
+priv struct OpenLet {
+    priv originals: Vec<Definition.Id>
+    priv links: u32
+    priv copies: Map<CopyKey, Definition.Id>
+    priv created: Vec<Definition.Id>
+    priv pending: Vec<Task>
+}
+
+@derive(Copy)
+priv struct Task {
+    priv original: Definition.Id
+    priv copy: Definition.Id
+    priv links: u32
+    priv mode: Mode
+}
+
+/// Copies the definitions of a module for one `INSTANCE` statement. Without an instance it only gives
+/// new ids to the binders of an expression.
+priv struct Copier {
+    priv instance: Option<Instance.Id>
+    priv parameters: Vec<Local.Id>
+    priv values: Map<Symbol, Argument>
+    /// The variables whose value cannot be bound, each with the variable that stands for it there.
+    priv shadows: Map<Variable.Id, Variable.Id>
+    priv copies: Map<CopyKey, Definition.Id>
+    /// The definitions that hold a `LAMBDA` from the `WITH` clause, by the constant that it replaces.
+    priv operators: Map<Symbol, Definition.Id>
+    /// Every definition made so far.
+    priv created: Vec<Definition.Id>
+    priv affected: Set<Definition.Id>
+    priv usages: Map<Definition.Id, Usage>
+    priv pending: Vec<Task>
+    priv links: Vec<Link>
+    priv lets: Vec<OpenLet>
+    /// The links of the definition that is being copied, which hold the parameters of the instance.
+    priv root: u32
+    priv depth: u32
+}
+
+priv fn new_copier(
+    instance: Option<Instance.Id>,
+    parameters: Vec<Local.Id>,
+    move values: Map<Symbol, Argument>,
+    move shadows: Map<Variable.Id, Variable.Id>,
+) -> Copier {
+    Copier {
+        instance, parameters: parameters.clone(), values, shadows, copies: Map.new(), operators: Map.new()
+        created: [], affected: Set.new(), usages: Map.new(), pending: []
+        links: [Link { parent: 0, binding: .Empty }], lets: [], root: 0, depth: 0
+    }
+}
+
+/// Makes `I!Op` for every original `Op`. An original that does not depend on anything the instance
+/// replaces keeps its body, and without a name and parameters of the instance it is its own copy.
+priv fn instantiate(mut b: Builder, mut c: Copier, originals: Vec<Definition.Id>) -> Vec<Definition.Id>
+    fails { Error }
+{
+    let needs = find_needs(b.spec, originals, { symbol => c.values.contains(symbol) })
+    c.affected = needs.affected
+    if c.shadows.len() > 0 { c.usages = measure_definitions(b.spec, needs.definitions, c.shadows) }
+    let copies: Vec<Definition.Id> = []
+    for original in originals {
+        let copy = if c.affected.contains(original) {
+            copy_definition(mut b, mut c, original, REAL)
+        } else {
+            rename_definition(mut b, mut c, original)
+        }
+        copies.push(copy)
+    }
+    while c.pending.len() > 0 {
+        let tasks = std.mem.replace(mut c.pending, [])
+        for task in tasks {
+            c.root = task.links
+            run(mut b, mut c, task)?
+        }
+    }
+    copies
+}
+
+priv fn run(mut b: Builder, mut c: Copier, task: Task) fails { Error } {
+    let original = definition_of(b.spec, task.original)
+    let body: Body = match original.body {
+        .Expr(id) => .Expr(copy_expr(mut b, mut c, id, task.links, task.mode)?)
+        .Sequent(id) => .Sequent(copy_sequent(mut b, mut c, id, task.links, task.mode)?)
+    }
+    b.spec.definitions[task.copy.index.to_u64()].body = body
+}
+
+priv fn copy_name(mut b: Builder, c: Copier, name: Text) -> Text {
+    let .Some(id) = c.instance else { return name }
+    let .Some(prefix) = instance_of(b, id).name else { return name }
+    let full = "${b.spec.text(prefix)}!${b.spec.text(name)}"
+    intern(mut b, full)
+}
+
+priv fn link(mut c: Copier, parent: u32, binding: Binding) -> u32 {
+    c.links.push(Link { parent, binding })
+    (c.links.len() - 1).to_u32()
+}
+
+/// A definition with new parameters, whose body is still that of the original.
+priv fn start_copy(mut b: Builder, mut c: Copier, id: Definition.Id, links: u32, prefix: Vec<Local.Id>)
+    -> (Definition, u32)
+{
+    let original = definition_of(b.spec, id)
+    let inner = links
+    let parameters: Vec<Local.Id> = []
+    for from in prefix {
+        let to = fresh_local(mut b, from)
+        inner = link(mut c, inner, .Renamed { from, to })
+        parameters.push(to)
+    }
+    for from in b.spec.local_lists.items(original.parameters).to_vec() {
+        let to = fresh_local(mut b, from)
+        inner = link(mut c, inner, .Renamed { from, to })
+        parameters.push(to)
+    }
+    (Definition { parameters: store(mut b.spec.local_lists, parameters), ..original }, inner)
+}
+
+priv fn own(mut b: Builder, c: Copier, definition: Definition, id: Definition.Id) -> Definition {
+    let .Some(instance) = c.instance else { return definition }
+    Definition {
+        name: copy_name(mut b, c, definition.name)
+        module: instance_of(b, instance).instantiated_by
+        // Only those that the instance exports are not, and it says so afterwards.
+        local: true
+        origin: .Some(Origin { instance, source: id })
+        ..definition
+    }
+}
+
+priv fn copy_definition(mut b: Builder, mut c: Copier, id: Definition.Id, mode: Mode) -> Definition.Id {
+    let usage = c.usages.get_view(id)
+    let key = CopyKey {
+        definition: id
+        now: mode.now && usage is .Some(now) && now.reads_now
+        next: mode.next && usage is .Some(next) && next.reads_next
+    }
+    if c.copies.lookup(key) is .Some(copy) { return copy }
+    let prefix = c.parameters.clone()
+    let (definition, links) = start_copy(mut b, mut c, id, 0, prefix)
+    let copy = add_definition(mut b, own(mut b, c, definition, id))
+    b.hidden.insert(copy)
+    c.copies.insert(key, copy)
+    c.created.push(copy)
+    c.pending.push(Task { original: id, copy, links, mode: Mode { now: key.now, next: key.next, inside: true } })
+    copy
+}
+
+priv fn rename_definition(mut b: Builder, mut c: Copier, id: Definition.Id) -> Definition.Id {
+    let is_named = c.instance is .Some(instance) && instance_of(b, instance).name.is_some()
+    if !is_named { return id }
+    let original = definition_of(b.spec, id)
+    let parameters = fresh_locals(mut b, c.parameters)
+    parameters.append_copy(b.spec.local_lists.items(original.parameters).to_vec())
+    let list = store(mut b.spec.local_lists, parameters)
+    let copy = add_definition(mut b, own(mut b, c, Definition { parameters: list, ..original }, id))
+    c.created.push(copy)
+    copy
+}
+
+/// Copies an expression that stands in the body of each of `functions`, from the outermost to the
+/// innermost. Where it uses the name of one, the copy has the whole function.
+priv fn without_functions(mut b: Builder, id: Expr.Id, functions: Vec<Expr.Id>) -> Expr.Id fails { Error } {
+    let c = new_copier(.None, [], Map.new(), Map.new())
+    let links: u32 = 0
+    for function in functions {
+        if expr_of(b.spec, function) is .Function { recursive: .Some(from), .. } {
+            links = link(mut c, links, .Given { from, value: .Expr(function), links })
+        }
+    }
+    copy_expr(mut b, mut c, id, links, VALUE)?
+}
+
+/// Copies an expression and gives new ids to its binders and to the locals of `free`.
+priv fn refresh(mut b: Builder, id: Expr.Id, free: Vec<Local.Id>) -> (Expr.Id, Vec<Local.Id>) fails { Error } {
+    let c = new_copier(.None, [], Map.new(), Map.new())
+    let links: u32 = 0
+    let fresh = fresh_locals(mut b, free)
+    for i in 0..free.len() { links = link(mut c, links, .Renamed { from: free[i], to: fresh[i] }) }
+    let copy = copy_expr(mut b, mut c, id, links, VALUE)?
+    (copy, fresh)
+}
+
+priv fn binding_of(c: Copier, id: Local.Id, links: u32) -> Binding {
+    let at = links
+    while at != 0 {
+        let found = c.links[at.to_u64()]
+        match found.binding {
+            .Renamed { from, .. } | .Given { from, .. } if from == id => return found.binding
+            _ => at = found.parent
+        }
+    }
+    .Empty
+}
+
+priv fn open_let_of(c: Copier, id: Definition.Id, links: u32) -> Option<u64> {
+    let at = links
+    while at != 0 {
+        let found = c.links[at.to_u64()]
+        if found.binding is .Let(index) && c.lets[index.to_u64()].originals.contains(id) {
+            return .Some(index.to_u64())
+        }
+        at = found.parent
+    }
+    .None
+}
+
+/// Its helpers are functions of their own to keep the stack small, because this recurses up to
+/// `MAX_HEIGHT` times.
+priv fn copy_expr(mut b: Builder, mut c: Copier, id: Expr.Id, links: u32, mode: Mode) -> Expr.Id fails { Error } {
+    enter(b, mut c, id)?
+    let copy = match expr_of(b.spec, id) {
+        .Apply { operator, arguments } => {
+            let list = b.spec.arguments.items(arguments).to_vec()
+            copy_call(mut b, mut c, operator, links, list, links, mode, place_of(b.spec, id))?
+        }
+        expr => copy_construct(mut b, mut c, expr, links, mode, place_of(b.spec, id))?
+    }
+    copy_notes(mut b, id, copy)
+    c.depth -= 1
+    copy
+}
+
+priv fn enter(b: Builder, mut c: Copier, id: Expr.Id) fails { Error } {
+    if c.depth >= MAX_HEIGHT { fail error_at(b, .TooDeep, place_of(b.spec, id)) }
+    if b.holes.contains(id.index) { fail error_at(b, .BadSelection(.InsideItself), place_of(b.spec, id)) }
+    c.depth += 1
+}
+
+priv fn copy_notes(mut b: Builder, from: Expr.Id, to: Expr.Id) {
+    if b.field_places.lookup(from.index) is .Some(place) { b.field_places.insert(to.index, place) }
+    if b.selections.lookup(from.index) is .Some(layers) { b.selections.insert(to.index, layers) }
+}
+
+priv fn copy_construct(mut b: Builder, mut c: Copier, expr: Expr, links: u32, mode: Mode, place: Place) -> Expr.Id
+    fails { Error }
+{
+    match expr {
+        .BoxAction { action, subscript } | .AngleAction { action, subscript } if mode.now != mode.next => {
+            write_out_action(mut b, mut c, expr is .BoxAction { .. }, action, subscript, links, mode, place)?
+        }
+        .Fairness { .. } => copy_fairness(mut b, mut c, expr, links, mode, place)?
+        .Let { definitions, body } => copy_let(mut b, mut c, definitions, body, links, mode, place)?
+        _ => {
+            let parts = copy_parts(mut b, mut c, expr, links, mode)?
+            add_expr(mut b, parts, place)?
+        }
+    }
+}
+
+/// The expressions that only need copies of their parts.
+priv fn copy_parts(mut b: Builder, mut c: Copier, expr: Expr, links: u32, mode: Mode) -> Expr fails { Error } {
+    match expr {
+        .Product(items) => .Product(copy_list(mut b, mut c, items, links, mode)?)
+        .Conjunction(items) => .Conjunction(copy_list(mut b, mut c, items, links, mode)?)
+        .Disjunction(items) => .Disjunction(copy_list(mut b, mut c, items, links, mode)?)
+        .Tuple(items) => .Tuple(copy_list(mut b, mut c, items, links, mode)?)
+        .Set(items) => .Set(copy_list(mut b, mut c, items, links, mode)?)
+        .SetFilter { .. } | .SetMap { .. } | .Function { .. } | .Quantified { .. } | .Unbounded { .. }
+            | .Temporal { .. } | .Choose { .. } => copy_binder(mut b, mut c, expr, links, mode)?
+        .FunctionSet { domain, range } => .FunctionSet {
+            domain: copy_expr(mut b, mut c, domain, links, mode)?
+            range: copy_expr(mut b, mut c, range, links, mode)?
+        }
+        .Index { function, arguments } => .Index {
+            function: copy_expr(mut b, mut c, function, links, mode)?
+            arguments: copy_list(mut b, mut c, arguments, links, mode)?
+        }
+        .Record(fields) => .Record(copy_fields(mut b, mut c, fields, links, mode)?)
+        .RecordSet(fields) => .RecordSet(copy_fields(mut b, mut c, fields, links, mode)?)
+        .Member { record, field } => .Member { record: copy_expr(mut b, mut c, record, links, mode)?, field }
+        .Except { function, updates } => copy_except(mut b, mut c, function, updates, links, mode)?
+        .BoxAction { action, subscript } => .BoxAction {
+            action: copy_expr(mut b, mut c, action, links, mode)?
+            subscript: copy_expr(mut b, mut c, subscript, links, mode)?
+        }
+        .AngleAction { action, subscript } => .AngleAction {
+            action: copy_expr(mut b, mut c, action, links, mode)?
+            subscript: copy_expr(mut b, mut c, subscript, links, mode)?
+        }
+        .If { condition, yes, no } => .If {
+            condition: copy_expr(mut b, mut c, condition, links, mode)?
+            yes: copy_expr(mut b, mut c, yes, links, mode)?
+            no: copy_expr(mut b, mut c, no, links, mode)?
+        }
+        .Case { arms, other } => copy_case(mut b, mut c, arms, other, links, mode)?
+        .Label { name, parameters, body } => {
+            let renamed: Vec<Local.Id> = []
+            for id in b.spec.local_lists.items(parameters) {
+                // A parameter that is written out has no local any more.
+                renamed.push(if binding_of(c, id, links) is .Renamed { to, .. } { to } else { id })
+            }
+            let list = store(mut b.spec.local_lists, renamed)
+            .Label { name, parameters: list, body: copy_expr(mut b, mut c, body, links, mode)? }
+        }
+        .Apply { .. } | .Integer { .. } | .Decimal(_) | .String(_) | .Fairness { .. } | .Let { .. } => expr
+    }
+}
+
+priv fn copy_list(
+    mut b: Builder,
+    mut c: Copier,
+    items: syntax.List<Expr.Id>,
+    links: u32,
+    mode: Mode,
+) -> syntax.List<Expr.Id> fails { Error } {
+    let copies: Vec<Expr.Id> = []
+    for id in b.spec.expr_lists.items(items).to_vec() { copies.push(copy_expr(mut b, mut c, id, links, mode)?) }
+    store(mut b.spec.expr_lists, copies)
+}
+
+priv fn copy_fields(
+    mut b: Builder,
+    mut c: Copier,
+    fields: syntax.List<Field>,
+    links: u32,
+    mode: Mode,
+) -> syntax.List<Field> fails { Error } {
+    let copies: Vec<Field> = []
+    for field in b.spec.fields.items(fields).to_vec() {
+        copies.push(Field { name: field.name, value: copy_expr(mut b, mut c, field.value, links, mode)? })
+    }
+    store(mut b.spec.fields, copies)
+}
+
+priv fn copy_except(
+    mut b: Builder,
+    mut c: Copier,
+    function: Expr.Id,
+    updates: syntax.List<Update>,
+    links: u32,
+    mode: Mode,
+) -> Expr fails { Error } {
+    let new_function = copy_expr(mut b, mut c, function, links, mode)?
+    let copies: Vec<Update> = []
+    for update in b.spec.updates.items(updates).to_vec() {
+        let steps: Vec<Update.Step> = []
+        for step in b.spec.update_steps.items(update.path).to_vec() {
+            steps.push(match step {
+                .Field(_) => step
+                .Index(indexes) => .Index(copy_list(mut b, mut c, indexes, links, mode)?)
+            })
+        }
+        let at = fresh_local(mut b, update.at)
+        let inner = link(mut c, links, .Renamed { from: update.at, to: at })
+        let value = copy_expr(mut b, mut c, update.value, inner, mode)?
+        copies.push(Update { path: store(mut b.spec.update_steps, steps), at, value })
+    }
+    .Except { function: new_function, updates: store(mut b.spec.updates, copies) }
+}
+
+priv fn copy_case(
+    mut b: Builder,
+    mut c: Copier,
+    arms: syntax.List<Arm>,
+    other: Option<Expr.Id>,
+    links: u32,
+    mode: Mode,
+) -> Expr fails { Error } {
+    let copies: Vec<Arm> = []
+    for arm in b.spec.arms.items(arms).to_vec() {
+        copies.push(Arm {
+            condition: copy_expr(mut b, mut c, arm.condition, links, mode)?
+            value: copy_expr(mut b, mut c, arm.value, links, mode)?
+        })
+    }
+    let last: Option<Expr.Id> = match other {
+        .Some(id) => .Some(copy_expr(mut b, mut c, id, links, mode)?)
+        .None => .None
+    }
+    .Case { arms: store(mut b.spec.arms, copies), other: last }
+}
+
+priv fn rename_list(mut b: Builder, mut c: Copier, names: syntax.List<Local.Id>, mut links: u32)
+    -> syntax.List<Local.Id>
+{
+    let copies: Vec<Local.Id> = []
+    for from in b.spec.local_lists.items(names).to_vec() {
+        let to = fresh_local(mut b, from)
+        links = link(mut c, links, .Renamed { from, to })
+        copies.push(to)
+    }
+    store(mut b.spec.local_lists, copies)
+}
+
+priv fn rename_binder(mut b: Builder, mut c: Copier, binder: Binder, mut links: u32) -> Binder {
+    match binder {
+        .Names(names) => .Names(rename_list(mut b, mut c, names, mut links))
+        .Tuple(names) => .Tuple(rename_list(mut b, mut c, names, mut links))
+    }
+}
+
+/// Copies the domains outside the scope of the names, and leaves `links` with the names.
+priv fn copy_bounds(
+    mut b: Builder,
+    mut c: Copier,
+    bounds: syntax.List<Bound>,
+    mut links: u32,
+    mode: Mode,
+) -> syntax.List<Bound> fails { Error } {
+    let outer = links
+    let copies: Vec<Bound> = []
+    for bound in b.spec.bounds.items(bounds).to_vec() {
+        let domain = copy_expr(mut b, mut c, bound.domain, outer, mode)?
+        copies.push(Bound { binder: rename_binder(mut b, mut c, bound.binder, mut links), domain })
+    }
+    store(mut b.spec.bounds, copies)
+}
+
+priv fn copy_binder(mut b: Builder, mut c: Copier, expr: Expr, links: u32, mode: Mode) -> Expr fails { Error } {
+    let inner = links
+    match expr {
+        .SetFilter { bound, condition } => {
+            let domain = copy_expr(mut b, mut c, bound.domain, links, mode)?
+            let binder = rename_binder(mut b, mut c, bound.binder, mut inner)
+            let new_condition = copy_expr(mut b, mut c, condition, inner, mode)?
+            .SetFilter { bound: Bound { binder, domain }, condition: new_condition }
+        }
+        .SetMap { body, bounds } => {
+            let copies = copy_bounds(mut b, mut c, bounds, mut inner, mode)?
+            .SetMap { body: copy_expr(mut b, mut c, body, inner, mode)?, bounds: copies }
+        }
+        .Function { recursive, bounds, body } => {
+            let copies = copy_bounds(mut b, mut c, bounds, mut inner, mode)?
+            let itself: Option<Local.Id> = .None
+            if recursive is .Some(from) {
+                let to = fresh_local(mut b, from)
+                inner = link(mut c, inner, .Renamed { from, to })
+                itself = .Some(to)
+            }
+            .Function { recursive: itself, bounds: copies, body: copy_expr(mut b, mut c, body, inner, mode)? }
+        }
+        .Quantified { quantifier, bounds, body } => {
+            let copies = copy_bounds(mut b, mut c, bounds, mut inner, mode)?
+            .Quantified { quantifier, bounds: copies, body: copy_expr(mut b, mut c, body, inner, mode)? }
+        }
+        .Unbounded { quantifier, names, body } => {
+            let copies = rename_list(mut b, mut c, names, mut inner)
+            .Unbounded { quantifier, names: copies, body: copy_expr(mut b, mut c, body, inner, mode)? }
+        }
+        .Temporal { quantifier, names, body } => {
+            let copies = rename_list(mut b, mut c, names, mut inner)
+            .Temporal { quantifier, names: copies, body: copy_expr(mut b, mut c, body, inner, mode)? }
+        }
+        .Choose { binder, domain, body } => {
+            let new_domain: Option<Expr.Id> = match domain {
+                .Some(id) => .Some(copy_expr(mut b, mut c, id, links, mode)?)
+                .None => .None
+            }
+            let new_binder = rename_binder(mut b, mut c, binder, mut inner)
+            .Choose { binder: new_binder, domain: new_domain, body: copy_expr(mut b, mut c, body, inner, mode)? }
+        }
+        _ => expr
+    }
+}
+
+/// Copies a `LET` with all its definitions. A definition has one copy for each mode in which the body
+/// or another definition uses it.
+priv fn copy_let(
+    mut b: Builder,
+    mut c: Copier,
+    definitions: syntax.List<Definition.Id>,
+    body: Expr.Id,
+    links: u32,
+    mode: Mode,
+    place: Place,
+) -> Expr.Id fails { Error } {
+    let index = c.lets.len()
+    let inner = link(mut c, links, .Let(index.to_u32()))
+    let originals = b.spec.definition_lists.items(definitions).to_vec()
+    c.lets.push(OpenLet { originals: originals.clone(), links: inner, copies: Map.new(), created: [], pending: [] })
+    for id in originals { copy_let_definition(mut b, mut c, index, id, mode) }
+    let new_body = copy_expr(mut b, mut c, body, inner, mode)?
+    while c.lets[index].pending.len() > 0 {
+        let tasks = std.mem.replace(mut c.lets[index].pending, [])
+        for task in tasks { run(mut b, mut c, task)? }
+    }
+    let list = store(mut b.spec.definition_lists, c.lets[index].created.clone())
+    add_expr(mut b, .Let { definitions: list, body: new_body }, place)?
+}
+
+priv fn copy_let_definition(mut b: Builder, mut c: Copier, index: u64, id: Definition.Id, mode: Mode)
+    -> Definition.Id
+{
+    let key = CopyKey { definition: id, now: mode.now, next: mode.next }
+    if c.lets[index].copies.lookup(key) is .Some(copy) { return copy }
+    let outer = c.lets[index].links
+    let (definition, links) = start_copy(mut b, mut c, id, outer, [])
+    // `copy_let` first asks for one copy of each. A path such as `Op!:!D` must not find a later one.
+    let is_extra = c.lets[index].created.len() >= c.lets[index].originals.len()
+    let copy = add_definition(mut b, definition)
+    if is_extra || b.hidden.contains(id) { b.hidden.insert(copy) }
+    if definition.origin.is_some() { b.detached.insert(copy) }
+    c.lets[index].copies.insert(key, copy)
+    c.lets[index].created.push(copy)
+    c.lets[index].pending.push(Task { original: id, copy, links, mode })
+    copy
+}
+
+priv fn copy_arguments(mut b: Builder, mut c: Copier, arguments: Vec<Argument>, links: u32, mode: Mode)
+    -> Vec<Argument> fails { Error }
+{
+    let copies: Vec<Argument> = []
+    for argument in arguments { copies.push(copy_argument(mut b, mut c, argument, links, mode)?) }
+    copies
+}
+
+priv fn add_call(mut b: Builder, operator: Symbol, arguments: Vec<Argument>, place: Place) -> Expr.Id
+    fails { Error }
+{
+    let list = store(mut b.spec.arguments, arguments)
+    add_expr(mut b, .Apply { operator, arguments: list }, place)?
+}
+
+/// Copies `operator(arguments)`. The operator and its arguments can come from different places, because
+/// an operator can itself be an argument that is written out.
+priv fn copy_call(
+    mut b: Builder,
+    mut c: Copier,
+    operator: Symbol,
+    links: u32,
+    arguments: Vec<Argument>,
+    argument_links: u32,
+    mode: Mode,
+    place: Place,
+) -> Expr.Id fails { Error } {
+    match operator {
+        .Builtin(builtin) => copy_builtin(mut b, mut c, builtin, arguments, argument_links, mode, place)?
+        .Local(id) => copy_local_call(mut b, mut c, id, links, arguments, argument_links, mode, place)?
+        .Definition(id) => {
+            copy_definition_call(mut b, mut c, id, links, arguments, argument_links, mode, place)?
+        }
+        .Constant(_) | .Variable(_) => {
+            copy_declared_call(mut b, mut c, operator, links, arguments, argument_links, mode, place)?
+        }
+    }
+}
+
+priv fn copy_local_call(
+    mut b: Builder,
+    mut c: Copier,
+    id: Local.Id,
+    links: u32,
+    arguments: Vec<Argument>,
+    argument_links: u32,
+    mode: Mode,
+    place: Place,
+) -> Expr.Id fails { Error } {
+    let binding = binding_of(c, id, links)
+    if binding is .Given { value, links: given, .. } {
+        return copy_given(mut b, mut c, value, given, arguments, argument_links, mode, place)?
+    }
+    let to = if binding is .Renamed { to: renamed, .. } { renamed } else { id }
+    let copies = copy_arguments(mut b, mut c, arguments, argument_links, mode)?
+    add_call(mut b, .Local(to), copies, place)?
+}
+
+/// A constant or a variable, which the instance can replace.
+priv fn copy_declared_call(
+    mut b: Builder,
+    mut c: Copier,
+    operator: Symbol,
+    links: u32,
+    arguments: Vec<Argument>,
+    argument_links: u32,
+    mode: Mode,
+    place: Place,
+) -> Expr.Id fails { Error } {
+    if operator is .Variable(id) && mode.inside && mode.now && c.shadows.lookup(id) is .Some(shadow) {
+        return add_call(mut b, .Variable(shadow), [], place)?
+    }
+    let value: Option<Argument> = if mode.inside { c.values.lookup(operator) } else { .None }
+    if value is .Some(.Expr(id)) { return copy_expr(mut b, mut c, id, links, VALUE)? }
+    let copies = copy_arguments(mut b, mut c, arguments, argument_links, mode)?
+    if value.is_none() { return add_call(mut b, operator, copies, place)? }
+    let (symbol, extra) = replacing_operator(mut b, mut c, operator, links, place)?
+    extra.append_copy(copies)
+    add_call(mut b, symbol, extra, place)?
+}
+
+/// Copies a use of a parameter that is written out.
+priv fn copy_given(
+    mut b: Builder,
+    mut c: Copier,
+    value: Argument,
+    links: u32,
+    arguments: Vec<Argument>,
+    argument_links: u32,
+    mode: Mode,
+    place: Place,
+) -> Expr.Id fails { Error } {
+    match value {
+        .Expr(id) => copy_expr(mut b, mut c, id, links, mode)?
+        .Operator(symbol) => copy_call(mut b, mut c, symbol, links, arguments, argument_links, mode, place)?
+        .Lambda { parameters, body } => {
+            let inner = give(b, mut c, parameters, arguments, argument_links, links)
+            copy_expr(mut b, mut c, body, inner, mode)?
+        }
+    }
+}
+
+/// Links every parameter to its argument. An argument that is itself a given parameter is followed to its
+/// value here, so a chain of calls does not make a chain of links.
+priv fn give(
+    b: Builder,
+    mut c: Copier,
+    parameters: syntax.List<Local.Id>,
+    arguments: Vec<Argument>,
+    argument_links: u32,
+    links: u32,
+) -> u32 {
+    let inner = links
+    for i in 0..arguments.len() {
+        let from = b.spec.local_lists.items(parameters)[i]
+        let (value, outer) = match argument_local(b, arguments[i]) {
+            .Some(id) => match binding_of(c, id, argument_links) {
+                .Given { value, links: given, .. } => (value, given)
+                _ => (arguments[i], argument_links)
+            }
+            .None => (arguments[i], argument_links)
+        }
+        inner = link(mut c, inner, .Given { from, value, links: outer })
+    }
+    inner
+}
+
+priv fn argument_local(b: Builder, argument: Argument) -> Option<Local.Id> {
+    match argument {
+        .Operator(.Local(id)) => .Some(id)
+        .Expr(id) => match expr_of(b.spec, id) {
+            .Apply { operator: .Local(local), arguments } if arguments.count == 0 => .Some(local)
+            _ => .None
+        }
+        _ => .None
+    }
+}
+
+/// The operator that replaces a constant with parameters, and the arguments to put before the others.
+/// A `LAMBDA` becomes a definition, so nothing has to copy it for every use.
+priv fn replacing_operator(mut b: Builder, mut c: Copier, constant: Symbol, links: u32, place: Place)
+    -> (Symbol, Vec<Argument>) fails { Error }
+{
+    match c.values.lookup(constant) {
+        .Some(.Operator(.Local(id))) => {
+            (.Local(if binding_of(c, id, links) is .Renamed { to, .. } { to } else { id }), [])
+        }
+        .Some(.Operator(symbol)) => (symbol, [])
+        .Some(.Lambda { parameters, body }) => {
+            let id = match c.operators.lookup(constant) {
+                .Some(found) => found
+                .None => define_lambda(mut b, mut c, constant, parameters, body)
+            }
+            (.Definition(id), instance_arguments(mut b, mut c, links, place)?)
+        }
+        .Some(.Expr(_)) | .None => (constant, [])
+    }
+}
+
+priv fn define_lambda(
+    mut b: Builder,
+    mut c: Copier,
+    constant: Symbol,
+    parameters: syntax.List<Local.Id>,
+    body: Expr.Id,
+) -> Definition.Id {
+    let name = intern(mut b, b.spec.name(constant))
+    let place = place_of(b.spec, body)
+    let module = if c.instance is .Some(id) { instance_of(b, id).instantiated_by } else { b.spec.root }
+    let original = add_definition(mut b, Definition {
+        name, kind: .Operator, module, parameters, body: .Expr(body), local: true, recursive: false, place
+        origin: .None
+    })
+    let prefix = c.parameters.clone()
+    let (definition, links) = start_copy(mut b, mut c, original, 0, prefix)
+    let full = copy_name(mut b, c, name)
+    let copy = add_definition(mut b, Definition { name: full, ..definition })
+    b.hidden.insert(copy)
+    c.operators.insert(constant, copy)
+    c.created.push(copy)
+    c.pending.push(Task { original, copy, links, mode: VALUE })
+    copy
+}
+
+/// The parameters of the instance, as arguments for a definition that it made.
+priv fn instance_arguments(mut b: Builder, mut c: Copier, links: u32, place: Place) -> Vec<Argument>
+    fails { Error }
+{
+    let found: Vec<Argument> = []
+    for parameter in c.parameters.clone() {
+        let id = if binding_of(c, parameter, links) is .Renamed { to, .. } { to } else { parameter }
+        found.push(pass(mut b, id, place)?)
+    }
+    found
+}
+
+priv fn copy_definition_call(
+    mut b: Builder,
+    mut c: Copier,
+    id: Definition.Id,
+    links: u32,
+    arguments: Vec<Argument>,
+    argument_links: u32,
+    mode: Mode,
+    place: Place,
+) -> Expr.Id fails { Error } {
+    if mode.inside && must_write_out(b, c, id, arguments, argument_links, mode) {
+        let (body, inner) = open_definition(b, mut c, id, links, arguments, argument_links, place)?
+        return copy_expr(mut b, mut c, body, inner, mode)?
+    }
+    let copies = copy_arguments(mut b, mut c, arguments, argument_links, mode)?
+    let (copy, extra) = copied_definition(mut b, mut c, id, links, mode, place)?
+    extra.append_copy(copies)
+    add_call(mut b, .Definition(copy), extra, place)?
+}
+
+/// The body of a definition to write out, and the links that give it the arguments.
+priv fn open_definition(
+    b: Builder,
+    mut c: Copier,
+    id: Definition.Id,
+    links: u32,
+    arguments: Vec<Argument>,
+    argument_links: u32,
+    place: Place,
+) -> (Expr.Id, u32) fails { Error } {
+    let definition = definition_of(b.spec, id)
+    if definition.recursive {
+        let name = b.spec.text(definition.name)
+        let construct = "the recursive operator `$name` with an argument that `ENABLED` or `\\cdot` binds"
+        fail error_at(b, .Unsupported { construct }, place)
+    }
+    let .Expr(body) = definition.body else { fail error_at(b, .SequentAsExpression, place) }
+    let outer = if open_let_of(c, id, links) is .Some(index) { c.lets[index].links } else { c.root }
+    (body, give(b, mut c, definition.parameters, arguments, argument_links, outer))
+}
+
+/// What a use of a definition refers to in the copy, and the arguments to put before the others.
+priv fn copied_definition(
+    mut b: Builder,
+    mut c: Copier,
+    id: Definition.Id,
+    links: u32,
+    mode: Mode,
+    place: Place,
+) -> (Definition.Id, Vec<Argument>) fails { Error } {
+    if open_let_of(c, id, links) is .Some(index) { return (copy_let_definition(mut b, mut c, index, id, mode), []) }
+    if !mode.inside || !c.affected.contains(id) { return (id, []) }
+    let copy = copy_definition(mut b, mut c, id, mode)
+    (copy, instance_arguments(mut b, mut c, links, place)?)
+}
+
+priv fn copy_argument(mut b: Builder, mut c: Copier, argument: Argument, links: u32, mode: Mode) -> Argument
+    fails { Error }
+{
+    match argument {
+        .Expr(id) => .Expr(copy_expr(mut b, mut c, id, links, mode)?)
+        .Lambda { parameters, body } => {
+            let inner = links
+            let copies = rename_list(mut b, mut c, parameters, mut inner)
+            .Lambda { parameters: copies, body: copy_expr(mut b, mut c, body, inner, mode)? }
+        }
+        .Operator(symbol) => copy_operator(mut b, mut c, symbol, links, mode)?
+    }
+}
+
+priv fn copy_operator(mut b: Builder, mut c: Copier, symbol: Symbol, links: u32, mode: Mode) -> Argument
+    fails { Error }
+{
+    match symbol {
+        .Builtin(_) => .Operator(symbol)
+        .Local(id) => match binding_of(c, id, links) {
+            .Given { value, links: given, .. } => copy_argument(mut b, mut c, value, given, mode)?
+            .Renamed { to, .. } => .Operator(.Local(to))
+            .Empty | .Let(_) => .Operator(symbol)
+        }
+        .Variable(_) => .Operator(symbol)
+        .Constant(id) => {
+            if !mode.inside || !c.values.contains(symbol) { return .Operator(symbol) }
+            let place = b.spec.constants[id.index.to_u64()].place
+            let (operator, extra) = replacing_operator(mut b, mut c, symbol, links, place)?
+            partly_applied(mut b, operator, extra, b.spec.arity(symbol), place)?
+        }
+        .Definition(id) => {
+            let definition = definition_of(b.spec, id)
+            let (copy, extra) = copied_definition(mut b, mut c, id, links, mode, definition.place)?
+            partly_applied(mut b, .Definition(copy), extra, definition.parameters.count, definition.place)?
+        }
+    }
+}
+
+/// `operator` itself, or `LAMBDA a, b : operator(extra, a, b)`.
+priv fn partly_applied(mut b: Builder, operator: Symbol, move extra: Vec<Argument>, arity: u32, place: Place)
+    -> Argument fails { Error }
+{
+    if extra.len() == 0 { return .Operator(operator) }
+    let names: Vec<Local.Id> = []
+    for i in 0..arity {
+        let name = intern(mut b, "a${i + 1}")
+        names.push(add_local(mut b, Local { name, arity: 0, kind: .Parameter, place }))
+    }
+    for name in names { extra.push(pass(mut b, name, place)?) }
+    let body = add_call(mut b, operator, extra, place)?
+    .Lambda { parameters: store(mut b.spec.local_lists, names), body }
+}
+
+/// Whether a parameter of the definition stands where the argument means something else than at the
+/// call. `P(u)` with `P(p) == p' = 1` is such a call under `ENABLED`: `u` keeps its value at the call,
+/// but `u'` is bound.
+priv fn must_write_out(
+    b: Builder,
+    c: Copier,
+    id: Definition.Id,
+    arguments: Vec<Argument>,
+    links: u32,
+    mode: Mode,
+) -> bool {
+    if c.shadows.len() == 0 { return false }
+    let .Some(usage) = c.usages.get_view(id) else { return false }
+    let parameters = b.spec.local_lists.items(definition_of(b.spec, id).parameters)
+    for i in 0..arguments.len() {
+        if !(arguments[i] is .Expr(_)) && depends_on_place(b, c, arguments[i], links) { return true }
+        let reads = reads_of(b, c, arguments[i], links)
+        for shift in shifts_in(usage.locals.lookup(parameters[i]) ?? NO_SHIFTS) {
+            if reads.0 && mode.pick(shift.now) != mode.now { return true }
+            if reads.1 && mode.pick(shift.next) != mode.next { return true }
+        }
+    }
+    false
+}
+
+/// Whether the current state and the next state matter for an argument at a call.
+priv fn reads_of(b: Builder, c: Copier, argument: Argument, links: u32) -> (bool, bool) {
+    let usage = no_usage()
+    measure_argument(b.spec, c.usages, c.shadows, argument, HERE, mut usage)
+    let now = usage.reads_now
+    let next = usage.reads_next
+    usage.locals.for_each { id, shifts =>
+        if binding_of(c, id, links) is .Given { value, links: given, .. } {
+            let inner = reads_of(b, c, value, given)
+            for shift in shifts_in(shifts) {
+                if inner.0 && shift.now == .Now || inner.1 && shift.next == .Now { now = true }
+                if inner.0 && shift.now == .Next || inner.1 && shift.next == .Next { next = true }
+            }
+        }
+    }
+    (now, next)
+}
+
+/// Whether an operator uses one of its parameters in another state than that of the call.
+priv fn depends_on_place(b: Builder, c: Copier, operator: Argument, links: u32) -> bool {
+    let usage = no_usage()
+    let parameters: Vec<Local.Id> = []
+    match operator {
+        .Expr(_) => return false
+        .Operator(.Builtin(builtin)) => return builtin is .Prime | .Unchanged | .Enabled | .Cdot
+        .Operator(.Local(id)) => {
+            let .Given { value, links: given, .. } = binding_of(c, id, links) else { return false }
+            return depends_on_place(b, c, value, given)
+        }
+        .Operator(.Definition(id)) => {
+            let .Some(known) = c.usages.get_view(id) else { return false }
+            usage = known.to_owned()
+            parameters = b.spec.local_lists.items(definition_of(b.spec, id).parameters).to_vec()
+        }
+        .Operator(_) => return false
+        .Lambda { parameters: list, body } => {
+            measure(b.spec, c.usages, c.shadows, body, HERE, mut usage)
+            parameters = b.spec.local_lists.items(list).to_vec()
+        }
+    }
+    std.slice.any(parameters, { id => std.slice.any(shifts_in(usage.locals.lookup(id) ?? HERE), { shift => shift != SAME }) })
+}
+
+priv fn copy_builtin(
+    mut b: Builder,
+    mut c: Copier,
+    builtin: Builtin,
+    arguments: Vec<Argument>,
+    links: u32,
+    mode: Mode,
+    place: Place,
+) -> Expr.Id fails { Error } {
+    let binds = mode.inside && c.shadows.len() > 0
+    let modes: Vec<Mode> = match builtin {
+        .Prime => [Mode { now: mode.next, ..mode }]
+        .Enabled => [Mode { next: mode.next || binds, ..mode }]
+        .Cdot => [Mode { next: mode.next || binds, ..mode }, Mode { now: mode.now || binds, ..mode }]
+        _ => [mode, mode]
+    }
+    if builtin == .Unchanged && mode.now != mode.next && arguments[0] is .Expr(subscript) {
+        return write_out_unchanged(mut b, mut c, subscript, links, mode, place)?
+    }
+    let copies: Vec<Argument> = []
+    for i in 0..arguments.len() { copies.push(copy_argument(mut b, mut c, arguments[i], links, modes[i])?) }
+    add_call(mut b, .Builtin(builtin), copies, place)?
+}
+
+priv fn call_builtin(mut b: Builder, builtin: Builtin, operands: Vec<Expr.Id>, place: Place) -> Expr.Id
+    fails { Error }
+{
+    let arguments: Vec<Argument> = []
+    for id in operands { arguments.push(.Expr(id)) }
+    add_call(mut b, .Builtin(builtin), arguments, place)?
+}
+
+priv fn copy_primed(mut b: Builder, mut c: Copier, id: Expr.Id, links: u32, mode: Mode) -> Expr.Id
+    fails { Error }
+{
+    let operand = copy_expr(mut b, mut c, id, links, Mode { now: mode.next, ..mode })?
+    call_builtin(mut b, .Prime, [operand], place_of(b.spec, id))?
+}
+
+/// `[A]_v` as `A \/ UNCHANGED v`, or `<<A>>_v` as `A /\ v' # v`. In one node, `v` could not stand for
+/// one variable now and for another one in the next state.
+priv fn write_out_action(
+    mut b: Builder,
+    mut c: Copier,
+    is_box: bool,
+    action: Expr.Id,
+    subscript: Expr.Id,
+    links: u32,
+    mode: Mode,
+    place: Place,
+) -> Expr.Id fails { Error } {
+    let step = copy_expr(mut b, mut c, action, links, mode)?
+    if is_box {
+        let stays = write_out_unchanged(mut b, mut c, subscript, links, mode, place)?
+        return call_builtin(mut b, .Or, [step, stays], place)?
+    }
+    let next = copy_primed(mut b, mut c, subscript, links, mode)?
+    let now = copy_expr(mut b, mut c, subscript, links, mode)?
+    let changes = call_builtin(mut b, .NotEqual, [next, now], place)?
+    call_builtin(mut b, .And, [step, changes], place)?
+}
+
+/// `UNCHANGED v` as `v' = v`. It goes through tuples and the definitions that hold them, so an
+/// evaluator still finds an equation for each variable.
+priv fn write_out_unchanged(mut b: Builder, mut c: Copier, id: Expr.Id, links: u32, mode: Mode, place: Place)
+    -> Expr.Id fails { Error }
+{
+    if c.depth >= MAX_HEIGHT { fail error_at(b, .TooDeep, place) }
+    c.depth += 1
+    let written = match expr_of(b.spec, id) {
+        .Tuple(items) => {
+            let parts: Vec<Expr.Id> = []
+            for item in b.spec.expr_lists.items(items).to_vec() {
+                parts.push(write_out_unchanged(mut b, mut c, item, links, mode, place_of(b.spec, item))?)
+            }
+            add_expr(mut b, .Conjunction(store(mut b.spec.expr_lists, parts)), place)?
+        }
+        expr => if tuple_behind(b, c, expr, links) is .Some((behind, outer)) {
+            write_out_unchanged(mut b, mut c, behind, outer, mode, place)?
+        } else {
+            let next = copy_primed(mut b, mut c, id, links, mode)?
+            let now = copy_expr(mut b, mut c, id, links, mode)?
+            call_builtin(mut b, .Equal, [next, now], place)?
+        }
+    }
+    c.depth -= 1
+    written
+}
+
+/// The expression that a name without arguments stands for, when that is a tuple or another name.
+priv fn tuple_behind(b: Builder, c: Copier, expr: Expr, links: u32) -> Option<(Expr.Id, u32)> {
+    let .Apply { operator, .. } = expr else { return .None }
+    match operator {
+        .Local(id) => {
+            if binding_of(c, id, links) is .Given { value: .Expr(value), links: given, .. } {
+                .Some((value, given))
+            } else {
+                .None
+            }
+        }
+        .Definition(id) => {
+            let definition = definition_of(b.spec, id)
+            if definition.recursive || definition.parameters.count > 0 { return .None }
+            let .Expr(body) = definition.body else { return .None }
+            let outer = if open_let_of(c, id, links) is .Some(index) { c.lets[index].links } else { c.root }
+            match expr_of(b.spec, body) {
+                .Tuple(_) | .Apply { operator: .Definition(_), .. } => .Some((body, outer))
+                _ => .None
+            }
+        }
+        _ => .None
+    }
+}
+
+priv fn copy_fairness(mut b: Builder, mut c: Copier, expr: Expr, links: u32, mode: Mode, place: Place) -> Expr.Id
+    fails { Error }
+{
+    let .Fairness { strength, subscript, action, enabled } = expr else { return add_expr(mut b, expr, place)? }
+    let condition: Option<Expr.Id> = .None
+    if enabled is .Some(id) {
+        condition = .Some(copy_expr(mut b, mut c, id, links, mode)?)
+    } else if mode.inside && c.shadows.len() > 0 {
+        let parts = add_expr(mut b, .AngleAction { action, subscript }, place)?
+        if reads_of(b, c, .Expr(parts), links).1 {
+            let call = [Argument.Expr(parts)].to_vec()
+            condition = .Some(copy_builtin(mut b, mut c, .Enabled, call, links, mode, place)?)
+        }
+    }
+    let new_subscript = copy_expr(mut b, mut c, subscript, links, mode)?
+    let new_action = copy_expr(mut b, mut c, action, links, mode)?
+    let copy: Expr = .Fairness { strength, subscript: new_subscript, action: new_action, enabled: condition }
+    add_expr(mut b, copy, place)?
+}
+
+/// A `NEW` binds its name in the premises after it and in the goal.
+priv fn copy_sequent(mut b: Builder, mut c: Copier, id: Sequent.Id, links: u32, mode: Mode) -> Sequent.Id
+    fails { Error }
+{
+    let sequent = b.spec.sequents[id.index.to_u64()]
+    let inner = links
+    let copies: Vec<Premise> = []
+    for premise in b.spec.premises.items(sequent.premises).to_vec() {
+        copies.push(match premise {
+            .Expr(part) => .Expr(copy_expr(mut b, mut c, part, inner, mode)?)
+            .Sequent(part) => .Sequent(copy_sequent(mut b, mut c, part, inner, mode)?)
+            .New { local, domain } => {
+                let new_domain: Option<Expr.Id> = match domain {
+                    .Some(part) => .Some(copy_expr(mut b, mut c, part, inner, mode)?)
+                    .None => .None
+                }
+                let to = fresh_local(mut b, local)
+                inner = link(mut c, inner, .Renamed { from: local, to })
+                .New { local: to, domain: new_domain }
+            }
+        })
+    }
+    let goal = copy_expr(mut b, mut c, sequent.goal, inner, mode)?
+    let list = store(mut b.spec.premises, copies)
+    add_sequent(mut b, Sequent { premises: list, goal, ..sequent })
+}

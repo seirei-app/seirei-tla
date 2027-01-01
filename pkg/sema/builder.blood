@@ -1,0 +1,228 @@
+namespace sema
+
+/// The most nodes from the root of an expression to a leaf, also through the definitions of a `LET`.
+/// Code that walks an expression can recurse. At the limits `load` uses up to 5 MiB of stack in a dev
+/// build and up to 2 MiB in a release build.
+pub const MAX_HEIGHT: u32 = 1000
+
+/// The most expression nodes of a `Spec`. An `INSTANCE` copies definitions, so a short text can ask
+/// for more. The largest specification in `tlaplus/Examples` has 8224.
+pub const MAX_EXPRS: u64 = 1_000_000
+
+/// A `Spec` under construction.
+priv struct Builder {
+    priv spec: Spec
+    priv paths: Vec<str>
+    priv text_indexes: Map<str, Text>
+    /// `heights[i]` is the height of `spec.exprs[i]`.
+    priv heights: Vec<u32>
+    /// For an expression that a path such as `Op!1` selected, what another path finds in it. A path
+    /// that selects such an expression adds a layer at the end.
+    priv selections: Map<u32, Vec<Selection>>
+    /// For `r.field`, the place of `field`, which a path can select.
+    priv field_places: Map<u32, Place>
+    /// For `f[x \in S, y \in T] == ...`, the number of bound variables.
+    priv index_counts: Map<Definition.Id, u32>
+    /// `copiers[i]` made the definitions of `spec.instances[i]`.
+    priv copiers: Vec<Copier>
+    /// The copies of a `LET` definition that an `INSTANCE` made. The values of that instance belong to
+    /// the original `LET`.
+    priv detached: Set<Definition.Id>
+    /// The copies in a `LET` that no name in the text refers to.
+    priv hidden: Set<Definition.Id>
+    /// What stands for the body of a `RECURSIVE` function while that body is read. `F!1` can already
+    /// select a domain of `F` there.
+    priv holes: Set<u32>
+    /// An error for the end, when nothing else is wrong.
+    priv postponed: Option<Error>
+}
+
+@derive(Copy, Eq)
+priv enum Selection {
+    /// The selected expression is the only operand. The place is that of the path.
+    Whole(Place)
+    /// The expression is `LET Op(x) == ... IN Op(value)`, and the operands are the values.
+    Applied
+}
+
+priv fn new_builder(files: Vec<File>) -> Builder {
+    Builder {
+        spec: Spec {
+            files: [], modules: [], root: Module.Id { index: 0 }, constants: [], variables: [], definitions: [], locals: []
+            instances: [], assumptions: [], theorems: [], sequents: [], exprs: [], places: [], texts: []
+            expr_lists: [], arguments: [], local_lists: [], definition_lists: [], bounds: [], updates: []
+            update_steps: [], arms: [], fields: [], premises: [], substitutions: [], references: []
+        }
+        paths: [file.path.clone() for file in files]
+        text_indexes: Map.new()
+        heights: []
+        selections: Map.new()
+        field_places: Map.new()
+        index_counts: Map.new()
+        copiers: []
+        detached: Set.new()
+        hidden: Set.new()
+        holes: Set.new()
+        postponed: .None
+    }
+}
+
+priv fn error_at(b: Builder, kind: Error.Kind, place: Place) -> Error {
+    let path = b.paths[place.file.index.to_u64()].clone()
+    Error { kind: kind.clone(), path, location: .Some(place.location()) }
+}
+
+priv fn intern(mut b: Builder, text: str) -> Text {
+    if b.text_indexes.lookup(text) is .Some(found) { return found }
+    let id = Text { index: b.spec.texts.len().to_u32() }
+    b.spec.texts.push(text.clone())
+    b.text_indexes.insert(text.clone(), id)
+    id
+}
+
+priv fn store<T: std.Copy>(mut pool: Vec<T>, items: Vec<T>) -> syntax.List<T> {
+    let start = pool.len().to_u32()
+    pool.append_copy(items)
+    syntax.List { start, count: items.len().to_u32() }
+}
+
+priv fn add_expr(mut b: Builder, expr: Expr, place: Place) -> Expr.Id fails { Error } {
+    let height: u32 = 1
+    visit_children(b.spec, expr, { child => height = std.num.max(height, b.heights[child.index.to_u64()] + 1) })
+    if expr is .Let { definitions, .. } {
+        for id in b.spec.definition_lists.items(definitions) {
+            for part in body_parts(b.spec, definition_of(b.spec, id).body) {
+                height = std.num.max(height, b.heights[part.index.to_u64()] + 1)
+            }
+        }
+    }
+    if height > MAX_HEIGHT { fail error_at(b, .TooDeep, place) }
+    if b.spec.exprs.len() >= MAX_EXPRS { fail error_at(b, .TooLarge, place) }
+    let id = Expr.Id { index: b.spec.exprs.len().to_u32() }
+    b.spec.exprs.push(expr)
+    b.spec.places.push(place)
+    b.heights.push(height)
+    id
+}
+
+priv fn add_local(mut b: Builder, local: Local) -> Local.Id {
+    b.spec.locals.push(local)
+    Local.Id { index: (b.spec.locals.len() - 1).to_u32() }
+}
+
+priv fn add_definition(mut b: Builder, definition: Definition) -> Definition.Id {
+    b.spec.definitions.push(definition)
+    Definition.Id { index: (b.spec.definitions.len() - 1).to_u32() }
+}
+
+priv fn add_sequent(mut b: Builder, sequent: Sequent) -> Sequent.Id {
+    b.spec.sequents.push(sequent)
+    Sequent.Id { index: (b.spec.sequents.len() - 1).to_u32() }
+}
+
+priv fn local_of(b: Builder, id: Local.Id) -> Local { b.spec.locals[id.index.to_u64()] }
+
+priv fn module_of(b: Builder, id: Module.Id) -> view Module { b.spec.modules[id.index.to_u64()] }
+
+priv fn instance_of(b: Builder, id: Instance.Id) -> Instance { b.spec.instances[id.index.to_u64()] }
+
+/// A use of a parameter, as an argument.
+priv fn pass(mut b: Builder, id: Local.Id, place: Place) -> Argument fails { Error } {
+    if local_of(b, id).arity > 0 { return .Operator(.Local(id)) }
+    let none: syntax.List<Argument> = syntax.List { start: 0, count: 0 }
+    .Expr(add_expr(mut b, .Apply { operator: .Local(id), arguments: none }, place)?)
+}
+
+priv fn pass_all(mut b: Builder, ids: Vec<Local.Id>, place: Place) -> syntax.List<Argument> fails { Error } {
+    let arguments: Vec<Argument> = []
+    for id in ids { arguments.push(pass(mut b, id, place)?) }
+    store(mut b.spec.arguments, arguments)
+}
+
+priv fn fresh_local(mut b: Builder, id: Local.Id) -> Local.Id { add_local(mut b, local_of(b, id)) }
+
+priv fn fresh_locals(mut b: Builder, ids: Vec<Local.Id>) -> Vec<Local.Id> {
+    let fresh: Vec<Local.Id> = []
+    for id in ids { fresh.push(fresh_local(mut b, id)) }
+    fresh
+}
+
+/// Calls `visit` for every expression right below `expr`, in the order of the text. The body of a
+/// `LAMBDA` is one of them. The bodies of the definitions of a `LET` are not.
+priv fn visit_children(spec: Spec, expr: Expr, visit: Expr.Id -> ()) {
+    match expr {
+        .Integer { .. } | .Decimal(_) | .String(_) => {}
+        .Apply { arguments, .. } => {
+            for argument in spec.arguments.items(arguments) {
+                match argument {
+                    .Expr(id) => visit(id)
+                    .Lambda { body, .. } => visit(body)
+                    .Operator(_) => {}
+                }
+            }
+        }
+        .Product(items) | .Conjunction(items) | .Disjunction(items) | .Tuple(items) | .Set(items) => {
+            for id in spec.expr_lists.items(items) { visit(id) }
+        }
+        .SetFilter { bound, condition } => {
+            visit(bound.domain)
+            visit(condition)
+        }
+        .SetMap { body, bounds } | .Function { bounds, body, .. } | .Quantified { bounds, body, .. } => {
+            for bound in spec.bounds.items(bounds) { visit(bound.domain) }
+            visit(body)
+        }
+        .FunctionSet { domain: first, range: second } | .BoxAction { action: first, subscript: second }
+            | .AngleAction { action: first, subscript: second } => {
+            visit(first)
+            visit(second)
+        }
+        .Index { function, arguments } => {
+            visit(function)
+            for id in spec.expr_lists.items(arguments) { visit(id) }
+        }
+        .Record(fields) | .RecordSet(fields) => {
+            for field in spec.fields.items(fields) { visit(field.value) }
+        }
+        .Member { record, .. } => visit(record)
+        .Except { function, updates } => {
+            visit(function)
+            for update in spec.updates.items(updates) {
+                for step in spec.update_steps.items(update.path) {
+                    if step is .Index(indexes) {
+                        for id in spec.expr_lists.items(indexes) { visit(id) }
+                    }
+                }
+                visit(update.value)
+            }
+        }
+        .Fairness { subscript, action, enabled, .. } => {
+            visit(subscript)
+            visit(action)
+            if enabled is .Some(id) { visit(id) }
+        }
+        .If { condition, yes, no } => {
+            visit(condition)
+            visit(yes)
+            visit(no)
+        }
+        .Case { arms, other } => {
+            for arm in spec.arms.items(arms) {
+                visit(arm.condition)
+                visit(arm.value)
+            }
+            if other is .Some(id) { visit(id) }
+        }
+        .Let { body, .. } | .Unbounded { body, .. } | .Temporal { body, .. } | .Label { body, .. } => visit(body)
+        .Choose { domain, body, .. } => {
+            if domain is .Some(id) { visit(id) }
+            visit(body)
+        }
+    }
+}
+
+priv fn children(spec: Spec, expr: Expr) -> Vec<Expr.Id> {
+    let found: Vec<Expr.Id> = []
+    visit_children(spec, expr, { id => found.push(id) })
+    found
+}

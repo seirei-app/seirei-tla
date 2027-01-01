@@ -1,0 +1,103 @@
+namespace sema
+
+fn file_names(spec: Spec) -> str { std.text.join([file.name.clone() for file in spec.files], " ") }
+
+test "files are in the order that SANY reads them" {
+    provide { std.sys.MemFs } {
+        // SANY follows every EXTENDS that it can reach before it loads the first INSTANCE.
+        let spec = resolve_modules([
+            ("Root", "EXTENDS A, B\nI == INSTANCE C"),
+            ("A", "EXTENDS D\nJ == INSTANCE E"),
+            ("B", "EXTENDS Naturals"),
+            ("C", "EXTENDS F"),
+            ("D", ""),
+            ("E", ""),
+            ("F", ""),
+        ])?
+        assert file_names(spec) == "Root A B D Naturals C F E"
+        assert spec.files[4].bundled
+        let modules = [module.name.clone() for module in spec.modules]
+        assert std.text.join(modules, " ") == "D E A Naturals B F C Root"
+        assert spec.modules[spec.root.index.to_u64()].name == "Root"
+    }
+}
+
+test "the folder of the root comes before the library, and the library before the bundled modules" {
+    provide { std.sys.MemFs } {
+        for folder in ["/spec", "/one", "/two"] { std.sys.Fs.make_dir_all(folder)? }
+        let root = "---- MODULE Root ----\nEXTENDS A, B, Bags, Naturals\n====\n"
+        std.sys.write_text("/spec/Root.tla", root)?
+        std.sys.write_text("/spec/A.tla", "---- MODULE A ----\n====\n")?
+        std.sys.write_text("/one/A.tla", "---- MODULE A ----\n====\n")?
+        std.sys.write_text("/one/B.tla", "---- MODULE B ----\n====\n")?
+        std.sys.write_text("/two/B.tla", "---- MODULE B ----\n====\n")?
+        std.sys.write_text("/two/Bags.tla", "---- MODULE Bags ----\n====\n")?
+        let spec = load("/spec/Root.tla", ["/one", "/two"])?
+        let paths = [file.path.clone() for file in spec.files]
+        assert std.text.join(paths, " ")
+            == "/spec/Root.tla /spec/A.tla /one/B.tla /two/Bags.tla modules/Naturals.tla"
+    }
+}
+
+test "a module can be in the root file, and its places are places in that file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/spec")?
+        let text = "---- MODULE Root ----\nEXTENDS Helper\n====\n---- MODULE Helper ----\nOp == 1\n====\n"
+        std.sys.write_text("/spec/Root.tla", text)?
+        let spec = load("/spec/Root.tla", [])?
+        let place = spec.definitions[definition_named(spec, "Op")?.index.to_u64()].place
+        assert spec.files[place.file.index.to_u64()].path == "/spec/Root.tla"
+        assert place.line == 5 && place.column == 1
+    }
+}
+
+test "an error names the file, the place and the mistake" {
+    provide { std.sys.MemFs } {
+        assert refusal([("Root", "EXTENDS A"), ("A", "EXTENDS B"), ("B", "EXTENDS Root")])?
+            == "B.tla:2:9: modules depend on each other: Root -> A -> B -> Root"
+        assert refusal([("Root", "EXTENDS Root")])? == "Root.tla:2:9: modules depend on each other: Root -> Root"
+        assert refusal([("Root", "I == INSTANCE Gone")])? == "Root.tla:2:15: cannot find module `Gone`"
+        assert refusal([("Root", "F(x) == x\nA == F(1, 2)")])? == "Root.tla:3:6: `F` takes 1 argument, not 2"
+        assert refusal([("Root", "A == /\\ TRUE\n     /\\ foo")])? == "Root.tla:3:9: `foo` is not defined"
+        assert refusal([("Root", "A == (1")])?.starts_with("Root.tla:3:1: expected")
+        assert refusal([("Root", "INSTANCE A"), ("A", "B == C")])? == "A.tla:2:6: `C` is not defined"
+    }
+}
+
+test "a missing root and a root with another name are errors too" {
+    provide { std.sys.MemFs } {
+        let missing = try load("/spec/Root.tla", [])
+        assert missing is .Err(gone) && "$gone" == "/spec/Root.tla: cannot find module `Root`"
+        std.sys.Fs.make_dir_all("/spec")?
+        std.sys.write_text("/spec/Root.tla", "---- MODULE Other ----\n====\n")?
+        let .Err(error) = try load("/spec/Root.tla", []) else {
+            assert false
+            return
+        }
+        assert error.kind.sany_code() == .Some(4221)
+        assert "$error" == "/spec/Root.tla:1:13: the file must hold module `Root`, but it holds `Other`"
+    }
+}
+
+test "a theorem says that nothing checked its proof" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([("Root", "THEOREM TRUE\nTHEOREM T == FALSE\n<1>1. nonsense\n<1> QED")])?
+        let proofs = [theorem.has_unchecked_proof for theorem in spec.theorems]
+        assert proofs == [false, true]
+    }
+}
+
+test "find sees the names of a module, an outer module and the language" {
+    provide { std.sys.MemFs } {
+        let spec = resolve_modules([
+            ("Root", "EXTENDS Naturals\nVARIABLE x\nLOCAL Own == x\n---- MODULE Inner ----\nIn == x\n===="),
+        ])?
+        assert spec.find(spec.root, "x") is .Some(.Variable(_))
+        assert spec.find(spec.root, "Own") is .Some(.Definition(_))
+        assert spec.find(spec.root, "\\leq") is .Some(.Definition(_))
+        assert spec.find(spec.root, "TRUE") == .Some(.Builtin(.True))
+        assert spec.find(spec.root, "In").is_none()
+        let inner = spec.modules[spec.root.index.to_u64()].scope.modules.lookup("Inner")
+        assert inner is .Some(id) && spec.find(id, "In").is_some() && spec.find(id, "x").is_some()
+    }
+}

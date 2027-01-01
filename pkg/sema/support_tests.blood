@@ -1,0 +1,38 @@
+namespace sema
+
+/// Puts modules in a folder and gives the path of the first one. Each text is the body of a module.
+fn write_modules(modules: [(str, str)]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/spec")?
+    for (name, body) in modules {
+        std.sys.write_text("/spec/$name.tla", "---- MODULE $name ----\n$body\n====\n")?
+    }
+    "/spec/${modules[0].0}.tla"
+}
+
+fn resolve_modules(modules: [(str, str)]) -> Spec needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    load(write_modules(modules)?, [])?
+}
+
+/// The message of the error that the modules give, without the folder.
+fn refusal(modules: [(str, str)]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    match try load(write_modules(modules)?, []) {
+        .Ok(_) => "accepted"
+        .Err(error) => "$error".replace("/spec/", "")
+    }
+}
+
+fn definition_named(spec: Spec, name: str) -> Definition.Id fails { NotFound } {
+    let .Some(.Definition(id)) = spec.find(spec.root, name) else { fail NotFound {} }
+    id
+}
+
+fn printed(spec: Spec, name: str) -> str fails { NotFound } { spec.print(definition_named(spec, name)?) }
+
+/// The folder of this package, from the root of the repository or from the package itself.
+fn package_folder() -> str needs { std.sys.Fs } fails { NotFound } {
+    for folder in [".", "pkg/sema"] {
+        let corpus = std.path.join(folder, "corpus/error_corpus")
+        if std.sys.Fs.exists(corpus) catch { std.sys.IoError { .. } => false } { return folder.clone() }
+    }
+    fail NotFound {}
+}

@@ -1,0 +1,149 @@
+namespace sema
+
+fn repeated(text: str, count: u64) -> str {
+    let all = std.bytes.Bytes.new()
+    for _ in 0..count { all.push_str(text) }
+    all.to_str() ?? ""
+}
+
+test "the highest expression that the parser accepts is resolved and copied" {
+    provide { std.sys.MemFs } {
+        let deep = "${repeated("<<", 490)}u${repeated(">>", 490)}"
+        let long = "u${repeated(" + 1", 990)}"
+        let spec = resolve_modules([
+            ("Root", "EXTENDS Naturals\nVARIABLE x\nI(k) == INSTANCE M WITH u <- x + k"),
+            ("M", "EXTENDS Naturals\nVARIABLE u\nDeep == ENABLED ($deep = 1)\nLong == ENABLED ($long = 1)"),
+        ])?
+        assert printed(spec, "I!Long")?.count("+") == 991
+        assert printed(spec, "I!Deep")?.count("<<") == 490
+    }
+}
+
+/// What comes before and after the innermost `u'` in each level of a construct.
+const SHAPES: [(str, str); 18] = [
+    ("F(", ")")
+    ("G(LAMBDA a : a, ", ")")
+    ("{", "}")
+    ("IF TRUE THEN ", " ELSE v")
+    ("CASE TRUE -> ", "")
+    ("LET b == 1 IN ", "")
+    ("\\E c \\in {v} : ", "")
+    ("\\A d : ", "")
+    ("CHOOSE e \\in {v} : ", "")
+    ("[g \\in {v} |-> ", "]")
+    ("[h |-> ", "]")
+    ("[v EXCEPT ![", "] = @]")
+    ("v[", "]")
+    ("[", "]_v")
+    ("WF_v(", ")")
+    ("lab :: ", "")
+    ("ENABLED (", ")")
+    ("Q(1)!(", ")")
+]
+
+/// Binders and labels cannot reuse a name, so those get a number in every level.
+fn nested_shape(open: str, close: str, count: u64) -> str {
+    let text = std.bytes.Bytes.new()
+    for i in 0..count {
+        let level = open.clone()
+        for name in ["b", "c", "d", "e", "g"] {
+            level = level.replace(" $name ", " $name$i ").replace("[$name ", "[$name$i ")
+        }
+        text.push_str(level.replace("lab", "lab$i"))
+    }
+    text.push_str("u'")
+    for _ in 0..count { text.push_str(close) }
+    text.to_str() ?? ""
+}
+
+@timeout(ms: 120000)
+test "no construct overflows the stack at the nesting limit" {
+    provide { std.sys.MemFs } {
+        for (open, close) in SHAPES {
+            let accepted = false
+            // Every `WF_` in another one doubles the copies, so only a few fit.
+            for count in [490u64, 330, 240, 160, 8] {
+                let body = nested_shape(open, close, count)
+                let message = refusal([
+                    ("Root", "VARIABLE x\nI(k) == INSTANCE M WITH u <- x, v <- x"),
+                    ("M", "VARIABLES u, v\nF(a) == a\nG(H(_), a) == H(a)\nQ(a) == \\A q : a = q\nOp == ENABLED ($body)\nAll == Op!1"),
+                ])?
+                if message == "accepted" {
+                    accepted = true
+                    break
+                }
+                let is_limit = message.contains("nested too deeply") || message.contains("too large")
+                if !is_limit { dbg("$open: $message") }
+                assert is_limit
+            }
+            if !accepted { dbg("$open: never accepted") }
+            assert accepted
+        }
+    }
+}
+
+test "a copy that would be too high is an error" {
+    provide { std.sys.MemFs } {
+        let plus = repeated(" + 1", 600)
+        let text = refusal([
+            ("Root", "EXTENDS Naturals\nVARIABLE x\nINSTANCE A WITH u <- x$plus"),
+            ("A", "EXTENDS Naturals\nVARIABLE u\nINSTANCE B WITH v <- u$plus"),
+            ("B", "EXTENDS Naturals\nVARIABLE v\nOp == v$plus"),
+        ])?
+        assert text.ends_with("the specification is nested too deeply here")
+    }
+}
+
+fn nested_lets(count: u64) -> str {
+    let text = "A == "
+    for i in 0..count { text.push("LET a$i == ") }
+    text.push("1${repeated(" IN 1", count)}")
+    text
+}
+
+test "definitions inside each other's LET have SANY's limit" {
+    provide { std.sys.MemFs } {
+        assert refusal([("Root", nested_lets(99))])? == "accepted"
+        assert refusal([("Root", nested_lets(100))])?.ends_with("the specification is nested too deeply here")
+    }
+}
+
+/// Each module has two instances of the next one, so the copies double 40 times.
+test "a small specification that asks for too many copies is an error" {
+    provide { std.sys.MemFs } {
+        let modules: Vec<(str, str)> = []
+        for i in 0..40 {
+            let next = "M${i + 1}"
+            modules.push(("M$i", "VARIABLE v\nI == INSTANCE $next\nJ == INSTANCE $next"))
+        }
+        modules.push(("M40", "VARIABLE v\nOp == <<v, v, v, v>>"))
+        assert refusal(modules)?.ends_with("the specification is too large")
+    }
+}
+
+test "values that double in every definition are an error and not a crash" {
+    provide { std.sys.MemFs } {
+        let text = std.bytes.Bytes.new()
+        text.push_str("VARIABLES u, v\nP0(p) == p' = 1\n")
+        for i in 1..40 { text.push_str("P$i(p) == P${i - 1}(p) /\\ P${i - 1}(p)\n") }
+        text.push_str("Op == ENABLED P39(u)")
+        let message = refusal([
+            ("Root", "VARIABLE x\nINSTANCE M WITH u <- x, v <- x"), ("M", text.to_str()?),
+        ])?
+        assert message.ends_with("the specification is too large")
+    }
+}
+
+test "long chains of definitions and modules need no deep recursion" {
+    provide { std.sys.MemFs } {
+        let text = std.bytes.Bytes.new()
+        text.push_str("VARIABLE u\nA0 == u\n")
+        for i in 1..20000 { text.push_str("A$i == A${i - 1}\n") }
+        let spec = resolve_modules([("Root", "VARIABLE x\nI == INSTANCE M WITH u <- {x}"), ("M", text.to_str()?)])?
+        assert printed(spec, "I!A19999")? == "I!A19999 == I!A19998"
+        let modules: Vec<(str, str)> = []
+        for i in 0..400 { modules.push(("M$i", "EXTENDS M${i + 1}")) }
+        modules.push(("M400", "Last == 1"))
+        assert printed(resolve_modules(modules)?, "Last")? == "Last == 1"
+    }
+}

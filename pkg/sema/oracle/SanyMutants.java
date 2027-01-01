@@ -94,7 +94,8 @@ class SanyMutants {
       int length = Integer.parseInt(header[4]);
       String body = new String(bytes, end + 1, length, StandardCharsets.UTF_8);
       at = end + 1 + length;
-      if (!header[1].equals("ok") || length > MAX_REFERENCES) continue;
+      // We refuse the modules in differences/ on purpose, before any edit of them could matter.
+      if (!header[1].equals("ok") || length > MAX_REFERENCES || header[0].startsWith("differences/")) continue;
       List<Path> libraries = Stream.of(header[3].split(":")).map(Path::of).toList();
       Path root = Path.of(header[2]);
       List<Path> files = filesOf(root, libraries, body);

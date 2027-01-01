@@ -1,0 +1,36 @@
+namespace sema
+
+/// The quirks that show a deliberate difference from SANY. See `known_difference`.
+const PINNED: [str; 4] = [
+    "differences/RootLabelWithPath.tla"
+    "differences/RootOperatorParameterForVariable.tla"
+    "differences/RootRecursive.tla"
+    "differences/RootSelectorOfAnUnfinishedFunction.tla"
+]
+
+@timeout(ms: 60000)
+test "the recorded corpus has SANY's verdicts and references" {
+    provide { std.sys.Host } {
+        let folder = package_folder()?
+        compare_cases(std.path.join(folder, "corpus/corpus.cases"), folder, 0, 1, [], false)?
+    }
+}
+
+@timeout(ms: 60000)
+test "the recorded quirks have SANY's verdicts and references" {
+    provide { std.sys.Host } {
+        let folder = package_folder()?
+        compare_cases(std.path.join(folder, "corpus/quirks.cases"), folder, 0, 1, PINNED, false)?
+    }
+}
+
+test "the bundled modules are the ones in the folder" {
+    provide { std.sys.Host } {
+        let folder = std.path.join(package_folder()?, "modules")
+        let files = [entry.name.clone() for entry in std.sys.Fs.list(folder)? if entry.name.ends_with(".tla")]
+        assert files.len() == BUNDLED.len()
+        for (name, text) in BUNDLED {
+            assert std.sys.Fs.read_text(std.path.join(folder, "$name.tla"))? == text
+        }
+    }
+}

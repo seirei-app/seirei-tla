@@ -1,0 +1,207 @@
+namespace sema
+
+/// Finds what an evaluator could trip over in a resolved specification: a local that nothing around it
+/// binds, a local that two binders share, a `LET` definition that is not in scope, a call with the wrong number of arguments, or a
+/// constant or variable that an `INSTANCE` should have replaced.
+fn defect(spec: Spec) -> Option<str> {
+    let w = Walker { bound: Set.new(), scopes: Map.new(), in_let: Set.new(), symbols: Map.new(), found: .None }
+    let in_lets: Set<Definition.Id> = Set.new()
+    for expr in spec.exprs {
+        if expr is .Let { definitions, .. } {
+            for id in spec.definition_lists.items(definitions) { in_lets.insert(id) }
+        }
+    }
+    let roots: Set<Definition.Id> = Set.new()
+    for module in spec.modules {
+        for id in module.definitions { roots.insert(id) }
+        module.scope.names.for_each { _, entry =>
+            if entry.named is .Symbol(.Definition(id)) { let _ = roots.insert(id) }
+        }
+    }
+    // A module lists the definitions of its own `INSTANCE`s, also those that live in a `LET`.
+    let pending = [id for id in roots.items() if !in_lets.contains(id)]
+    let seen: Set<Definition.Id> = Set.new()
+    while (try pending.pop()).ok() is .Some(id) {
+        if !seen.insert(id) { continue }
+        w.symbols.insert(id, [])
+        walk_definition(spec, mut w, id, id)
+        if w.found is .Some(text) { return .Some("${spec.name(.Definition(id))}: $text") }
+        for symbol in w.symbols.lookup(id) ?? [] {
+            if symbol is .Definition(used) { pending.push(used) }
+        }
+    }
+    for module in spec.modules {
+        let text = foreign_symbol(spec, w, module)
+        if text.is_some() { return text }
+    }
+    .None
+}
+
+struct Walker {
+    bound: Set<Local.Id>
+    /// The expression in which each local is bound. A definition that an instance only renames has the
+    /// body and the parameters of its original.
+    scopes: Map<Local.Id, Expr.Id>
+    in_let: Set<Definition.Id>
+    symbols: Map<Definition.Id, Vec<Symbol>>
+    found: Option<str>
+}
+
+fn report(mut w: Walker, text: str) {
+    if w.found.is_none() { w.found = .Some(text.clone()) }
+}
+
+fn walk_definition(spec: Spec, mut w: Walker, id: Definition.Id, home: Definition.Id) {
+    let definition = spec.definitions[id.index.to_u64()]
+    match definition.body {
+        .Expr(body) => {
+            bind_all(spec, mut w, definition.parameters, body)
+            if body.index.to_u64() >= spec.exprs.len() {
+                report(mut w, "no body")
+                return
+            }
+            walk(spec, mut w, body, home)
+        }
+        .Sequent(body) => walk_sequent(spec, mut w, body, home)
+    }
+}
+
+fn walk_sequent(spec: Spec, mut w: Walker, id: Sequent.Id, home: Definition.Id) {
+    let sequent = spec.sequents[id.index.to_u64()]
+    for premise in spec.premises.items(sequent.premises) {
+        match premise {
+            .Expr(part) => walk(spec, mut w, part, home)
+            .Sequent(part) => walk_sequent(spec, mut w, part, home)
+            .New { local, domain } => {
+                if domain is .Some(part) { walk(spec, mut w, part, home) }
+                bind_one(spec, mut w, local, sequent.goal)
+            }
+        }
+    }
+    walk(spec, mut w, sequent.goal, home)
+}
+
+fn bind_all(spec: Spec, mut w: Walker, names: syntax.List<Local.Id>, scope: Expr.Id) {
+    for id in spec.local_lists.items(names) { bind_one(spec, mut w, id, scope) }
+}
+
+fn bind_one(spec: Spec, mut w: Walker, id: Local.Id, scope: Expr.Id) {
+    if w.scopes.lookup(id) is .Some(other) && other != scope {
+        report(mut w, "two binders share the local ${spec.name(.Local(id))}")
+    }
+    w.scopes.insert(id, scope)
+    let _ = w.bound.insert(id)
+}
+
+fn release(spec: Spec, mut w: Walker, names: syntax.List<Local.Id>) {
+    for id in spec.local_lists.items(names) { w.bound.remove(id) }
+}
+
+fn use_symbol(spec: Spec, mut w: Walker, symbol: Symbol, home: Definition.Id) {
+    match symbol {
+        .Local(id) => {
+            if !w.bound.contains(id) { report(mut w, "the local ${spec.name(symbol)} is not bound") }
+        }
+        .Definition(id) => {
+            if !w.in_let.contains(id) { w.symbols.push_entry(home, symbol) }
+        }
+        .Constant(_) | .Variable(_) => w.symbols.push_entry(home, symbol)
+        .Builtin(_) => {}
+    }
+}
+
+fn walk(spec: Spec, mut w: Walker, id: Expr.Id, home: Definition.Id) {
+    let expr = spec.exprs[id.index.to_u64()]
+    let names: Vec<syntax.List<Local.Id>> = []
+    match expr {
+        .Apply { operator, arguments } => {
+            use_symbol(spec, mut w, operator, home)
+            if spec.arity(operator) != arguments.count { report(mut w, "${spec.name(operator)} has the wrong arity") }
+            for argument in spec.arguments.items(arguments) {
+                match argument {
+                    .Expr(part) => walk(spec, mut w, part, home)
+                    .Operator(symbol) => use_symbol(spec, mut w, symbol, home)
+                    .Lambda { parameters, body } => {
+                        bind_all(spec, mut w, parameters, body)
+                        walk(spec, mut w, body, home)
+                        release(spec, mut w, parameters)
+                    }
+                }
+            }
+            return
+        }
+        .Let { definitions, body } => {
+            let list = spec.definition_lists.items(definitions)
+            for definition in list { w.in_let.insert(definition) }
+            for definition in list {
+                walk_definition(spec, mut w, definition, home)
+                release(spec, mut w, spec.definitions[definition.index.to_u64()].parameters)
+            }
+            walk(spec, mut w, body, home)
+            for definition in list { w.in_let.remove(definition) }
+            return
+        }
+        .Except { function, updates } => {
+            walk(spec, mut w, function, home)
+            for update in spec.updates.items(updates) {
+                for step in spec.update_steps.items(update.path) {
+                    if step is .Index(indexes) {
+                        for part in spec.expr_lists.items(indexes) { walk(spec, mut w, part, home) }
+                    }
+                }
+                bind_one(spec, mut w, update.at, update.value)
+                walk(spec, mut w, update.value, home)
+                w.bound.remove(update.at)
+            }
+            return
+        }
+        .SetFilter { bound, .. } => names.push(names_of(bound.binder))
+        .SetMap { bounds, .. } | .Quantified { bounds, .. } => {
+            for bound in spec.bounds.items(bounds) { names.push(names_of(bound.binder)) }
+        }
+        .Function { recursive, bounds, body } => {
+            for bound in spec.bounds.items(bounds) { names.push(names_of(bound.binder)) }
+            if recursive is .Some(itself) { bind_one(spec, mut w, itself, body) }
+        }
+        .Unbounded { names: list, .. } | .Temporal { names: list, .. } => names.push(list)
+        .Choose { binder, .. } => names.push(names_of(binder))
+        _ => {}
+    }
+    let parts = children(spec, expr)
+    // The body comes last, and only it sees the names.
+    for i in 0..parts.len() {
+        if i + 1 == parts.len() {
+            for list in names { bind_all(spec, mut w, list, parts[i]) }
+        }
+        walk(spec, mut w, parts[i], home)
+    }
+    for list in names { release(spec, mut w, list) }
+}
+
+/// A constant or a variable that the definitions of a module reach, and that the module cannot name.
+fn foreign_symbol(spec: Spec, w: Walker, module: Module) -> Option<str> {
+    let own: Set<Symbol> = Set.new()
+    let at: Option<Module> = .Some(module.clone())
+    while at is .Some(one) {
+        for id in one.constants { own.insert(.Constant(id)) }
+        for id in one.variables { own.insert(.Variable(id)) }
+        at = if one.outer is .Some(outer) { .Some(spec.modules[outer.index.to_u64()].clone()) } else { .None }
+    }
+    let pending: Vec<Definition.Id> = []
+    module.scope.names.for_each { _, entry =>
+        if entry.named is .Symbol(.Definition(id)) { pending.push(id) }
+    }
+    let seen: Set<Definition.Id> = Set.new()
+    while (try pending.pop()).ok() is .Some(id) {
+        if !seen.insert(id) { continue }
+        for symbol in w.symbols.lookup(id) ?? [] {
+            if symbol is .Definition(used) { pending.push(used) }
+            let is_shadow = symbol is .Variable(variable)
+                && spec.variables[variable.index.to_u64()].owner is .Shadow(_)
+            if (symbol is .Constant(_) | .Variable(_)) && !is_shadow && !own.contains(symbol) {
+                return .Some("${spec.name(.Definition(id))} in ${module.name} mentions ${spec.name(symbol)}")
+            }
+        }
+    }
+    .None
+}

@@ -1,0 +1,787 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/semantic/Generator.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace sema
+
+/// The most `LET`s inside each other's definitions. SANY has the same limit.
+pub const MAX_LET_DEPTH: u64 = 99
+
+/// Reads the module in the file `root` and every module that it needs, and resolves every name.
+///
+/// It looks for a module in the folder of `root`, then in the folders of `library` in their order, then
+/// among the modules that come with SANY, and at last in `root` itself. It accepts and refuses what
+/// SANY 1.8.0 does. The package README lists every difference.
+pub fn load(root: str, library: [str]) -> Spec needs { std.sys.Fs } fails { Error } {
+    let loaded = load_files(root, library)?
+    let b = new_builder(loaded.files)
+    let finished: Map<str, Module.Id> = Map.new()
+    for index in loaded.order {
+        let file = loaded.files[index]
+        let end = file.ast.locations.modules[file.ast.root.index.to_u64()].span.end
+        let tokens = match try syntax.lex(file.source[..end]) {
+            .Ok(lexed) => lexed.tokens
+            .Err(_) => []
+        }
+        let r = Resolver {
+            b, file: File.Id { index: index.to_u32() }, source: file.source.clone(), tokens
+            module: Module.Id { index: 0 }, scopes: [], finished, let_level: 0, open_recursions: [0], recursions: [], labels: [], ats: []
+            sequents: [], recursive_functions: Set.new()
+        }
+        let id = resolve_module(file.ast, mut r, file.ast.root, .None)?
+        b = r.b
+        finished = r.finished
+        finished.insert(file.name.clone(), id)
+        if index == 0 { b.spec.root = id }
+    }
+    if b.postponed is .Some(error) { fail error }
+    b.spec.files = loaded.files
+    b.spec
+}
+
+/// The body of a definition whose text has not been read yet.
+const PENDING: Body = .Expr(Expr.Id { index: 0xffff_ffff })
+
+priv fn resolve_module(ast: syntax.Ast, mut r: Resolver, id: syntax.Module.Id, outer: Option<Module.Id>)
+    -> Module.Id fails { Error }
+{
+    let syntax_module = ast.nodes.modules[id.index.to_u64()]
+    let module = Module.Id { index: r.b.spec.modules.len().to_u32() }
+    let name = identifier(ast, syntax_module.name)
+    let place = place_at(r, name_location(ast, syntax_module.name))
+    r.b.spec.modules.push(Module {
+        name, place, outer, extends: [], constants: [], variables: [], assumptions: [], theorems: []
+        definitions: [], instances: [], scope: new_scope()
+    })
+    r.module = module
+    push_scope(mut r)
+    for extended in ast.nodes.name_lists.items(syntax_module.extends) {
+        let location = name_location(ast, extended)
+        let found = find_module(r, identifier(ast, extended), location)?
+        extend_with(mut r, found, location)?
+    }
+    for unit in syntax_module.units.start..syntax_module.units.start + syntax_module.units.count {
+        let location = ast.locations.units[unit.to_u64()]
+        resolve_unit(ast, mut r, ast.nodes.units[unit.to_u64()], location)?
+    }
+    refuse_open_recursion(r)?
+    r.b.spec.modules[module.index.to_u64()].scope = pop_scope(mut r)
+    module
+}
+
+priv fn find_module(r: Resolver, name: str, location: syntax.Location) -> Module.Id fails { Error } {
+    let .Some(id) = look_up_module(r, name) else {
+        // `load_files` found a module for every name, so this is an inner one.
+        fail refuse(r, .ModuleNotYetDefined { name: name.clone() }, location)
+    }
+    id
+}
+
+priv fn resolve_unit(ast: syntax.Ast, mut r: Resolver, unit: syntax.Unit, location: syntax.Location)
+    fails { Error }
+{
+    let current = r.module.index.to_u64()
+    let in_definitions = unit is .Definition(_) | .Instance { .. } | .Recursive(_)
+    if !in_definitions && has_open_recursion(r) { fail refuse(r, .InsideRecursiveSection, location) }
+    match unit {
+        .Constants(declarations) => {
+            for declaration in ast.nodes.declarations.items(declarations) {
+                let name = identifier(ast, declaration.name)
+                let at = name_location(ast, declaration.name)
+                if !admits(r, name, .Constant, declaration.arity, at)? { continue }
+                let id = Constant.Id { index: r.b.spec.constants.len().to_u32() }
+                let text = intern(mut r.b, name)
+                let place = place_at(r, at)
+                r.b.spec.constants.push(Constant { name: text, arity: declaration.arity, module: r.module, place })
+                r.b.spec.modules[current].constants.push(id)
+                bind(mut r, name, .Symbol(.Constant(id)), false)
+            }
+        }
+        .Variables(names) => {
+            for variable in ast.nodes.name_lists.items(names) {
+                let name = identifier(ast, variable)
+                let at = name_location(ast, variable)
+                if !admits(r, name, .Variable, 0, at)? { continue }
+                let id = Variable.Id { index: r.b.spec.variables.len().to_u32() }
+                let text = intern(mut r.b, name)
+                let place = place_at(r, at)
+                r.b.spec.variables.push(Variable { name: text, owner: .Module(r.module), place })
+                r.b.spec.modules[current].variables.push(id)
+                bind(mut r, name, .Symbol(.Variable(id)), false)
+            }
+        }
+        .Recursive(declarations) => declare_recursive(ast, mut r, declarations)?
+        .Definition(id) => {
+            let made = resolve_definition(ast, mut r, id)?
+            r.b.spec.modules[current].definitions.append_copy(made)
+        }
+        .Instance { local, instance } => {
+            let made = resolve_open_instance(ast, mut r, instance, local, location)?
+            r.b.spec.modules[current].definitions.append_copy(made)
+        }
+        .Assumption { name, body } => resolve_assumption(ast, mut r, name, body, location)?
+        .Theorem { name, assertion, proof } => {
+            resolve_theorem(ast, mut r, name, assertion, proof.is_some(), location)?
+        }
+        .Module(inner) => {
+            let id = resolve_module(ast, mut r, inner, .Some(r.module))?
+            r.module = Module.Id { index: current.to_u32() }
+            let name = module_of(r.b, id).name.clone()
+            let header = ast.nodes.modules[inner.index.to_u64()].name
+            if look_up_module(r, name).is_some() {
+                fail refuse(r, .ModuleRedefined { name }, name_location(ast, header))
+            }
+            let last = r.scopes.len() - 1
+            r.scopes[last].modules.insert(name, id)
+        }
+        // They only tell a proof which facts to use, and nothing here checks proofs.
+        .Use(_) | .Hide(_) => {}
+    }
+}
+
+priv fn has_open_recursion(r: Resolver) -> bool { std.slice.any(r.open_recursions, { count => count > 0 }) }
+
+/// SANY only looks when the count of its `LET` level says that something is missing.
+priv fn refuse_open_recursion(r: Resolver) fails { Error } {
+    if r.open_recursions[r.let_level] == 0 { return }
+    for recursion in r.recursions {
+        if recursion.let_level == r.let_level && !recursion.is_defined {
+            let definition = definition_of(r.b.spec, recursion.definition)
+            let name = r.b.spec.text(definition.name)
+            fail refuse(r, .RecursiveWithoutDefinition { name }, definition.place.location())
+        }
+    }
+}
+
+priv fn declare_recursive(ast: syntax.Ast, mut r: Resolver, declarations: syntax.List<syntax.Declaration>)
+    fails { Error }
+{
+    for declaration in ast.nodes.declarations.items(declarations) {
+        let name = identifier(ast, declaration.name)
+        let location = name_location(ast, declaration.name)
+        let place = place_at(r, location)
+        r.open_recursions[r.let_level] += 1
+        let is_new = admits(r, name, .Operator, declaration.arity, location)?
+        let parameters: Vec<Local.Id> = []
+        let unnamed = intern(mut r.b, "_")
+        for _ in 0..declaration.arity {
+            parameters.push(add_local(mut r.b, Local { name: unnamed, arity: 0, kind: .Parameter, place }))
+        }
+        let id = add_definition(mut r.b, Definition {
+            name: intern(mut r.b, name), kind: .Operator, module: r.module
+            parameters: store(mut r.b.spec.local_lists, parameters), body: PENDING, local: false, recursive: true
+            place, origin: .None
+        })
+        if is_new { bind(mut r, name, .Symbol(.Definition(id)), false) }
+        r.recursions.push(Recursion { definition: id, let_level: r.let_level, is_defined: false })
+    }
+}
+
+/// The index in `recursions` when `name` is declared by `RECURSIVE` and waits for this definition.
+priv fn take_declaration(r: Resolver, name: str, location: syntax.Location) -> Option<u64> fails { Error } {
+    let .Some(named) = look_up(r, name) else { return .None }
+    if named is .Symbol(.Definition(id)) && open_recursion_of(r, id) is .Some(index) {
+        if r.recursions[index].let_level != r.let_level {
+            fail refuse(r, .RecursiveInOtherLet { name: name.clone() }, location)
+        }
+        return .Some(index)
+    }
+    fail refuse(r, .Redefined { name: name.clone() }, location)
+}
+
+priv fn open_recursion_of(r: Resolver, id: Definition.Id) -> Option<u64> {
+    for i in 0..r.recursions.len() {
+        if r.recursions[i].definition == id && !r.recursions[i].is_defined { return .Some(i) }
+    }
+    .None
+}
+
+priv fn close_recursion(mut r: Resolver, index: u64) {
+    r.recursions[index].is_defined = true
+    r.open_recursions[r.let_level] -= 1
+}
+
+/// Every definition that one statement makes: one, or those of an `INSTANCE`.
+priv fn resolve_definition(ast: syntax.Ast, mut r: Resolver, id: syntax.Definition.Id) -> Vec<Definition.Id>
+    fails { Error }
+{
+    let definition = ast.nodes.definitions[id.index.to_u64()]
+    let location = ast.locations.definitions[id.index.to_u64()]
+    match definition.kind {
+        .Operator { name, parameters, body } => {
+            [resolve_operator(ast, mut r, name, parameters, body, definition.local, location)?]
+        }
+        .Function { name, bounds, body } => {
+            [resolve_function(ast, mut r, name, bounds, body, definition.local, location)?]
+        }
+        .Instance { name, parameters, instance } => {
+            resolve_named_instance(ast, mut r, name, parameters, instance, definition.local, location)?
+        }
+    }
+}
+
+priv fn declare_local(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    name: syntax.Name.Id,
+    arity: u32,
+    kind: Local.Kind,
+) -> Local.Id fails { Error } {
+    let text = identifier(ast, name)
+    let location = name_location(ast, name)
+    let class: SymbolClass = if kind is .New(level) { .New(level) } else { .Parameter }
+    let is_new = admits(r, text, class, arity, location)?
+    let place = place_at(r, location)
+    let id = add_local(mut r.b, Local { name: intern(mut r.b, text), arity, kind, place })
+    if is_new { bind(mut r, text, .Symbol(.Local(id)), true) }
+    id
+}
+
+priv fn declare_parameters(ast: syntax.Ast, mut r: Resolver, declarations: syntax.List<syntax.Declaration>)
+    -> Vec<Local.Id> fails { Error }
+{
+    let parameters: Vec<Local.Id> = []
+    for declaration in ast.nodes.declarations.items(declarations) {
+        parameters.push(declare_local(ast, mut r, declaration.name, declaration.arity, .Parameter)?)
+    }
+    parameters
+}
+
+priv fn declare_names(ast: syntax.Ast, mut r: Resolver, names: syntax.List<syntax.Name.Id>, kind: Local.Kind)
+    -> Vec<Local.Id> fails { Error }
+{
+    let locals: Vec<Local.Id> = []
+    for name in ast.nodes.name_lists.items(names) { locals.push(declare_local(ast, mut r, name, 0, kind)?) }
+    locals
+}
+
+priv fn resolve_operator(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    name: syntax.Name.Id,
+    declarations: syntax.List<syntax.Declaration>,
+    body: syntax.Expr.Id,
+    local: bool,
+    location: syntax.Location,
+) -> Definition.Id fails { Error } {
+    let text = identifier(ast, name)
+    push_scope(mut r)
+    let parameters = declare_parameters(ast, mut r, declarations)?
+    let declared = take_declaration(r, text, location)?
+    let list = store(mut r.b.spec.local_lists, parameters)
+    if declared is .Some(index) {
+        let id = r.recursions[index].definition
+        // SANY looks at the arity of the last parameter only.
+        let fits = definition_of(r.b.spec, id).parameters.count == list.count
+            && (parameters.len() == 0 || local_of(r.b, parameters[parameters.len() - 1]).arity == 0)
+        if !fits { fail refuse(r, .RecursiveArity { name: text }, location) }
+        r.b.spec.definitions[id.index.to_u64()].parameters = list
+        r.b.spec.definitions[id.index.to_u64()].place = place_at(r, name_location(ast, name))
+    }
+    open_labels(mut r)
+    let expr = resolve_expr(ast, mut r, body)?
+    close_labels(mut r)
+    pop_scope(mut r)
+    if declared is .Some(index) {
+        let id = r.recursions[index].definition
+        r.b.spec.definitions[id.index.to_u64()].body = .Expr(expr)
+        close_recursion(mut r, index)
+        return id
+    }
+    define(ast, mut r, name, .Operator, list, .Expr(expr), local)?
+}
+
+priv fn define(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    name: syntax.Name.Id,
+    kind: Definition.Kind,
+    parameters: syntax.List<Local.Id>,
+    body: Body,
+    local: bool,
+) -> Definition.Id fails { Error } {
+    let text = identifier(ast, name)
+    let location = name_location(ast, name)
+    let class: SymbolClass = if kind == .Operator { .Operator } else { .Fact }
+    let is_new = admits(r, text, class, parameters.count, location)?
+    let place = place_at(r, location)
+    let id = add_definition(mut r.b, Definition {
+        name: intern(mut r.b, text), kind, module: r.module, parameters, body, local, recursive: false, place
+        origin: .None
+    })
+    if is_new { bind(mut r, text, .Symbol(.Definition(id)), local) }
+    id
+}
+
+/// The bounds of a function, a quantifier or the like. The domains do not see the names.
+priv fn resolve_bounds(ast: syntax.Ast, mut r: Resolver, bounds: syntax.List<syntax.Bound>)
+    -> (syntax.List<Bound>, Vec<Local.Id>) fails { Error }
+{
+    let domains: Vec<Expr.Id> = []
+    for bound in ast.nodes.bounds.items(bounds) { domains.push(resolve_expr(ast, mut r, bound.domain)?) }
+    let all: Vec<Local.Id> = []
+    let found: Vec<Bound> = []
+    for bound in ast.nodes.bounds.items(bounds) {
+        let binder = resolve_binder(ast, mut r, bound.binder, mut all)?
+        found.push(Bound { binder, domain: domains[found.len()] })
+    }
+    (store(mut r.b.spec.bounds, found), all)
+}
+
+priv fn resolve_binder(ast: syntax.Ast, mut r: Resolver, binder: syntax.Binder, mut all: Vec<Local.Id>) -> Binder
+    fails { Error }
+{
+    match binder {
+        .Names(names) => {
+            let locals = declare_names(ast, mut r, names, .Bound)?
+            all.append_copy(locals)
+            .Names(store(mut r.b.spec.local_lists, locals))
+        }
+        .Tuple(names) => {
+            let locals = declare_names(ast, mut r, names, .Bound)?
+            all.append_copy(locals)
+            .Tuple(store(mut r.b.spec.local_lists, locals))
+        }
+    }
+}
+
+priv fn resolve_function(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    name: syntax.Name.Id,
+    bounds: syntax.List<syntax.Bound>,
+    body: syntax.Expr.Id,
+    local: bool,
+    location: syntax.Location,
+) -> Definition.Id fails { Error } {
+    let text = identifier(ast, name)
+    push_scope(mut r)
+    let (list, bound) = resolve_bounds(ast, mut r, bounds)?
+    let declared = take_declaration(r, text, location)?
+    let itself: Option<Local.Id> = .None
+    if declared.is_none() { itself = .Some(declare_local(ast, mut r, name, 0, .Function)?) }
+    let scope = pop_scope(mut r)
+    let id = if declared is .Some(index) {
+        let id = r.recursions[index].definition
+        if definition_of(r.b.spec, id).parameters.count > 0 {
+            fail refuse(r, .RecursiveArity { name: text }, location)
+        }
+        close_recursion(mut r, index)
+        let hole = add_expr(mut r.b, .Tuple(syntax.List { start: 0, count: 0 }), place_at(r, location))?
+        r.b.holes.insert(hole.index)
+        let unfinished: Expr = .Function { recursive: .None, bounds: list, body: hole }
+        let start = add_expr(mut r.b, unfinished, place_at(r, location))?
+        r.b.spec.definitions[id.index.to_u64()].body = .Expr(start)
+        r.b.spec.definitions[id.index.to_u64()].place = place_at(r, name_location(ast, name))
+        id
+    } else {
+        define(ast, mut r, name, .Operator, syntax.List { start: 0, count: 0 }, PENDING, local)?
+    }
+    let count: u32 = 0
+    for one in r.b.spec.bounds.items(list) { count += if one.binder is .Names(names) { names.count } else { 1 } }
+    r.b.index_counts.insert(id, count)
+    r.scopes.push(scope)
+    open_labels(mut r)
+    let value = resolve_scoped(ast, mut r, body, bound)?
+    close_labels(mut r)
+    pop_scope(mut r)
+    let recursive: Option<Local.Id> = if itself is .Some(f) && r.recursive_functions.contains(f) { itself } else { .None }
+    let function: Expr = .Function { recursive, bounds: list, body: value }
+    let expr = add_expr(mut r.b, function, place_at(r, location))?
+    r.b.spec.definitions[id.index.to_u64()].body = .Expr(expr)
+    id
+}
+
+priv fn resolve_assumption(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    name: Option<syntax.Name.Id>,
+    body: syntax.Expr.Id,
+    location: syntax.Location,
+) fails { Error } {
+    if name.is_some() { open_labels(mut r) }
+    let expr = resolve_expr(ast, mut r, body)?
+    let definition: Option<Definition.Id> = .None
+    if name is .Some(id) {
+        close_labels(mut r)
+        let none: syntax.List<Local.Id> = syntax.List { start: 0, count: 0 }
+        definition = .Some(define(ast, mut r, id, .Assumption, none, .Expr(expr), false)?)
+        add_to_module(mut r, definition)
+    }
+    let id = Assumption.Id { index: r.b.spec.assumptions.len().to_u32() }
+    let place = place_at(r, location)
+    r.b.spec.assumptions.push(Assumption { definition, body: expr, place })
+    r.b.spec.modules[r.module.index.to_u64()].assumptions.push(id)
+}
+
+priv fn add_to_module(mut r: Resolver, definition: Option<Definition.Id>) {
+    if definition is .Some(id) { r.b.spec.modules[r.module.index.to_u64()].definitions.push(id) }
+}
+
+priv fn resolve_theorem(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    name: Option<syntax.Name.Id>,
+    assertion: syntax.Assertion,
+    has_proof: bool,
+    location: syntax.Location,
+) fails { Error } {
+    if name.is_some() { open_labels(mut r) }
+    let body: Body = match assertion {
+        .Expr(id) => .Expr(resolve_expr(ast, mut r, id)?)
+        .Sequent(id) => {
+            push_scope(mut r)
+            let sequent = resolve_sequent(ast, mut r, id, location)?
+            pop_scope(mut r)
+            if r.b.spec.sequents[sequent.index.to_u64()].label.is_some() { fail refuse(r, .LabeledSequent, location) }
+            .Sequent(sequent)
+        }
+    }
+    let definition: Option<Definition.Id> = .None
+    if name is .Some(id) {
+        close_labels(mut r)
+        let none: syntax.List<Local.Id> = syntax.List { start: 0, count: 0 }
+        definition = .Some(define(ast, mut r, id, .Theorem, none, body, false)?)
+        add_to_module(mut r, definition)
+    }
+    let id = Theorem.Id { index: r.b.spec.theorems.len().to_u32() }
+    let place = place_at(r, location)
+    r.b.spec.theorems.push(Theorem { definition, body, has_unchecked_proof: has_proof, place })
+    r.b.spec.modules[r.module.index.to_u64()].theorems.push(id)
+}
+
+/// The caller opens the scope of an outermost sequent.
+priv fn resolve_sequent(ast: syntax.Ast, mut r: Resolver, id: syntax.Sequent.Id, location: syntax.Location)
+    -> Sequent.Id fails { Error }
+{
+    let sequent = ast.nodes.sequents[id.index.to_u64()]
+    if sequent.label is .Some(label) { open_label(r, identifier(ast, label), name_location(ast, label))? }
+    if sequent.label.is_some() { open_labels(mut r) }
+    let in_plain = std.slice.any(r.sequents, { open => open.is_plain })
+    if sequent.boxed_assume != sequent.boxed_prove || (sequent.boxed_assume && in_plain) {
+        fail refuse(r, .MixedBoxes, location)
+    }
+    let is_inner = r.sequents.len() > 0
+    r.sequents.push(OpenSequent { is_plain: !sequent.boxed_assume, has_new: false })
+    if is_inner { push_scope(mut r) }
+    let premises: Vec<Premise> = []
+    for assumption in ast.nodes.assumptions.items(sequent.assumptions) {
+        premises.push(match assumption {
+            .Expr(part) => .Expr(resolve_expr(ast, mut r, part)?)
+            .Sequent(part) => .Sequent(resolve_sequent(ast, mut r, part, location)?)
+            .New { level, declaration, domain } => {
+                let set: Option<Expr.Id> = match domain {
+                    .Some(part) => .Some(resolve_expr(ast, mut r, part)?)
+                    .None => .None
+                }
+                let local = declare_local(ast, mut r, declaration.name, declaration.arity, .New(level))?
+                let last = r.sequents.len() - 1
+                r.sequents[last].has_new = true
+                .New { local, domain: set }
+            }
+        })
+    }
+    let goal = resolve_expr(ast, mut r, sequent.goal)?
+    if is_inner { pop_scope(mut r) }
+    r.sequents.truncate(r.sequents.len() - 1)
+    let label: Option<Text> = .None
+    if sequent.label is .Some(name) {
+        close_labels(mut r)
+        let text = identifier(ast, name)
+        label = .Some(intern(mut r.b, text))
+        finish_label(mut r, text, [], name_location(ast, name))?
+    }
+    let list = store(mut r.b.spec.premises, premises)
+    add_sequent(mut r.b, Sequent { label, boxed: sequent.boxed_assume, premises: list, goal })
+}
+
+/// `LOCAL INSTANCE M` or `INSTANCE M`. The names of `M` become names of this module.
+priv fn resolve_open_instance(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    instance: syntax.Instance,
+    local: bool,
+    location: syntax.Location,
+) -> Vec<Definition.Id> fails { Error } {
+    let (id, module) = resolve_instance(ast, mut r, instance, .None, [], local, location)?
+    let has_values = has_parameters(r.b, module)
+    let exports: Vec<(str, Definition.Id)> = []
+    for (name, entry) in module_of(r.b, module).scope.names.entries() {
+        if entry.local { continue }
+        if entry.named is .Symbol(.Definition(original)) { exports.push((name.clone(), original)) }
+    }
+    let made = run_instance(mut r, id, [original for (_, original) in exports])?
+    for i in 0..exports.len() {
+        let (name, original) = exports[i]
+        let definition = definition_of(r.b.spec, original)
+        let is_theorem = definition.kind != .Operator
+        // SANY gives the other ones a body of their own, so it does not count the indexes of `f[a, b]`.
+        let is_shared = !has_values || !has_parameters(r.b, definition.module)
+        // SANY forgets to put these into the scope.
+        if is_theorem && has_values && is_shared && !local { continue }
+        let copy = made.copies[i]
+        if copy == original && !is_shared && (is_theorem || r.b.index_counts.contains(original)) {
+            copy = add_definition(mut r.b, Definition { module: r.module, ..definition })
+            made.created.push(copy)
+        }
+        export(mut r, name, copy, local, location)?
+    }
+    made.created
+}
+
+priv struct Made {
+    /// What each original became.
+    priv copies: Vec<Definition.Id>
+    /// The new definitions, among them those that only the others use.
+    priv created: Vec<Definition.Id>
+}
+
+priv fn run_instance(mut r: Resolver, id: Instance.Id, originals: Vec<Definition.Id>) -> Made fails { Error } {
+    let none = new_copier(.None, [], Map.new(), Map.new())
+    let copier = std.mem.replace(mut r.b.copiers[id.index.to_u64()], none)
+    let before = copier.created.len()
+    let copies = instantiate(mut r.b, mut copier, originals)?
+    let created = copier.created.slice(before, copier.created.len())
+    r.b.copiers[id.index.to_u64()] = copier
+    Made { copies, created }
+}
+
+priv fn export(mut r: Resolver, name: str, id: Definition.Id, local: bool, location: syntax.Location)
+    fails { Error }
+{
+    let definition = definition_of(r.b.spec, id)
+    let class: SymbolClass = if definition.kind == .Operator { .Operator } else { .Fact }
+    if definition.origin is .Some(origin) && instance_of(r.b, origin.instance).instantiated_by == r.module {
+        r.b.spec.definitions[id.index.to_u64()].local = local
+        r.b.hidden.remove(id)
+    }
+    if look_up(r, name) == .Some(.Symbol(.Definition(id))) { return }
+    // SANY compares a theorem before it gives it its parameters, so a second `I(x)!T` is refused.
+    let arity = if class == .Fact { 0 } else { definition.parameters.count }
+    if admits(r, name, class, arity, location)? {
+        bind(mut r, name, .Symbol(.Definition(id)), local)
+    }
+}
+
+/// `I(x) == INSTANCE M`. The names of `M` become `I!Op`.
+priv fn resolve_named_instance(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    name: syntax.Name.Id,
+    declarations: syntax.List<syntax.Declaration>,
+    instance: syntax.Instance,
+    local: bool,
+    location: syntax.Location,
+) -> Vec<Definition.Id> fails { Error } {
+    let prefix = identifier(ast, name)
+    push_scope(mut r)
+    let parameters = declare_parameters(ast, mut r, declarations)?
+    let text = intern(mut r.b, prefix)
+    let (id, module) = resolve_instance(ast, mut r, instance, .Some(text), parameters, local, location)?
+    pop_scope(mut r)
+    let has_values = has_parameters(r.b, module)
+    let exports: Vec<(str, Definition.Id)> = []
+    let entries = module_of(r.b, module).scope.names.entries()
+    for (inner, entry) in entries {
+        if entry.local { continue }
+        match entry.named {
+            .Symbol(.Definition(original)) => exports.push((inner.clone(), original))
+            .Instance { instance: nested, arity } => {
+                let full = "$prefix!$inner"
+                let total = arity + parameters.len().to_u32()
+                if admits(r, full, .Instance, total, location)? {
+                    bind(mut r, full, .Instance { instance: nested, arity: total }, local)
+                }
+            }
+            .Symbol(_) => {}
+        }
+    }
+    let made = run_instance(mut r, id, [original for (_, original) in exports])?
+    for i in 0..exports.len() {
+        let (inner, original) = exports[i]
+        if !has_values && r.b.index_counts.lookup(original) is .Some(count) {
+            r.b.index_counts.insert(made.copies[i], count)
+        }
+        export(mut r, "$prefix!$inner", made.copies[i], local, location)?
+    }
+    let arity = parameters.len().to_u32()
+    if admits(r, prefix, .Instance, arity, name_location(ast, name))? {
+        bind(mut r, prefix, .Instance { instance: id, arity }, local)
+    }
+    made.created
+}
+
+/// Resolves the `WITH` clause in the current scope, and adds the instance.
+priv fn resolve_instance(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    instance: syntax.Instance,
+    name: Option<Text>,
+    parameters: Vec<Local.Id>,
+    local: bool,
+    location: syntax.Location,
+) -> (Instance.Id, Module.Id) fails { Error } {
+    let module = find_module(r, identifier(ast, instance.module), name_location(ast, instance.module))?
+    let place = place_at(r, location)
+    let substitutions = resolve_substitutions(ast, mut r, instance, module, place)?
+    let id = Instance.Id { index: r.b.spec.instances.len().to_u32() }
+    r.b.spec.instances.push(Instance {
+        name, module, instantiated_by: r.module, parameters: store(mut r.b.spec.local_lists, parameters)
+        substitutions: store(mut r.b.spec.substitutions, substitutions), local, place
+    })
+    r.b.spec.modules[r.module.index.to_u64()].instances.push(id)
+    let values: Map<Symbol, Argument> = Map.new()
+    for substitution in substitutions {
+        // `N <- N` where both are the same constant of a module that both modules extend.
+        if !is_itself(r.b.spec, substitution) { values.insert(substitution.target, substitution.value) }
+    }
+    let shadows = make_shadows(mut r.b, id, substitutions)
+    r.b.copiers.push(new_copier(.Some(id), parameters, values, shadows))
+    (id, module)
+}
+
+priv fn is_itself(spec: Spec, substitution: Substitution) -> bool {
+    match substitution.value {
+        .Expr(id) => expr_of(spec, id) is .Apply { operator, .. } && operator == substitution.target
+        .Operator(symbol) => symbol == substitution.target
+        .Lambda { .. } => false
+    }
+}
+
+/// A variable needs a shadow when its value is not a variable, or when another variable has the same
+/// value. See `Mode`.
+priv fn make_shadows(mut b: Builder, instance: Instance.Id, substitutions: Vec<Substitution>)
+    -> Map<Variable.Id, Variable.Id>
+{
+    let uses: Map<Variable.Id, u64> = Map.new()
+    for substitution in substitutions {
+        if value_variable(b.spec, substitution) is .Some(id) { uses.insert(id, (uses.lookup(id) ?? 0) + 1) }
+    }
+    let shadows: Map<Variable.Id, Variable.Id> = Map.new()
+    for substitution in substitutions {
+        let .Variable(id) = substitution.target else { continue }
+        if value_variable(b.spec, substitution) is .Some(value) && (uses.lookup(value) ?? 0) == 1 { continue }
+        let variable = b.spec.variables[id.index.to_u64()]
+        let name = "${b.spec.text(variable.name)}$$${instance.index}"
+        let shadow = Variable.Id { index: b.spec.variables.len().to_u32() }
+        let text = intern(mut b, name)
+        b.spec.variables.push(Variable { name: text, owner: .Shadow(instance), place: variable.place })
+        shadows.insert(id, shadow)
+    }
+    shadows
+}
+
+/// The variable that is the whole value of a variable.
+priv fn value_variable(spec: Spec, substitution: Substitution) -> Option<Variable.Id> {
+    if !(substitution.target is .Variable(_)) { return .None }
+    let .Expr(id) = substitution.value else { return .None }
+    if expr_of(spec, id) is .Apply { operator: .Variable(variable), .. } { .Some(variable) } else { .None }
+}
+
+priv fn resolve_substitutions(
+    ast: syntax.Ast,
+    mut r: Resolver,
+    instance: syntax.Instance,
+    module: Module.Id,
+    place: Place,
+) -> Vec<Substitution> fails { Error } {
+    let targets: Vec<Symbol> = []
+    for id in module_of(r.b, module).constants { targets.push(.Constant(id)) }
+    for id in module_of(r.b, module).variables { targets.push(.Variable(id)) }
+    let found: Vec<Option<Substitution>> = []
+    for target in targets {
+        // SANY tries this first for all of them, also for those in the `WITH` clause.
+        found.push(implicit_substitution(mut r, target, place)?)
+    }
+    let module_text = module_of(r.b, module).name.clone()
+    let written: Set<u64> = Set.new()
+    for substitution in ast.nodes.substitutions.items(instance.substitutions) {
+        let name = identifier(ast, substitution.target)
+        let location = name_location(ast, substitution.target)
+        // SANY compares the spelling here, so `WITH <= <- F` does not mean `\leq`.
+        let is_canonical = spelling(r, location) == name || !(name_symbol(ast, substitution.target) is .Operator(_))
+        let index = targets.find_index { target => r.b.spec.name(target) == name }
+        let .Some(at) = index else {
+            fail refuse(r, .NotSubstitutable { name, module: module_text }, location)
+        }
+        if !is_canonical { fail refuse(r, .NotSubstitutable { name, module: module_text }, location) }
+        let value = resolve_value(ast, mut r, targets[at], substitution.value)?
+        if !written.insert(at) { fail refuse(r, .RepeatedSubstitution { name }, location) }
+        found[at] = .Some(Substitution { target: targets[at], value, implicit: false })
+    }
+    let all: Vec<Substitution> = []
+    for i in 0..found.len() {
+        if found[i] is .Some(substitution) && substitution.implicit {
+            let expected = r.b.spec.arity(targets[i])
+            if expected == 0 && lacks_arguments(r.b.spec, substitution.value) && r.b.postponed.is_none() {
+                // SANY accepts this, although it leaves an operator without its arguments. Any other error is
+                // a better one to report.
+                let name = r.b.spec.name(targets[i])
+                r.b.postponed = .Some(refuse(r, .ImplicitOperator { name }, place.location()))
+            }
+            let actual = argument_arity(r.b.spec, substitution.value)
+            if expected != actual {
+                let name = r.b.spec.name(targets[i])
+                fail refuse(r, .SubstitutionArity { name, expected, found: actual }, place.location())
+            }
+        }
+    }
+    for i in 0..found.len() {
+        let .Some(substitution) = found[i] else {
+            let name = r.b.spec.name(targets[i])
+            fail refuse(r, .MissingSubstitution { name, module: module_text }, place.location())
+        }
+        all.push(substitution)
+    }
+    all
+}
+
+priv fn lacks_arguments(spec: Spec, value: Argument) -> bool {
+    let .Expr(id) = value else { return false }
+    expr_of(spec, id) is .Apply { operator, .. } && spec.arity(operator) > 0
+}
+
+priv fn name_symbol(ast: syntax.Ast, name: syntax.Name.Id) -> syntax.Symbol {
+    ast.nodes.names[name.index.to_u64()]
+}
+
+priv fn spelling(r: Resolver, location: syntax.Location) -> str {
+    std.text.from_utf8_lossy(r.source[location.span.start..location.span.end])
+}
+
+priv fn argument_arity(spec: Spec, argument: Argument) -> u32 {
+    match argument {
+        .Expr(_) => 0
+        .Operator(symbol) => spec.arity(symbol)
+        .Lambda { parameters, .. } => parameters.count
+    }
+}
+
+/// The symbol with the same name in the current scope, if there is one.
+priv fn implicit_substitution(mut r: Resolver, target: Symbol, place: Place) -> Option<Substitution>
+    fails { Error }
+{
+    let name = r.b.spec.name(target)
+    let .Some(named) = look_up(r, name) else { return .None }
+    let .Symbol(symbol) = named else { fail refuse(r, .ImplicitOperator { name }, place.location()) }
+    if r.b.spec.arity(target) > 0 { return .Some(Substitution { target, value: .Operator(symbol), implicit: true }) }
+    if r.b.spec.arity(symbol) > 0 {
+        let is_parameter = class_of(r.b, named) == .Some(.Parameter)
+        if !is_parameter { fail refuse(r, .ImplicitOperator { name }, place.location()) }
+    }
+    let value: Argument = .Expr(add_call(mut r.b, symbol, [], place)?)
+    .Some(Substitution { target, value, implicit: true })
+}
+
+priv fn resolve_value(ast: syntax.Ast, mut r: Resolver, target: Symbol, id: syntax.Expr.Id) -> Argument
+    fails { Error }
+{
+    let expected = r.b.spec.arity(target)
+    if expected == 0 { return .Expr(resolve_operand(ast, mut r, id)?) }
+    let name = r.b.spec.name(target)
+    let location = ast.locations.exprs[id.index.to_u64()]
+    let .Some(value) = resolve_operator_name(ast, mut r, id, expected)? else {
+        fail refuse(r, .OperatorValueExpected { name }, location)
+    }
+    let found = argument_arity(r.b.spec, value)
+    if found != expected { fail refuse(r, .SubstitutionArity { name, expected, found }, location) }
+    value
+}

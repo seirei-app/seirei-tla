@@ -1,0 +1,435 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/modanalyzer/SpecObj.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/modanalyzer/ParseUnit.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/util/MonolithSpecExtractor.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace sema
+
+priv struct Loaded {
+    /// The root comes first.
+    priv files: Vec<File>
+    /// Every file, after the files that it depends on.
+    priv order: Vec<u64>
+}
+
+/// A module of a file, with the modules that its names stand for as far as they are known.
+priv struct Node {
+    priv file: u64
+    priv name: str
+    priv ast_module: syntax.Module
+    priv outer: Option<u64>
+    priv inner: Vec<u64>
+    priv extends: Vec<Import>
+    /// Also those in `LET` and in proofs.
+    priv instances: Vec<Import>
+    priv known: Map<str, u64>
+}
+
+priv struct Import {
+    priv name: str
+    priv location: syntax.Location
+}
+
+priv struct Loader {
+    priv folders: Vec<str>
+    priv files: Vec<File>
+    priv nodes: Vec<Node>
+    /// The node of the outermost module of each file.
+    priv roots: Vec<u64>
+    priv file_indexes: Map<str, u64>
+    priv extended: Vec<Vec<u64>>
+    priv instantiated: Vec<Vec<u64>>
+}
+
+@derive(Copy, Eq)
+priv enum ImportKind { Extends, Instance }
+
+priv struct Missing {
+    priv node: u64
+    priv import: Import
+}
+
+/// Reads the root file and every module that it needs. SANY looks for the unknown name that it finds
+/// first in a fixed walk over the modules, loads that module and starts over, so the order of the
+/// files is the order of these walks.
+priv fn load_files(root: str, library: [str]) -> Loaded needs { std.sys.Fs } fails { Error } {
+    let folders = [std.path.parent(root) ?? "."].to_vec()
+    for folder in library { folders.push(folder.clone()) }
+    let l = Loader {
+        folders, files: [], nodes: [], roots: [], file_indexes: Map.new(), extended: [], instantiated: []
+    }
+    if !(std.sys.Fs.exists(root) catch { std.sys.IoError { kind, .. } => fail unreadable(root, kind) }) {
+        fail Error { kind: .ModuleNotFound { name: module_name(root) }, path: root.clone(), location: .None }
+    }
+    add_file(mut l, module_name(root), root, read_file(root)?, false)?
+    loop {
+        let kind: ImportKind = .Extends
+        let found = find_missing(l, .Extends)
+        if found.is_none() {
+            kind = .Instance
+            found = find_missing(l, .Instance)
+        }
+        let .Some(missing) = found else { break }
+        let importer = l.nodes[missing.node].file
+        let file = match l.file_indexes.lookup(missing.import.name) {
+            .Some(index) => index
+            .None => find_file(mut l, missing.import, importer)?
+        }
+        if kind == .Extends { l.extended[importer].push(file) } else { l.instantiated[importer].push(file) }
+        refuse_cycle(l, file, missing.import, importer)?
+        let target = l.roots[file]
+        learn(mut l, missing.node, missing.import.name, target)
+        if kind == .Extends && l.nodes[target].inner.len() > 0 {
+            for extender in extenders(l, missing.node) { learn_inner_modules(mut l, extender, target) }
+        }
+    }
+    let order = dependency_order(l)
+    Loaded { files: l.files, order }
+}
+
+priv fn module_name(path: str) -> str {
+    let name = std.path.file_name(path) ?? path.clone()
+    if std.text.ascii_lower_str(name).ends_with(".tla") { name[0..name.len() - 4].clone() } else { name }
+}
+
+priv fn unreadable(path: str, kind: std.sys.IoKind) -> Error {
+    Error { kind: .Unreadable(kind), path: path.clone(), location: .None }
+}
+
+priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail unreadable(path, kind) }
+}
+
+/// SANY's search order: the folder of the root, the library folders, the bundled modules, and then
+/// the root file itself, which can hold several modules.
+priv fn find_file(mut l: Loader, import: Import, importer: u64) -> u64 needs { std.sys.Fs } fails { Error } {
+    for folder in l.folders.clone() {
+        let path = std.path.join(folder, "${import.name}.tla")
+        if std.sys.Fs.exists(path) catch { std.sys.IoError { kind, .. } => fail unreadable(path, kind) } {
+            return add_file(mut l, import.name, path, read_file(path)?, false)?
+        }
+    }
+    for (name, text) in BUNDLED {
+        if name == import.name {
+            return add_file(mut l, name, "modules/$name.tla", std.bytes.of_str(text), true)?
+        }
+    }
+    if extract_module(l.files[0].source, import.name) is .Some(source) {
+        let path = l.files[0].path.clone()
+        return add_file(mut l, import.name, path, source, false)?
+    }
+    fail Error {
+        kind: .ModuleNotFound { name: import.name.clone() }
+        path: l.files[importer].path.clone()
+        location: .Some(import.location)
+    }
+}
+
+/// The lines from `---- MODULE name ----` to the next `====`. The lines before them become empty, so
+/// places in the result are places in `source`.
+priv fn extract_module(source: [u8], name: str) -> Option<Vec<u8>> {
+    let found: Vec<u8> = []
+    let active = false
+    let at: u64 = 0
+    while at < source.len() {
+        let end = at
+        while end < source.len() && source[end] != '\n' && source[end] != '\r' { end += 1 }
+        let next = if source[end..].starts_with(b"\r\n") { end + 2 } else { std.num.min(end + 1, source.len()) }
+        let line = source[at..end]
+        if !active && is_module_header(line, name) { active = true }
+        if active {
+            found.push_str(std.text.from_utf8_lossy(line))
+            if line.starts_with(b"====") { break }
+        }
+        found.push('\n')
+        at = next
+    }
+    if active { .Some(found) } else { .None }
+}
+
+priv fn is_module_header(line: [u8], name: str) -> bool {
+    let at = skip(line, 0, is_dash)
+    if at < 4 { return false }
+    at = skip(line, at, is_space)
+    if !line[at..].starts_with(b"MODULE") { return false }
+    let name_start = skip(line, at + 6, is_space)
+    if name_start == at + 6 || !line[name_start..].starts_with(std.bytes.of_str(name)) { return false }
+    let after = name_start + name.len()
+    let dashes = skip(line, after, is_space)
+    let end = skip(line, dashes, is_dash)
+    end == line.len() && end - dashes >= 3
+}
+
+priv fn skip(line: [u8], from: u64, belongs: fn(u8) -> bool) -> u64 {
+    let at = from
+    while at < line.len() && belongs(line[at]) { at += 1 }
+    at
+}
+
+priv fn is_dash(byte: u8) -> bool { byte == '-' }
+
+priv fn is_space(byte: u8) -> bool { byte == ' ' || (byte >= 9 && byte <= 13) }
+
+priv fn add_file(mut l: Loader, name: str, path: str, move source: Vec<u8>, bundled: bool) -> u64 fails { Error } {
+    let ast = syntax.parse(source) catch {
+        error => {
+            let location = syntax.Location { span: error.span, position: error.position }
+            fail Error { kind: .Syntax(error), path: path.clone(), location: .Some(location) }
+        }
+    }
+    let file = l.files.len()
+    let root = ast.root
+    let header = ast.nodes.modules[root.index.to_u64()].name
+    let found = identifier(ast, header)
+    if found != name {
+        let kind: Error.Kind = .WrongModuleName { expected: name.clone(), found }
+        fail Error { kind, path: path.clone(), location: .Some(name_location(ast, header)) }
+    }
+    let node = add_modules(mut l, ast, file, root, .None)
+    sort_instances(mut l, ast, node)
+    l.files.push(File { name: name.clone(), path: path.clone(), bundled, source, ast })
+    l.roots.push(node)
+    l.extended.push([])
+    l.instantiated.push([])
+    l.file_indexes.insert(name.clone(), file)
+    file
+}
+
+priv fn identifier(ast: syntax.Ast, name: syntax.Name.Id) -> str {
+    match ast.nodes.names[name.index.to_u64()] {
+        .Identifier(text) => ast.nodes.texts[text.index.to_u64()].clone()
+        .Operator(operator) => canonical(operator)
+        .Step { level, name: text } => "<$level>${ast.nodes.texts[text.index.to_u64()]}"
+        .At => "@"
+    }
+}
+
+priv fn name_location(ast: syntax.Ast, name: syntax.Name.Id) -> syntax.Location {
+    ast.locations.names[name.index.to_u64()]
+}
+
+/// Recursion is as deep as the modules are inside each other, which `syntax.MAX_HEIGHT` limits.
+priv fn add_modules(mut l: Loader, ast: syntax.Ast, file: u64, id: syntax.Module.Id, outer: Option<u64>) -> u64 {
+    let module = ast.nodes.modules[id.index.to_u64()]
+    let node = l.nodes.len()
+    let extends: Vec<Import> = []
+    for name in ast.nodes.name_lists.items(module.extends) {
+        extends.push(Import { name: identifier(ast, name), location: name_location(ast, name) })
+    }
+    l.nodes.push(Node {
+        file, name: identifier(ast, module.name), ast_module: module, outer, inner: [], extends, instances: []
+        known: Map.new()
+    })
+    if outer is .Some(parent) { l.nodes[parent].inner.push(node) }
+    learn_from_outer_modules(mut l, node)
+    learn_from_extended_peers(mut l, node)
+    for unit in ast.nodes.units.items(module.units) {
+        if unit is .Module(inner) { add_modules(mut l, ast, file, inner, .Some(node)) }
+    }
+    node
+}
+
+priv fn learn(mut l: Loader, node: u64, name: str, target: u64) {
+    if !l.nodes[node].known.contains(name) { l.nodes[node].known.insert(name.clone(), target) }
+}
+
+/// An inner module knows what its outer modules know, and the inner modules before it.
+priv fn learn_from_outer_modules(mut l: Loader, node: u64) {
+    let below = node
+    while l.nodes[below].outer is .Some(outer) {
+        for (name, target) in l.nodes[outer].known.entries() { learn(mut l, node, name, target) }
+        for peer in l.nodes[outer].inner.clone() {
+            if peer == below { break }
+            let name = l.nodes[peer].name.clone()
+            learn(mut l, node, name, peer)
+        }
+        below = outer
+    }
+}
+
+/// `EXTENDS M` of a module in the same file brings the inner modules of `M` along.
+priv fn learn_from_extended_peers(mut l: Loader, node: u64) {
+    let pending = [node].to_vec()
+    let visited: Set<u64> = Set.new()
+    while (try pending.pop()).ok() is .Some(other) {
+        if !visited.insert(other) { continue }
+        for at in 0..l.nodes[other].extends.len() {
+            let name = l.nodes[other].extends[at].name.clone()
+            let .Some(extended) = l.nodes[node].known.lookup(name) else { continue }
+            for inner in l.nodes[extended].inner.clone() {
+                let inner_name = l.nodes[inner].name.clone()
+                learn(mut l, node, inner_name, inner)
+            }
+            if l.nodes[extended].inner.len() > 0 { pending.push(extended) }
+        }
+    }
+}
+
+/// Gives every `INSTANCE` of the file to the innermost module around it, in the order of the text.
+priv fn sort_instances(mut l: Loader, ast: syntax.Ast, root: u64) {
+    let names: Vec<syntax.Name.Id> = []
+    for unit in ast.nodes.units {
+        if unit is .Instance { instance, .. } { names.push(instance.module) }
+    }
+    for definition in ast.nodes.definitions {
+        if definition.kind is .Instance { instance, .. } { names.push(instance.module) }
+    }
+    for step in ast.nodes.steps {
+        if step.kind is .Instance(instance) { names.push(instance.module) }
+    }
+    names.sort_by { a, b => name_location(ast, a).span.start.cmp(name_location(ast, b).span.start) }
+    for name in names {
+        let location = name_location(ast, name)
+        let node = innermost(l, ast, root, location.span.start)
+        l.nodes[node].instances.push(Import { name: identifier(ast, name), location })
+    }
+}
+
+priv fn innermost(l: Loader, ast: syntax.Ast, root: u64, offset: u64) -> u64 {
+    let node = root
+    loop {
+        let units = l.nodes[node].ast_module.units
+        let next: Option<u64> = .None
+        let inner: u64 = 0
+        for at in units.start.to_u64()..units.start.to_u64() + units.count.to_u64() {
+            if !(ast.nodes.units[at] is .Module(_)) { continue }
+            let span = ast.locations.units[at].span
+            if span.start <= offset && offset < span.end { next = .Some(l.nodes[node].inner[inner]) }
+            inner += 1
+        }
+        match next {
+            .Some(found) => node = found
+            .None => return node
+        }
+    }
+}
+
+/// The first name that is not known yet, in SANY's walk from the root.
+priv fn find_missing(l: Loader, kind: ImportKind) -> Option<Missing> {
+    let pending = [l.roots[0]].to_vec()
+    let visited: Set<u64> = Set.new()
+    while (try pending.pop()).ok() is .Some(at) {
+        if !visited.insert(at) { continue }
+        let node = l.nodes[at]
+        let imports = if kind == .Extends { node.extends } else { node.instances }
+        for import in imports {
+            if node.known.contains(import.name) { continue }
+            if kind == .Instance && is_defined_before(l, node, import.name) { continue }
+            return .Some(Missing { node: at, import: import.clone() })
+        }
+        let next: Vec<u64> = []
+        for import in node.extends {
+            if node.known.lookup(import.name) is .Some(target) { next.push(target) }
+        }
+        for import in node.instances {
+            if node.known.lookup(import.name) is .Some(target) { next.push(target) }
+        }
+        next.append_copy(node.inner)
+        for i in 0..next.len() { pending.push(next[next.len() - 1 - i]) }
+    }
+    .None
+}
+
+/// Whether the first `INSTANCE name` among the units of the module comes after its inner module
+/// `name`. SANY does not look into `LET` here, so for an inner module that only a `LET` instantiates
+/// it loads a file, and then refuses the inner module as a second one of that name.
+priv fn is_defined_before(l: Loader, node: Node, name: str) -> bool {
+    let ast = l.files[node.file].ast
+    let seen = false
+    for unit in ast.nodes.units.items(node.ast_module.units) {
+        let instantiated: Option<syntax.Name.Id> = match unit {
+            .Module(inner) => {
+                if identifier(ast, ast.nodes.modules[inner.index.to_u64()].name) == name { seen = true }
+                .None
+            }
+            .Instance { instance, .. } => .Some(instance.module)
+            .Definition(id) => match ast.nodes.definitions[id.index.to_u64()].kind {
+                .Instance { instance, .. } => .Some(instance.module)
+                _ => .None
+            }
+            _ => .None
+        }
+        if instantiated is .Some(module) && identifier(ast, module) == name { return seen }
+    }
+    false
+}
+
+priv fn refuse_cycle(l: Loader, file: u64, import: Import, importer: u64) fails { Error } {
+    let path = [(file, 0u64)].to_vec()
+    let visited: Set<u64> = Set.new()
+    visited.insert(file)
+    while path.len() > 0 {
+        let (at, next) = path[path.len() - 1]
+        let targets = l.extended[at].clone()
+        targets.append_copy(l.instantiated[at])
+        if next == targets.len() {
+            path.truncate(path.len() - 1)
+            continue
+        }
+        path[path.len() - 1] = (at, next + 1)
+        let target = targets[next]
+        if target == file {
+            let cycle = [l.files[step.0].name.clone() for step in path]
+            fail Error {
+                kind: .CircularModules { cycle }
+                path: l.files[importer].path.clone()
+                location: .Some(import.location)
+            }
+        }
+        if visited.insert(target) { path.push((target, 0)) }
+    }
+}
+
+/// The module and every module that extends it, directly or not.
+priv fn extenders(l: Loader, node: u64) -> Vec<u64> {
+    let found = [node].to_vec()
+    let at: u64 = 0
+    while at < found.len() {
+        for other in 0..l.nodes.len() {
+            if found.contains(other) { continue }
+            let extends = std.slice.any(l.nodes[other].extends, { import =>
+                l.nodes[other].known.lookup(import.name) == .Some(found[at])
+            })
+            if extends { found.push(other) }
+        }
+        at += 1
+    }
+    found
+}
+
+/// What the module and its inner modules can import from the inner modules of `extended`.
+priv fn learn_inner_modules(mut l: Loader, node: u64, extended: u64) {
+    let pending = [node].to_vec()
+    while (try pending.pop()).ok() is .Some(at) {
+        let names = [import.name.clone() for import in l.nodes[at].extends]
+        for import in l.nodes[at].instances { names.push(import.name.clone()) }
+        for name in names {
+            for inner in l.nodes[extended].inner.clone() {
+                if l.nodes[inner].name == name {
+                    learn(mut l, at, name, inner)
+                    break
+                }
+            }
+        }
+        pending.append_copy(l.nodes[at].inner.clone())
+    }
+}
+
+priv fn dependency_order(l: Loader) -> Vec<u64> {
+    let order: Vec<u64> = []
+    let visited: Set<u64> = Set.new()
+    visited.insert(0)
+    let path = [(0u64, 0u64)].to_vec()
+    while path.len() > 0 {
+        let (at, next) = path[path.len() - 1]
+        let extended = l.extended[at].len()
+        if next == extended + l.instantiated[at].len() {
+            order.push(at)
+            path.truncate(path.len() - 1)
+            continue
+        }
+        path[path.len() - 1] = (at, next + 1)
+        let target = if next < extended { l.extended[at][next] } else { l.instantiated[at][next - extended] }
+        if visited.insert(target) { path.push((target, 0)) }
+    }
+    order
+}
