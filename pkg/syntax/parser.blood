@@ -1,0 +1,606 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/javacc/tla+.jj
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace syntax
+
+/// The most nodes from the root of a tree to a leaf. Code that walks a tree can recurse, because no
+/// tree that `parse` returns is higher. `parse`, `print` and `==` need a stack of 4 MiB at the limits.
+pub const MAX_HEIGHT: u32 = 1000
+
+/// The most brackets, `IF`s, lists and the like inside each other. Parentheses do not count, and
+/// neither do operators, so `a + b + c + ...` has only the limit of `MAX_HEIGHT`.
+pub const MAX_NESTING: u32 = 500
+
+/// The most proofs inside each other. SANY has the same limit.
+pub const MAX_PROOF_DEPTH: u64 = 100
+
+/// Parses the first module of `source`, as SANY 1.8.0 does before it resolves any name.
+///
+/// The package README lists every difference from SANY.
+pub fn parse(source: [u8]) -> Ast fails { ParseError } {
+    if source.len() > std.u32.MAX.to_u64() {
+        fail ParseError { kind: .SourceTooLarge, span: Span { start: 0, end: 0 }, position: START }
+    }
+    match try lex(source) {
+        .Ok(lexed) => parse_tokens(source, lexed.tokens)?
+        .Err(error) => parse_before(source, error)?
+    }
+}
+
+const START: Position = Position { line: 1, column: 1 }
+
+/// SANY stops reading where the first module ends, so an error after that is not one.
+priv fn parse_before(source: [u8], error: Error) -> Ast fails { ParseError } {
+    let end = error.span.start
+    let lexed = loop {
+        match try lex(source[..end]) {
+            .Ok(lexed) => break lexed
+            .Err(earlier) => end = earlier.span.start
+        }
+    }
+    match try parse_tokens(source[..end], lexed.tokens) {
+        .Ok(ast) => ast
+        .Err(_) => fail ParseError { kind: .Lexical(error.kind), span: error.span, position: error.position }
+    }
+}
+
+priv fn parse_tokens(source: [u8], tokens: Vec<Token>) -> Ast fails { ParseError } {
+    let p = Parser {
+        source
+        tokens: tokens.clone()
+        foresight: outline(tokens)
+        cursor: 0
+        definition_start: .None
+        definition_scan: 0
+        bullet_column: .None
+        proof_levels: []
+        last_operator: INDEX_PRECEDENCE
+        subscripts: 0
+        nesting: 0
+        height: 0
+        nodes: no_nodes()
+        locations: no_locations()
+        text_indexes: Map.new()
+    }
+    find_definition(mut p)
+    let root = parse_module(mut p)?
+    Ast { nodes: p.nodes, locations: p.locations, root }
+}
+
+priv fn no_nodes() -> Nodes {
+    Nodes {
+        texts: [], names: [], exprs: [], modules: [], definitions: [], sequents: [], steps: [], name_lists: []
+        expr_lists: [], definition_lists: [], units: [], declarations: [], bounds: [], selectors: [], fields: []
+        updates: [], update_steps: [], arms: [], let_items: [], substitutions: [], assumptions: [], facts: []
+    }
+}
+
+priv fn no_locations() -> Locations {
+    Locations { names: [], exprs: [], modules: [], definitions: [], steps: [], units: [] }
+}
+
+priv struct Parser {
+    priv source: [u8]
+    priv tokens: Vec<Token>
+    priv foresight: Vec<Foresight>
+    priv cursor: u64
+    priv definition_start: Option<u64>
+    priv definition_scan: u64
+    priv bullet_column: Option<u64>
+    priv proof_levels: Vec<Option<u32>>
+    priv last_operator: Precedence
+    priv subscripts: u64
+    priv nesting: u32
+    priv height: u32
+    priv nodes: Nodes
+    priv locations: Locations
+    priv text_indexes: Map<str, u32>
+}
+
+priv fn peek(p: Parser) -> Option<Token.Kind> {
+    if p.definition_start is .Some(start) && start == p.cursor { return .None }
+    ahead(p, 0)
+}
+
+priv fn peek_inside(p: Parser) -> Option<Token.Kind> { if bullet_not_passed(p).is_some() { .None } else { peek(p) } }
+
+/// The column of the bullet that the next token should be to the right of, when it is not.
+priv fn bullet_not_passed(p: Parser) -> Option<u64> {
+    let column = p.bullet_column?
+    if p.cursor < p.tokens.len() && p.tokens[p.cursor].position.column <= column { .Some(column) } else { .None }
+}
+
+priv fn ahead(p: Parser, distance: u64) -> Option<Token.Kind> {
+    let at = p.cursor + distance
+    if at < p.tokens.len() { .Some(p.tokens[at].kind) } else { .None }
+}
+
+priv fn at(p: Parser, kind: Token.Kind) -> bool { peek(p) is .Some(next) && next == kind }
+
+priv fn at_punctuation(p: Parser, punctuation: Punctuation) -> bool { at(p, .Punctuation(punctuation)) }
+
+priv fn take(mut p: Parser) -> u64 fails { ParseError } {
+    if bullet_not_passed(p) is .Some(column) { fail blame(p, p.cursor, .NotIndented { column }) }
+    p.cursor += 1
+    p.cursor - 1
+}
+
+priv fn expect(mut p: Parser, kind: Token.Kind, construct: Construct) fails { ParseError } {
+    if !at(p, kind) { fail unexpected(p, construct, .Token(kind)) }
+    let _ = take(mut p)?
+}
+
+priv fn take_comma_or(mut p: Parser, closer: Punctuation, construct: Construct) -> bool fails { ParseError } {
+    let comma = at_punctuation(p, .Comma)
+    if !comma && !at_punctuation(p, closer) {
+        fail unexpected(p, construct, .CommaOr(.Punctuation(closer)))
+    }
+    take(mut p)?
+    comma
+}
+
+priv fn take_if(mut p: Parser, kind: Token.Kind) -> bool fails { ParseError } {
+    let found = at(p, kind)
+    if found { take(mut p)? }
+    found
+}
+
+priv fn take_comma(mut p: Parser) -> bool fails { ParseError } { take_if(mut p, .Punctuation(.Comma))? }
+
+priv fn unexpected(p: Parser, construct: Construct, expected: Expected) -> ParseError {
+    blame(p, p.cursor, .Unexpected { construct, expected })
+}
+
+priv fn blame(p: Parser, token: u64, kind: ParseError.Kind) -> ParseError {
+    if token < p.tokens.len() {
+        let found = p.tokens[token]
+        return ParseError { kind, span: found.span, position: found.position }
+    }
+    if p.tokens.len() == 0 { return ParseError { kind, span: Span { start: 0, end: 0 }, position: START } }
+    let last = p.tokens[p.tokens.len() - 1]
+    let column = column_after(last.position.column, token_bytes(p, p.tokens.len() - 1))
+    ParseError {
+        kind
+        span: Span { start: last.span.end, end: last.span.end }
+        position: Position { line: last.position.line, column }
+    }
+}
+
+priv fn column_after(start: u64, text: [u8]) -> u64 {
+    let column = start
+    for byte in text {
+        if byte == '\t' { column = tab_stop(column) }
+        if byte < 0x80 || byte >= 0xc0 { column += 1 }
+        if byte >= 0xf0 { column += 1 }
+    }
+    column
+}
+
+priv fn token_bytes(p: Parser, token: u64) -> [u8] {
+    let span = p.tokens[token].span
+    p.source[span.start..span.end]
+}
+
+priv fn open_node(mut p: Parser) -> u32 fails { ParseError } {
+    if p.nesting == MAX_NESTING { fail blame(p, p.cursor, .TooDeep) }
+    p.nesting += 1
+    let siblings = p.height
+    p.height = 0
+    siblings
+}
+
+priv fn close_node(mut p: Parser, siblings: u32) -> u32 {
+    let height = p.height + 1
+    p.nesting -= 1
+    p.height = std.num.max(siblings, height)
+    height
+}
+
+priv fn raise(p: Parser, height: u32, operator: u64) -> u32 fails { ParseError } {
+    if p.nesting + height >= MAX_HEIGHT { fail blame(p, operator, .TooDeep) }
+    height + 1
+}
+
+priv fn locate(p: Parser, start: u64, end: u64) -> Location {
+    let first = p.tokens[start]
+    Location { span: Span { start: first.span.start, end: p.tokens[end - 1].span.end }, position: first.position }
+}
+
+priv fn append<T: std.Copy>(mut pool: Vec<T>, items: Vec<T>) -> List<T> {
+    if items.len() == 0 { return List { start: 0, count: 0 } }
+    let start = pool.len().to_u32()
+    pool.append_copy(items)
+    List { start, count: items.len().to_u32() }
+}
+
+priv fn decode(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+priv fn intern(mut p: Parser, move text: str) -> Text {
+    if p.text_indexes.lookup(text) is .Some(index) { return Text { index } }
+    let index = p.nodes.texts.len().to_u32()
+    p.nodes.texts.push(text.clone())
+    p.text_indexes.insert(move text, index)
+    Text { index }
+}
+
+priv fn push_name(mut p: Parser, symbol: Symbol, token: u64) -> Name.Id {
+    p.nodes.names.push(symbol)
+    p.locations.names.push(locate(p, token, token + 1))
+    Name.Id { index: (p.nodes.names.len() - 1).to_u32() }
+}
+
+priv fn push_word(mut p: Parser, token: u64) -> Name.Id {
+    let text = intern(mut p, decode(token_bytes(p, token)))
+    push_name(mut p, .Identifier(text), token)
+}
+
+priv fn take_name(mut p: Parser, construct: Construct) -> Name.Id fails { ParseError } {
+    match peek(p) {
+        .Some(.Identifier) => push_word(mut p, take(mut p)?)
+        .Some(.Punctuation(.At)) => fail blame(p, p.cursor, .AtIsNotAName)
+        _ => fail unexpected(p, construct, .Name)
+    }
+}
+
+priv fn take_field_or_module(mut p: Parser, construct: Construct) -> Name.Id fails { ParseError } {
+    if peek(p) is .Some(kind) && is_reserved_name(kind) { return push_word(mut p, take(mut p)?) }
+    take_name(mut p, construct)?
+}
+
+/// `isFieldNameToken` in SANY.
+priv fn is_reserved_name(kind: Token.Kind) -> bool {
+    kind is .Keyword(_) | .Punctuation(.Underscore) | .Operator(.Enabled) | .Operator(.Unchanged)
+        | .Operator(.PowerSet) | .Operator(.BigUnion) | .Operator(.Domain)
+}
+
+priv fn take_names(mut p: Parser, construct: Construct) -> List<Name.Id> fails { ParseError } {
+    let names: Vec<Name.Id> = []
+    loop {
+        names.push(take_name(mut p, construct)?)
+        if !take_comma(mut p)? { break }
+    }
+    append(mut p.nodes.name_lists, names)
+}
+
+priv fn at_names_before(p: Parser, kind: Token.Kind) -> bool {
+    let distance: u64 = 0
+    while ahead(p, distance) is .Some(.Identifier) {
+        let .Some(after) = ahead(p, distance + 1) else { return false }
+        if after == kind { return true }
+        if after != .Punctuation(.Comma) { return false }
+        distance += 2
+    }
+    false
+}
+
+/// `belchDEF` in SANY. It finds the next `==` and works out where its definition starts from the
+/// tokens before it. `definition_start` is SANY's `DEFBREAK` token.
+///
+/// SANY calls it at the same places, which matters: in `f[x \in LET y == 1 IN y] == 2` it finds `y`
+/// first, so SANY refuses `f`.
+priv fn find_definition(mut p: Parser) {
+    if p.cursor < p.definition_scan { return }
+    let define = p.cursor
+    while define < p.tokens.len() {
+        match p.tokens[define].kind {
+            .Punctuation(.Define) => {
+                p.definition_start = definition_start(p, define)
+                break
+            }
+            .Keyword(.Theorem) | .Keyword(.Proposition) | .Keyword(.Assumption) | .ModuleEnd => break
+            _ => define += 1
+        }
+    }
+    p.definition_scan = define
+}
+
+priv fn definition_start(p: Parser, define: u64) -> Option<u64> {
+    if define <= p.cursor { return .None }
+    let last = define - 1
+    let start = match p.tokens[last].kind {
+        .Punctuation(.RightParen) | .Punctuation(.RightBracket) => {
+            let open = opening_bracket(p, last)?
+            if open > p.cursor && is_identifier(p.tokens[open - 1].kind) { open - 1 } else { open }
+        }
+        .Operator(_) => last - 1
+        kind => if is_identifier(kind) && last > p.cursor { operand_start(p, last) } else { last }
+    }
+    if start >= p.cursor { .Some(start) } else { .None }
+}
+
+/// SANY does not count `]_` here, so it refuses `f[x \in [A]_v] == 1`.
+priv fn opening_bracket(p: Parser, close: u64) -> Option<u64> {
+    let depth: u64 = 1
+    let at = close
+    while at > p.cursor {
+        at -= 1
+        match p.tokens[at].kind {
+            .Punctuation(.LeftParen) | .Punctuation(.LeftBracket) => {
+                depth -= 1
+                if depth == 0 { return .Some(at) }
+            }
+            .Punctuation(.RightParen) | .Punctuation(.RightBracket) => depth += 1
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// The start of `a + b ==`, `-. b ==` or `b ==`. In `WITH a <- + b ==` the `+` belongs to `a`.
+priv fn operand_start(p: Parser, name: u64) -> u64 {
+    let .Operator(operator) = p.tokens[name - 1].kind else { return name }
+    let has_more = name >= p.cursor + 2
+    match operator.row().fixity {
+        .Postfix => name
+        .Infix => if has_more && is_identifier(p.tokens[name - 2].kind) { name - 2 } else { name }
+        .Prefix => if has_more && p.tokens[name - 2].kind == .Punctuation(.LeftArrow) { name } else { name - 1 }
+    }
+}
+
+/// `@` is an identifier to SANY's token manager.
+priv fn is_identifier(kind: Token.Kind) -> bool { kind is .Identifier | .Punctuation(.At) }
+
+priv fn parse_module(mut p: Parser) -> Module.Id fails { ParseError } {
+    let start = p.cursor
+    let siblings = open_node(mut p)?
+    expect(mut p, .ModuleStart, .Module)?
+    let name = take_field_or_module(mut p, .Module)?
+    expect(mut p, .Separator, .Module)?
+    let extends: Vec<Name.Id> = []
+    if take_if(mut p, .Keyword(.Extends))? {
+        loop {
+            extends.push(take_field_or_module(mut p, .Extends)?)
+            if !take_comma(mut p)? { break }
+        }
+    }
+    let extended = append(mut p.nodes.name_lists, extends)
+    let units = parse_units(mut p)?
+    if !at(p, .ModuleEnd) { fail unexpected(p, .Module, .Unit) }
+    take(mut p)?
+    close_node(mut p, siblings)
+    p.nodes.modules.push(Module { name, extends: extended, units })
+    p.locations.modules.push(locate(p, start, p.cursor))
+    Module.Id { index: (p.nodes.modules.len() - 1).to_u32() }
+}
+
+priv fn parse_units(mut p: Parser) -> List<Unit> fails { ParseError } {
+    let units: Vec<Unit> = []
+    let places: Vec<Location> = []
+    loop {
+        while take_if(mut p, .Separator)? {}
+        let start = p.cursor
+        let .Some(unit) = parse_unit(mut p)? else { break }
+        units.push(unit)
+        places.push(locate(p, start, p.cursor))
+    }
+    append(mut p.locations.units, places)
+    append(mut p.nodes.units, units)
+}
+
+priv fn parse_unit(mut p: Parser) -> Option<Unit> fails { ParseError } {
+    if at_definition(p) { return .Some(.Definition(parse_definition(mut p)?)) }
+    let .Some(kind) = peek(p) else { return .None }
+    let unit: Unit = match kind {
+        .Keyword(.Constant) => .Constants(parse_declarations(mut p, .Constants)?)
+        .Keyword(.Recursive) => .Recursive(parse_declarations(mut p, .Recursive)?)
+        .Keyword(.Variable) => {
+            take(mut p)?
+            .Variables(take_names(mut p, .Variables)?)
+        }
+        .Keyword(.Local) => {
+            take(mut p)?
+            .Instance { local: true, instance: parse_instance(mut p)? }
+        }
+        .Keyword(.Instance) => {
+            // Only here does SANY look at the name before it lets a reserved word be one.
+            if ahead(p, 1) is .Some(next) && is_reserved_name(next) {
+                p.cursor += 1
+                fail unexpected(p, .Instance, .Name)
+            }
+            .Instance { local: false, instance: parse_instance(mut p)? }
+        }
+        .Keyword(.Assume) | .Keyword(.Assumption) => parse_assumption(mut p)?
+        .Keyword(.Theorem) | .Keyword(.Proposition) => parse_theorem(mut p)?
+        .Keyword(.Use) => {
+            if ahead(p, 1) is .Some(.Keyword(.Only)) {
+                p.cursor += 1
+                fail unexpected(p, .Facts, .Expression)
+            }
+            .Use(parse_facts(mut p)?)
+        }
+        .Keyword(.Hide) => .Hide(parse_facts(mut p)?)
+        .ModuleStart => {
+            let module = parse_module(mut p)?
+            find_definition(mut p)
+            .Module(module)
+        }
+        _ => return .None
+    }
+    .Some(unit)
+}
+
+priv fn parse_assumption(mut p: Parser) -> Unit fails { ParseError } {
+    take(mut p)?
+    if p.definition_start is .Some(start) && start == p.cursor && at_name_and_define(p) {
+        p.definition_start = .None
+    }
+    let name = take_claim_name(mut p, .Assumption)?
+    find_definition(mut p)
+    .Assumption { name, body: parse_child(mut p, .Assumption)? }
+}
+
+priv fn parse_theorem(mut p: Parser) -> Unit fails { ParseError } {
+    take(mut p)?
+    let name = take_claim_name(mut p, .Theorem)?
+    find_definition(mut p)
+    if at_sequent(p) { expect_plain_assumption(p)? }
+    let assertion = parse_assertion(mut p, .Theorem)?
+    .Theorem { name, assertion, proof: parse_optional_proof(mut p)? }
+}
+
+/// SANY looks three tokens ahead at the `ASSUME` of a theorem. There it takes an infix operator for a
+/// prefix one, and it does not know yet that a reserved word can name a field. So it refuses
+/// `THEOREM ASSUME + !a PROVE b` and `THEOREM ASSUME [STATE |-> a] PROVE b`.
+priv fn expect_plain_assumption(p: Parser) fails { ParseError } {
+    let is_misread = match ahead(p, 1) {
+        .Some(.Operator(operator)) => operator.row().fixity == .Infix
+        .Some(.Punctuation(.LeftBracket)) => true
+        _ => false
+    }
+    let starts_operand = ahead(p, 2) is .Some(next) && starts_expression(next)
+    if is_misread && !starts_operand {
+        fail blame(p, p.cursor + 2, .Unexpected { construct: .Sequent, expected: .Expression })
+    }
+}
+
+priv fn at_name_and_define(p: Parser) -> bool {
+    ahead(p, 0) is .Some(first) && is_identifier(first) && ahead(p, 1) is .Some(.Punctuation(.Define))
+}
+
+priv fn take_claim_name(mut p: Parser, construct: Construct) -> Option<Name.Id> fails { ParseError } {
+    if peek(p).is_none() || !at_name_and_define(p) { return .None }
+    let name = take_name(mut p, construct)?
+    take(mut p)?
+    .Some(name)
+}
+
+priv fn parse_declarations(mut p: Parser, construct: Construct) -> List<Declaration> fails { ParseError } {
+    take(mut p)?
+    let declarations: Vec<Declaration> = []
+    loop {
+        declarations.push(parse_declaration(mut p, construct)?)
+        if !take_comma(mut p)? { break }
+    }
+    append(mut p.nodes.declarations, declarations)
+}
+
+priv fn parse_declaration(mut p: Parser, construct: Construct) -> Declaration fails { ParseError } {
+    match peek(p) {
+        .Some(.Punctuation(.Underscore)) => {
+            take(mut p)?
+            let .Some(.Operator(operator)) = peek(p) else { fail unexpected(p, construct, .Operator) }
+            let fixity = operator.row().fixity
+            if fixity == .Prefix { fail unexpected(p, construct, .Operator) }
+            let name = take_operator_name(mut p, operator)?
+            if fixity == .Postfix { return Declaration { name, arity: 1 } }
+            expect(mut p, .Punctuation(.Underscore), construct)?
+            Declaration { name, arity: 2 }
+        }
+        .Some(.Operator(operator)) if operator.row().fixity == .Prefix => {
+            let name = take_operator_name(mut p, operator)?
+            expect(mut p, .Punctuation(.Underscore), construct)?
+            Declaration { name, arity: 1 }
+        }
+        .Some(.Identifier) | .Some(.Punctuation(.At)) => {
+            let name = take_name(mut p, construct)?
+            let arity: u32 = 0
+            if take_if(mut p, .Punctuation(.LeftParen))? {
+                loop {
+                    expect(mut p, .Punctuation(.Underscore), construct)?
+                    arity += 1
+                    if !take_comma_or(mut p, .RightParen, construct)? { break }
+                }
+            }
+            Declaration { name, arity }
+        }
+        _ => fail unexpected(p, construct, .Declaration)
+    }
+}
+
+priv fn take_operator_name(mut p: Parser, operator: Operator) -> Name.Id fails { ParseError } {
+    p.last_operator = operator.row().precedence
+    push_name(mut p, .Operator(operator), take(mut p)?)
+}
+
+priv fn at_definition(p: Parser) -> bool {
+    let .Some(start) = p.definition_start else { return false }
+    start == p.cursor || (start == p.cursor + 1 && ahead(p, 0) is .Some(.Keyword(.Local)))
+}
+
+priv fn parse_definition(mut p: Parser) -> Definition.Id fails { ParseError } {
+    let start = p.cursor
+    let local = take_if(mut p, .Keyword(.Local))?
+    p.definition_start = .None
+    let kind = parse_definition_kind(mut p)?
+    p.nodes.definitions.push(Definition { local, kind })
+    p.locations.definitions.push(locate(p, start, p.cursor))
+    Definition.Id { index: (p.nodes.definitions.len() - 1).to_u32() }
+}
+
+priv fn parse_definition_kind(mut p: Parser) -> Definition.Kind fails { ParseError } {
+    match peek(p) {
+        .Some(.Identifier) | .Some(.Punctuation(.At)) => {
+            if ahead(p, 1) is .Some(.Operator(operator)) {
+                return parse_operator_definition(mut p, operator)?
+            }
+        }
+        .Some(.Operator(operator)) if operator.row().fixity == .Prefix => {
+            let name = push_name(mut p, .Operator(operator), take(mut p)?)
+            let operand = Declaration { name: take_name(mut p, .Definition)?, arity: 0 }
+            let parameters = append(mut p.nodes.declarations, [operand])
+            return .Operator { name, parameters, body: parse_definition_body(mut p)? }
+        }
+        _ => fail unexpected(p, .Definition, .Name)
+    }
+    let name = take_name(mut p, .Definition)?
+    if take_if(mut p, .Punctuation(.LeftBracket))? {
+        let bounds = parse_bounds(mut p, .Definition)?
+        expect(mut p, .Punctuation(.RightBracket), .Definition)?
+        return .Function { name, bounds, body: parse_definition_body(mut p)? }
+    }
+    let declarations: Vec<Declaration> = []
+    if take_if(mut p, .Punctuation(.LeftParen))? {
+        loop {
+            declarations.push(parse_declaration(mut p, .Definition)?)
+            if !take_comma_or(mut p, .RightParen, .Definition)? { break }
+        }
+    }
+    let parameters = append(mut p.nodes.declarations, declarations)
+    take_define(mut p)?
+    if at(p, .Keyword(.Instance)) {
+        return .Instance { name, parameters, instance: parse_instance(mut p)? }
+    }
+    .Operator { name, parameters, body: parse_child(mut p, .Definition)? }
+}
+
+priv fn parse_operator_definition(mut p: Parser, operator: Operator) -> Definition.Kind fails { ParseError } {
+    let fixity = operator.row().fixity
+    let left = Declaration { name: take_name(mut p, .Definition)?, arity: 0 }
+    if fixity == .Prefix { fail unexpected(p, .Definition, .Token(.Punctuation(.Define))) }
+    let name = push_name(mut p, .Operator(operator), take(mut p)?)
+    let operands = [left].to_vec()
+    if fixity == .Infix { operands.push(Declaration { name: take_name(mut p, .Definition)?, arity: 0 }) }
+    let parameters = append(mut p.nodes.declarations, operands)
+    .Operator { name, parameters, body: parse_definition_body(mut p)? }
+}
+
+priv fn parse_definition_body(mut p: Parser) -> Expr.Id fails { ParseError } {
+    take_define(mut p)?
+    parse_child(mut p, .Definition)?
+}
+
+priv fn take_define(mut p: Parser) fails { ParseError } {
+    expect(mut p, .Punctuation(.Define), .Definition)?
+    find_definition(mut p)
+}
+
+priv fn parse_instance(mut p: Parser) -> Instance fails { ParseError } {
+    expect(mut p, .Keyword(.Instance), .Instance)?
+    let module = take_field_or_module(mut p, .Instance)?
+    let substitutions: Vec<Substitution> = []
+    if take_if(mut p, .Keyword(.With))? {
+        loop {
+            let target = parse_substitution_target(mut p)?
+            expect(mut p, .Punctuation(.LeftArrow), .Instance)?
+            substitutions.push(Substitution { target, value: parse_argument(mut p, .Instance)? })
+            // SANY leaves a comma alone when no substitution follows it.
+            if !at_punctuation(p, .Comma) || ahead(p, 2) != .Some(.Punctuation(.LeftArrow)) { break }
+            let _ = take(mut p)?
+        }
+    }
+    Instance { module, substitutions: append(mut p.nodes.substitutions, substitutions) }
+}
+
+priv fn parse_substitution_target(mut p: Parser) -> Name.Id fails { ParseError } {
+    if peek(p) is .Some(.Operator(operator)) { return take_operator_name(mut p, operator)? }
+    take_name(mut p, .Instance)?
+}

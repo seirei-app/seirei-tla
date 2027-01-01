@@ -1,0 +1,298 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/javacc/tla+.jj
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace syntax
+
+priv fn parse_assertion(mut p: Parser, construct: Construct) -> Assertion fails { ParseError } {
+    if at_sequent(p) { .Sequent(parse_sequent(mut p, .None)?) } else { .Expr(parse_child(mut p, construct)?) }
+}
+
+priv fn at_sequent(p: Parser) -> bool { peek(p) is .Some(.Keyword(.Assume) | .Keyword(.BoxAssume)) }
+
+priv fn parse_sequent(mut p: Parser, label: Option<Name.Id>) -> Sequent.Id fails { ParseError } {
+    let siblings = open_node(mut p)?
+    let boxed_assume = at(p, .Keyword(.BoxAssume))
+    if !at_sequent(p) { fail unexpected(p, .Sequent, .Sequent) }
+    take(mut p)?
+    let assumptions: Vec<Assumption> = []
+    loop {
+        assumptions.push(parse_sequent_assumption(mut p)?)
+        if !take_comma(mut p)? { break }
+    }
+    let list = append(mut p.nodes.assumptions, assumptions)
+    let boxed_prove = at(p, .Keyword(.BoxProve))
+    if !boxed_prove && !at(p, .Keyword(.Prove)) { fail unexpected(p, .Sequent, .CommaOr(.Keyword(.Prove))) }
+    take(mut p)?
+    let goal = parse_child(mut p, .Sequent)?
+    close_node(mut p, siblings)
+    p.nodes.sequents.push(Sequent { label, boxed_assume, assumptions: list, boxed_prove, goal })
+    Sequent.Id { index: (p.nodes.sequents.len() - 1).to_u32() }
+}
+
+priv fn parse_sequent_assumption(mut p: Parser) -> Assumption fails { ParseError } {
+    if at_sequent(p) { return .Sequent(parse_sequent(mut p, .None)?) }
+    let is_labeled = ahead(p, 1) is .Some(.Punctuation(.ColonColon))
+        && ahead(p, 2) is .Some(.Keyword(.Assume) | .Keyword(.BoxAssume))
+    if is_labeled {
+        let label = take_name(mut p, .Label)?
+        take(mut p)?
+        return .Sequent(parse_sequent(mut p, .Some(label))?)
+    }
+    let is_new = take_if(mut p, .Keyword(.New))?
+    let level: Level = match peek(p) {
+        .Some(.Keyword(.Constant)) => .Constant
+        .Some(.Keyword(.Variable)) => .Variable
+        .Some(.Keyword(.State)) => .State
+        .Some(.Keyword(.Action)) => .Action
+        .Some(.Keyword(.Temporal)) => .Temporal
+        _ => {
+            if !is_new { return .Expr(parse_child(mut p, .Sequent)?) }
+            return parse_new_constant(mut p)?
+        }
+    }
+    take(mut p)?
+    if level == .Constant { return parse_new_constant(mut p)? }
+    let declaration = if level == .Variable {
+        Declaration { name: take_name(mut p, .New)?, arity: 0 }
+    } else {
+        parse_declaration(mut p, .New)?
+    }
+    .New { level, declaration, domain: .None }
+}
+
+priv fn parse_new_constant(mut p: Parser) -> Assumption fails { ParseError } {
+    let start = p.cursor
+    let declaration = parse_declaration(mut p, .New)?
+    if !at(p, .Operator(.In)) { return .New { level: .Constant, declaration, domain: .None } }
+    if declaration.arity > 0 { fail blame(p, start, .DomainOfOperator) }
+    take(mut p)?
+    .New { level: .Constant, declaration, domain: .Some(parse_child(mut p, .New)?) }
+}
+
+priv fn parse_facts(mut p: Parser) -> Facts fails { ParseError } {
+    let can_be_only = !at(p, .Keyword(.Hide))
+    take(mut p)?
+    let only = can_be_only && take_if(mut p, .Keyword(.Only))?
+    let none: List<Fact> = List { start: 0, count: 0 }
+    let has_facts = peek(p) is .Some(kind) && (kind == .Keyword(.Module) || starts_expression(kind))
+    let facts = if has_facts { parse_fact_list(mut p)? } else { none }
+    let definitions = if take_if(mut p, .Keyword(.Def))? { parse_fact_list(mut p)? } else { none }
+    Facts { only, facts, definitions }
+}
+
+priv fn parse_fact_list(mut p: Parser) -> List<Fact> fails { ParseError } {
+    let facts: Vec<Fact> = []
+    loop {
+        if take_if(mut p, .Keyword(.Module))? {
+            facts.push(.Module(take_name(mut p, .Facts)?))
+        } else {
+            facts.push(.Expr(parse_child(mut p, .Facts)?))
+        }
+        if !take_comma(mut p)? { break }
+    }
+    append(mut p.nodes.facts, facts)
+}
+
+priv fn parse_optional_proof(mut p: Parser) -> Option<Proof> fails { ParseError } {
+    if starts_proof(p)? { .Some(parse_proof(mut p)?) } else { .None }
+}
+
+priv fn starts_proof(p: Parser) -> bool fails { ParseError } {
+    match peek(p) {
+        .Some(.Keyword(.By) | .Keyword(.Proof) | .Keyword(.Obvious) | .Keyword(.Omitted)) => true
+        .Some(.StepLabel(_)) => {
+            let written = written_level(p, p.cursor)?
+            if written is .Next { return true }
+            if p.proof_levels.len() == 0 { return true }
+            let current = p.proof_levels[p.proof_levels.len() - 1]
+            if written is .Number(level) && current is .Some(around) { level > around } else { false }
+        }
+        _ => false
+    }
+}
+
+priv fn parse_proof(mut p: Parser) -> Proof fails { ParseError } {
+    if p.proof_levels.len() == MAX_PROOF_DEPTH { fail blame(p, p.cursor, .TooDeep) }
+    p.proof_levels.push(.None)
+    let siblings = open_node(mut p)?
+    take_if(mut p, .Keyword(.Proof))?
+    let proof: Proof = match peek(p) {
+        .Some(.Keyword(.By)) => .By(parse_facts(mut p)?)
+        .Some(.Keyword(.Obvious)) => {
+            take(mut p)?
+            .Obvious
+        }
+        .Some(.Keyword(.Omitted)) => {
+            take(mut p)?
+            .Omitted
+        }
+        _ => .Steps(parse_steps(mut p)?)
+    }
+    close_node(mut p, siblings)
+    p.proof_levels.truncate(p.proof_levels.len() - 1)
+    proof
+}
+
+priv fn parse_steps(mut p: Parser) -> List<Step> fails { ParseError } {
+    let steps: Vec<Step> = []
+    let places: Vec<Location> = []
+    loop {
+        let start = p.cursor
+        let step = parse_step(mut p)?
+        steps.push(step)
+        places.push(locate(p, start, p.cursor))
+        if step.kind is .Qed { break }
+    }
+    append(mut p.locations.steps, places)
+    append(mut p.nodes.steps, steps)
+}
+
+priv fn parse_step(mut p: Parser) -> Step fails { ParseError } {
+    let .Some(.StepLabel(label)) = peek(p) else { fail unexpected(p, .Proof, .StepLabel) }
+    let level = enter_step_level(mut p)?
+    let token = take(mut p)?
+    let name: Option<Text> = if label is .Bare | .Unnamed {
+        .None
+    } else {
+        .Some(intern(mut p, decode(step_name(token_bytes(p, token)))))
+    }
+    let kind = parse_step_kind(mut p)?
+    let takes_proof = kind is .Pick { .. } | .PickNames { .. } | .Case(_) | .Assert(_) | .Suffices(_) | .Qed
+    if !takes_proof && starts_proof(p)? { fail blame(p, p.cursor, .ProofOfNothing) }
+    Step { level, name, kind, proof: if takes_proof { parse_optional_proof(mut p)? } else { .None } }
+}
+
+priv fn parse_step_kind(mut p: Parser) -> Step.Kind fails { ParseError } {
+    if p.definition_start is .Some(start) && start == p.cursor { return .Define(parse_step_definitions(mut p)?) }
+    let .Some(kind) = peek(p) else { fail unexpected(p, .Step, .StepBody) }
+    match kind {
+        .Keyword(.Define) => {
+            take(mut p)?
+            .Define(parse_step_definitions(mut p)?)
+        }
+        .Keyword(.Instance) => .Instance(parse_instance(mut p)?)
+        .Keyword(.Use) => .Use(parse_facts(mut p)?)
+        .Keyword(.Hide) => .Hide(parse_facts(mut p)?)
+        .Keyword(.Have) => {
+            take(mut p)?
+            .Have(parse_child(mut p, .Step)?)
+        }
+        .Keyword(.Take) => {
+            take(mut p)?
+            if at_punctuation(p, .LeftAngle) || at_names_before(p, .Operator(.In)) {
+                .Take(parse_bounds(mut p, .Take)?)
+            } else {
+                .TakeNames(take_names(mut p, .Take)?)
+            }
+        }
+        .Keyword(.Witness) => {
+            take(mut p)?
+            let witnesses: Vec<Expr.Id> = []
+            loop {
+                witnesses.push(parse_child(mut p, .Step)?)
+                if !take_comma(mut p)? { break }
+            }
+            .Witness(append(mut p.nodes.expr_lists, witnesses))
+        }
+        .Keyword(.Pick) => {
+            take(mut p)?
+            if at_names_before(p, .Punctuation(.Colon)) {
+                let names = take_names(mut p, .Pick)?
+                take(mut p)?
+                return .PickNames { names, body: parse_child(mut p, .Pick)? }
+            }
+            let bounds = parse_bounds(mut p, .Pick)?
+            expect(mut p, .Punctuation(.Colon), .Pick)?
+            .Pick { bounds, body: parse_child(mut p, .Pick)? }
+        }
+        // SANY never reads this `CASE` as an expression, so `<1> CASE a -> b` is an error.
+        .Keyword(.Case) => {
+            take(mut p)?
+            .Case(parse_child(mut p, .Step)?)
+        }
+        .Keyword(.Suffices) => {
+            take(mut p)?
+            .Suffices(parse_assertion(mut p, .Step)?)
+        }
+        .Keyword(.Qed) => {
+            take(mut p)?
+            .Qed
+        }
+        _ => {
+            if !at_sequent(p) && !starts_expression(kind) { fail unexpected(p, .Step, .StepBody) }
+            .Assert(parse_assertion(mut p, .Step)?)
+        }
+    }
+}
+
+priv fn parse_step_definitions(mut p: Parser) -> List<Definition.Id> fails { ParseError } {
+    let definitions: Vec<Definition.Id> = []
+    while at_definition(p) { definitions.push(parse_definition(mut p)?) }
+    if definitions.len() == 0 { fail unexpected(p, .Step, .Definition) }
+    append(mut p.nodes.definition_lists, definitions)
+}
+
+@derive(Copy)
+priv enum WrittenLevel {
+    Number(u32)
+    Current
+    Next
+}
+
+priv fn written_level(p: Parser, token: u64) -> WrittenLevel fails { ParseError } {
+    let label = token_bytes(p, token)
+    if label[1] == '*' { return .Current }
+    if label[1] == '+' { return .Next }
+    let level: u64 = 0
+    for digit in label[1..] {
+        if digit == '>' { break }
+        level = level * 10 + (digit - '0').to_u64()
+        // SANY keeps a level in a Java `int`.
+        if level > std.i32.MAX.to_u64() { fail blame(p, token, .StepLevelTooLarge) }
+    }
+    .Number(level.to_u32())
+}
+
+priv fn step_name(label: [u8]) -> [u8] {
+    let start: u64 = 2
+    while label[start - 1] != '>' { start += 1 }
+    let end = label.len()
+    while end > start && label[end - 1] == '.' { end -= 1 }
+    label[start..end]
+}
+
+priv fn enter_step_level(mut p: Parser) -> u32 fails { ParseError } {
+    let last = p.proof_levels.len() - 1
+    let outer: Option<u32> = if last > 0 { p.proof_levels[last - 1] } else { .None }
+    let written = written_level(p, p.cursor)?
+    if p.proof_levels[last] is .Some(current) {
+        return match written {
+            .Current => current
+            .Next => fail blame(p, p.cursor, .NextLevelStepInsideProof)
+            .Number(found) => {
+                if found != current { fail blame(p, p.cursor, .WrongStepLevel { found, expected: current }) }
+                current
+            }
+        }
+    }
+    let level: u32 = match written {
+        .Number(found) => found
+        _ => if outer is .Some(around) { around + 1 } else { 0 }
+    }
+    if outer is .Some(around) && level <= around {
+        fail blame(p, p.cursor, .ShallowStepLevel { found: level, outer: around })
+    }
+    p.proof_levels[last] = .Some(level)
+    level
+}
+
+priv fn level_of_named_step(p: Parser) -> u32 fails { ParseError } {
+    let depth = p.proof_levels.len()
+    let innermost: Option<u32> = if depth > 0 { p.proof_levels[depth - 1] } else { .None }
+    let around: Option<u32> = if innermost.is_none() && depth > 1 { p.proof_levels[depth - 2] } else { innermost }
+    let .Some(level) = around else { fail blame(p, p.cursor, .StepOutsideProof) }
+    match written_level(p, p.cursor)? {
+        .Number(found) => found
+        .Current => level
+        .Next => fail blame(p, p.cursor, .NextLevelStepInExpression)
+    }
+}

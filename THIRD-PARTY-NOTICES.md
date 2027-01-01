@@ -5,7 +5,7 @@ This file lists the projects whose code may be ported into this repository, with
 ## tlaplus/tlaplus
 
 - Source: <https://github.com/tlaplus/tlaplus>
-- Use: the reference for algorithms and behavior. Code ported from it into this repository keeps the notice below.
+- Use: the reference for algorithms and behavior. Code ported from it into this repository keeps the notice below. `pkg/syntax/corpus` holds exact copies of its syntax test corpus.
 
 ```text
 MIT License

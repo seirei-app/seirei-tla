@@ -1,0 +1,221 @@
+namespace syntax
+
+test "a module prints one unit per paragraph, with lists and definitions on their own lines" {
+    let source = "---- MODULE M ----
+EXTENDS Naturals
+CONSTANT N, f(_)
+Init == /\\ x \\in {y \\in 1..N : y # 2}   /\\ y=0
+        /\\ \\/ LET a==1 LOCAL b == 2 IN a+b = 3
+           \\/ z' = CASE x=1 -> 2 [] OTHER -> [w EXCEPT !.a[1] = @]
+THEOREM T == ASSUME NEW S, S = {} PROVE Init => [][Next]_<<x, y>>
+<1>a. SUFFICES Init
+  OBVIOUS
+<1> QED BY <1>a DEF Init
+====
+"
+    let want = "---- MODULE M ----
+EXTENDS Naturals
+
+CONSTANT N, f(_)
+
+Init == /\\ x \\in {y \\in 1 .. N : y # 2} /\\ y = 0
+        /\\ \\/ LET a == 1
+                  LOCAL b == 2
+              IN a + b = 3
+           \\/ z' = CASE x = 1 -> 2
+                     [] OTHER -> [w EXCEPT !.a[1] = @]
+
+THEOREM T == ASSUME NEW S,
+                    S = {}
+             PROVE Init => [][Next]_<<x, y>>
+<1>a. SUFFICES Init
+  OBVIOUS
+<1> QED
+  BY <1>a DEF Init
+====
+"
+    std.test.assert_eq_str("printed", parse(std.bytes.of_str(source))?.print(), want)
+}
+
+priv fn reprint(code: str) -> str fails { ParseError } {
+    let text = parse(module_with("x == $code"))?.print()
+    let start = text.find("x == ") ?? 0
+    let end = text.find("\n====") ?? text.len()
+    text[start + "x == ".len()..end].clone()
+}
+
+test "parentheses stay only where the tree needs them" {
+    let cases = [
+        ("((a) + (b * c))", "a + b * c"),
+        ("(a + b) * c", "(a + b) * c"),
+        ("a - (b - c)", "a - (b - c)"),
+        ("(a \\X b) \\X c", "(a \\X b) \\X c"),
+        ("(~a) = b", "(~a) = b"),
+        ("a * (~b)", "a * ~b"),
+        ("(a * ~b) = c", "a * (~b) = c"),
+        ("-(-a)", "- -a"),
+        ("([]a)'", "([]a)'"),
+        ("(\\E a : b) /\\ c", "(\\E a : b) /\\ c"),
+        ("a /\\ (\\E b : c)", "a /\\ \\E b : c"),
+        ("CASE a -> (CASE b -> c) [] d -> e", "CASE a -> (CASE b -> c)\n       [] d -> e"),
+        ("(/\\ a) + b", "(/\\ a) + b"),
+        ("a + (b :: c)", "a + (b :: c)"),
+    ]
+    for case in cases { std.test.assert_eq_str(case.0, reprint(case.0)?, case.1) }
+}
+
+test "symbols that would join another one keep a space or parentheses" {
+    let cases = [
+        ("F( + , * , -)", "F( +, *, - )"),
+        ("*(a, b)", "*(a, b)"),
+        ("<<a! = >>", "<<a! = >>"),
+        ("<<a!: >>", "<<a!: >>"),
+        ("[] ASSUMED", "[] ASSUMED"),
+        ("\\land(a, b)", "\\land(a, b)"),
+        ("(a! SUBSET)", "(a! SUBSET )"),
+        ("(a.SUBSET)", "(a.SUBSET)"),
+    ]
+    for case in cases { std.test.assert_eq_str(case.0, reprint(case.0)?, case.1) }
+}
+
+test "a membership keeps its parentheses where SANY would read bound names" {
+    let cases = [
+        ("{a \\in b}", "{a \\in b}"),
+        ("{(a \\in b) /\\ c}", "{(a \\in b /\\ c)}"),
+        ("{a \\in b /\\ c}", "{a \\in (b /\\ c)}"),
+        ("{a, (b \\in c)}", "{a, (b \\in c)}"),
+        ("{(a \\in b) : c \\in d}", "{(a \\in b) : c \\in d}"),
+        ("{(<<1>> \\in b)}", "{(<<1>> \\in b)}"),
+        ("f[(a \\in b)]", "f[(a \\in b)]"),
+        ("[(a \\in b)]_c", "[(a \\in b)]_c"),
+    ]
+    for case in cases { std.test.assert_eq_str(case.0, reprint(case.0)?, case.1) }
+}
+
+priv struct Nested {
+    priv open: str
+    priv close: str
+    priv nodes: u64
+    priv first: u64
+}
+
+const NESTED_EXPRESSIONS: [Nested; 27] = [
+    Nested { open: "{", close: "}", nodes: 1, first: 1 },
+    Nested { open: "{b, ", close: "}", nodes: 1, first: 1 },
+    Nested { open: "{b \\in ", close: " : c}", nodes: 1, first: 7 },
+    Nested { open: "{b : c \\in ", close: "}", nodes: 1, first: 1 },
+    Nested { open: "<<", close: ">>", nodes: 1, first: 2 },
+    Nested { open: "F(", close: ")", nodes: 1, first: 2 },
+    Nested { open: "F(LAMBDA b : ", close: ")", nodes: 2, first: 2 },
+    Nested { open: "a!(", close: ")", nodes: 1, first: 3 },
+    Nested { open: "f[", close: "]", nodes: 1, first: 2 },
+    Nested { open: "[b \\in c |-> ", close: "]", nodes: 1, first: 7 },
+    Nested { open: "[b -> ", close: "]", nodes: 1, first: 1 },
+    Nested { open: "[b |-> ", close: "]", nodes: 1, first: 7 },
+    Nested { open: "[b : ", close: "]", nodes: 1, first: 5 },
+    Nested { open: "[f EXCEPT ![", close: "] = b]", nodes: 1, first: 1 },
+    Nested { open: "[", close: "]_b", nodes: 1, first: 1 },
+    Nested { open: "[b]_", close: "", nodes: 1, first: 1 },
+    Nested { open: "[b]_(", close: ")", nodes: 1, first: 1 },
+    Nested { open: "WF_b(", close: ")", nodes: 1, first: 3 },
+    Nested { open: "IF b THEN c ELSE ", close: "", nodes: 1, first: 3 },
+    Nested { open: "CASE b -> ", close: "", nodes: 1, first: 5 },
+    Nested { open: "LET b == ", close: " IN c", nodes: 1, first: 9 },
+    Nested { open: "LET b == c IN ", close: "", nodes: 1, first: 9 },
+    Nested { open: "\\E b \\in c : ", close: "", nodes: 1, first: 9 },
+    Nested { open: "\\EE b : ", close: "", nodes: 1, first: 8 },
+    Nested { open: "CHOOSE b : ", close: "", nodes: 1, first: 11 },
+    Nested { open: "b :: ", close: "", nodes: 1, first: 5 },
+    Nested { open: "/\\ ", close: "", nodes: 1, first: 3 },
+]
+
+priv fn expect_round_trip(label: str, source: str) needs { std.test.Asserts } {
+    match try parse(std.bytes.of_str(source)) {
+        .Ok(ast) => match try parse(std.bytes.of_str(ast.print())) {
+            .Ok(again) => if again.nodes != ast.nodes { std.test.fail_msg("$label prints to other nodes") }
+            .Err(error) => std.test.fail_msg("$label prints to a refused module: $error")
+        }
+        .Err(error) => std.test.fail_msg("$label is refused: $error")
+    }
+}
+
+priv fn expect_too_deep(label: str, source: str, offset: u64) needs { std.test.Asserts } {
+    match try parse(std.bytes.of_str(source)) {
+        .Ok(_) => std.test.fail_msg("$label parses")
+        .Err(error) => {
+            std.test.assert_eq_str(label, "${error.kind} at ${error.span.start}", "${ParseError.Kind.TooDeep} at $offset")
+        }
+    }
+}
+
+@timeout(ms: 60000)
+test "every construct nests up to the limit, and what is inside one more is an error" {
+    let room = MAX_NESTING.to_u64() - 2
+    let before = "---- MODULE M ----\nx == "
+    for nested in NESTED_EXPRESSIONS {
+        let count = room / nested.nodes
+        let fits = "$before${nested.open.repeat(count)}a${nested.close.repeat(count)}\n===="
+        expect_round_trip(nested.open, fits)
+        let deeper = "$before${nested.open.repeat(count + 1)}a${nested.close.repeat(count + 1)}\n===="
+        expect_too_deep(nested.open, deeper, before.len() + count * nested.open.len() + nested.first)
+    }
+}
+
+test "operators chain up to the limit, and one more is an error" {
+    let room = MAX_HEIGHT.to_u64() - 2
+    let before = "---- MODULE M ----\nx == "
+    for operator in [" + a", " \\cup a", "'", "[b]", ".b"] {
+        expect_round_trip(operator, "${before}a${operator.repeat(room)}\n====")
+        let offset = before.len() + 1 + room * operator.len() + (if operator.starts_with(" ") { 1 } else { 0 })
+        expect_too_deep(operator, "${before}a${operator.repeat(room + 1)}\n====", offset)
+    }
+    for operator in ["~", "SUBSET ", "[]"] {
+        expect_round_trip(operator, "$before${operator.repeat(room)}a\n====")
+        expect_too_deep(operator, "$before${operator.repeat(room + 1)}a\n====", before.len())
+    }
+}
+
+test "parentheses and flat lists have no limit" {
+    let many: u64 = 20000
+    let before = "---- MODULE M ----\nx == "
+    expect_round_trip("parentheses", "$before${"(".repeat(many)}a${")".repeat(many)}\n====")
+    expect_round_trip("set", "$before{a${", a".repeat(many)}}\n====")
+    expect_round_trip("product", "${before}a${" \\X a".repeat(many)}\n====")
+    expect_round_trip("list", "$before${"\n /\\ a".repeat(many)}\n====")
+    expect_round_trip("path", "${before}a${"!b".repeat(many)}\n====")
+    expect_round_trip("names", "$before\\E a${", a".repeat(many)} : a\n====")
+    expect_round_trip("definitions", "$before a${"\nx == a".repeat(many)}\n====")
+}
+
+test "sequents, modules and proofs nest up to the limit" {
+    let room = MAX_NESTING.to_u64() - 2
+    let head = "---- MODULE M ----\n"
+    let sequent = "ASSUME "
+    expect_round_trip("sequent", "${head}THEOREM ${sequent.repeat(room)}a${" PROVE b".repeat(room)}\n====")
+    let too_deep = "${head}THEOREM ${sequent.repeat(room + 1)}a${" PROVE b".repeat(room + 1)}\n===="
+    expect_too_deep("sequent", too_deep, head.len() + "THEOREM ".len() + (room + 1) * sequent.len())
+
+    let modules = MAX_NESTING.to_u64()
+    expect_round_trip("module", "${head.repeat(modules)}${"====\n".repeat(modules)}")
+    let end = "====\n".repeat(modules + 1)
+    expect_too_deep("module", "${head.repeat(modules + 1)}$end", modules * head.len())
+
+    expect_round_trip("proof", nested_proofs(MAX_PROOF_DEPTH))
+    let start = nested_proofs(MAX_PROOF_DEPTH + 1).find("<$MAX_PROOF_DEPTH> QED")?
+    expect_too_deep("proof", nested_proofs(MAX_PROOF_DEPTH + 1), start)
+}
+
+priv fn nested_proofs(depth: u64) -> str {
+    let source = "---- MODULE M ----\nTHEOREM a\n"
+    for level in 0..depth { source.push("<$level> QED\n") }
+    source.push("====")
+    source
+}
+
+test "blocks along a list do not indent each other" {
+    for block in ["CASE a -> b [] OTHER -> c", "(LET a == b c == d IN a)", "\n(/\\ a\n /\\ b)"] {
+        let source = "---- MODULE M ----\nx == <<${"$block,\n".repeat(999)}$block>>\n===="
+        expect_round_trip(block, source)
+        assert parse(std.bytes.of_str(source))?.print().len() < 6 * source.len()
+    }
+}

@@ -1,0 +1,174 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/parser/Operators.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tla2sany/parser/Operator.java
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace syntax
+
+/// Where an operator stands. `-` is infix, and its prefix form is `Negative`.
+@derive(Copy, Eq, Show)
+pub enum Fixity { Prefix, Infix, Postfix }
+
+/// How tightly an operator binds. A range that overlaps another one makes the pair ambiguous.
+@derive(Copy, Eq, Show)
+pub struct Precedence {
+    pub low: u32
+    pub high: u32
+}
+
+/// How `a left b right c` reads, with a missing operand when `left` is a prefix operator or
+/// `right` is a postfix one.
+@derive(Copy, Eq, Show)
+pub enum Grouping {
+    /// `(a left b) right c`
+    Left
+    /// `a left (b right c)`
+    Right
+    /// The source needs parentheses.
+    Conflict
+}
+
+/// Everything the grammar knows about an operator. `text` is the spelling that `Ast.print` uses.
+pub struct OperatorRow {
+    pub text: str
+    pub fixity: Fixity
+    pub precedence: Precedence
+    pub associates_left: bool
+}
+
+const INDEX_PRECEDENCE: Precedence = Precedence { low: 160, high: 160 }
+
+pub fn Operator.group(left: Operator, right: Operator) -> Grouping {
+    let row = left.row()
+    if left == right && row.associates_left { return .Left }
+    row.precedence.group(right.row().precedence)
+}
+
+pub fn Precedence.group(left: Precedence, right: Precedence) -> Grouping {
+    if left.low > right.high {
+        .Left
+    } else if left.high < right.low {
+        .Right
+    } else {
+        .Conflict
+    }
+}
+
+pub fn Operator.row(operator: Operator) -> OperatorRow {
+    match operator {
+        .Prime => postfix("'", 150),
+        .Caret => infix("^", 140, 140),
+        .CaretPlus => postfix("^+", 150),
+        .CaretAsterisk => postfix("^*", 150),
+        .CaretHash => postfix("^#", 150),
+        .CaretCaret => infix("^^", 140, 140),
+        .Slash => infix("/", 130, 130),
+        .SlashSlash => infix("//", 130, 130),
+        .Asterisk => left_infix("*", 130, 130),
+        .AsteriskAsterisk => left_infix("**", 130, 130),
+        .Minus => left_infix("-", 110, 110),
+        .Negative => prefix("-.", 120, 120),
+        .MinusMinus => left_infix("--", 110, 110),
+        .Plus => left_infix("+", 100, 100),
+        .PlusPlus => left_infix("++", 100, 100),
+        .Equal => infix("=", 50, 50),
+        .NotEqual => infix("#", 50, 50),
+        .Not => prefix("~", 40, 40),
+        .And => left_infix("/\\", 30, 30),
+        .Or => left_infix("\\/", 30, 30),
+        .Equiv => infix("<=>", 20, 20),
+        .Implies => infix("=>", 10, 10),
+        .LeadsTo => infix("~>", 20, 20),
+        .PlusArrow => infix("-+->", 20, 20),
+        .Always => prefix("[]", 40, 150),
+        .Eventually => prefix("<>", 40, 150),
+        .Enabled => prefix("ENABLED", 40, 150),
+        .Unchanged => prefix("UNCHANGED", 40, 150),
+        .PowerSet => prefix("SUBSET", 80, 80),
+        .BigUnion => prefix("UNION", 80, 80),
+        .Domain => prefix("DOMAIN", 90, 90),
+        .In => infix("\\in", 50, 50),
+        .NotIn => infix("\\notin", 50, 50),
+        .Union => left_infix("\\cup", 80, 80),
+        .Intersect => left_infix("\\cap", 80, 80),
+        .SetMinus => infix("\\", 80, 80),
+        .Times => left_infix("\\X", 100, 130),
+        .Subset => infix("\\subset", 50, 50),
+        .SubsetEq => infix("\\subseteq", 50, 50),
+        .Supset => infix("\\supset", 50, 50),
+        .SupsetEq => infix("\\supseteq", 50, 50),
+        .Less => infix("<", 50, 50),
+        .LessEq => infix("<=", 50, 50),
+        .Greater => infix(">", 50, 50),
+        .GreaterEq => infix(">=", 50, 50),
+        .DotDot => infix("..", 90, 90),
+        .DotDotDot => infix("...", 90, 90),
+        .Bar => left_infix("|", 100, 110),
+        .BarBar => left_infix("||", 100, 110),
+        .BarDash => infix("|-", 50, 50),
+        .BarEqual => infix("|=", 50, 50),
+        .DashBar => infix("-|", 50, 50),
+        .EqualBar => infix("=|", 50, 50),
+        .Ampersand => left_infix("&", 130, 130),
+        .AmpersandAmpersand => left_infix("&&", 130, 130),
+        .Dollar => left_infix(r"$", 90, 130),
+        .DollarDollar => left_infix(r"$$", 90, 130),
+        .Percent => infix("%", 100, 110),
+        .PercentPercent => left_infix("%%", 100, 110),
+        .HashHash => left_infix("##", 90, 130),
+        .QuestionQuestion => left_infix("??", 90, 130),
+        .BangBang => infix("!!", 90, 130),
+        .AtAt => left_infix("@@", 60, 60),
+        .LessColon => infix("<:", 70, 70),
+        .ColonGreater => infix(":>", 70, 70),
+        .Assign => infix(":=", 50, 50),
+        .BnfRule => infix("::=", 50, 50),
+        .Cdot => left_infix("\\cdot", 50, 140),
+        .Circ => left_infix("\\o", 130, 130),
+        .BigCirc => left_infix("\\bigcirc", 130, 130),
+        .Bullet => left_infix("\\bullet", 130, 130),
+        .Star => left_infix("\\star", 130, 130),
+        .Div => infix("\\div", 130, 130),
+        .Wr => infix("\\wr", 90, 140),
+        .Oplus => left_infix("\\oplus", 100, 100),
+        .Ominus => left_infix("\\ominus", 110, 110),
+        .Odot => left_infix("\\odot", 130, 130),
+        .Oslash => infix("\\oslash", 130, 130),
+        .Otimes => left_infix("\\otimes", 130, 130),
+        .Uplus => left_infix("\\uplus", 90, 130),
+        .Sqcap => left_infix("\\sqcap", 90, 130),
+        .Sqcup => left_infix("\\sqcup", 90, 130),
+        .Sqsubset => infix("\\sqsubset", 50, 50),
+        .SqsubsetEq => infix("\\sqsubseteq", 50, 50),
+        .Sqsupset => infix("\\sqsupset", 50, 50),
+        .SqsupsetEq => infix("\\sqsupseteq", 50, 50),
+        .Prec => infix("\\prec", 50, 50),
+        .PrecEq => infix("\\preceq", 50, 50),
+        .Succ => infix("\\succ", 50, 50),
+        .SuccEq => infix("\\succeq", 50, 50),
+        .Ll => infix("\\ll", 50, 50),
+        .Gg => infix("\\gg", 50, 50),
+        .Sim => infix("\\sim", 50, 50),
+        .SimEq => infix("\\simeq", 50, 50),
+        .Approx => infix("\\approx", 50, 50),
+        .Cong => infix("\\cong", 50, 50),
+        .Asymp => infix("\\asymp", 50, 50),
+        .Doteq => infix("\\doteq", 50, 50),
+        .Propto => infix("\\propto", 50, 50),
+    }
+}
+
+priv fn prefix(text: str, low: u32, high: u32) -> OperatorRow {
+    OperatorRow { text: text.clone(), fixity: .Prefix, precedence: Precedence { low, high }, associates_left: false }
+}
+
+priv fn postfix(text: str, level: u32) -> OperatorRow {
+    let precedence = Precedence { low: level, high: level }
+    OperatorRow { text: text.clone(), fixity: .Postfix, precedence, associates_left: false }
+}
+
+priv fn infix(text: str, low: u32, high: u32) -> OperatorRow {
+    OperatorRow { text: text.clone(), fixity: .Infix, precedence: Precedence { low, high }, associates_left: false }
+}
+
+priv fn left_infix(text: str, low: u32, high: u32) -> OperatorRow {
+    OperatorRow { text: text.clone(), fixity: .Infix, precedence: Precedence { low, high }, associates_left: true }
+}

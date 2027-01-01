@@ -1,0 +1,248 @@
+namespace syntax
+
+/// Why a source is not a module, and where.
+@derive(Copy, Eq)
+pub struct ParseError {
+    pub kind: ParseError.Kind
+    /// The bytes to blame. They are empty at the end of the source.
+    pub span: Span
+    /// The place of `span.start`.
+    pub position: Position
+}
+
+@derive(Copy, Eq, Show)
+pub enum ParseError.Kind {
+    Lexical(Error.Kind)
+    Unexpected { construct: Construct, expected: Expected }
+    /// A token inside a bulleted list is not to the right of its bullet, which is in `column`.
+    NotIndented { column: u64 }
+    /// `a left b right c` needs parentheses. `Negative` is prefix minus.
+    PrecedenceConflict { left: Operator, right: Operator }
+    /// `@` where only a name fits.
+    AtIsNotAName
+    /// `::` after something other than `name` or `name(x, y)`.
+    NotALabel
+    /// `a * label :: b + c`, which would not group like `a * b + c`.
+    LabelChangesGrouping
+    /// `\X` as an argument or in a substitution.
+    TimesIsNotAnArgument
+    /// `f[x \in S]`, `{a, b \in S}` or `{f(a) \in b : c \in d}`. SANY takes the names before `\in` for
+    /// bound ones.
+    MembershipNeedsParentheses
+    /// `WF_f(x)([A]_v)`, which SANY cannot read. `WF_(f(x))([A]_v)` means the same.
+    SubscriptLosesArguments
+    /// `NEW x(_) \in S`
+    DomainOfOperator
+    /// `<1>a` in an expression, with no proof around it.
+    StepOutsideProof
+    /// `<+>a` in an expression.
+    NextLevelStepInExpression
+    /// The step has level `found` in a proof of level `expected`.
+    WrongStepLevel { found: u32, expected: u32 }
+    /// The first step of a proof has level `found`, which is not deeper than `outer`.
+    ShallowStepLevel { found: u32, outer: u32 }
+    /// `<+>` after the first step of a proof.
+    NextLevelStepInsideProof
+    StepLevelTooLarge
+    /// A proof after a step that claims nothing, such as `HAVE`.
+    ProofOfNothing
+    /// See `MAX_HEIGHT`, `MAX_NESTING` and `MAX_PROOF_DEPTH`.
+    TooDeep
+    /// 4 GiB or more.
+    SourceTooLarge
+}
+
+/// The part of the module that cannot be completed.
+@derive(Copy, Eq, Show)
+pub enum Construct {
+    Module
+    Extends
+    Constants
+    Variables
+    Recursive
+    Definition
+    Instance
+    Assumption
+    Theorem
+    /// `BY`, `USE` or `HIDE`
+    Facts
+    /// `ASSUME ... PROVE ...`
+    Sequent
+    /// `NEW x \in S`
+    New
+    Proof
+    Step
+    Take
+    Pick
+    Expression
+    Parentheses
+    Arguments
+    Tuple
+    /// `{ ... }`
+    Set
+    /// `[ ... ]`
+    Brackets
+    Except
+    Member
+    /// `a!b`
+    Selection
+    /// What follows `]_`, `>>_`, `WF_` or `SF_`
+    Subscript
+    Fairness
+    /// `x, y \in S`
+    Bound
+    If
+    Case
+    Let
+    Quantifier
+    Choose
+    Lambda
+    Label
+}
+
+@derive(Copy, Eq, Show)
+pub enum Expected {
+    Token(Token.Kind)
+    /// A comma or this token.
+    CommaOr(Token.Kind)
+    /// A declaration, a definition, an assumption, a theorem, `USE`, `HIDE`, `INSTANCE`, a module or
+    /// `====`.
+    Unit
+    Name
+    Expression
+    Subscript
+    Selector
+    /// `x`, `F(_)`, `_ + _`, `-. _` or `_ ^+`
+    Declaration
+    Operator
+    Definition
+    Sequent
+    StepLabel
+    StepBody
+    /// `]` closes a list that no function takes, so `->`, `EXCEPT` or `]_` has to come first.
+    BracketForm
+}
+
+impl std.Show for ParseError {
+    fn show(x: Self, mut s: str) {
+        s.push("${x.position.line}:${x.position.column}: ")
+        match x.kind {
+            .Lexical(kind) => s.push(lexical_message(kind)),
+            .Unexpected { construct, expected } => {
+                s.push("expected ${expected_text(expected)} in ${construct_text(construct)}")
+            }
+            .NotIndented { column } => s.push("expected a column after $column, where the bullet of this list is")
+            .PrecedenceConflict { left, right } => {
+                s.push("`${left.row().text}` and `${right.row().text}` need parentheses to show which one binds first")
+            }
+            .AtIsNotAName => s.push("`@` is not a name")
+            .NotALabel => s.push("`::` does not follow a label")
+            .LabelChangesGrouping => s.push("the operators around this label would group differently without it")
+            .TimesIsNotAnArgument => s.push(r"`\X` cannot be an argument")
+            .MembershipNeedsParentheses => s.push(r"`a \in b` needs parentheses here")
+            .SubscriptLosesArguments => {
+                s.push("this subscript needs parentheses, because the action after it has a subscript too")
+            }
+            .DomainOfOperator => s.push(r"a declaration with parameters cannot have a domain")
+            .StepOutsideProof => s.push("a proof step is named outside a proof")
+            .NextLevelStepInExpression => s.push("a `<+>` step cannot be named in an expression")
+            .WrongStepLevel { found, expected } => s.push("step <$found> is in a proof whose steps are <$expected>")
+            .ShallowStepLevel { found, outer } => {
+                s.push("step <$found> starts the proof of a step <$outer>, so its level must be higher")
+            }
+            .NextLevelStepInsideProof => s.push("a `<+>` step can only start a proof")
+            .StepLevelTooLarge => s.push("the level of this step is too large")
+            .ProofOfNothing => s.push("the step before this proof does not take one")
+            .TooDeep => s.push("the module is nested too deeply here")
+            .SourceTooLarge => s.push("the source is too large")
+        }
+    }
+}
+
+priv fn lexical_message(kind: Error.Kind) -> str {
+    match kind {
+        .UnterminatedComment => "this comment is not closed"
+        .UnterminatedString => "this string is not closed on its line"
+        .InvalidEscape => "a string has no such escape"
+        .InvalidUtf8 => "this string is not UTF-8"
+        .UnexpectedCharacter => "no token starts with this character"
+    }
+}
+
+priv fn expected_text(expected: Expected) -> str {
+    match expected {
+        .Token(kind) => token_text(kind)
+        .CommaOr(kind) => "`,` or ${token_text(kind)}"
+        .Name => "a name"
+        .Unit => "a unit or `====`"
+        .Expression => "an expression"
+        .Subscript => "a name or a bracketed expression"
+        .Selector => "a name, an operator, `(`, `<<`, `>>`, `:`, `@` or a number"
+        .Declaration => "a name, `_` or a prefix operator"
+        .Operator => "an infix or postfix operator"
+        .Definition => "a definition"
+        .Sequent => "`ASSUME`"
+        .StepLabel => "a step such as `<1>`"
+        .StepBody => "the body of a step"
+        .BracketForm => "`->`, `EXCEPT` or `]_`"
+    }
+}
+
+priv fn token_text(kind: Token.Kind) -> str {
+    if kind is .Operator(operator) { return "`${operator.row().text}`" }
+    for spelling in WORDS {
+        if spelling.kind == kind { return "`${spelling.text}`" }
+    }
+    for spelling in ASCII_SYMBOLS {
+        if spelling.kind == kind { return "`${spelling.text}`" }
+    }
+    for spelling in BACKSLASH_SYMBOLS {
+        if spelling.kind == kind { return "`${spelling.text}`" }
+    }
+    match kind {
+        .ModuleStart => "`---- MODULE`"
+        .ModuleEnd => "`====`"
+        .Separator => "`----`"
+        _ => "another token"
+    }
+}
+
+priv fn construct_text(construct: Construct) -> str {
+    match construct {
+        .Module => "a module"
+        .Extends => "`EXTENDS`"
+        .Constants => "`CONSTANT`"
+        .Variables => "`VARIABLE`"
+        .Recursive => "`RECURSIVE`"
+        .Definition => "a definition"
+        .Instance => "`INSTANCE`"
+        .Assumption => "an assumption"
+        .Theorem => "a theorem"
+        .Facts => "`BY`, `USE` or `HIDE`"
+        .Sequent => "`ASSUME ... PROVE`"
+        .New => "`NEW`"
+        .Proof => "a proof"
+        .Step => "a proof step"
+        .Take => "`TAKE`"
+        .Pick => "`PICK`"
+        .Expression => "an expression"
+        .Parentheses => "parentheses"
+        .Arguments => "a list of arguments"
+        .Tuple => "a tuple"
+        .Set => "a set"
+        .Brackets => "square brackets"
+        .Except => "`EXCEPT`"
+        .Member => "a field access"
+        .Selection => "a path with `!`"
+        .Subscript => "a subscript"
+        .Fairness => "a fairness condition"
+        .Bound => "a bound"
+        .If => "`IF`"
+        .Case => "`CASE`"
+        .Let => "`LET`"
+        .Quantifier => "a quantifier"
+        .Choose => "`CHOOSE`"
+        .Lambda => "`LAMBDA`"
+        .Label => "a label"
+    }
+}
