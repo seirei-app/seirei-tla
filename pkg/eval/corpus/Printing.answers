@@ -1,0 +1,57 @@
+ERecord	value	[alpha |-> 2, zeta |-> 1]
+ERecordNamed	value	[zeta |-> 1, alpha |-> 2]
+ERecordReversed	value	[zeta |-> 1, alpha |-> 2]
+ENestedNamed	value	<<[zeta |-> 1, alpha |-> [zeta |-> 2, beta |-> 1]]>>
+ENested	value	<<[alpha |-> [zeta |-> 2, beta |-> 1], zeta |-> 1]>>
+EFunctionNamed	value	[zeta |-> 1, alpha |-> 1]
+EFunction	value	[zeta |-> 1, alpha |-> 1]
+EParameter	value	[alpha |-> 1, zeta |-> 1]
+EParameterInSet	value	{[alpha |-> 1, zeta |-> 1]}
+EChangedNamed	value	[zeta |-> 1, alpha |-> 3]
+EChanged	value	[alpha |-> 3, zeta |-> 1]
+ERecordInRecord	value	[alpha |-> [zeta |-> 1, alpha |-> 2], beta |-> [alpha |-> 1, zeta |-> 2]]
+ERecordCompared	value	[zeta |-> 1, alpha |-> 2]
+ERecordInSet	value	[alpha |-> 2, zeta |-> 1]
+ERecordFromLet	value	<<[alpha |-> 2, zeta |-> 1], [alpha |-> 2, zeta |-> 1]>>
+ERecordDomain	value	{"zeta", "alpha"}
+ERecordSet	value	{[zeta |-> 3, alpha |-> 2, beta |-> 1]}
+ERecordOfNat	value	[alpha: {2}, beta: Nat]
+ENumber	value	5
+ENegative	value	-5
+ENegativeTuple	value	<<-1, -2>>
+ENegativeRange	value	-3..-1
+EString	value	"text"
+EStringQuoted	value	"say \"hi\" \\ there"
+EStringTab	value	"a\tb\nc"
+EEmptyString	value	""
+ETuple	value	<<1, "a", TRUE, <<>>, {}>>
+ESet	value	{<<1, 2>>, <<2, 1>>}
+ESetOfSets	value	{{}, {{}}, {{{}}}}
+ERangeInSet	value	{{}, 5..6, 1..3}
+EFunctionPairs	value	(<<1, 2>> :> <<1, 2>> @@ <<2, 1>> :> <<2, 1>>)
+EFunctionKeys	value	("x" :> 1 @@ "one two" :> 1)
+EFunctionKeysIdentifiers	value	[x |-> 1, a_1 |-> 1]
+EFunctionKeyNumber	value	("1" :> 1 @@ "x" :> 1)
+EFunctionNegativeKeys	value	(-1 :> -1 @@ 2 :> 2)
+EFunctionNested	value	(5 :> (5 :> 10 @@ 7 :> 12) @@ 7 :> (5 :> 12 @@ 7 :> 14))
+EFunctionOfSets	value	({1} :> {1} @@ {2} :> {2})
+ESequenceOfRecords	value	<<[a |-> 1], [b |-> <<>>]>>
+ELongTuple	value	<<1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000, 13000, 14000, 15000, 16000, 17000, 18000, 19000, 20000, 21000, 22000, 23000, 24000, 25000, 26000, 27000, 28000, 29000, 30000, 31000, 32000, 33000, 34000, 35000, 36000, 37000, 38000, 39000, 40000>>
+ELongRecord	value	[first |-> "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", second |-> "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", third |-> 3]
+ELongInMessage	error	assert	Attempted to select nonexistent field "third" from the record%0A[ first |-> "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",%0A  second |-> "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ]%0Aline 55, col 19 to line 55, col 117 of module Printing
+ELargeRange	value	1..100000000
+ELargeRangeInTuple	value	<<1..100000000>>
+EBooleans	value	<<TRUE, FALSE>>
+ENestedEmpty	value	<<<<>>, <<>>, {}>>
+EProductLazy	value	(Nat \X Nat \X {1})
+EProductNested	value	((Nat \X Nat) \X {1})
+ECupLazy	value	({1}) \cup (Nat \cup Int)
+EDiffLazy	value	(Nat \ ({1})) \ ({2})
+ECapLazy	value	(Nat \cap Int) \cap STRING
+EUnionLazy	error	assert	Attempted to compare the set {1} with the value:%0ANat
+EFunctionSetLazy	value	[Nat -> [Nat -> Int]]
+EFilterLazy	value	{x \in Nat : <expression line 67, col 29 to line 67, col 33 of module Printing> }
+EFilterLazyLong	value	{x \in Nat : <expression line 68, col 33 to line 69, col 40 of module Printing> }
+EPowerLazy	value	SUBSET SUBSET Nat
+EPowerLarge	value	SUBSET (1..40)
+EFunctionSetLarge	value	[1..20 -> 1..20]

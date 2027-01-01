@@ -1,0 +1,94 @@
+ECall	value	8
+ECallNested	value	16
+ECallInfix	value	12
+ECallInfixPrefixForm	value	12
+EUnusedFails	value	5
+EUnusedFailsSecond	value	1
+EUsedFails	error	eval	The second argument of \div is 0.
+EUnusedInBranch	value	0
+EUnusedOperator	value	5
+EUsedTwice	value	6
+EArgumentIsParameter	value	5
+EArgumentIsParameterUsed	error	eval	The second argument of \div is 0.
+ELambda	value	18
+ELambdaTwo	value	6
+ELambdaCaptures	value	11
+ELambdaInLambda	value	9
+ELambdaShadowFree	value	{2, 4, 6}
+ELambdaFails	error	eval	The second argument of \div is 0.
+ELambdaNotBoolean	error	assert	Attempted to evaluate an expression of form P /\ Q when P was%0Aan integer.%0Aline 38, col 42 to line 38, col 47 of module Operators
+EOperatorArgument	value	12
+EOperatorArgumentBoth	value	<<6, 3>>
+EOperatorCompose	value	12
+EOperatorParameterPassed	value	4
+EInfixUserArgument	value	34
+ELetOperatorArgument	value	3
+EHigherLambda	value	<<1, 1>>
+EPlusArgument	value	7
+EMinusArgument	value	-1
+ETimesArgument	value	12
+EDivArgument	value	3
+EDivArgumentZero	error	eval	The second argument of \div is 0.
+EModArgument	value	1
+EPowerArgument	value	32
+ERangeArgument	value	2..5
+ELessArgument	value	TRUE
+ELeqArgument	value	TRUE
+EGreaterArgument	value	FALSE
+EGeqArgument	value	FALSE
+ENegativeArgument	value	5
+EPlusArgumentString	cast	+
+ELessArgumentString	error	eval	The second argument of < should be an integer, but instead it is:%0A"a"
+EAndArgument	value	FALSE
+EAndArgumentStops	value	FALSE
+EAndArgumentNumber	error	assert	Attempted to evaluate an expression of form P /\ Q when P was%0Aan integer.%0Aline 8, col 25 to line 8, col 31 of module Operators
+EOrArgument	value	TRUE
+EOrArgumentStops	value	TRUE
+EOrArgumentNumber	error	assert	Attempted to evaluate an expression of form P \/ Q when Q was%0Aan integer.%0Aline 8, col 25 to line 8, col 31 of module Operators
+EImpliesArgument	value	FALSE
+EImpliesArgumentNumber	error	assert	Attempted to evaluate an expression of form P => Q when P was%0Aan integer.%0Aline 8, col 25 to line 8, col 31 of module Operators
+EEquivArgument	value	FALSE
+EEquivArgumentNumber	error	assert	Attempted to evaluate an expression of form P <=> Q when P or Q was not a boolean.%0Aline 8, col 25 to line 8, col 31 of module Operators
+ENotArgument	value	TRUE
+ENotArgumentNumber	error	assert	Attempted to apply the operator ~ to a non-boolean%0A(an integer)%0Aline 7, col 21 to line 7, col 24 of module Operators
+EEqualArgument	value	TRUE
+EEqualArgumentKinds	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+ENotEqualArgument	value	FALSE
+EInArgument	value	TRUE
+ENotInArgument	value	FALSE
+ESubsetArgument	value	TRUE
+ESubsetArgumentNumber	error	assert	Attempted to evaluate an expression of form S \subseteq T, but S was not enumerable.%0Aline 8, col 25 to line 8, col 31 of module Operators
+ECupArgument	value	{1, 2}
+ECapArgument	value	{}
+EDiffArgument	value	{1}
+EPowerSetArgument	value	6
+EPowerSetArgumentUsed	value	{{}, {{}}, {{1}}, {{}, {1}}}
+EUnionArgument	value	{1, 2}
+EDomainArgument	value	<<1..1, 5>>
+EDomainArgumentNumber	error	assert	Attempted to apply the operator DOMAIN to a non-function%0A(an integer)%0Aline 13, col 26 to line 13, col 29 of module Operators
+ELet	value	20
+ELetUnusedFails	value	1
+ELetUsedFails	error	eval	The second argument of \div is 0.
+ELetUnusedInBranch	value	2
+ELetNested	value	<<1, 2, 3>>
+ELetOperator	value	11
+ELetOperatorTwo	value	2
+ELetInfix	value	20
+ELetFunction	value	<<2, 4, 6>>
+ELetInMap	value	{2, 5, 10}
+ELetUsedTwice	value	14
+ELetInArgument	value	6
+ELetOperatorCaptures	value	{11, 12, 13}
+ELetShadowFree	value	7
+ELetQuantifier	value	<<TRUE, FALSE>>
+EConstantDefinition	value	14
+EParenthesized	value	1
+EBooleanOperator	value	TRUE
+EBooleanOperatorKind	error	assert	Attempted to check equality of string "a" with non-string:%0A1
+ENumeralBinary	value	5
+ENumeralOctal	value	15
+ENumeralHexadecimal	value	255
+ENumeralLeadingZero	value	7
+EString	value	"a b"
+EStringEscapes	value	"q\"b\\s\tt\nn\rr\ff"
+EStringEmpty	value	""

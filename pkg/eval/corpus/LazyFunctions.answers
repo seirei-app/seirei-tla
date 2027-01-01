@@ -1,0 +1,71 @@
+EPrint	value	[x \in Nat |-> <expression line 14, col 26 to line 14, col 30 of module LazyFunctions>]
+EPrintTwo	value	[x \in Nat |-> <expression line 15, col 32 to line 15, col 36 of module LazyFunctions>]
+EPrintTwoBounds	value	[x \in Nat, y \in {1, 2} |-> <expression line 16, col 49 to line 16, col 53 of module LazyFunctions>]
+EPrintPattern	value	[<<a, b>> \in (Nat \X Nat) |-> <expression line 17, col 47 to line 17, col 47 of module LazyFunctions>]
+EPrintPatternAnd	value	[<<a, b>> \in (Nat \X Nat), c \in Int |-> <expression line 18, col 61 to line 18, col 61 of module LazyFunctions>]
+EPrintOverPower	value	({} :> {} @@ {1} :> {1} @@ {2} :> {2} @@ {1, 2} :> {1, 2})
+EPrintOverPowerFails	value	[s \in {{}, {1}, {2}, {1, 2}} |-> <expression line 20, col 50 to line 20, col 57 of module LazyFunctions>]
+EPrintOverProduct	value	(<<1, 1>> :> 1 @@ <<2, 1>> :> 2)
+EPrintOverFunctions	value	(<<1>> :> 1 @@ <<2>> :> 2)
+EPrintOverRecords	value	([a |-> 1] :> 1 @@ [a |-> 2] :> 2)
+EPrintOverUnion	value	<<1, 2, 3>>
+EPrintOverFilter	value	[x \in {y \in Nat : <expression line 25, col 41 to line 25, col 45 of module LazyFunctions> } |-> <expression line 25, col 52 to line 25, col 52 of module LazyFunctions>]
+EPrintNumeralBody	value	[x \in Nat |-> <expression 7>]
+EPrintOverNumberPower	value	[x \in SUBSET 1 |-> <expression line 27, col 46 to line 27, col 46 of module LazyFunctions>]
+EPrintInTuple	value	<<[x \in Nat |-> <expression line 28, col 35 to line 28, col 35 of module LazyFunctions>], 1>>
+EPrintInRecord	value	[a |-> [x \in Nat |-> <expression line 29, col 41 to line 29, col 41 of module LazyFunctions>]]
+EApply	value	42
+EApplyOutside	error	assert	In applying the function%0A[x \in Nat |-> <expression line 7, col 24 to line 7, col 28 of module LazyFunctions>],%0Athe first argument is:%0A-1%0Awhich is not in its domain.%0A
+EApplyString	error	eval	Attempted to check if the value:%0A"a"%0Ais an element of Nat.
+EApplyTwo	value	3
+EApplyTwoOutside	error	assert	In applying the function%0A[x \in Nat |-> <expression line 8, col 26 to line 8, col 30 of module LazyFunctions>],%0Athe argument number 2 is:%0A-2%0Awhich is not in the function's domain (Nat \X Nat).%0A
+EApplyTwoOutsideFirst	error	assert	In applying the function%0A[x \in Nat |-> <expression line 8, col 26 to line 8, col 30 of module LazyFunctions>],%0Athe argument number 1 is:%0A-1%0Awhich is not in the function's domain (Nat \X Nat).%0A
+EApplyTwoTuple	value	7
+EApplyTwoNumber	error	assert	In applying the function%0A[x \in Nat |-> <expression line 8, col 26 to line 8, col 30 of module LazyFunctions>],%0Athe argument list is:%0A1%0Awhich does not match its formal parameter.%0A
+EApplyMixed	value	14
+EApplyMixedOutside	error	assert	In applying the function%0A[x \in Nat, y \in {1, 2} |-> <expression line 9, col 39 to line 9, col 43 of module LazyFunctions>],%0Athe argument number 2 is:%0A3%0Awhich is not in the function's domain (Nat \X {1, 2}).%0A
+EApplyPattern	value	<<2, 1>>
+EApplyPatternArguments	value	<<2, 1>>
+EApplyPatternLength	error	assert	In applying the function%0A[<<a, b>> \in (Nat \X Nat) |-> <expression line 10, col 38 to line 10, col 45 of module LazyFunctions>],%0Athe first argument is:%0A<<1, 2, 3>>%0Awhich is not in its domain.%0A
+EApplyPatternNumber	error	assert	Attempted to check if non-tuple%0A1%0Ais in the set of tuples:%0A(Nat \X Nat)
+EApplyPatternAnd	value	6
+EApplyPatternAndOutside	error	assert	In applying the function%0A[<<a, b>> \in (Nat \X Nat), c \in Nat |-> <expression line 11, col 52 to line 11, col 60 of module LazyFunctions>],%0Athe argument number 1 is:%0A<<1, -2>>%0Awhich is not in its domain.%0A
+EApplyPatternAndNumber	error	assert	Attempted to check if non-tuple%0A1%0Ais in the set of tuples:%0A(Nat \X Nat)
+EApplyOverPower	value	{2, 3}
+EApplyOverPowerOutside	error	assert	Attempted to apply function:%0A({} :> {3} @@ {1} :> {1, 3} @@ {2} :> {2, 3} @@ {1, 2} :> {1, 2, 3})%0Ato argument {5}, which is not in the domain of the function.
+EApplyBodyFails	error	eval	The second argument of \div is 0.
+EApplyPatternWrongInside	error	assert	In applying the function%0A[<<a, b>> \in [{1} -> Nat] |-> <expression line 51, col 60 to line 51, col 60 of module LazyFunctions>],%0Athe first argument is:%0A<<1>>%0Awhich does not match its formal parameter.%0A
+EWritten	error	eval	The second argument of \div should be a positive number, but instead it is:%0A-1
+EWrittenReached	error	eval	The second argument of \div is 0.
+EWrittenGood	value	1
+EWrittenNotFirst	value	1
+EWrittenOutside	error	assert	In applying the function%0A[x \in 1..3 |-> <expression line 57, col 36 to line 57, col 49 of module LazyFunctions>],%0Athe first argument is:%0A4%0Awhich is not in its domain.%0A
+EWrittenTwo	value	3
+EWrittenDefinition	value	1
+EWrittenDefinitionUsed	value	2
+EWrittenParameter	value	1
+EWrittenExcept	error	eval	The second argument of \div is 0.
+EWrittenNested	value	1
+EWrittenInSet	value	{1}
+EWrittenTuplePattern	value	1
+EWrittenTuplePatternLength	error	assert	In applying the function%0A[<<a, b>> \in {<<3>>, <<1, 2>>} |-> <expression line 66, col 67 to line 66, col 67 of module LazyFunctions>],%0Athe first argument is:%0A<<3>>%0Awhich does not match its formal parameter.%0A
+EDomain	value	Nat
+EDomainTwo	value	(Nat \X Nat)
+EDomainMixed	value	(Nat \X {1, 2})
+EDomainPattern	value	(Nat \X Nat)
+EDomainPatternAnd	value	((Nat \X Nat) \X Nat)
+EDomainOverPower	value	{{}, {1}, {2}, {1, 2}}
+EEqual	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EEqualOverPower	value	TRUE
+EEqualBuilt	value	TRUE
+EEqualNumber	error	assert	Attempted to check equality of the function ({} :> {3} @@ {1} :> {1, 3} @@ {2} :> {2, 3} @@ {1, 2} :> {1, 2, 3}) with the value:%0A1
+EInFunctionSet	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EInFunctionSetBuilt	value	TRUE
+EInFunctionSetOther	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EInSet	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EInSetOne	value	{[x \in Nat |-> <expression 1>]}
+EInSetBuilt	value	{({} :> 0 @@ {1} :> 0), ({} :> 1 @@ {1} :> 1)}
+ETupleValue	value	TRUE
+ERecordSelect	value	"a"
+ESelectOnLazy	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EApplyLazyOfLazy	value	2

@@ -1,0 +1,101 @@
+EBooleanNumber	error	assert	Attempted to compare equality of boolean TRUE with non-boolean:%0A1
+EBooleanString	error	assert	Attempted to compare equality of boolean TRUE with non-boolean:%0A"TRUE"
+EBooleanSet	error	assert	Attempted to compare equality of boolean TRUE with non-boolean:%0A{TRUE}
+EBooleanTuple	error	assert	Attempted to compare equality of boolean TRUE with non-boolean:%0A<<>>
+EBooleanModel	value	FALSE
+ENumberBoolean	error	assert	Attempted to check equality of integer 1 with non-integer:%0ATRUE
+ENumberString	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"1"
+ENumberSet	error	assert	Attempted to check equality of integer 1 with non-integer:%0A{1}
+ENumberRange	error	assert	Attempted to check equality of integer 1 with non-integer:%0A1..1
+ENumberTuple	error	assert	Attempted to check equality of integer 1 with non-integer:%0A<<1>>
+ENumberRecord	error	assert	Attempted to check equality of integer 1 with non-integer:%0A[a |-> 1]
+ENumberFunction	error	assert	Attempted to check equality of integer 1 with non-integer:%0A(3 :> 1)
+ENumberNat	error	assert	Attempted to check equality of integer 1 with non-integer:%0ANat
+ENumberModel	value	FALSE
+EStringNumber	error	assert	Attempted to check equality of string "1" with non-string:%0A1
+EStringBoolean	error	assert	Attempted to check equality of string "TRUE" with non-string:%0ATRUE
+EStringSet	error	assert	Attempted to check equality of string "a" with non-string:%0A{"a"}
+EStringTuple	error	assert	Attempted to check equality of string "a" with non-string:%0A<<"a">>
+EStringRecord	error	assert	Attempted to check equality of string "a" with non-string:%0A[a |-> 1]
+EStringString	value	FALSE
+EStringStringSet	error	assert	Attempted to check equality of string "a" with non-string:%0ASTRING
+ESetBoolean	error	assert	Attempted to check equality of the set {} with the value:%0AFALSE
+ESetTuple	error	assert	Attempted to check equality of the set {} with the value:%0A<<>>
+ESetRecord	error	assert	Attempted to check equality of the set {1} with the value:%0A[a |-> 1]
+ESetString	error	assert	Attempted to check equality of the set {"a"} with the value:%0A"a"
+ERangeNumber	error	assert	Attempted to check equality of the set {1, 2, 3} with the value:%0A2
+ERangeTuple	error	assert	Attempted to check equality of the set {1, 2, 3} with the value:%0A<<1, 2, 3>>
+ERangeString	error	assert	Attempted to check equality of the set {1, 2, 3} with the value:%0A"a"
+ERangeRange	value	TRUE
+ERangeSetOfStrings	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+ETupleTuple	value	FALSE
+ETupleLength	value	FALSE
+ETupleLengthKinds	value	FALSE
+ETupleKinds	error	assert	Attempted to check equality of string "a" with non-string:%0A2
+ETupleKindsNotReached	value	FALSE
+ETupleSet	error	assert	Attempted to check equality of the function <<>> with the value:%0A{}
+ETupleBoolean	error	assert	Attempted to check equality of the function <<TRUE>> with the value:%0ATRUE
+ETupleString	error	assert	Attempted to check equality of the function <<>> with the value:%0A""
+ERecordRecord	value	TRUE
+ERecordOtherFields	value	FALSE
+ERecordOtherKinds	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"x"
+ERecordNumber	error	assert	Attempted to check equality of record:%0A[a |-> 1]%0Awith non-record%0A1
+ERecordSet	error	assert	Attempted to check equality of record:%0A[a |-> 1]%0Awith non-record%0A{}
+ERecordTuple	error	assert	Attempted to compare an integer with non-integer:%0A"a".
+EFunctionNumber	error	assert	Attempted to check equality of the function (3 :> 1) with the value:%0A1
+EFunctionFunction	value	FALSE
+EFunctionTuple	value	FALSE
+EPowerNumber	error	assert	Attempted to check equality of the set {{}, {1}} with the value:%0A1
+EPowerSet	value	TRUE
+EPowerPower	value	FALSE
+EPowerKinds	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+ENatNumber	error	assert	Attempted to compare overridden value Nat with non-overridden value:%0A1
+ENatString	error	assert	Attempted to compare overridden value Nat with non-overridden value:%0A"Nat"
+ENatModel	value	FALSE
+EIntNat	value	FALSE
+EStringSetNat	error	eval	Attempted to compare STRING with the value%0ANat
+EFunctionSetNumber	error	assert	Attempted to check equality of the set {<<1>>} with the value:%0A1
+EFunctionSetSame	value	TRUE
+ERecordSetNumber	error	assert	Attempted to check equality of the set {[a |-> 1]} with the value:%0A1
+ERecordSetSame	value	TRUE
+EProductNumber	error	assert	Attempted to check equality of the set {<<1, 1>>} with the value:%0A1
+EProductSame	value	TRUE
+EModelTuple	value	FALSE
+ENotEqualKinds	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+ENotEqualModel	value	TRUE
+EOrderBooleanNumber	error	assert	Attempted to compare integer 1 with non-integer:%0ATRUE
+EOrderNumberBoolean	error	assert	Attempted to compare boolean TRUE with non-boolean:%0A1
+EOrderStringNumber	error	assert	Attempted to compare integer 1 with non-integer:%0A"a"
+EOrderNumberString	error	assert	Attempted to compare string "a" with non-string:%0A1
+EOrderSetNumber	error	assert	Attempted to compare integer 1 with non-integer:%0A{1}
+EOrderNumberSet	error	assert	Attempted to compare the set {1} with the value:%0A1
+EOrderTupleNumber	error	assert	Attempted to compare integer 1 with non-integer:%0A<<1>>
+EOrderNumberTuple	error	assert	Attempted to compare the function <<1>> with the value:%0A1
+EOrderRecordTuple	error	assert	Attempted to compare integer with non-integer:%0A"a".
+EOrderTupleRecord	error	assert	Attempted to compare integer with non-integer%0A"a".
+EOrderRecordNumber	error	assert	Attempted to compare integer 1 with non-integer:%0A[a |-> 1]
+EOrderFunctionNumber	error	assert	Attempted to compare integer 1 with non-integer:%0A(3 :> 1)
+EOrderNumberFunction	error	assert	Attempted to compare the function (3 :> 1) with the value:%0A1
+EOrderNatNumber	error	assert	Attempted to compare integer 1 with non-integer:%0ANat
+EOrderNumberNat	error	assert	Attempted to compare overridden value Nat with non-overridden value:%0A1
+EOrderNatInt	value	{Nat, Int}
+EOrderStringSetNat	error	eval	Attempted to compare Nat with the value%0ASTRING
+EOrderRangeNumber	error	assert	Attempted to compare integer 1 with non-integer:%0A1..2
+EOrderNumberRange	error	assert	Attempted to compare the set {1, 2} with the value:%0A1
+EOrderPowerNumber	error	assert	Attempted to compare integer 1 with non-integer:%0A{{}, {1}}
+EOrderModelNumber	value	{model, 1}
+EOrderModelSet	value	{model, {}, {1}}
+EOrderModelTuple	value	{model, <<1>>}
+EOrderModelBoolean	value	{model, FALSE, TRUE}
+EOrderModelString	value	{model, "a"}
+EOrderTuples	value	{<<>>, <<1>>, <<2>>, <<1, 1>>}
+EOrderTupleKinds	error	assert	Attempted to compare string "a" with non-string:%0A1
+EOrderTupleKindsByLength	value	{<<"a">>, <<1, 2>>}
+EOrderSets	value	{{}, {3}, {1, 2}, 1..3}
+EOrderSetKinds	error	assert	Attempted to compare string "a" with non-string:%0A1
+EOrderSetKindsBySize	value	{{"a"}, {1, 2}}
+EOrderRecords	value	{[a |-> 1], [a |-> 2], [b |-> 1]}
+EOrderRecordSizes	value	{[b |-> 1], [a |-> 1, b |-> 1]}
+EOrderNegative	value	{-1, 0, 1}
+EOrderStrings	value	{"model", "a", "b"}
+EOrderFunctions	value	{(0 :> 1 @@ 1 :> 1), (0 :> 2 @@ 1 :> 2), (1 :> 1 @@ 3 :> 1)}

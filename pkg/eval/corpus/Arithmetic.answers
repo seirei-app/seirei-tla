@@ -1,0 +1,90 @@
+EAdd	value	7
+EAddLimit	value	2147483647
+EAddOverflow	error	eval	Overflow when computing 2147483647+1
+EAddOverflowNegative	error	eval	Overflow when computing -2147483648+-1
+EAddString	cast	+
+EAddStringFirst	cast	+
+EAddSet	cast	+
+EAddBoolean	cast	+
+EAddFailsFirst	error	eval	The second argument of \div is 0.
+EAddFailsSecond	error	eval	The second argument of \div is 0.
+EAddNat	cast	+
+ESubtract	value	-1
+ESubtractLimit	value	-2147483648
+ESubtractOverflow	error	eval	Overflow when computing -2147483648-1
+ESubtractOverflowPositive	error	eval	Overflow when computing 2147483647--1
+ESubtractString	cast	-
+EMultiply	value	-42
+EMultiplyLimit	value	2147395600
+EMultiplyOverflow	error	eval	Overflow when computing 46341*46341
+EMultiplyOverflowNegative	error	eval	Overflow when computing -2147483648*-1
+EMultiplyZero	value	0
+EMultiplyString	cast	*
+EDivide	value	3
+EDivideNegative	value	-4
+EDivideExact	value	-4
+EDivideByZero	error	eval	The second argument of \div is 0.
+EDivideByNegative	error	eval	The second argument of \div should be a positive number, but instead it is:%0A-2
+EDivideLeast	value	-2147483648
+EDivideString	cast	\div
+EModulo	value	1
+EModuloNegative	value	2
+EModuloZero	error	eval	The second argument of %25 should be a positive number, but instead it is:%0A0
+EModuloByNegative	error	eval	The second argument of %25 should be a positive number, but instead it is:%0A-3
+EModuloString	cast	%
+EModuloLeast	value	0
+EPower	value	1024
+EPowerNegativeBase	value	-8
+EPowerZero	value	1
+EPowerZeroZero	error	eval	0^0 is undefined.
+EPowerOfZero	value	0
+EPowerNegative	error	eval	The second argument of ^ should be a natural number, but instead it is:%0A-1
+EPowerLimit	value	1073741824
+EPowerOverflow	error	eval	Overflow when computing 2^31
+EPowerOverflowNegative	value	-2147483648
+EPowerOverflowMore	error	eval	Overflow when computing -2^32
+EPowerOfOne	value	1
+EPowerString	cast	^
+ENegate	value	-5
+ENegateTwice	value	5
+ENegateLeast	error	eval	Overflow when computing --2147483648
+ENegateString	cast	-.
+ENegatePrecedence	value	1
+ENegatePower	value	-4
+ENegateSet	cast	-.
+ELess	value	TRUE
+ELessEqual	value	FALSE
+ELessString	error	eval	The second argument of < should be an integer, but instead it is:%0A"a"
+ELessStringFirst	error	eval	The first argument of < should be an integer, but instead it is:%0A"a"
+ELessBoth	error	eval	The first argument of < should be an integer, but instead it is:%0A"a"
+ELessOrEqual	value	TRUE
+ELessOrEqualSpelling	value	FALSE
+ELessOrEqualString	error	eval	The first argument of <= should be an integer, but instead it is:%0A"a"
+ELessOrEqualSecond	error	eval	The second argument of <= should be an integer, but instead it is:%0ATRUE
+EGreater	value	TRUE
+EGreaterTuple	error	eval	The first argument of > should be an integer, but instead it is:%0A<<1>>
+EGreaterSecond	error	eval	The second argument of > should be an integer, but instead it is:%0A<<1>>
+EGreaterOrEqual	value	FALSE
+EGreaterOrEqualSpelling	value	TRUE
+EGreaterOrEqualRecord	error	eval	The first argument of >= should be an integer, but instead it is:%0A[a |-> 1]
+EGreaterOrEqualSecond	error	eval	The second argument of >= should be an integer, but instead it is:%0ANat
+ELessNested	error	eval	The first argument of < should be an integer, but instead it is:%0ATRUE
+ERange	value	1..3
+ERangeEmpty	value	{}
+ERangeOne	value	4..4
+ERangeNegative	value	-2..1
+ERangeString	cast	..
+ERangeStringFirst	cast	..
+ERangeLimits	value	2147483646..2147483647
+ERangeLargeMember	value	TRUE
+ERangeLeastMember	value	TRUE
+ENat	value	TRUE
+ENatZero	value	TRUE
+ENatNegative	value	FALSE
+EInt	value	TRUE
+ENatSelf	value	TRUE
+EPrecedence	value	3
+EPrecedenceRange	value	2..6
+EPrecedenceCompare	value	TRUE
+EMost	value	2147483647
+ELeast	value	-2147483648

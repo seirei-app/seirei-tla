@@ -1,0 +1,47 @@
+EField	value	2
+EFieldOrder	value	1
+EFieldMissing	error	assert	Attempted to select nonexistent field "z" from the record%0A[x |-> 1, y |-> 2]%0Aline 11, col 18 to line 11, col 24 of module Records
+EFieldOfFunction	value	"x"
+EFieldOfFunctionMissing	error	assert	Attempted to apply function:%0A[x |-> "x", y |-> "y"]%0Ato argument "z", which is not in the domain of the function.
+EFieldOfFunctionNumbers	error	assert	Attempted to check equality of integer 5 with non-integer:%0A"x"
+EFieldOfTuple	error	assert	Attempted to apply function with integer domain to the non-integer argument "x"
+EFieldOfEmptyTuple	error	assert	Attempted to apply function with integer domain to the non-integer argument "x"
+EFieldOfNumber	error	assert	Attempted to select field "x" from a non-record value 5%0Aline 17, col 19 to line 17, col 23 of module Records
+EFieldOfSet	error	assert	Attempted to select field "x" from a non-record value {1}%0Aline 18, col 16 to line 18, col 20 of module Records
+EFieldOfString	error	assert	Attempted to select field "x" from a non-record value "abc"%0Aline 19, col 19 to line 19, col 25 of module Records
+EFieldOfBoolean	error	assert	Attempted to select field "x" from a non-record value TRUE%0Aline 20, col 20 to line 20, col 27 of module Records
+EFieldOfNat	error	assert	Attempted to select field "x" from a non-record value Nat%0Aline 21, col 16 to line 21, col 20 of module Records
+EFieldOfLazy	value	"y"
+EFieldFails	error	eval	The second argument of \div is 0.
+EFieldNested	value	7
+EFieldOfFieldNumber	error	assert	Attempted to select field "y" from a non-record value 1%0Aline 25, col 24 to line 25, col 32 of module Records
+EFieldValueFails	error	eval	The second argument of \div is 0.
+EFieldThenApply	value	8
+EFieldAsKey	value	1
+EFieldOfLongRecord	error	assert	Attempted to select nonexistent field "missing" from the record%0A[ name |-> "a long string to make this record longer than a line",%0A  other |-> "another long string" ]%0Aline 29, col 23 to line 29, col 128 of module Records
+ERecordDuplicate	value	{[a |-> 1, b |-> 2]}
+ERecordOfLazy	value	[a |-> {{}, {1}}, b |-> Nat]
+ERecordOneField	value	[a |-> 1]
+ERecordKeywordsAsStrings	value	[x |-> 1, IF |-> 1]
+ERecordSet	value	{[x |-> 1, y |-> "a"], [x |-> 1, y |-> "b"], [x |-> 2, y |-> "a"], [x |-> 2, y |-> "b"]}
+ERecordSetFails	error	eval	The second argument of \div is 0.
+ERecordSetNumber	value	[x: 1]
+ERecordSetNumberMember	error	assert	Attempted to check if the value:%0A1%0Ais an element of the integer 1
+ERecordSetMember	value	TRUE
+ERecordSetSize	value	{2, 3, 4, 5}
+ERecordSetEqual	value	TRUE
+ERecordSetOther	value	FALSE
+EFieldsOfSet	value	{1, 9}
+ETuple	value	<<1, 5, "a">>
+ETupleEmpty	value	<<>>
+ETupleNested	value	<<<<1>>, <<2, <<3>>>>>>
+ETupleFails	error	eval	The second argument of \div is 0.
+ETupleLast	value	3
+ETupleEqualProduct	value	TRUE
+ETupleProductOne	value	TRUE
+EProductEmpty	value	{}
+EProductNumber	value	({1} \X 2)
+EProductNumberMember	error	assert	Attempted to check if the value:%0A1%0Ais an element of the integer 2
+EProductOfThree	value	TRUE
+EProductGrouped	value	TRUE
+EProductGroupedOther	value	FALSE

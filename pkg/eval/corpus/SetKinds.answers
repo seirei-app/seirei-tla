@@ -1,0 +1,127 @@
+EPrintExplicit	value	{1, 2, 3}
+EPrintEmpty	value	{}
+EPrintRange	value	2..5
+EPrintRangeEmpty	value	{}
+EPrintPower	value	{{}, {1}, {2}, {1, 2}}
+EPrintPowerOfThree	value	{{}, {1}, {2}, {3}, {1, 2}, {1, 3}, {2, 3}, {1, 2, 3}}
+EPrintPowerOfEmpty	value	{{}}
+EPrintFunctions	value	{<<3, 3>>, <<3, 4>>, <<4, 3>>, <<4, 4>>}
+EPrintFunctionsFromEmpty	value	{<<>>}
+EPrintFunctionsToEmpty	value	{}
+EPrintRecords	value	{[a |-> 3, b |-> 1], [a |-> 3, b |-> 2]}
+EPrintRecordsWithEmpty	value	{}
+EPrintProduct	value	{<<1, 3>>, <<1, 4>>, <<2, 3>>, <<2, 4>>}
+EPrintProductOfThree	value	{<<1, 2, 3>>, <<1, 2, 4>>}
+EPrintProductNested	value	{<<<<1, 2>>, 3>>}
+EPrintJoined	value	{1, 2, 5}
+EPrintNat	value	Nat
+EPrintInt	value	Int
+EPrintString	value	STRING
+EPrintPowerOfNat	value	SUBSET Nat
+EPrintFunctionsToNat	value	[{1, 2} -> Nat]
+EPrintFunctionsFromNat	value	[Nat -> {1}]
+EPrintRecordsOfNat	value	[a: Nat, b: {1}]
+EPrintProductOfNat	value	(Nat \X {1})
+EPrintUnionOfNat	value	({-1}) \cup Nat
+EPrintFilterOfNat	value	{x \in Nat : <expression line 38, col 35 to line 38, col 39 of module SetKinds> }
+EPrintFilterOfPower	value	{{1}, {2}, {1, 2}}
+EPrintFilterOfProduct	value	{<<1, 2>>}
+EPrintIntersectionWithNat	value	{{}, {2}}
+EPrintDifference	value	{{1}, {1, 2}}
+EInExplicit	value	TRUE
+EInExplicitNot	value	FALSE
+ENotInExplicit	value	TRUE
+EInRange	value	TRUE
+EInRangeString	error	assert	Attempted to check if the value:%0A"a"%0Ais in the integer interval 1..3
+EInExplicitString	error	assert	Attempted to compare string "a" with non-string:%0A2
+EInEmptyString	value	FALSE
+EInNat	value	TRUE
+EInNatNegative	value	FALSE
+EInNatString	error	eval	Attempted to check if the value:%0A"a"%0Ais an element of Nat.
+EInInt	value	TRUE
+EInIntSet	error	eval	Attempted to check if the value:%0A{1}%0Ais an element of Int.
+EInString	value	TRUE
+EInStringNumber	error	eval	Attempted to check if the value:%0A1%0Ais an element of STRING.
+EInPower	value	TRUE
+EInPowerNot	value	FALSE
+EInPowerNumber	error	assert	Attempted to check if the non-enumerable value%0A1%0Ais element of%0A{{}, {1}, {2}, {1, 2}}
+EInPowerOfNat	value	TRUE
+EInPowerOfNatNegative	value	FALSE
+EInPowerRange	value	TRUE
+EInPowerInfinite	error	assert	Attempted to check if the non-enumerable value%0ANat%0Ais element of%0ASUBSET Int
+EInFunctions	value	TRUE
+EInFunctionsTuple	value	TRUE
+EInFunctionsOtherDomain	value	FALSE
+EInFunctionsOtherValue	value	FALSE
+EInFunctionsNumber	error	assert	Attempted to check if %0A1%0Awhich is not a TLC function value, is in the set of functions:%0A{<<3, 3>>, <<3, 4>>, <<4, 3>>, <<4, 4>>}
+EInFunctionsToNat	value	TRUE
+EInFunctionsFromNat	error	assert	Attempted to compute the number of elements in the overridden value Nat.
+EInRecords	value	TRUE
+EInRecordsOtherOrder	value	TRUE
+EInRecordsMissing	value	FALSE
+EInRecordsExtra	value	FALSE
+EInRecordsOtherValue	value	FALSE
+EInRecordsFunction	value	TRUE
+EInRecordsNumber	error	assert	Attempted to check if non-record%0A1%0Ais in the set of records:%0A{ [a |-> 1, b |-> FALSE],%0A  [a |-> 1, b |-> TRUE],%0A  [a |-> 2, b |-> FALSE],%0A  [a |-> 2, b |-> TRUE] }
+EInRecordsOfNat	value	TRUE
+EInProduct	value	TRUE
+EInProductNot	value	FALSE
+EInProductLength	value	FALSE
+EInProductNumber	error	assert	Attempted to check if non-tuple%0A1%0Ais in the set of tuples:%0A{<<1, 3>>, <<1, 4>>, <<2, 3>>, <<2, 4>>}
+EInProductFunction	value	TRUE
+EInProductOfNat	value	TRUE
+EInJoined	value	TRUE
+EInJoinedPower	value	TRUE
+EInUnionOfNat	error	assert	Attempted to compare the set {-1} with the value:%0ANat
+EInCupWithNat	value	TRUE
+EInCapWithNat	value	TRUE
+EInDifferenceWithNat	value	FALSE
+EInDifferenceWithNatNegative	value	TRUE
+EInFilterOfNat	value	TRUE
+EInFilterOfNatNot	value	FALSE
+EInFilterOfNatNumber	error	assert	The evaluation of predicate line 95, col 44 to line 95, col 44 of module SetKinds yielded non-Boolean value.
+EInFilterOfNatOutside	error	assert	Cannot decide if element:%0A"a"%0A is element of:%0ANat%0Aand satisfies the predicate line 96, col 47 to line 96, col 50 of module SetKinds
+EInNumber	error	assert	Attempted to check if the value:%0A1%0Ais an element of the integer 2
+EInTuple	error	assert	Attempted to check set membership in a tuple value.
+EInStringValue	error	assert	Attempted to check if the value:%0A"a"%0Ais an element of the string "abc"
+EInRecordValue	error	assert	Attempted to check if element:%0A1%0Ais in the record:%0A[a |-> 1]
+EInFunctionValue	error	assert	Attempted to check if the value:%0A1%0Ais an element of the function <<1, 2>>
+EInLazyFunction	error	assert	Attempted to check if the value:%0A1%0Ais an element of the function [x \in Nat |-> <expression line 102, col 41 to line 102, col 41 of module SetKinds>]
+EInBooleanValue	error	assert	Attempted to check if the value:%0A1%0Ais an element of the boolean TRUE
+EInSetOfSets	value	TRUE
+EInSetOfMixedSets	error	assert	Attempted to check equality of the set {2} with the value:%0A1
+ESubsetExplicit	value	TRUE
+ESubsetExplicitNot	value	FALSE
+ESubsetEmpty	value	TRUE
+ESubsetRangeInRange	value	TRUE
+ESubsetRangeInNat	value	TRUE
+ESubsetRangeInNatNot	value	FALSE
+ESubsetPower	value	TRUE
+ESubsetPowerNot	value	FALSE
+ESubsetFunctions	value	TRUE
+ESubsetRecords	value	TRUE
+ESubsetProduct	value	TRUE
+ESubsetJoined	value	TRUE
+ESubsetNat	error	assert	Attempted to evaluate an expression of form S \subseteq T, but S was not enumerable.%0Aline 119, col 15 to line 119, col 31 of module SetKinds
+ESubsetNumber	error	assert	Attempted to evaluate an expression of form S \subseteq T, but S was not enumerable.%0Aline 120, col 18 to line 120, col 32 of module SetKinds
+ESubsetTuple	error	assert	Attempted to evaluate an expression of form S \subseteq T, but S was not enumerable.%0Aline 121, col 17 to line 121, col 35 of module SetKinds
+ESubsetFilterOfNat	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+ESubsetInNumber	error	assert	Attempted to check if the value:%0A1%0Ais an element of the integer 1
+ESubsetMixed	error	assert	Attempted to check equality of integer 1 with non-integer:%0A"a"
+EEqualExplicitRange	value	TRUE
+EEqualEmptyRanges	value	TRUE
+EEqualPower	value	TRUE
+EEqualFunctions	value	TRUE
+EEqualRecords	value	TRUE
+EEqualProduct	value	TRUE
+EEqualJoined	value	TRUE
+EEqualNat	value	TRUE
+EEqualNatInt	value	FALSE
+EEqualNatExplicit	error	assert	Attempted to compare overridden value Nat with non-overridden value:%0A{1}
+EEqualExplicitNat	error	assert	Attempted to check equality of the set {1} with the value:%0ANat
+EEqualSetNumber	error	assert	Attempted to check equality of the set {1} with the value:%0A1
+EEqualSetString	error	assert	Attempted to check equality of the set {} with the value:%0A""
+EEqualPowerOfNat	value	TRUE
+EEqualFunctionSetsOfNat	value	TRUE
+EEqualStringSet	value	TRUE
+EEqualRangesDifferent	value	FALSE

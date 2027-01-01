@@ -1,0 +1,96 @@
+EExplicit	value	1
+EExplicitSecond	value	2
+ERange	value	7
+ENoMatch	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 14, col 13 to line 14, col 37 of module Choices
+EEmpty	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 15, col 11 to line 15, col 32 of module Choices
+EStops	value	1
+EReaches	error	eval	The second argument of \div should be a positive number, but instead it is:%0A-1
+ENumber	error	assert	TLC expected a boolean value, but did not find one. line 18, col 12 to line 18, col 32 of module Choices
+ESetFails	error	eval	The second argument of \div is 0.
+EOfNumber	error	assert	Attempted to compute the value of an expression of%0Aform CHOOSE x \in S: P, but S was not enumerable.%0Aline 20, col 14 to line 20, col 34 of module Choices
+EOfTuple	error	assert	Attempted to compute the value of an expression of%0Aform CHOOSE x \in S: P, but S was not enumerable.%0Aline 21, col 13 to line 21, col 37 of module Choices
+EOfNat	error	assert	Attempted to compute the value of an expression of%0Aform CHOOSE x \in S: P, but S was not enumerable.%0Aline 22, col 11 to line 22, col 34 of module Choices
+EOfInt	error	assert	Attempted to compute the value of an expression of%0Aform CHOOSE x \in S: P, but S was not enumerable.%0Aline 23, col 11 to line 23, col 33 of module Choices
+EOfString	error	assert	Attempted to compute the value of an expression of%0Aform CHOOSE x \in S: P, but S was not enumerable.%0Aline 24, col 14 to line 24, col 39 of module Choices
+EOfFilterOfNat	error	assert	Attempted to enumerate { x \in S : p(x) } when S:%0ANat%0Ais not enumerable
+EUnbounded	error	assert	TLC attempted to evaluate an unbounded CHOOSE.%0AMake sure that the expression is of form CHOOSE x \in S: P(x).%0Aline 26, col 15 to line 26, col 30 of module Choices
+EUnboundedNotIn	error	assert	TLC attempted to evaluate an unbounded CHOOSE.%0AMake sure that the expression is of form CHOOSE x \in S: P(x).%0Aline 27, col 20 to line 27, col 42 of module Choices
+EUnboundedTuple	error	assert	TLC attempted to evaluate an unbounded CHOOSE.%0AMake sure that the expression is of form CHOOSE x \in S: P(x).%0Aline 28, col 20 to line 28, col 42 of module Choices
+EStrings	value	"zulu"
+EStringsSecond	value	"mike"
+EStringsMentionedHere	value	"yankee"
+EStringsOfName	value	"Boom"
+EStringsOfOperator	value	"TRUE"
+EStringsOfModel	value	"late"
+EModels	value	late
+EModelsOfSet	value	late
+EModelsSecond	value	middle
+ETypedModels	value	t_two
+ETypedModelsExplicit	value	t_two
+EModelAndNumber	value	late
+EModelAndString	value	late
+EBooleans	value	FALSE
+ESets	value	{2}
+ESetsBySize	value	{3}
+ESetsSecond	value	{1, 5}
+ETuples	value	<<1, 9>>
+ETuplesByLength	value	<<7>>
+ERecords	value	[a |-> 1]
+ERecordsTwoFields	value	[b |-> 1, a |-> 2]
+ERecordsOtherFields	value	[b |-> 1]
+EFunctions	value	(1 :> 1 @@ 3 :> 1)
+EFunctionsOtherDomain	value	(4 :> 1)
+EPower	value	{}
+EPowerNotEmpty	value	{1}
+EPowerPair	value	{1, 3}
+EPowerStrings	value	{"zulu"}
+EFunctionSet	value	<<4, 4>>
+EFunctionSetSecond	value	<<4, 5>>
+EFunctionSetStrings	value	[zulu |-> 1, alpha |-> 2]
+ERecordSet	value	[b |-> 1, a |-> 2]
+ERecordSetFirst	value	[b |-> 1, a |-> "zulu"]
+EProduct	value	<<1, 2>>
+EProductOfThree	value	<<1, 1, 2>>
+EUnion	value	2
+EUnionOfPowers	value	{2}
+ECup	value	{2}
+ECap	value	{2}
+EDiff	value	{2}
+EFilter	value	{1}
+EMap	value	-3
+EEmptyFunctionSet	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 74, col 22 to line 74, col 52 of module Choices
+EFromEmptyFunctionSet	value	<<>>
+EMixed	error	assert	Attempted to compare string "zulu" with non-string:%0A1
+EMixedOverPower	error	assert	Attempted to compare the set {} with the value:%0A1
+ETuplePattern	value	<<2, 1>>
+ETuplePatternLength	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE <<x1, ... , xN>> \in S: P, but S was not a set%0Aof N-tuples.%0Aline 80, col 24 to line 80, col 57 of module Choices
+ETuplePatternNumber	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE <<x1, ... , xN>> \in S: P, but S was not a set%0Aof N-tuples.%0Aline 81, col 24 to line 81, col 53 of module Choices
+ETuplePatternFunction	value	<<1, 2>>
+ETuplePatternBody	error	assert	TLC expected a boolean value, but did not find one. line 83, col 22 to line 83, col 55 of module Choices
+ETuplePatternNoMatch	error	assert	Attempted to compute the value of an expression of form%0ACHOOSE x \in S: P, but no element of S satisfied P.%0Aline 84, col 25 to line 84, col 62 of module Choices
+ENested	value	4
+EOuterVariable	value	{2, 3, 4}
+EMaximum	value	9
+EConstant	value	42
+EConstantSet	value	{late, middle, early}
+EConstantTyped	value	{t_two, t_one}
+EModelEqual	value	TRUE
+EModelDifferent	value	FALSE
+EModelNumber	value	FALSE
+EModelString	value	FALSE
+EModelSet	value	FALSE
+ETypedEqual	value	FALSE
+ETypedOther	value	FALSE
+ETypedNumber	error	assert	Attempted to check equality of typed model value t_one and non-model value%0A1
+ETypedString	error	assert	Attempted to check equality of typed model value t_one and non-model value%0A"t_one"
+ETypedInNumbers	error	assert	Attempted to check equality of the typed model value t_one and the non-model value%0A1
+EModelInNat	value	FALSE
+ETypedInNat	error	assert	Attempted to check if the typed model value t_one is an element of%0ANat
+EModelApply	error	assert	A non-function (a model value) was applied as a function.%0Aline 105, col 16 to line 105, col 22 of module Choices
+EModelPlus	cast	+
+EModelLess	error	eval	The first argument of < should be an integer, but instead it is:%0Alate
+EModelSetOfMixed	error	assert	Attempted to compare string "zulu" with non-string:%0A1
+EModelPowerMember	error	assert	Attempted to check if the non-enumerable value%0Alate%0Ais element of%0A{{}, {1}}
+EModelInString	value	FALSE
+EModelFunction	value	(late :> late @@ middle :> middle @@ early :> early)
+EModelSubset	error	assert	Attempted to evaluate an expression of form S \subseteq T, but S was not enumerable.%0Aline 112, col 17 to line 112, col 34 of module Choices
