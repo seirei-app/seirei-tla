@@ -201,3 +201,20 @@ test "wrapping counts UTF-16 units" {
     assert wrap("{\"\u{1D4B3}\", 1}", 9) == "{\"\u{1D4B3}\", 1}"
     assert wrap("{\"\u{1D4B3}\", 1}", 8) == "{ \"\u{1D4B3}\",\n  1 }"
 }
+
+test "the sorted constructors take typed model values that only compare with their neighbours" {
+    let strings = Strings.new()
+    let a = Arena.new()
+    let x = a.model(strings.intern("x_1"), strings)
+    let m = a.model(strings.intern("m"), strings)
+    let y = a.model(strings.intern("y_1"), strings)
+    let one = a.int(1)
+    let set = a.set([x, m, y])
+    let function = a.function([(y, one), (m, one), (x, one)])
+    let reversed = a.set([x, y, m])
+    assert (try normalize(mut a, reversed)) is .Err(.ModelTypeMismatch { .. })
+    let sorted_set = a.sorted_set([x, m, y])
+    let sorted_function = a.sorted_function([(x, one), (m, one), (y, one)])
+    assert normalize(mut a, sorted_set)? == normalize(mut a, set)?
+    assert normalize(mut a, sorted_function)? == normalize(mut a, function)?
+}
