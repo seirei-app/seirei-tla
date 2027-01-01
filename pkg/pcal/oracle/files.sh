@@ -400,6 +400,7 @@ cases=0
 different=0
 unread=0
 stale=0
+flagged=0
 for dir in "$out"/theirs/*; do
   name=$(basename "$dir")
   cases=$((cases + 1))
@@ -426,6 +427,15 @@ for dir in "$out"/theirs/*; do
       sed -i 's/^divergence M.old Divergence.AlgorithmChanged$/stale/' "$ours/results"
       grep -q '^stale$' "$theirs/results" || echo 'the translator sees the change' >> "$theirs/results" ;;
   esac
+  # A flag leaves no trace in the file, so only we see a fairness that the file does not ask for.
+  case $(cat "$dir/runs") in
+    *-termination* | *-wf* | *-sf* | *-nof*)
+      for file in $(sed -n 's/^divergence \(.*\) Divergence.AlgorithmChanged$/\1/p' "$ours/results"); do
+        grep -q "^divergence $file Divergence.UpToDate$" "$theirs/results" || continue
+        flagged=$((flagged + 1))
+        sed -i "/^divergence $file /d" "$theirs/results" "$ours/results"
+      done ;;
+  esac
   if ! diff -r "$theirs" "$ours" > "$out/difference"; then
     different=$((different + 1))
     echo "$name differs, < is the translator:"
@@ -434,7 +444,7 @@ for dir in "$out"/theirs/*; do
   fi
 done
 accepted=$(cat "$out"/theirs/*/results | grep -c accepted || :)
-echo "$cases cases, $accepted accepted runs, $different different, $unread files with checksums that the translator does not find, $stale changed algorithms that only we find"
+echo "$cases cases, $accepted accepted runs, $different different, $unread files with checksums that the translator does not find, $stale changed algorithms that only we find, $flagged files with a fairness from a flag"
 # A run that compares little must not pass.
 [ "$accepted" -ge 340 ] || { echo "expected 340 accepted runs" >&2; exit 1; }
 [ "$unread" -le 21 ] || { echo "expected at most 21 such files" >&2; exit 1; }

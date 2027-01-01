@@ -22,13 +22,15 @@ A translation that you changed by hand is replaced, with a warning. A second tra
 - It is the same for every `--fair algorithm`.
 - It leaves out some steps inside an `if` or `either` that is inside another one.
 
-So `divergence` also translates the algorithm again, and it compares the result with the old translation. The place of the algorithm, the line width, comments and spaces do not count, and neither does the order of the variables, which changed in June 2024. It also knows the translations of older versions. TLC itself stays silent about such a change.
+So `divergence` also translates the algorithm again, and it compares the result with the old translation. The place of the algorithm, the line width, comments and spaces do not count, unless a space moves something into or out of a junction list. The order of the variables does not count either, because it changed in June 2024. TLC itself stays silent about the changes that only this comparison finds.
 
 A flag of the command line leaves no trace in the file, which has these effects:
 
-- `-label`, `-labelRoot`, `-noDoneDisjunct` and `-lineWidth` never count as a change of a `--fair algorithm`. Another algorithm that needs `-label` does count as changed, as it does for TLC.
-- In a `--fair algorithm`, `-wf`, `-sf`, `-termination` or `-nof` can count as a change, because the translation looks as if the author had added or deleted a `fair`. Put the option into the file to avoid that.
-- In an algorithm without processes and without `--fair`, a fairness option that was deleted from the file does not count, because the translation looks as if it was on the command line.
+- A fairness that comes only from the command line, such as `-wf`, `-nof` or `-termination`, counts as a change. The translation looks as if the author had deleted an option or a `fair` since then. Put the option into the file to avoid the warning.
+- `-lineWidth` never counts. `-noDoneDisjunct` does not count either, and so nothing tells that a `noDoneDisjunct` was deleted from the file. TLC then reports a deadlock where the algorithm ends.
+- `-label` and `-labelRoot` do not count in a `--fair algorithm`. Another algorithm that needs `-label` counts as changed, as it does for TLC.
+
+An algorithm that this package refuses counts as changed, also when the translator accepts it.
 
 To turn off a check, write `\in STRING` in place of `= "..."` in the `BEGIN TRANSLATION` line. After a translation was changed by hand, or when its check is off, only the checksum of the algorithm counts. So then a changed `--fair algorithm` gives no warning about the algorithm.
 

@@ -1857,6 +1857,11 @@ Termination == <>(pc = "Done")
 "#)
 }
 
+test "a while with the wrong bracket behind TRUE is not endless" {
+    let .Some(algorithm) = parse("--algorithm A variable x = 0; begin a: while (TRUE] do x := 1; end while; end algorithm")? else { return std.test.fail_msg("no algorithm") }
+    assert std.text.join(generate(algorithm)?.lines, "\n").contains("IF (TRUE]")
+}
+
 test "refuses an empty macro beside a clause that does not jump" {
     expect_untranslated("--algorithm A\nvariable x = 0;\nmacro m() begin end macro;\nbegin a: either x := 1; or m(); end either;\nend algorithm", "6:10: this `either` has a body without a statement")
 }

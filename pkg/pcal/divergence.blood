@@ -27,8 +27,9 @@ pub enum Divergence {
 /// After a change by hand, or when its checksum is turned off, only the checksum of the algorithm
 /// counts.
 ///
-/// Only the options in the file count here. So an algorithm can count as changed when its translation
-/// used an option of the command line that changes the tree, such as `-wf` or `-version`.
+/// Only the options in the file count here. So an algorithm also counts as changed when its translation
+/// used an option of the command line that changes its fairness or its steps, such as `-wf` or
+/// `-version`. In the file, that looks as if the author had deleted the option or a `fair`.
 ///
 /// Unlike the translator, this also compares an algorithm that is outside the module, and one whose
 /// comment ends behind a `\*`.
@@ -47,7 +48,7 @@ pub fn divergence(source: [u8]) -> Divergence {
     let algorithm_changed = checksums.algorithm is .Some(digits) && (
         // Older versions gave a fair algorithm another checksum, so there only the translation counts.
         !(start.fair && has_old_translation) && is_algorithm_changed(text, original[begin][digits.start..digits.end])
-            || has_old_translation && !is_translation_of(source, translation, start.fair)
+            || has_old_translation && !is_translation_of(text, translation)
     )
     if algorithm_changed && translation_changed {
         .BothChanged
@@ -79,7 +80,7 @@ priv fn checksum_now(source: [u8]) -> str fails { Error } {
 /// checksums gives nothing, because there is nothing to compare.
 pub fn Divergence.warning(divergence: Divergence) -> Option<str> {
     match divergence {
-        .AlgorithmChanged => .Some("the PlusCal algorithm or its options have changed since its last translation"),
+        .AlgorithmChanged => .Some("the PlusCal algorithm or its options have changed since its last translation. An option that was only on the command line counts too"),
         .TranslationChanged => .Some("the TLA+ translation of the PlusCal algorithm was changed by hand"),
         .BothChanged => .Some("both the PlusCal algorithm and its TLA+ translation have changed since the last translation"),
         .UpToDate | .NoAlgorithm | .NoTranslation | .NoChecksums => .None,

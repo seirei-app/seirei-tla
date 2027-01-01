@@ -63,7 +63,7 @@ priv fn step_actions(program: Program, step: Step, next: str) -> Vec<Action> fai
 priv fn is_true(condition: Expression) -> bool {
     let tokens = condition.tokens
     (tokens.len() == 1 && tokens[0].text == "TRUE") ||
-        (tokens.len() == 3 && tokens[0].text == "(" && tokens[1].text == "TRUE" && tokens[2].row == 0)
+        (tokens.len() == 3 && tokens[0].text == "(" && tokens[1].text == "TRUE" && tokens[2].text == ")" && tokens[2].row == 0)
 }
 
 /// `pc = "a"`

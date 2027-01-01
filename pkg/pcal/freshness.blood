@@ -1,52 +1,34 @@
 namespace pcal
 
-/// Whether `old` can be the translation of the algorithm in `source`, wherever the algorithm was in the
-/// file.
+/// Whether `old` is the translation of the algorithm in `source`, wherever the algorithm was in the file.
 ///
-/// A flag of the command line leaves no trace in the file. So this allows for `-label`, `-labelRoot`,
-/// `-noDoneDisjunct` and `-lineWidth`, and for the fairness when the checksum of the algorithm covers
-/// that of its processes. It does not in a `--fair algorithm`. There, a translation with `-wf` looks
-/// as if a `fair` was deleted since then, and this tells that the algorithm has changed.
-priv fn is_translation_of(source: [u8], old: [str], fair: bool) -> bool {
-    let choices: Vec<Options.Fairness> = if fair { [.Unset] } else { [.Unset, .None, .WeakNext] }
-    for fairness in choices {
-        for done_disjunct in [true, false] {
-            let options = Options { labels: .Added, fairness, done_disjunct }
-            let fresh = fresh_translation(source, options) catch { Error { .. } => return false }
-            if hides_change(fresh.algorithm, fairness) { continue }
-            let difference = first_difference_in(fresh.generated, old)
-            if difference is .None { return true }
-            if difference is .Some((new_word, old_word)) && other_root(fresh.algorithm.added_labels, new_word, old_word) is .Some(root) {
-                options.label_root = root
-                let renamed = fresh_translation(source, options) catch { Error { .. } => return false }
-                if first_difference_in(renamed.generated, old).is_none() { return true }
-            }
+/// A flag of the command line leaves no trace in the file. This allows for `-label`, `-labelRoot`,
+/// `-lineWidth` and `-noDoneDisjunct`, which keep the steps and the fairness of the algorithm.
+priv fn is_translation_of(source: [u8], old: [str]) -> bool {
+    for done_disjunct in [true, false] {
+        let options = Options { labels: .Added, done_disjunct }
+        let fresh = fresh_translation(source, options) catch { Error { .. } => return false }
+        let difference = first_difference_in(fresh.generated, old)
+        if difference is .None { return true }
+        if difference is .Some((new_word, old_word)) && other_root(fresh.added, new_word, old_word) is .Some(root) {
+            options.label_root = root
+            let renamed = fresh_translation(source, options) catch { Error { .. } => return false }
+            if first_difference_in(renamed.generated, old).is_none() { return true }
         }
     }
     false
 }
 
 priv struct Fresh {
-    priv algorithm: Algorithm
     priv generated: Generated
-}
-
-/// Whether the translation with this fairness is also what a change of the file leaves behind: a new
-/// option `termination`, or a deleted `fair` in front of the body, which only version 1.5 has.
-priv fn hides_change(algorithm: Algorithm, fairness: Options.Fairness) -> bool {
-    match fairness {
-        .None => algorithm.options.termination,
-        .WeakNext => algorithm.options.version == 1500 && algorithm.body is .Uniprocess(_),
-        _ => false,
-    }
+    priv added: Vec<MissingLabel>
 }
 
 priv fn fresh_translation(source: [u8], options: Options) -> Fresh fails { Error } {
     let .Some(algorithm) = parse(source, options)? else {
         fail error_at(syntax.Position { line: 1, column: 1 }, .NoAlgorithm)
     }
-    let generated = generate(algorithm)?
-    Fresh { algorithm, generated }
+    Fresh { generated: generate(algorithm)?, added: algorithm.added_labels.clone() }
 }
 
 /// The root in `old_word`, when `new_word` is an added label with the same number.
@@ -78,27 +60,33 @@ priv fn first_difference_in(generated: Generated, old: [str]) -> Option<(str, st
 /// What a translation says, without what depends on the place of the algorithm, on the line width or on
 /// the version of the translator. `.None` when it has text that is not TLA+.
 ///
-/// Comments are left out, and so are the spaces, except in front of `/\` and `\/`. There, the column
-/// tells which list an item belongs to.
+/// Comments and spaces are left out. A junction list keeps its structure, with a word for its start,
+/// for each item and for its end.
 priv fn words_of(lines: [str], joins: [str]) -> Option<Vec<str>> {
     let text = "---- MODULE M\n"
     push_lines(mut text, lines)
     let lexed = syntax.lex(text) catch { syntax.Error { .. } => return .None }
     let tokens = lexed.tokens.view_of()[2..]
     let words: Vec<str> = []
+    let lists = OpenLists { open: [], after_operand: false }
     let in_join = false
     let index: u64 = 0
     while index < tokens.len() {
         let token = tokens[index]
         let word = text[token.span.start..token.span.end].clone()
+        let is_place = token.kind is .String && word.starts_with("\"Failure of assertion at line ")
         index += 1
         if token.position.column == 1 && token.kind is .Identifier { in_join = has(joins, word) }
+        // The line width decides whether the message starts a line, so it ends no list.
+        if !is_place { lists.end_before(token, mut words) }
         if token.kind is .Operator(.And | .Or) {
-            if !in_join { words.push("$word ${token.position.column}") }
+            if !in_join { words.push("$word${lists.role_of(token)}") }
+            lists.after_operand = false
             continue
         }
+        lists.after_operand = ends_operand(token.kind)
         // The message has the place of the statement.
-        if token.kind is .String && word.starts_with("\"Failure of assertion at line ") { word = "\"Failure of assertion" }
+        if is_place { word = "\"Failure of assertion" }
         words.push(word.clone())
         if !lists_variables(words) { continue }
         // The order of the variables changed in June 2024, when the translator put `pc` first.
@@ -113,6 +101,66 @@ priv fn words_of(lines: [str], joins: [str]) -> Option<Vec<str>> {
         words.append_move(names)
     }
     .Some(words)
+}
+
+/// The brackets and junction lists around a token. As in TLA+, a `/\` or `\/` starts a list where an
+/// operand can start, and the list ends before the first token that is not to the right of its bullet.
+priv struct OpenLists {
+    priv open: Vec<OpenLists.Entry>
+    priv after_operand: bool
+}
+
+@derive(Copy)
+priv enum OpenLists.Entry {
+    /// Also `IF` up to `THEN`, `THEN` up to `ELSE`, and `LET` up to `IN`.
+    Bracket
+    List { kind: syntax.Token.Kind, column: u64 }
+}
+
+priv fn OpenLists.end_before(mut lists: OpenLists, token: syntax.Token, mut words: Vec<str>) {
+    let closes = match token.kind {
+        .Punctuation(
+            .RightParen | .RightBracket | .RightBracketUnderscore | .RightBrace | .RightAngle | .RightAngleUnderscore,
+        ) => true,
+        .Keyword(.Then | .Else | .In) => true,
+        _ => false,
+    }
+    while lists.open.len() > 0 {
+        if lists.open[lists.open.len() - 1] is .List { kind, column } {
+            let is_item = token.kind == kind && token.position.column == column
+            if !closes && (token.position.column > column || is_item) { break }
+            words.push("end of list")
+        } else if !closes {
+            break
+        } else {
+            lists.open.truncate(lists.open.len() - 1)
+            break
+        }
+        lists.open.truncate(lists.open.len() - 1)
+    }
+    let opens = match token.kind {
+        .Punctuation(.LeftParen | .LeftBracket | .LeftBrace | .LeftAngle) | .Keyword(.If | .Then | .Let) => true,
+        _ => false,
+    }
+    if opens { lists.open.push(.Bracket) }
+}
+
+/// What a `/\` or `\/` is, after `end_before`.
+priv fn OpenLists.role_of(mut lists: OpenLists, token: syntax.Token) -> str {
+    if lists.open.len() > 0 && lists.open[lists.open.len() - 1] is .List { kind, column }
+        && kind == token.kind && column == token.position.column { return " item" }
+    if lists.after_operand { return "" }
+    lists.open.push(.List { kind: token.kind, column: token.position.column })
+    " list"
+}
+
+priv fn ends_operand(kind: syntax.Token.Kind) -> bool {
+    match kind {
+        .Identifier | .Integer(_) | .Decimal | .String => true,
+        .Punctuation(.RightParen | .RightBracket | .RightBrace | .RightAngle | .At) => true,
+        .Operator(.Prime | .CaretPlus | .CaretAsterisk | .CaretHash) => true,
+        _ => false,
+    }
 }
 
 /// Whether variables of the translation follow: after `VARIABLES`, `vars == <<` or `UNCHANGED <<`.
