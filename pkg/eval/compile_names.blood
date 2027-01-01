@@ -72,8 +72,16 @@ priv fn compile_use(
     may_remember: bool
 ) -> Code fails { Error } {
     use_global(mut c, id)
-    if native_of(spec, spec.definitions[id.index.to_u64()], c.has_integers) is .Some(native) {
+    let found = native_of(spec, spec.definitions[id.index.to_u64()], c.has_integers)
+    if found is .Some(.Attempt(library)) { return compile_attempt(spec, mut c, mut a, strings, id, library, arguments)? }
+    if found is .Some(native) {
         let kind = c.program.operators[operator_of(c.program, id).to_u64()].kind
+        if kind is .Refused(.NotAnExpression) {
+            if native is .Applying(operator) { return compile_applying(spec, mut c, mut a, strings, operator, arguments)? }
+            if native is .Special(operator) {
+                return .Special { operator, operands: compile_operands(spec, mut c, mut a, strings, .Some(id), arguments)? }
+            }
+        }
         if native is .Repeated(operator) && kind is .Refused(.NotAnExpression) {
             return compile_repeated(spec, mut c, mut a, strings, operator, arguments)?
         }
@@ -85,6 +93,19 @@ priv fn compile_use(
             .Body(body) => code_at(c.program, body)
         }
     }
+    compile_plain_use(spec, mut c, mut a, strings, id, arguments, may_remember)?
+}
+
+/// A use of a definition that has its own text.
+priv fn compile_plain_use(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    id: sema.Definition.Id
+    arguments: syntax.List<sema.Argument>
+    may_remember: bool
+) -> Code fails { Error } {
     let list = compile_list(spec, mut c, mut a, strings, .Some(id), arguments)?
     let callee = callee_of(c, id)
     let has_only_uses = !std.slice.any(c.program.arguments.items(list), { argument => !(argument is .Use { .. }) })
@@ -92,6 +113,47 @@ priv fn compile_use(
         return .Definition { callee, uses: list, memo: c.program.memos.lookup(id.index) }
     }
     .Call { callee, arguments: list }
+}
+
+/// The operands are compiled twice: TLC evaluates them for the Java code, and again when the text takes over.
+priv fn compile_attempt(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    id: sema.Definition.Id
+    library: Library
+    arguments: syntax.List<sema.Argument>
+) -> Code fails { Error } {
+    let call = compile_plain_use(spec, mut c, mut a, strings, id, arguments, false)?
+    let otherwise = add_code(mut c, call, spec.definitions[id.index.to_u64()].place)
+    // The parameters of an `INSTANCE` would come first, and TLC takes those for the operands.
+    let source = original(spec, spec.definitions[id.index.to_u64()])
+    if arguments.count != source.parameters.count { return .Refused(.NotAnExpression) }
+    let operands = compile_operands(spec, mut c, mut a, strings, .Some(id), arguments)?
+    .Attempt { library, operands, otherwise }
+}
+
+priv fn compile_applying(
+    spec: sema.Spec
+    mut c: Compiler
+    mut a: value.Arena
+    strings: value.Strings
+    operator: Applying
+    arguments: syntax.List<sema.Argument>
+) -> Code fails { Error } {
+    let operands: Vec<CodeId> = []
+    let applied: Vec<Argument> = []
+    for i in arguments.start..arguments.start + arguments.count {
+        match spec.arguments[i.to_u64()] {
+            .Expr(id) => operands.push(compile_expr(spec, mut c, mut a, strings, id)?)
+            given => applied.push(compile_argument(spec, mut c, mut a, strings, given)?)
+        }
+    }
+    .Applying {
+        operator, operands: add_all(mut c.program.code_lists, operands)
+        arguments: add_all(mut c.program.arguments, applied)
+    }
 }
 
 priv fn compile_repeated(
@@ -282,7 +344,7 @@ priv fn missing_operator(mut c: Compiler, name: sema.Text) -> Argument {
 }
 
 priv fn add_operator(mut c: Compiler, name: sema.Text, parameters: u32, kind: Implementation) -> u32 {
-    c.program.operators.push(Operator { name, parameters, instance: .None, definition: .None, is_bound: false, kind })
+    c.program.operators.push(Operator { name, parameters, instance: .None, definition: .None, is_bound: false, has_effect: false, kind })
     (c.program.operators.len() - 1).to_u32()
 }
 

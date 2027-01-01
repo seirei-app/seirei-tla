@@ -23,6 +23,7 @@ priv struct Machine {
     priv picks: Vec<Pick>
     priv builds: Vec<value.Build>
     priv jobs: Vec<Job>
+    priv courses: Vec<Course>
     priv heights: Vec<Heights>
     priv look: Look
     /// The states around those of `look`.
@@ -105,6 +106,13 @@ priv enum Frame {
     /// The operand of a `Repeated`, and then the value of its operator.
     Repeated { task: Task }
     Application { task: Task }
+    /// An operand of an `Applying` before `next`, and then the value of an operator that it applies.
+    Gathered { task: Task, next: u32 }
+    Turn { task: Task }
+    /// An operand of an `Attempt` before `next`.
+    Attempt { task: Task, next: u32 }
+    /// An operand of a `Special`, which `stage` tells apart.
+    Special { task: Task, operator: Special, stage: u32 }
     /// The operand of a `TLCEval` whose value `memo` remembers.
     Once { task: Task, memo: value.Env }
 }
@@ -135,9 +143,10 @@ priv struct Heights {
     priv builds: u64
     priv looks: u64
     priv jobs: u64
+    priv courses: u64
 }
 
-priv const NO_HEIGHTS: Heights = Heights { operands: 0, loops: 0, picks: 0, builds: 0, looks: 0, jobs: 0 }
+priv const NO_HEIGHTS: Heights = Heights { operands: 0, loops: 0, picks: 0, builds: 0, looks: 0, jobs: 0, courses: 0 }
 
 priv fn new_machine(now: State, next: State, frames_below: u32, place: sema.Place) -> Machine {
     Machine {
@@ -147,6 +156,7 @@ priv fn new_machine(now: State, next: State, frames_below: u32, place: sema.Plac
         picks: []
         builds: []
         jobs: []
+        courses: []
         heights: []
         look: Look { now, next, mode: .Plain, reads: NOTHING_READ }
         looks: []
@@ -241,6 +251,7 @@ priv fn recover(
                 m.builds.truncate(heights.builds)
                 m.looks.truncate(heights.looks)
                 m.jobs.truncate(heights.jobs)
+                m.courses.truncate(heights.courses)
                 let _ = m.look_back()
                 a.give_up(memo)
                 return .Evaluate(task)
@@ -373,6 +384,9 @@ priv fn evaluate_code(
             call(p, mut a, mut m, task, code, env, arguments)?
         }
         .Repeated { operand, .. } => m.descend(.Repeated { task }, task, operand)?
+        .Applying { .. } => gather(p, mut a, mut m, task, 0)?
+        .Attempt { .. } => attempt(p, mut a, mut m, task, 0)?
+        .Special { operator, operands } => start_special(p, mut a, mut m, task, operator, operands)?
         .EvaluatedOnce { operands, memo } => evaluate_once(p, mut a, mut m, task, operands, memo)?
         .Primitive { operator, operands, binds } => start_primitive(p, mut a, mut m, task, operator, operands, binds)?
         .Conjunction(items) => junction(p, mut a, mut m, task, items, 0, true)?
@@ -460,6 +474,7 @@ priv fn evaluate_definition(
                     builds: m.builds.len()
                     looks: m.looks.len()
                     jobs: m.jobs.len()
+                    courses: m.courses.len()
                 })
                 return .Evaluate(Task { code: CodeId { index: code }, env: scope, lazy: false })
             }
@@ -654,6 +669,16 @@ priv fn resume(
         }
         .Repeated { task } => start_job(p, mut a, mut m, task, result)?
         .Application { task } => resume_job(p, mut a, mut m, task, result)?
+        .Gathered { task, next } => {
+            m.operands.push(result)
+            gather(p, mut a, mut m, task, next)?
+        }
+        .Turn { task } => resume_course(p, mut a, mut m, task, result)?
+        .Attempt { task, next } => {
+            m.operands.push(result)
+            attempt(p, mut a, mut m, task, next)?
+        }
+        .Special { task, operator, stage } => resume_special(p, mut a, mut m, task, operator, stage, result)?
         .Once { task, memo } => {
             let _ = m.look_back()
             m.place = place_at(p, task.code)

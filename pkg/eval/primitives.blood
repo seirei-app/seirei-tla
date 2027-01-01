@@ -142,6 +142,7 @@ priv fn primitive_value(
     values: [value.Value]
 ) -> value.Value needs { value.Predicates, World } fails { value.Error } {
     if operator is .Standard(standard) { return standard_value(p, mut a, mut m, standard, values)? }
+    if operator is .Library(library) { return library_value(p, mut a, mut m, library, values)? }
     let x = values[0]
     match operator {
         .Not => a.bool(!truth(a, mut m, x, .Not)?)
@@ -192,6 +193,23 @@ priv fn standard_value(
         | .SetToBag => bag_value(mut a, mut m, operator, values)?
         .Print | .PrintT | .ToString | .Assert | .JavaTime | .MakeFunction | .Combine | .Permutations
         | .RandomElement | .TlcEval | .TlcGet | .TlcSet => tlc_value(p, mut a, mut m, operator, values)?
+    }
+}
+
+priv fn library_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    library: Library
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    a.enter(STANDARD_COST)?
+    defer a.leave(STANDARD_COST)
+    match library {
+        .Collection(operator) => collection_value(p, mut a, mut m, operator, values)?
+        .Graph(operator) => graph_value(p, mut a, mut m, operator, values)?
+        .Transfer(operator) => transfer_value(p, mut a, mut m, operator, values)?
+        .Checking(operator) => checking_value(p, mut a, mut m, operator, values)?
     }
 }
 

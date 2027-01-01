@@ -1,0 +1,24 @@
+namespace eval
+
+/// The operators of `SequencesExt`, `FiniteSetsExt` and `Functions` that take values and that Java code replaces.
+@derive(Copy, Eq)
+priv enum Collection { Contains }
+
+priv const COLLECTIONS: [(str, str, Collection); 1] = [("SequencesExt", "Contains", .Contains)]
+
+priv fn collection_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: Collection
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    match operator {
+        .Contains => {
+            let items = value.tuple_items(mut a, values[0])?
+                ?? fail wrong_operand(mut m, "Contains", 1, "a sequence", values[0], .OnlyArgument)
+            for item in items { if value.equal_open(mut a, item, values[1])? { return a.bool(true) } }
+            a.bool(false)
+        }
+    }
+}

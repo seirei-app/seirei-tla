@@ -1,0 +1,21 @@
+namespace eval
+
+/// The operators of `TLCExt`, `Randomization`, `_Possible`, `_TLCTrace` and `_JsonTrace` that take values and that Java
+/// code replaces.
+@derive(Copy, Eq)
+priv enum Checking { NoOp }
+
+priv const CHECKINGS: [(str, str, Checking); 1] = [("TLCExt", "TLCNoOp", .NoOp)]
+
+/// Whether it depends on a register, a random number or the search.
+fn Checking.has_effect(operator: Checking) -> bool { false }
+
+priv fn checking_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: Checking
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    match operator { .NoOp => values[0] }
+}

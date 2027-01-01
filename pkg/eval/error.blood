@@ -132,6 +132,12 @@ pub enum Error.Kind {
     CountTooBig { count: u64 }
     /// The output of `Print` or `PrintT` could not be written.
     NotPrinted { reason: str }
+    /// A file that an operator such as `JsonDeserialize` reads or writes, or a program that it starts.
+    FileFailed { operator: str, path: str, reason: str }
+    /// An operator such as `IOExec`, where nobody allowed the specification to start programs.
+    ProgramNotAllowed { operator: str }
+    /// An operator that TLC has in Java fails with a text of its own.
+    OperatorFailed { operator: str, text: str }
     SubsetOfNotEnumerable { set: value.Value }
     UnboundedChoose
     UnboundedQuantifier(syntax.Quantifier)

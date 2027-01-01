@@ -1,0 +1,65 @@
+namespace eval
+
+/// The operators that take values and that turn them into text or bytes, read and write files, or start programs: those
+/// of `Json`, `CSV`, `CBOR`, `IOUtils`, `SVG` and `_TLCTrace`.
+@derive(Copy, Eq)
+priv enum Transfer { Atoi, Exec }
+
+priv const TRANSFERS: [(str, str, Transfer); 2] = [("IOUtils", "atoi", .Atoi), ("IOUtils", "IOExec", .Exec)]
+
+/// Whether it depends on something outside of the specification, or changes it.
+fn Transfer.has_effect(operator: Transfer) -> bool { operator is .Exec }
+
+priv fn transfer_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: Transfer
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    match operator {
+        .Atoi => {
+            if a.view(values[0]) is .Str { name } {
+                let text = a.text(name, p.strings).to_owned()
+                let parsed: Option<i64> = try std.num.parse_i64(text)
+                if parsed is .Some(number) && number >= std.i32.MIN.to_i64() && number <= std.i32.MAX.to_i64() {
+                    return a.int(number.to_i32())
+                }
+            }
+            fail wrong_operand(mut m, "atoi", 1, "a string", values[0], .OnlyArgument)
+        }
+        .Exec => {
+            if !(a.view(values[0]) is .Tuple { .. }) { fail wrong_operand(mut m, "IOExec", 1, "a sequence", values[0], .OnlyArgument) }
+            let command: Vec<str> = []
+            for item in value.tuple_items(mut a, values[0])? ?? [] { command.push(program_word(p, a, mut m, item)?) }
+            run_command(p, mut a, mut m, "IOExec", command, [])?
+        }
+    }
+}
+
+priv fn program_word(p: Program, a: value.Arena, mut m: Machine, word: value.Value) -> str fails { value.Error } {
+    let .Str { name } = a.view(word) else { fail wrong_operand(mut m, "IOExec", 1, "a sequence", word, .OnlyArgument) }
+    a.text(name, p.strings).to_owned()
+}
+
+/// Runs a program if the specification may, and gives the record with its status and output.
+priv fn run_command(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: str
+    command: [str]
+    variables: [(str, str)]
+) -> value.Value needs { World } fails { value.Error } {
+    let started = World.run_program(command.to_vec(), variables.to_vec()) catch {
+        std.sys.IoError { path, kind } => {
+            fail m.refuse(.FileFailed { operator: operator.clone(), path, reason: std.sys.IoKind.message(kind) })
+        }
+    }
+    let .Some(ended) = started else { fail m.refuse(.ProgramNotAllowed { operator: operator.clone() }) }
+    let fields: Vec<(value.Name, value.Value)> = []
+    fields.push((text_name(p, mut a, "exitValue"), a.int(ended.status)))
+    fields.push((text_name(p, mut a, "stdout"), string_value(p, mut a, std.text.from_utf8_lossy(ended.output))))
+    fields.push((text_name(p, mut a, "stderr"), string_value(p, mut a, std.text.from_utf8_lossy(ended.errors))))
+    a.record(fields)
+}

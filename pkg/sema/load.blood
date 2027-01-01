@@ -433,3 +433,9 @@ priv fn dependency_order(l: Loader) -> Vec<u64> {
     }
     order
 }
+
+/// The names of the modules that need no file, each with the folder that it is from: none for those that come with
+/// SANY, and else `community`, `tlaps` or `apalache`.
+pub fn bundled_modules() -> Vec<(str, str)> {
+    [(module_name(path), std.path.parent(path) ?? "") for (path, _) in BUNDLED]
+}

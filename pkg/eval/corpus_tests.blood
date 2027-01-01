@@ -3,8 +3,10 @@ namespace eval
 
 priv const LEAST_CASES: u64 = 300
 
-/// The world of `oracle/Record.java`: nothing is searched, and the level of the only state is 1.
-layer World.Recording: World, World.Recorded {
+/// The world of `oracle/Record.java`: nothing is searched, and the level of the only state is 1. The files are in memory,
+/// with those of `library/files` at the start.
+layer World.Recording(move given: Map<str, Vec<u8>>): World, World.Recorded {
+    let files: std.sync.Mutex<Map<str, Vec<u8>>> = std.sync.Mutex.new(given)
     let output: std.sync.Mutex<str> = std.sync.Mutex.new("")
     let numbers: std.sync.Mutex<Map<str, ()>> = std.sync.Mutex.new(no_texts())
     fn print(text: str) fails { std.sys.IoError } { output.with { mut all => all.push("$text\n") } }
@@ -16,6 +18,20 @@ layer World.Recording: World, World.Recorded {
     fn fact(mut a: value.Arena, name: str, at: Viewpoint) -> Fact {
         if name == "level" { .Known(a.int(1)) } else { .Unsupported }
     }
+    fn read_file(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        files.with { mut all => all.lookup(path) } ?? fail std.sys.io(.NotFound, path)
+    }
+    fn has_file(path: str) -> bool fails { std.sys.IoError } { files.with { mut all => all.contains(path) } }
+    fn write_file(path: str, bytes: Vec<u8>, how: Writing) fails { std.sys.IoError } {
+        let old = files.with { mut all => all.lookup(path) }
+        if old.is_some() && how.only_new { fail std.sys.io(.Exists, path) }
+        if old.is_none() && !how.creates && !how.only_new { fail std.sys.io(.NotFound, path) }
+        let new: Vec<u8> = if how.appends { old.clone() ?? [] } else { [] }
+        for byte in bytes { new.push(byte) }
+        if !how.appends && !how.truncates { for at in new.len()..(old ?? []).len() { new.push((old ?? [])[at]) } }
+        files.with { mut all => all.insert(path.clone(), new) }
+    }
+    fn environment() -> Option<Vec<(str, str)>> { .Some([("SEIREI_TEST", "a b"), ("EMPTY", "")]) }
     fn take_output() -> str { output.with { mut all => std.mem.replace(mut all, "") } }
 }
 
@@ -40,6 +56,19 @@ test "every recorded expression has TLC's answer" {
         std.sys.Stdio.eprintln("${replay.cases} cases, ${replay.mistakes.len()} mistakes")
         assert replay.mistakes.is_empty()
         assert replay.cases >= (if other is .Some(_) { 1 } else { LEAST_CASES })
+    }
+}
+
+/// `SEIREI_EVAL_LIBRARY` names another folder with recorded answers.
+@timeout(ms: 600000)
+test "every recorded expression of a library module has TLC's answer" {
+    provide { std.sys.Host } {
+        let folder = std.sys.Env.var("SEIREI_EVAL_LIBRARY") ?? checkout.file("pkg/eval/library")?
+        let replay = replay_folder(folder)?
+        for mistake in replay.mistakes { std.sys.Stdio.eprintln(mistake) }
+        std.sys.Stdio.eprintln("${replay.cases} cases, ${replay.mistakes.len()} mistakes")
+        assert replay.mistakes.is_empty()
+        assert replay.cases > 0
     }
 }
 
@@ -70,10 +99,17 @@ fn replay_folder(folder: str) -> Replay
     fails { std.sys.IoError, std.Malformed, sema.Error, config.Error }
 {
     let replay = Replay { cases: 0, mistakes: [] }
+    let files: Map<str, Vec<u8>> = Map.new()
+    let given = std.path.join(folder, "files")
+    if std.sys.Fs.exists(given)? {
+        for entry in std.sys.Fs.list(given)? {
+            files.insert("files/${entry.name}", std.sys.Fs.read(std.path.join(given, entry.name))?)
+        }
+    }
     for entry in std.sys.Fs.list(folder)? {
         if !entry.name.ends_with(".answers") { continue }
         let module = entry.name[0..entry.name.len() - 8].clone()
-        provide { World.Recording } { replay_module(folder, module, mut replay)? }
+        provide { World.Recording(files.clone()) } { replay_module(folder, module, mut replay)? }
     }
     replay
 }

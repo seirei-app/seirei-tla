@@ -69,6 +69,13 @@ layer Facts(move about: About, move strings: value.Strings): eval.World needs { 
     fn fact(mut a: value.Arena, name: str, at: eval.Viewpoint) -> eval.Fact {
         fact_of(mut a, about, strings, Board.read(), name, at)
     }
+    fn read_file(path: str) -> Vec<u8> fails { std.sys.IoError } { eval.World.read_file(path)? }
+    fn has_file(path: str) -> bool fails { std.sys.IoError } { eval.World.has_file(path)? }
+    fn write_file(path: str, bytes: Vec<u8>, how: eval.Writing) fails { std.sys.IoError } { eval.World.write_file(path, bytes, how)? }
+    fn environment() -> Option<Vec<(str, str)>> { eval.World.environment() }
+    fn run_program(command: Vec<str>, variables: Vec<(str, str)>) -> Option<eval.Ended> fails { std.sys.IoError } {
+        eval.World.run_program(command, variables)?
+    }
 }
 
 /// The names in the records, in the order in which TLC first uses them. Records are printed in this order.

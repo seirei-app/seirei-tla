@@ -77,11 +77,7 @@ pub fn native_level(spec: sema.Spec, id: sema.Definition.Id) -> Option<sema.Leve
     let source = original(spec, spec.definitions[id.index.to_u64()])
     let name = spec.text(source.name)
     if native(spec.modules[source.module.index.to_u64()].name, name, false).is_none() { return .None }
-    .Some(match name {
-        "TLCGet" | "CounterExample" | "Trace" | "_TLCState" | "_Counts" => .State
-        "PickSuccessor" => .Action
-        _ => .Constant
-    })
+    .Some(lowest_level(name))
 }
 
 /// The elements of `set` in the given order, see `value.elements`.

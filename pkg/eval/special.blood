@@ -1,0 +1,35 @@
+namespace eval
+
+/// The operators of `TLCExt` that decide themselves which operands they evaluate, and where. All of them have effects.
+@derive(Copy, Eq)
+priv enum Special { Defer }
+
+priv const SPECIALS: [(str, str, Special); 1] = [("TLCExt", "TLCDefer", .Defer)]
+
+/// Starts the operator with the operands `items`. It goes on in `resume_special` after each `Frame.Special` it pushes.
+priv fn start_special(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    operator: Special
+    items: syntax.List<CodeId>
+) -> Focus needs { Log, value.Predicates, World } fails { value.Error } {
+    match operator {
+        // Only a simulation evaluates the operand, once it has chosen the state.
+        .Defer => .Return(a.bool(true))
+    }
+}
+
+/// Uses the value of the operand that `Frame.Special { stage }` waited for.
+priv fn resume_special(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    task: Task
+    operator: Special
+    stage: u32
+    result: value.Value
+) -> Focus needs { value.Predicates, World } fails { value.Error } {
+    match operator { .Defer => .Return(result) }
+}

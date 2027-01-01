@@ -23,6 +23,12 @@ priv enum Native {
     Primitive(Primitive)
     /// Its last or first parameter is an operator.
     Repeated(Repeated)
+    /// It applies the operators that it gets to values of its own choice. See `applying.blood`.
+    Applying(Applying)
+    /// Java code answers for some operands, and the text of the definition for all others.
+    Attempt(Library)
+    /// It decides itself which of its operands it evaluates, and where. See `special.blood`.
+    Special(Special)
     /// It runs Java code that this package does not have yet.
     Missing
 }
@@ -56,18 +62,46 @@ priv const STANDARD: [(str, str, Standard); 31] = [
     ("TLC", "TLCEval", .TlcEval), ("TLC", "TLCGet", .TlcGet), ("TLC", "TLCSet", .TlcSet)
 ]
 
+/// The operators of the modules beyond the standard ones that take values and that TLC has in Java. Each group has a
+/// file with its table and its code.
+@derive(Copy, Eq)
+priv enum Library {
+    Collection(Collection)
+    Graph(GraphOperator)
+    Transfer(Transfer)
+    Checking(Checking)
+}
+
 /// The definitions that TLC replaces with Java code and that are missing here: a module, and names between
 /// spaces. `Sequences` itself does not define the ones listed for it, only a module of the user with that name can.
-priv const MISSING: [(str, str); 9] = [
+/// An operator that is neither here nor in another table is evaluated from its text, so none may be left out.
+priv const MISSING: [(str, str); 26] = [
     ("Sequences", " Cons SelectInSeq Insert ")
-    ("TLCExt", " AssertError PickSuccessor ToTrace CounterExample Trace TLCDefer TLCNoOp TLCModelValue TLCCache TLCFP TLCEvalDefinition TLCGetOrDefault ")
+    ("TLCExt", " AssertError PickSuccessor ToTrace CounterExample Trace TLCModelValue TLCCache TLCFP TLCEvalDefinition TLCGetOrDefault ")
     ("Json", " ToJson ToJsonArray ToJsonObject ndJsonDeserialize JsonDeserialize ndJsonSerialize JsonSerialize ")
     ("Randomization", " RandomSubset RandomSetOfSubsets RandomSubsetSet ")
     ("_TLCTrace", " _TLCTraceSerialize _TLCTraceDeserialize _TLCState ")
     ("_JsonTrace", " _TLCState ")
     ("_Possible", " _Counts ")
-    ("IOUtils", " Serialize ")
+    ("IOUtils", " Serialize Deserialize IODeserialize IOSerialize IOEnv IOEnvExec IOExecTemplate IOEnvExecTemplate ")
     ("TransitiveClosure", " Warshall ")
+    ("BagsExt", " FoldBag ")
+    ("Bitwise", " Or Xor Not shiftR ")
+    ("CBOR", " ToCBOR FromCBOR CBORSerialize CBORDeserialize ")
+    ("CSV", " CSVWriteRecord CSVWrite CSVRead CSVRecords ")
+    ("Combinatorics", " factorial choose ")
+    ("DyadicRationals", " Reduce ")
+    ("FiniteSetsExt", " Quantify kSubset FoldSet ")
+    ("Functions", " IsInjective AntiFunction FoldFunction FoldFunctionOnSet ")
+    ("GraphViz", " DotDiGraph ")
+    ("Graphs", " SimplePath AreConnectedIn IsStronglyConnected ")
+    ("SVG", " SVGElemToString NodeOfRingNetwork NodesOfDirectedMultiGraph PointOnLine ")
+    ("SequencesExt", " SetToSeq SetToSeqs LongestCommonPrefix FoldSeq FoldRight FoldLeftDomain FoldRightDomain ")
+    ("SequencesExt", " ReplaceFirstSubSeq ReplaceAllSubSeqs IsPrefix SelectInSeq SelectInSubSeq SelectLastInSeq SelectLastInSubSeq ")
+    ("SequencesExt", " RemoveFirst RemoveFirstMatch Suffixes AllSubSeqs ")
+    ("Statistics", " ChiSquare ")
+    ("UndirectedGraphs", " SimplePath AreConnectedIn ConnectedComponents ")
+    ("VectorClocks", " CausalOrder ")
 ]
 
 /// What TLC has for the definition `name` of `module`. TLC goes by these names, also when the module is a
@@ -85,8 +119,34 @@ priv fn native(module: str, name: str, has_integers: bool) -> Option<Native> {
         ("Bags", "EmptyBag") => return .Some(.EmptyBag)
         _ => {}
     }
+    if library(module, name) is .Some(found) { return .Some(found) }
     for (owner, names) in MISSING {
         if owner == module && names.contains(" $name ") { return .Some(.Missing) }
+    }
+    .None
+}
+
+priv fn library(module: str, name: str) -> Option<Native> {
+    for (owner, known, operator) in COLLECTIONS {
+        if owner == module && known == name { return .Some(.Primitive(.Library(.Collection(operator)))) }
+    }
+    for (owner, known, operator) in GRAPHS {
+        if owner == module && known == name { return .Some(.Primitive(.Library(.Graph(operator)))) }
+    }
+    for (owner, known, operator) in TRANSFERS {
+        if owner == module && known == name { return .Some(.Primitive(.Library(.Transfer(operator)))) }
+    }
+    for (owner, known, operator) in CHECKINGS {
+        if owner == module && known == name { return .Some(.Primitive(.Library(.Checking(operator)))) }
+    }
+    for (owner, known, operator) in ATTEMPTED {
+        if owner == module && known == name { return .Some(.Attempt(operator)) }
+    }
+    for (owner, known, operator) in APPLYING {
+        if owner == module && known == name { return .Some(.Applying(operator)) }
+    }
+    for (owner, known, operator) in SPECIALS {
+        if owner == module && known == name { return .Some(.Special(operator)) }
     }
     .None
 }
@@ -115,6 +175,35 @@ priv fn number_operator(name: str, has_integers: bool) -> Option<Native> {
 /// Whether evaluating it a second time shows, or gives something else.
 fn Standard.has_effect(standard: Standard) -> bool {
     standard is .Print | .PrintT | .JavaTime | .RandomElement | .TlcGet | .TlcSet
+}
+
+/// The same for an operator of `library`.
+fn Library.has_effect(library: Library) -> bool {
+    match library {
+        .Collection(_) | .Graph(_) => false
+        .Transfer(operator) => operator.has_effect()
+        .Checking(operator) => operator.has_effect()
+    }
+}
+
+/// Whether it has an effect, or another value later, which decides how often it is evaluated.
+fn Native.has_effect(found: Native) -> bool {
+    match found {
+        .Primitive(.Standard(standard)) => standard.has_effect()
+        .Primitive(.Library(library)) | .Attempt(library) => library.has_effect()
+        .Special(_) => true
+        _ => false
+    }
+}
+
+/// The lowest level that TLC gives the operator, whatever its text says. Only a constant is evaluated before the search.
+fn lowest_level(name: str) -> sema.Level {
+    match name {
+        "TLCGet" | "CounterExample" | "Trace" | "_TLCState" | "_Counts" => .State
+        "IOExec" | "IOEnvExec" | "IOExecTemplate" | "IOEnvExecTemplate" => .State
+        "PickSuccessor" => .Action
+        _ => .Constant
+    }
 }
 
 /// The name of the operator in TLA+.

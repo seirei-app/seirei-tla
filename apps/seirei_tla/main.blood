@@ -22,6 +22,9 @@ pub enum SeireiTla {
         /// Look for modules in this folder after the folder of FILE. Give it once for each folder.
         @cli.Command(short: "I", long: "include")
         include: Vec<str>,
+        /// Let the specification start programs, with IOExec and the operators like it. Only use it for one you trust.
+        @cli.Command(long: "allow-programs")
+        allow_programs: bool,
         /// The file of the root module.
         @cli.Command(positional: true)
         file: str,
@@ -43,6 +46,9 @@ pub enum SeireiTla {
         /// Evaluate the composition of actions, `A \cdot B`.
         @cli.Command(long: "allow-composition")
         allow_composition: bool,
+        /// Let the specification start programs, with IOExec and the operators like it. Only use it for one you trust.
+        @cli.Command(long: "allow-programs")
+        allow_programs: bool,
         /// The file of the root module.
         @cli.Command(positional: true)
         file: str,
@@ -55,6 +61,9 @@ pub enum SeireiTla {
         /// The configuration file. Without it, the one next to FILE with the same name.
         @cli.Command(long: "config")
         config: Option<str>,
+        /// Let the specification start programs, with IOExec and the operators like it. Only use it for one you trust.
+        @cli.Command(long: "allow-programs")
+        allow_programs: bool,
         /// The file of the root module.
         @cli.Command(positional: true)
         file: str,
@@ -69,7 +78,7 @@ pub fn main() -> u8 {
     }
 }
 
-pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     try {
         match cli.parse<SeireiTla>(with_two_dashes(args))? {
             .Check(options) => check_model(options)?
@@ -77,15 +86,23 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
                 std.sys.Stdio.write_out(summary(sema.load(file, include)?))?
                 0
             },
-            .Evaluate { include, file, names } => {
+            .Evaluate { include, allow_programs, file, names } => {
                 let spec = sema.load(file, include)?
-                provide { eval.World.Live } { print_values(spec, names)? }
+                provide { eval.World.Live, eval.World.Files(variables()), eval.World.Programs(variables(), allow_programs) } {
+                    print_values(spec, names)?
+                }
             },
-            .States { include, init, next, allow_composition, file } => {
+            .States { include, init, next, allow_composition, allow_programs, file } => {
                 let spec = sema.load(file, include)?
-                provide { eval.World.Live } { print_states(spec, init, next, allow_composition)? }
+                provide { eval.World.Live, eval.World.Files(variables()), eval.World.Programs(variables(), allow_programs) } {
+                    print_states(spec, init, next, allow_composition)?
+                }
             },
-            .Bind { include, config, file } => provide { eval.World.Live } { bind(config, include, file)? },
+            .Bind { include, config, allow_programs, file } => {
+                provide { eval.World.Live, eval.World.Files(variables()), eval.World.Programs(variables(), allow_programs) } {
+                    bind(config, include, file)?
+                }
+            },
         }
     } catch {
         sema.Error { kind, path, location } => {
@@ -99,6 +116,9 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
         },
     }
 }
+
+/// The environment, for `IOEnv` and for the programs that a specification starts.
+priv fn variables() -> Vec<(str, str)> needs { std.sys.Env } { std.sys.Env.vars() }
 
 priv fn summary(spec: sema.Spec) -> str {
     let root = spec.modules[spec.root.index.to_u64()]

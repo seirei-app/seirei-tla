@@ -36,6 +36,9 @@ pub struct CheckOptions {
     /// Evaluate the specification on every behavior that was found, and fail with 255 if it does not allow one.
     @cli.Command(long: "verify-trace")
     verify_trace: bool,
+    /// Let the specification start programs, with IOExec and the operators like it. Only use it for one you trust.
+    @cli.Command(long: "allow-programs")
+    allow_programs: bool,
     /// The file of the root module.
     @cli.Command(positional: true)
     file: str,
@@ -57,13 +60,13 @@ priv fn with_two_dashes(args: [str]) -> Vec<str> {
 /// Runs the check and gives the exit status.
 priv fn check_model(
     options: CheckOptions
-) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { sema.Error, std.sys.IoError } {
+) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { sema.Error, std.sys.IoError } {
     if options.workers != "1" {
         std.sys.Stdio.eprintln("seirei-tla explores states with one worker, so --workers can only be 1")
         return 1
     }
     let started = std.time.wall_ns()
-    provide { eval.World.Live } {
+    provide { eval.World.Live, eval.World.Files(variables()), eval.World.Programs(variables(), options.allow_programs) } {
         if options.tool {
             write_message(2185, 0, "Starting... (${now()})")?
             let status = try { provide { Messages(started) } { run_check(options)? } } catch {

@@ -1,0 +1,29 @@
+namespace eval
+
+/// The operators on graphs and numbers that take values and that Java code replaces: those of `Graphs`,
+/// `UndirectedGraphs`, `TransitiveClosure`, `Bitwise`, `Combinatorics`, `DyadicRationals` and `Statistics`.
+@derive(Copy, Eq)
+priv enum GraphOperator { BitAnd }
+
+priv const GRAPHS: [(str, str, GraphOperator); 1] = [("Bitwise", "And", .BitAnd)]
+
+priv fn graph_value(
+    p: Program
+    mut a: value.Arena
+    mut m: Machine
+    operator: GraphOperator
+    values: [value.Value]
+) -> value.Value needs { value.Predicates, World } fails { value.Error } {
+    match operator {
+        .BitAnd => {
+            let numbers: Vec<i32> = []
+            for i in 0..values.len() {
+                let .Some(number) = integer(a, values[i]) else {
+                    fail m.refuse(.NotAnInteger { operator: "And", operand: i.to_u32() + 1, found: values[i] })
+                }
+                numbers.push(number)
+            }
+            a.int(numbers[0] & numbers[1])
+        }
+    }
+}

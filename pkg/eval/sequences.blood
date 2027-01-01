@@ -135,6 +135,11 @@ priv fn string_from(
     string_value(p, mut a, text)
 }
 
+/// The name `text`, which may be new.
+priv fn text_name(p: Program, mut a: value.Arena, text: str) -> value.Name needs { World } {
+    p.strings.find(text) ?? a.late_name(World.number(text), text)
+}
+
 /// The string `text`, which may be new.
 priv fn string_value(p: Program, mut a: value.Arena, text: str) -> value.Value needs { World } {
     if p.strings.find(text) is .Some(name) { return a.string(name) }

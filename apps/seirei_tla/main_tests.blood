@@ -7,7 +7,7 @@ priv struct Ran {
 }
 
 priv fn run_captured(args: Vec<str>) -> Ran needs { std.sys.Fs } fails { std.Malformed } {
-    provide { std.sys.Clock.Fixed, std.sys.Env.Empty, std.sys.Stdio.Capture } {
+    provide { std.sys.Clock.Fixed, std.sys.Env.Empty, std.sys.Process.Test, std.sys.Stdio.Capture } {
         let status = run(args)
         Ran { status, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()? }
     }

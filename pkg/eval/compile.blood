@@ -136,7 +136,11 @@ priv fn new_compiler(
     for i in 0..count {
         set_native(spec, mut c.program, mut a, i, c.has_integers)
         // For SANY it is a constant, but TLC knows better.
-        if c.program.operators[i].kind is .Primitive(.Standard(.TlcGet)) { c.uses.varying[i] = true }
+        if native_of(spec, spec.definitions[i], c.has_integers).is_some()
+            && lowest_level(spec.text(original(spec, spec.definitions[i]).name)) != .Constant
+        {
+            c.uses.varying[i] = true
+        }
     }
     c.seen_uses = c.uses.clone()
     c
@@ -233,7 +237,8 @@ priv fn new_operator(spec: sema.Spec, definition: sema.Definition) -> Operator {
     }
     let parameters = definition.parameters.count
     Operator {
-        name: definition.name, parameters, instance, definition: .None, is_bound: false, kind: .Refused(.NotAnExpression)
+        name: definition.name, parameters, instance, definition: .None, is_bound: false, has_effect: false
+        kind: .Refused(.NotAnExpression)
     }
 }
 
@@ -246,6 +251,9 @@ priv fn set_native(
 ) {
     let definition = spec.definitions[index]
     let .Some(found) = native_of(spec, definition, has_integers) else { return }
+    // Its body stays what it is, and a call tries the Java code first.
+    program.operators[index].has_effect = found.has_effect()
+    if found is .Attempt(_) { return }
     let source = original(spec, definition)
     let module = spec.modules[source.module.index.to_u64()].name
     let parameters = definition.parameters.count
@@ -268,7 +276,9 @@ priv fn set_native(
         // The parameters of an `INSTANCE` would come first, which TLC does not support either.
         .Primitive(primitive) if parameters == source.parameters.count => .Primitive(primitive)
         // Only a call has use for it, and there `compile_repeated` takes over.
-        .Repeated(_) if parameters == source.parameters.count => .Refused(.NotAnExpression)
+        .Repeated(_) | .Applying(_) if parameters == source.parameters.count => .Refused(.NotAnExpression)
+        // The call evaluates the operands. What is passed on as an operator goes by the text.
+        .Special(_) if parameters == source.parameters.count => .Refused(.NotAnExpression)
         _ => missing
     }
     program.operators[index].kind = kind
@@ -287,7 +297,7 @@ priv fn compile_definition(
     id: sema.Definition.Id
 ) fails { Error } {
     let definition = spec.definitions[id.index.to_u64()]
-    let .None = native_of(spec, definition, c.has_integers) else { return }
+    if native_of(spec, definition, c.has_integers) is .Some(found) && !(found is .Attempt(_)) { return }
     let depth = c.scope.len()
     for local in spec.local_lists.items(definition.parameters) { c.scope.push(.Local(local)) }
     let body = match definition.body {
@@ -366,9 +376,7 @@ priv fn need_global(mut c: Compiler, id: sema.Definition.Id) {
 
 priv fn use_global(mut c: Compiler, id: sema.Definition.Id) {
     need_global(mut c, id)
-    if c.program.operators[id.index.to_u64()].kind is .Primitive(.Standard(operator)) && operator.has_effect() {
-        c.program.has_effects = true
-    }
+    if c.program.operators[id.index.to_u64()].has_effect { c.program.has_effects = true }
     if c.owner == NO_OWNER { return }
     c.uses.users[id.index.to_u64()].push(c.owner)
     if !c.in_operator_argument { c.seen_uses.users[id.index.to_u64()].push(c.owner) }
@@ -388,7 +396,10 @@ priv fn compile_expr(
         compile_expr(spec, mut c, mut a, strings, body)?
     } else {
         let code = compile_node(spec, mut c, mut a, strings, spec.exprs[id.index.to_u64()], place)?
-        add_code(mut c, code, shown_place(spec, mut c, spec.exprs[id.index.to_u64()], place))
+        let shown = shown_place(spec, mut c, spec.exprs[id.index.to_u64()], place)
+        // The call of the text is the same expression.
+        if code is .Attempt { otherwise, .. } { c.program.places[otherwise.index.to_u64()] = shown }
+        add_code(mut c, code, shown)
     }
     if spec.exprs[id.index.to_u64()] is .Apply { operator: .Definition(used), .. } {
         let is_native = native_of(spec, spec.definitions[used.index.to_u64()], c.has_integers).is_some()
