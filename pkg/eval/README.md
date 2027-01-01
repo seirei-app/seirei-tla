@@ -70,7 +70,19 @@ An evaluation reaches outside through the service `World`. All workers share one
 | `has_registers` | Whether `TLCSet` has registers to store in. Only `prepare_search` and `actions` go without. |
 | `fact` | `TLCGet("level")`, `TLCGet("distinct")` and the other names that TLC knows itself. Most are about a search for states, and [`check`](../check/README.md) has a layer that knows them. `World.Live` knows the duration, and the level where there is no state. A state carries what it is for `TLCGet`, a `Viewpoint`, into a `'`, an `ENABLED` and every value that captures it. |
 
-`World.Live` prints to the standard output and reads the clock.
+| `read_file`, `has_file`, `write_file` | The operators that use files, such as `JsonDeserialize` and `CSVWrite` |
+| `environment` | `IOEnv` |
+| `run_program` | `IOExec` and the operators like it |
+| `behavior` | `Trace`: the states before the one that the expression looks at |
+
+`World.Live` prints to the standard output and reads the clock. It refuses everything from `read_file` on, and so does every layer that says nothing about them. Two layers on top of it add the rest:
+
+```blood
+let variables = std.sys.Env.vars()
+provide { eval.World.Live, eval.World.Files(variables.clone()), eval.World.Programs(variables, allowed) } { .. }
+```
+
+`World.Files` reads and writes files. `World.Programs` starts programs, but only if `allowed` is true. A specification can come from anybody, so `seirei-tla` sets it only for the option `--allow-programs`. Without it these operators fail with `ProgramNotAllowed`. A layer that wraps another one has to pass all operations on.
 
 `fact` gets a `Viewpoint`: whether the expression looks at no state, at the current one, or at the next one inside of `'`. The state of an initial predicate does not count, because the predicate still makes it. The answer is a `Fact`. `Undefined` fails like a register that nothing was stored in, and `Unsupported` with the error of that name. While `prepare`, `prepare_search` and `actions` run, only `"level"`, `"action"`, `"duration"` and `"revision"` reach the world. The others are undefined, because TLC has no checker yet at that time.
 
@@ -81,6 +93,21 @@ What belongs to one worker is in its arena: the registers of `TLCSet` and the ra
 `Naturals`, `Integers`, `Sequences`, `FiniteSets`, `Bags` and `TLC` are native where TLC has Java code. `native.blood` lists the operators. TLC goes by the names of the module and the operator, also when the module is a file of the user. `SubBag`, `Reals`, `RealTime` and `Toolbox` are evaluated from their text. So `1 / 2` fails, because `Real` cannot be enumerated.
 
 `TLCEval(e)` keeps its value for good if `e` has the constant level and TLC has no name bound around it. Elsewhere it lists the elements of a set, or the values of a function, each time.
+
+## Library modules
+
+The bundled modules beyond the standard ones, such as `SequencesExt`, `Json` and `TLCExt`, have Java code in TLC for some operators. [The table of the library](../../docs/library.md) lists every operator as native, pure TLA+ or refused. TLC goes by the names of the module and the operator here too.
+
+`native.blood` finds the code for a name. The operators are in groups, and each file has a table with its names:
+
+| File | Operators |
+|---|---|
+| `collections.blood`, `graphs.blood`, `transfer.blood`, `checking.blood` | They take values. |
+| `applying.blood` | They apply the operators that they get, such as a fold. Each is a small state machine, so a fold does not take more of the stack for a longer sequence. |
+| `attempt.blood` | Java answers for some operands, and the text of the definition for the others. |
+| `special.blood` | They decide which of their operands are evaluated. |
+
+`MISSING` names the operators that TLC has in Java and that are refused. An operator must be in one of the tables: without an entry its text counts, and that of `CSVWrite` is only `TRUE`.
 
 ## When something is evaluated
 
