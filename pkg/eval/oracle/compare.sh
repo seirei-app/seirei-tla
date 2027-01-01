@@ -16,7 +16,7 @@ use_tlc "$1"
 mkdir "$out/corpus"
 seed=$first
 while [ "$seed" -lt $((first + modules)) ]; do
-  "$java" -cp "$out/classes" RandomExpressions "$seed" "$expressions" "$out/corpus" "Random$seed"
+  "$java" -cp "$out/classes" RandomExpressions "$seed" "$expressions" "$out/corpus" "Random$seed" standard
   seed=$((seed + 1))
 done
 record_folder "$out/corpus" "$out/corpus"
