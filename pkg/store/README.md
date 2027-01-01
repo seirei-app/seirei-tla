@@ -8,6 +8,8 @@ and both survive a crash.
   the order in which names were interned. Fingerprint these bytes.
 - `decode` gives the values back in normal form, for any arena and any `value.Strings`. It does not change the
   strings: its caller numbers a text that they do not have, with `eval.World.number` if there is an evaluator.
+- `encode_written` and `decode_written` do the same for the queue, but keep how a value is written. Never
+  fingerprint these bytes, since equal states can have different ones.
 - `Store.record` adds a state to the trace: its fingerprint and the state it was found from.
 - `Store.push` and `Store.pop` are the queue, first in first out. Each entry has the bytes of a state and
   its `Position` in the trace.
@@ -34,8 +36,20 @@ Whether a set has a normal form can depend on the order in which names were inte
 `1` and `"c"` do not compare if `val` did. `decode` takes the set either way: it orders what does not
 compare by kind, and model values of different types by name.
 
-`decode` fails with `std.Malformed` on bytes that stand for no state, and on values nested more than 1000
-deep. It expects what `encode` wrote and does not notice every other spelling of a state.
+`decode` and `decode_written` fail with `std.Malformed` on bytes that stand for no state, and on values nested more
+than 1000 deep. `decode` expects what `encode` wrote and does not notice every other spelling of a state.
+
+## What the written form keeps
+
+`encode_written` keeps the kind of every value, the order of its parts, and whether it is sorted. So `{1, 2}` and
+`1..2` both come back as they were, print the same, and `encode` gives the same bytes for them as before.
+
+It does not sort, so call `eval.sort` on a state first. It builds a lazy set or a function that is not built yet,
+which comes back as an explicit one. It fails with `TooDeep` for a value that `decode_written` would refuse.
+
+`decode_written` compares nothing. It takes the word of the bytes that a value is sorted, and the order of names is
+that in which they were interned. So these bytes are good for one run only, with the same `value.Strings` and the same
+numbers for late names.
 
 ## Bytes of a state
 
@@ -55,6 +69,14 @@ begins with a tag. Numbers are big-endian, and an integer has its sign bit flipp
 | 9 | Any other function | Count in 4 bytes, a key and a value for each |
 
 Elements and pairs ascend by their bytes.
+
+A written state has the same tags and some more. There the elements and pairs of 6 and 9 are in the order of the
+values, and an interval can have any bounds.
+
+| Tag | Value | Then |
+|---|---|---|
+| 10 | Record | Count in 4 bytes, for each field the length of its name in 4 bytes, the name and the value |
+| 11, 12, 13 | Set, function and record that are not sorted | As for 6, 9 and 10 |
 
 ## Crashes
 

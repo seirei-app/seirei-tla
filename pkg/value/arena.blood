@@ -234,12 +234,14 @@ pub fn Arena.tuple(mut a: Arena, items: [Value]) -> Value {
 }
 
 pub fn Arena.record(mut a: Arena, fields: [(Name, Value)]) -> Value {
-    let start = narrow(a.pool.len())
-    for field in fields {
-        a.pool.push(field.0.token)
-        a.pool.push(field.1.id)
-    }
-    add_node(mut a, .Record { pairs: span_from(a, start), sorted: false })
+    let span = add_fields(mut a, fields)
+    add_node(mut a, .Record { pairs: span, sorted: false })
+}
+
+/// The same for fields whose names ascend already, without duplicates.
+pub fn Arena.sorted_record(mut a: Arena, fields: [(Name, Value)]) -> Value {
+    let span = add_fields(mut a, fields)
+    add_node(mut a, .Record { pairs: span, sorted: true })
 }
 
 /// A function that maps the first of each pair to the second.
@@ -283,6 +285,12 @@ pub fn Arena.view(a: Arena, v: Value) -> View {
         .Lambda { .. } => .Function { len: 0 },
         .Endless { which } => .Endless { which },
     }
+}
+
+/// Whether an explicit set, a record or a function went through sorting, or came from a constructor such as
+/// `Arena.sorted_set`. Any other value has no order to get into.
+pub fn Arena.is_in_order(a: Arena, v: Value) -> bool {
+    !(built_node(a, v) is .Set { sorted: false, .. } | .Record { sorted: false, .. } | .Function { sorted: false, .. })
 }
 
 /// Item `i` of a set, tuple, record or function, or part `i` of a lazy set,
@@ -363,6 +371,15 @@ priv fn add_pairs(mut a: Arena, pairs: [(Value, Value)]) -> Span {
     for pair in pairs {
         a.pool.push(pair.0.id)
         a.pool.push(pair.1.id)
+    }
+    span_from(a, start)
+}
+
+priv fn add_fields(mut a: Arena, fields: [(Name, Value)]) -> Span {
+    let start = narrow(a.pool.len())
+    for field in fields {
+        a.pool.push(field.0.token)
+        a.pool.push(field.1.id)
     }
     span_from(a, start)
 }

@@ -17,6 +17,8 @@ sets, tuples, records and functions, and sets that are not built until something
 - `subset_eq` is `\subseteq`, and `is_finite` is `IsFiniteSet`.
 - `as_explicit_set`, `sorted_elements` and `function_pairs` give the contents of a set or a function, whichever way
   it is written. `Arena.copy_deeply` makes a value that can be sorted without a trace in the original.
+- `built` gives the explicit set or function that a lazy one is, and `Arena.is_in_order` tells whether a value is
+  sorted.
 - `Arena.set_register` and `Arena.register` keep what `TLCSet` stores. `Arena.seed_random` and `Arena.random_below`
   are the random numbers of `RandomElement`, the same as those of TLC for the same seed. A clone has its own.
 - `print` gives the text of a value, `wrap` breaks it over lines, and `message` gives the text of an `Error`.

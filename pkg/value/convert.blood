@@ -21,6 +21,12 @@
 // MIT license, see THIRD-PARTY-NOTICES.md
 namespace value
 
+/// The explicit set or function that `v` is, if `v` is lazy or not built yet, and else `v`. It builds `v`, which
+/// remembers that, but it does not look inside. A set without end stays as it is.
+pub fn built(mut a: Arena, v: Value) -> Value needs { Predicates } fails { Error } {
+    if node_at(a, v) is .Lambda { .. } { as_built(mut a, v)? } else { build(mut a, v)? }
+}
+
 /// `toSetEnum`: an explicit set with the elements of `v`, or `.None` if it is no set or has no end. An
 /// interval becomes an explicit set too, which prints differently.
 pub fn as_explicit_set(mut a: Arena, v: Value) -> Option<Value> needs { Predicates } fails { Error } {
