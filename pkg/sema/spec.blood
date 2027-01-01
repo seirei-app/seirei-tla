@@ -49,6 +49,8 @@ pub struct Spec {
     pub selected_parts: Map<u32, Place>
     /// The operators that a path such as `Op!(0)` made and applied. SANY calls each of them `LAMBDA`.
     pub selected_operators: Set<Definition.Id>
+    /// The definition of each formula in `Extra.formulas`. Its module extends the root, so the root does not know it.
+    pub extra: Vec<Definition.Id>
 }
 
 pub struct File {

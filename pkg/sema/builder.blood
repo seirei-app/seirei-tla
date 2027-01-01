@@ -69,7 +69,7 @@ priv fn new_builder(files: Vec<File>) -> Builder {
             exprs: [], places: [], texts: []
             expr_lists: [], arguments: [], local_lists: [], definition_lists: [], bounds: [], updates: []
             update_steps: [], arms: [], fields: [], premises: [], substitutions: [], references: []
-            selected_parts: Map.new(), selected_operators: Set.new()
+            selected_parts: Map.new(), selected_operators: Set.new(), extra: []
         }
         paths: [file.path.clone() for file in files]
         text_indexes: Map.new()

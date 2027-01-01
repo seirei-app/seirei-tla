@@ -11,62 +11,83 @@ pub const MAX_LET_DEPTH: u64 = 99
 /// among the modules that come with SANY, and at last in `root` itself. It accepts and refuses what
 /// SANY 1.8.0 does. The package README lists every difference.
 pub fn load(root: str, library: [str]) -> Spec needs { std.sys.Fs } fails { Error } {
-    resolve(parse(root, library)?)?
+    load_with(root, library, NO_EXTRA)?
 }
 
-/// The files of a specification, read and parsed.
-pub struct Parsed { priv loaded: Loaded }
+/// The files of a specification, and the formulas of an `Extra`, read and parsed.
+pub struct Parsed {
+    priv loaded: Loaded
+    priv formulas: Vec<ParsedFormula>
+}
 
 /// The files, the root first.
 pub fn Parsed.files(parsed: Parsed) -> [File] { parsed.loaded.files }
 
-/// The first half of `load`, for a caller that times it.
-pub fn parse(root: str, library: [str]) -> Parsed needs { std.sys.Fs } fails { Error } {
-    Parsed { loaded: load_files(root, library)? }
+/// The first half of `load_with`, for a caller that times it.
+pub fn parse(root: str, library: [str], extra: Extra) -> Parsed needs { std.sys.Fs } fails { Error } {
+    let formulas = parse_formulas(extra, module_name(root))
+    let loaded = load_files(root, library, modules_of(extra, formulas))?
+    Parsed { loaded, formulas }
 }
 
-/// The second half of `load`.
-pub fn resolve(move parsed: Parsed) -> Spec fails { Error } {
-    let Parsed { loaded } = move parsed
-    check_files(move loaded)?.0.spec
-}
+/// The second half of `load_with`.
+pub fn resolve(move parsed: Parsed) -> Spec fails { Error } { check_files(move parsed)?.0.spec }
 
 /// The specification, and what the level checker knows of it.
-priv fn load_and_check(root: str, library: [str]) -> (Builder, Checker) needs { std.sys.Fs } fails { Error } {
-    check_files(load_files(root, library)?)?
+priv fn load_and_check(root: str, library: [str], extra: Extra) -> (Builder, Checker) needs { std.sys.Fs } fails { Error } {
+    check_files(parse(root, library, extra)?)?
 }
 
-priv fn check_files(move loaded: Loaded) -> (Builder, Checker) fails { Error } {
+priv fn check_files(move parsed: Parsed) -> (Builder, Checker) fails { Error } {
+    let Parsed { loaded, formulas } = move parsed
     let b = new_builder(loaded.files)
     let c = new_checker()
     let finished: Map<str, Module.Id> = Map.new()
     for index in loaded.order {
         let file = loaded.files[index]
-        let end = file.ast.locations.modules[file.ast.root.index.to_u64()].span.end
-        let tokens = match try syntax.lex(file.source[..end]) {
+        let tokens = match try syntax.lex(file.source[..file.ast.locations.modules[file.ast.root.index.to_u64()].span.end]) {
             .Ok(lexed) => lexed.tokens
             .Err(_) => []
         }
-        let r = Resolver {
-            b, file: File.Id { index: index.to_u32() }, source: file.source.clone(), tokens
-            module: Module.Id { index: 0 }, scopes: [], finished, let_level: 0, open_recursions: [0]
-            recursions: [], labels: [], ats: [], sequents: [], recursive_functions: Set.new()
-            in_proof: false
-        }
-        let first = r.b.spec.modules.len()
-        let id = resolve_module(file.ast, mut r, file.ast.root, .None)?
-        b = r.b
-        finished = r.finished
-        check_levels(b, mut c, first)?
+        let (builder, id) = resolve_file(file, index, tokens, move b, mut c, finished)?
+        b = builder
         finished.insert(file.name.clone(), id)
         if index == 0 { b.spec.root = id }
     }
-    let postponed = std.mem.replace(mut b.postponed, .None)
-    if postponed is .Some(error) { fail error }
+    refuse_postponed(mut b)?
+    let files = loaded.files
+    b = resolve_formulas(mut files, formulas, move b, mut c, finished)?
     publish_levels(mut b, mut c)?
     publish_selections(mut b)
-    b.spec.files = loaded.files
+    b.spec.files = files
+    refuse_temporal_formulas(b.spec, formulas)?
     (b, c)
+}
+
+priv fn refuse_postponed(mut b: Builder) fails { Error } {
+    let postponed = std.mem.replace(mut b.postponed, .None)
+    if postponed is .Some(error) { fail error }
+}
+
+/// Resolves the outermost module of a file and checks its levels. `finished` has the modules that it can import.
+priv fn resolve_file(
+    file: File
+    index: u64
+    tokens: Vec<syntax.Token>
+    move b: Builder
+    mut c: Checker
+    finished: Map<str, Module.Id>
+) -> (Builder, Module.Id) fails { Error } {
+    let r = Resolver {
+        b, file: File.Id { index: index.to_u32() }, source: file.source.clone(), tokens: tokens.clone()
+        module: Module.Id { index: 0 }, scopes: [], finished: finished.clone(), let_level: 0, open_recursions: [0]
+        recursions: [], labels: [], ats: [], sequents: [], recursive_functions: Set.new()
+        in_proof: false
+    }
+    let first = r.b.spec.modules.len()
+    let id = resolve_module(file.ast, mut r, file.ast.root, .None)?
+    check_levels(r.b, mut c, first)?
+    (r.b, id)
 }
 
 /// The selections for `Spec.selected_parts`. The last path counts if one selects what another selected.

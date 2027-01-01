@@ -1,0 +1,102 @@
+namespace sema
+
+const ROOT: str = "EXTENDS Naturals\nVARIABLE x\nSmall == x < 2\nArg(y) == y\nLOCAL Hidden == 1\nCardinality(S) == 7"
+
+fn load_formulas(body: str, modules: [str], texts: [str]) -> Spec needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let root = write_modules([("Root", body.clone()), ("Other", "EXTENDS Naturals\nOp == 1\nLOCAL Inner == 2")])?
+    let formulas = [Extra.Formula { label: "formula $i", text: texts[i].clone() } for i in 0..texts.len()]
+    load_with(root, [], Extra { modules: modules.to_vec(), formulas })?
+}
+
+/// The message of the error, or nothing if there is none.
+fn refusal_of(body: str, modules: [str], texts: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        load_formulas(body, modules, texts)?
+        ""
+    } catch {
+        Error { kind, path, location } => "${Error { kind, path, location }}"
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+}
+
+/// The message for one formula, or its text and its level.
+fn formula(text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        let spec = load_formulas(ROOT, [], [text.clone()])?
+        let id = spec.extra[0]
+        "${spec.print(id)} ${spec.levels_of(id).level}"
+    } catch {
+        Error { kind, path, location } => "${Error { kind, path, location }}"
+        std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+    }
+}
+
+test "a formula sees the names of the root" {
+    provide { std.sys.MemFs } {
+        assert formula("x + 1 < 3")?.ends_with("State")
+        assert formula("x' = x")?.ends_with("Action")
+        assert formula("LET y == x IN\n  /\\ y = 1\n  /\\ Arg(y) = 1")?.ends_with("State")
+        assert formula("x < 2 \\* a comment")?.ends_with("State")
+    }
+}
+
+test "a formula that is a name of the root is that definition" {
+    provide { std.sys.MemFs } {
+        let spec = load_formulas(ROOT, [], ["Small", "Hidden", "Small /\\ TRUE"])?
+        assert spec.extra[0] == definition_named(spec, "Small")?
+        assert spec.extra[1] == definition_named(spec, "Hidden")?
+        assert spec.extra[2] != spec.extra[0]
+        assert spec.find(spec.root, "__seirei_extra_formula").is_none()
+    }
+}
+
+test "a mistake in a formula names it and the place in its own text" {
+    provide { std.sys.MemFs } {
+        assert formula("x < y")? == "formula 0:1:5: `y` is not defined"
+        assert formula("TRUE /\\\n x < y")? == "formula 0:2:6: `y` is not defined"
+        assert formula("x <")?.starts_with("formula 0:")
+        assert formula("(* x")?.starts_with("formula 0:")
+        assert formula("Hidden + 1")? == "formula 0:1:1: `Hidden` is not defined"
+        assert formula("[]<>(x = 1)")? == "formula 0: a formula must be at most an action here, and this one is a temporal formula"
+        assert formula("x''")?.starts_with("formula 0:1:1:")
+    }
+}
+
+test "a formula cannot end its definition or its module" {
+    provide { std.sys.MemFs } {
+        let refused = "formula 0: this text is not one expression"
+        assert formula("x < 2\nFoo == 3")? == refused
+        assert formula("x < 2\n====")? == refused
+        assert formula("x < 2\n====\n---- MODULE Other ----")? == refused
+        assert formula("INSTANCE Naturals")? == refused
+        assert formula("x < 2\nVARIABLE y")? == refused
+        assert formula("x < 2\nASSUME FALSE")? == refused
+        assert formula("TRUE ---- FALSE")?.starts_with("formula 0:")
+        assert formula("")?.starts_with("formula 0:")
+    }
+}
+
+test "a formula brings the modules that it instantiates, and the root does not see them" {
+    provide { std.sys.MemFs } {
+        let spec = load_formulas(ROOT, [], ["LET F == INSTANCE FiniteSets IN F!Cardinality({x}) = 1", "Cardinality({x}) = 7"])?
+        assert spec.files[2].name == "FiniteSets" || spec.files[1].name == "FiniteSets"
+        assert spec.find(spec.root, "IsFiniteSet").is_none()
+        assert spec.print(spec.extra[1]).contains("Cardinality")
+        assert formula("LET F == INSTANCE Missing IN TRUE")? == "/spec/Root.tla: cannot find module `Missing`"
+    }
+}
+
+test "modules are read as if the root extended them, without their names" {
+    provide { std.sys.MemFs } {
+        let spec = load_formulas(ROOT, ["Other"], [])?
+        assert [file.name.clone() for file in spec.files].contains("Other")
+        assert spec.find(spec.root, "Op").is_none()
+        assert refusal_of(ROOT, ["Root"], [])? == "/spec/Root.tla: modules depend on each other: Root -> Root"
+    }
+}
+
+test "a mistake in the specification comes before one in a formula" {
+    provide { std.sys.MemFs } {
+        assert refusal_of("A == b", [], ["x <"])? == "/spec/Root.tla:2:6: `b` is not defined"
+    }
+}

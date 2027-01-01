@@ -122,6 +122,10 @@ pub enum Error.Kind {
     TooDeep
     AssumptionFalse
     AssumptionFailed { reason: str }
+    /// An extra formula is the name of an operator with parameters.
+    FormulaNeedsArguments { role: Role, name: str }
+    /// The module of an extra postcondition has no such operator.
+    UnknownPostcondition { module: str, name: str }
     /// A construct that `eval` does not evaluate yet.
     Unsupported { construct: str }
     NumberTooBig { digits: str }
@@ -165,7 +169,8 @@ pub fn Error.Kind.tlc_code(kind: Error.Kind) -> Option<u32> {
         .AssumptionFalse => .Some(2104)
         .AssumptionFailed { .. } => .Some(2105)
         .TooDeep => .Some(1005)
-        .NotAnAction { .. } | .NotPermutations { .. } => .Some(1000)
+        .NotAnAction { .. } | .NotPermutations { .. } | .UnknownPostcondition { .. } => .Some(1000)
+        .FormulaNeedsArguments { role, .. } => .Some(if role == .Postcondition { 2405 } else { 1000 })
         // TLC has the code of whatever failed inside of the set.
         .SymmetryFailed { .. } => .None
         .Incomparable { .. } | .LevelTooHigh { .. } | .Unsupported { .. } | .NotCompiled { .. } => .None
@@ -179,8 +184,9 @@ pub fn Error.exit_status(error: Error) -> u8 {
         .AssumptionFalse | .AssumptionFailed { .. } => 10
         .InvariantLevel { .. } => 76
         .EmptyBound { .. } => 77
+        .FormulaNeedsArguments { role, .. } => if role == .Postcondition { 10 } else { 75 }
         .TooDeep | .AlwaysPredicate | .TemporalQuantifier | .NumberTooBig { .. } | .NotAnAction { .. }
-            | .NotPermutations { .. } | .SymmetryFailed { .. } | .Unsupported { .. } | .NotCompiled { .. } => 255
+            | .NotPermutations { .. } | .UnknownPostcondition { .. } | .SymmetryFailed { .. } | .Unsupported { .. } | .NotCompiled { .. } => 255
         _ => 151
     }
 }
@@ -227,7 +233,8 @@ priv fn describe(kind: Error.Kind) -> str {
         }
         .Incomparable { name, reason } => "the value of `$name` holds a set whose elements cannot be compared: $reason"
         .Undefined { role, name } => "the ${role.text()} `$name` is not defined"
-        .NeedsArguments { role, name } => "the ${role.text()} `$name` needs arguments"
+        .NeedsArguments { role, name } | .FormulaNeedsArguments { role, name } => "the ${role.text()} `$name` needs arguments"
+        .UnknownPostcondition { module, name } => "the module `$module` has no operator `$name` for a postcondition"
         .HasValue { role, name, value } => "the ${role.text()} `$name` is the constant $value"
         .IsConstant { role, name } => "the ${role.text()} `$name` is a constant"
         .LevelTooHigh { role, name, found, maximum } => {

@@ -125,11 +125,12 @@ priv fn bind_module_values(
     }
 }
 
-/// The modules that are not inside another one.
+/// The modules that are not inside another one. TLC's table has nothing from the module around an extra formula.
 priv fn module_ids(b: Binder) -> Vec<sema.Module.Id> {
     let found: Vec<sema.Module.Id> = []
     for i in 0..b.spec.modules.len() {
-        if b.spec.modules[i].outer.is_none() { found.push(sema.Module.Id { index: i.to_u32() }) }
+        let id = sema.Module.Id { index: i.to_u32() }
+        if b.spec.modules[i].outer.is_none() && !b.spec.is_extra(id) { found.push(id) }
     }
     found
 }

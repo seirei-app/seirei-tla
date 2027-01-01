@@ -26,7 +26,8 @@ priv struct Node {
 
 priv struct Import {
     priv name: str
-    priv location: syntax.Location
+    /// `.None` for a module that the text does not mention.
+    priv location: Option<syntax.Location>
 }
 
 priv struct Loader {
@@ -51,7 +52,9 @@ priv struct Missing {
 /// Reads the root file and every module that it needs. SANY looks for the unknown name that it finds
 /// first in a fixed walk over the modules, loads that module and starts over, so the order of the
 /// files is the order of these walks.
-priv fn load_files(root: str, library: [str]) -> Loaded needs { std.sys.Fs } fails { Error } {
+///
+/// `extra` names modules that are read as if the root extended them.
+priv fn load_files(root: str, library: [str], extra: [str]) -> Loaded needs { std.sys.Fs } fails { Error } {
     let folders = [std.path.parent(root) ?? "."].to_vec()
     for folder in library { folders.push(folder.clone()) }
     let l = Loader {
@@ -61,6 +64,7 @@ priv fn load_files(root: str, library: [str]) -> Loaded needs { std.sys.Fs } fai
         fail Error { kind: .ModuleNotFound { name: module_name(root) }, path: root.clone(), location: .None }
     }
     add_file(mut l, module_name(root), root, read_file(root)?, false)?
+    for name in extra { l.nodes[l.roots[0]].extends.push(Import { name: name.clone(), location: .None }) }
     loop {
         let kind: ImportKind = .Extends
         let found = find_missing(l, .Extends)
@@ -120,7 +124,7 @@ priv fn find_file(mut l: Loader, import: Import, importer: u64) -> u64 needs { s
     fail Error {
         kind: .ModuleNotFound { name: import.name.clone() }
         path: l.files[importer].path.clone()
-        location: .Some(import.location)
+        location: import.location
     }
 }
 
@@ -213,7 +217,7 @@ priv fn add_modules(mut l: Loader, ast: syntax.Ast, file: u64, id: syntax.Module
     let node = l.nodes.len()
     let extends: Vec<Import> = []
     for name in ast.nodes.name_lists.items(module.extends) {
-        extends.push(Import { name: identifier(ast, name), location: name_location(ast, name) })
+        extends.push(Import { name: identifier(ast, name), location: .Some(name_location(ast, name)) })
     }
     l.nodes.push(Node {
         file, name: identifier(ast, module.name), ast_module: module, outer, inner: [], extends, instances: []
@@ -280,7 +284,7 @@ priv fn sort_instances(mut l: Loader, ast: syntax.Ast, root: u64) {
     for name in names {
         let location = name_location(ast, name)
         let node = innermost(l, ast, root, location.span.start)
-        l.nodes[node].instances.push(Import { name: identifier(ast, name), location })
+        l.nodes[node].instances.push(Import { name: identifier(ast, name), location: .Some(location) })
     }
 }
 
@@ -372,7 +376,7 @@ priv fn refuse_cycle(l: Loader, file: u64, import: Import, importer: u64) fails 
             fail Error {
                 kind: .CircularModules { cycle }
                 path: l.files[importer].path.clone()
-                location: .Some(import.location)
+                location: import.location
             }
         }
         if visited.insert(target) { path.push((target, 0)) }
