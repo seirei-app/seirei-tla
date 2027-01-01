@@ -40,8 +40,6 @@ priv struct Builder {
     /// What stands for the body of a `RECURSIVE` function while that body is read. `F!1` can already
     /// select a domain of `F` there.
     priv holes: Set<u32>
-    /// The copies that can bind the shadows of an instance. See `refuse_reentry`.
-    priv binders: Set<Definition.Id>
     /// The values that an `INSTANCE` put in the place of a name, with the place of the name. A path can end at such
     /// a value, but not go into it.
     priv substituted: Map<u32, Place>
@@ -85,7 +83,6 @@ priv fn new_builder(files: Vec<File>) -> Builder {
         detached: Set.new()
         hidden: Set.new()
         holes: Set.new()
-        binders: Set.new()
         substituted: Map.new()
         instance_parts: Map.new()
         exports: 0

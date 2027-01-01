@@ -128,8 +128,6 @@ pub enum Error.Kind {
     /// `USE`, `HIDE` or `BY` with nothing after it.
     EmptyFacts
     UnknownFactModule { name: str }
-    /// A construct that SANY accepts and this package does not.
-    Unsupported { construct: str }
     /// See `MAX_HEIGHT`, `MAX_LET_DEPTH`, `MAX_EXPRS` and `MAX_EXPORTS`.
     TooDeep
     TooLarge
@@ -174,7 +172,7 @@ pub enum Error.Selection {
 /// The code that SANY gives for the same mistake, or `.None` when it has no code for it.
 pub fn Error.Kind.sany_code(kind: Error.Kind) -> Option<u32> {
     match kind {
-        .Syntax(_) | .Unreadable(_) | .Unsupported { .. } | .TooDeep | .TooLarge | .BadSelection(.BadNumber) => .None
+        .Syntax(_) | .Unreadable(_) | .TooDeep | .TooLarge | .BadSelection(.BadNumber) => .None
         .OperatorAsExpression { .. } | .ModuleNotYetDefined { .. } | .BadSelection(.OfInstance) => .Some(4003)
         .UndefinedOperator { .. } | .OperatorValueExpected { .. } | .ImplicitOperator { .. } | .UnknownLabel { .. }
             | .LabeledSequent | .BadSelection(.NeedsArguments) => .Some(4004)
@@ -354,7 +352,6 @@ priv fn message(kind: Error.Kind) -> str {
         .DefinitionExpected => "`DEF` takes only the name of a definition"
         .EmptyFacts => "a fact or a definition must follow"
         .UnknownFactModule { name } => "nothing here extends or instantiates module `$name`"
-        .Unsupported { construct } => "not supported: $construct"
         .TooDeep => "the specification is nested too deeply here"
         .TooLarge => "the specification is too large"
     }
