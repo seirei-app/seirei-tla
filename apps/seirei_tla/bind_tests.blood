@@ -1,0 +1,86 @@
+namespace seirei_tla
+
+priv const COUNTER: str = "EXTENDS Naturals\nCONSTANT N\nVARIABLE x\nInit == x = 0\nNext == x' = (x + 1) % N\nSpec == Init /\\ [][Next]_x /\\ WF_x(Next)\nSmall == x < N\nLive == <>(x = 1)\nTrue == TRUE\n"
+
+/// Writes the counter with more lines and a configuration to `/spec`, and binds them.
+priv fn bind_counter(body: str, settings: str) -> Ran needs { std.sys.Fs } fails { std.Malformed, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/spec")?
+    std.sys.write_text("/spec/Root.tla", "---- MODULE Root ----\n$COUNTER$body\n====\n")?
+    std.sys.write_text("/spec/Root.cfg", settings)?
+    run_captured(["bind", "/spec/Root.tla"])?
+}
+
+test "a configuration that fits exits with 0 and lists the parts" {
+    provide { std.sys.MemFs } {
+        let ran = bind_counter("ASSUME N > 1\nAXIOM FALSE", "CONSTANT N = 3\nSPECIFICATION Spec\nINVARIANT Small\nPROPERTY Live")?
+        assert ran.err == ""
+        assert ran.status == 0
+        assert ran.out
+            == "Root: the configuration fits the specification\n  constants: N\n  init: Init\n  next: Next\n  fairness: line 7, col 31 to line 7, col 40 of module Root\n  invariants: Small\n  temporal properties: Live\n  assumptions that hold: 1\n  axioms that were not evaluated: 1\nNo states were explored.\n"
+    }
+}
+
+test "warnings go to the error output and do not change the status" {
+    provide { std.sys.MemFs } {
+        let ran = bind_counter("", "CONSTANTS N = 3 Other = 1\nSPECIFICATION Spec\nINVARIANT True")?
+        assert ran.status == 0
+        assert ran.err
+            == "/spec/Root.cfg: warning: 1:17: the specification does not define `Other`, so its value is not used\n/spec/Root.cfg: warning: the invariant `True` is the constant TRUE, so nothing checks it. ASSUME is for constant formulas.\n"
+    }
+}
+
+test "a false assumption exits with 10" {
+    provide { std.sys.MemFs } {
+        let ran = bind_counter("ASSUME N > 1", "CONSTANT N = 1\nSPECIFICATION Spec")?
+        assert ran.status == 10
+        assert ran.out == ""
+        assert ran.err == "/spec/Root.cfg: an assumption is false\nline 11, col 8 to line 11, col 12 of module Root\n"
+    }
+}
+
+test "a mistake in the specification exits with 150" {
+    provide { std.sys.MemFs } {
+        let ran = bind_counter("Bad == nowhere", "CONSTANT N = 1\nSPECIFICATION Spec")?
+        assert ran.status == 150
+        assert ran.err == "/spec/Root.tla:11:8: `nowhere` is not defined\n"
+    }
+}
+
+test "a mistake in the configuration exits with 151 and names the place" {
+    provide { std.sys.MemFs } {
+        let cases: [(str, str); 6] = [
+            ("SPECIFICATION Spec", "/spec/Root.cfg: the constant `N` has no value in the configuration\n")
+            ("CONSTANT N = 3\nSPECIFICATION Gone", "/spec/Root.cfg:2:15: the specification `Gone` is not defined\n")
+            ("CONSTANT N(1) = 3\nSPECIFICATION Spec", "/spec/Root.cfg:1:10: `N` takes no arguments, and its value takes 1 argument\n")
+            (
+                "CONSTANT N = 3\nINIT Next\nNEXT Next",
+                "/spec/Root.cfg:2:6: the initial predicate `Next` has action level, and the highest level here is state\n"
+            )
+            ("CONSTANT N = -1", "/spec/Root.cfg:1:14: the number -1 is negative, and a configuration cannot hold one\n")
+            ("CONSTANT N <- x\nSPECIFICATION Spec", "/spec/Root.cfg:1:15: `N` is replaced with `x`, which is not defined\n")
+        ]
+        for (settings, wanted) in cases {
+            let ran = bind_counter("", settings)?
+            assert ran.err == wanted
+            assert ran.status == 151
+            assert ran.out == ""
+        }
+    }
+}
+
+test "another configuration file and folders with modules can be given" {
+    provide { std.sys.MemFs } {
+        let _ = bind_counter("", "")?
+        std.sys.write_text("/spec/Other.cfg", "CONSTANT N = 2\nSPECIFICATION Spec")?
+        assert run_captured(["bind", "--config", "/spec/Other.cfg", "/spec/Root.tla"])?.status == 0
+        let gone = run_captured(["bind", "--config", "/spec/Gone.cfg", "/spec/Root.tla"])?
+        assert gone.status == 151
+        assert gone.err.starts_with("/spec/Gone.cfg: ")
+        std.sys.Fs.make_dir_all("/library")?
+        std.sys.write_text("/library/Helper.tla", "---- MODULE Helper ----\nOne == 1\n====\n")?
+        std.sys.write_text("/spec/User.tla", "---- MODULE User ----\nEXTENDS Helper\nASSUME One = 1\n====\n")?
+        std.sys.write_text("/spec/User.cfg", "")?
+        assert run_captured(["bind", "/spec/User.tla"])?.status == 150
+        assert run_captured(["bind", "-I", "/library", "/spec/User.tla"])?.status == 0
+    }
+}

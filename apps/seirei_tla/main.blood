@@ -44,6 +44,18 @@ pub enum SeireiTla {
         @cli.Command(positional: true)
         file: str,
     },
+    /// Fit a configuration file to a specification and evaluate the assumptions. It explores no states.
+    Bind {
+        /// Look for modules in this folder after the folder of FILE. Give it once for each folder.
+        @cli.Command(short: "I", long: "include")
+        include: Vec<str>,
+        /// The configuration file. Without it, the one next to FILE with the same name.
+        @cli.Command(long: "config")
+        config: Option<str>,
+        /// The file of the root module.
+        @cli.Command(positional: true)
+        file: str,
+    },
 }
 
 pub fn main() -> u8 {
@@ -65,6 +77,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdi
                 let spec = sema.load(file, include)?
                 provide { eval.World.Live } { print_states(spec, init, next, allow_composition)? }
             },
+            .Bind { include, config, file } => provide { eval.World.Live } { bind(config, include, file)? },
         }
     } catch {
         sema.Error { kind, path, location } => {

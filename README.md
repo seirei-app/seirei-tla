@@ -2,7 +2,7 @@
 
 A TLA+ model checker written in [BLOOD](https://github.com/anomalyco/blood). It aims to cover 100% of TLA+ and to replace [TLC](https://github.com/tlaplus/tlaplus), the Java model checker.
 
-There is no search over all states yet, so nothing here can check a model. Three commands work on a specification. The first one reads it:
+There is no search over all states yet, so nothing here can check a model. Four commands work on a specification. The first one reads it:
 
 ```sh
 blood run seirei_tla.main -- parse -I path/to/library path/to/Spec.tla
@@ -25,6 +25,14 @@ blood run seirei_tla.main -- states [-I FOLDER] [--init Init] [--next Next] [--a
 ```
 
 It takes the definitions `Init` and `Next` unless you name others. It reads no configuration, so a constant has no value. When a state lacks the value of a variable it exits with 255 for an initial state and with 75 for a next one, as TLC does. It exits with 1 after another error while it generates states. `--allow-composition` evaluates `A \cdot B`.
+
+The fourth one fits a TLC configuration file to a specification:
+
+```sh
+blood run seirei_tla.main -- bind -I path/to/library --config path/to/Model.cfg path/to/Spec.tla
+```
+
+Without `--config` it takes the `.cfg` file next to the module. It gives the constants their values, checks every name in the configuration, evaluates the assumptions and lists what a checker would check. It explores no states. It exits with 0 when everything fits, with 150 for a specification that it refuses, with 151 for a mistake in the configuration, and with 10 for an assumption that does not hold. [The README of `model`](pkg/model/README.md) has the other statuses.
 
 ## Requirements
 
