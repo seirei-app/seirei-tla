@@ -21,6 +21,8 @@ sets, tuples, records and functions, and sets that are not built until something
   sorted.
 - `Arena.set_register` and `Arena.register` keep what `TLCSet` stores. `Arena.seed_random` and `Arena.random_below`
   are the random numbers of `RandomElement`, the same as those of TLC for the same seed. A clone has its own.
+- `Permutation.of` makes a permutation of model values from the pairs of a function, `closed_group` the group that some of
+  them generate, and `permute` moves the model values in a value.
 - `print` gives the text of a value, `wrap` breaks it over lines, and `message` gives the text of an `Error`.
 - `add`, `subtract`, `multiply`, `divide`, `modulo`, `power` and `negate` fail with an `ArithmeticError`.
 
