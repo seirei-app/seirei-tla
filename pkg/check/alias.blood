@@ -43,6 +43,7 @@ priv fn alias(
 ) -> Fields needs { Board, eval.World } fails { Failure } {
     let plain = plain_fields(bound, now)
     let .Some(part) = bound.alias else { return plain }
+    run.attention.current = .Some(now)
     run.look(now.level, next.level)
     let root = eval.Root.Definition(part.formula)
     let found = eval.evaluate_step(bound.program, mut bound.arena, root, now.state, next.state) catch {
@@ -54,6 +55,19 @@ priv fn alias(
     }
     let .Some(items) = fields_of(mut bound, found)? else { return plain }
     Fields { items, is_alias: true }
+}
+
+/// The state that TLC makes of what it shows. Without an ALIAS that is `found`. Else it is a new one with the fields that
+/// have the name of a variable, or `.None` if one is missing.
+priv fn shown_state(mut bound: model.Model, shown: Fields, found: Found) -> Option<Found> {
+    if !shown.is_alias && !std.slice.any(shown.items, { item => item.0 == ALIAS_ERROR_FIELD }) { return .Some(found) }
+    let values: Vec<value.Value> = []
+    for (name, _) in plain_fields(bound, found).items {
+        let held: Option<value.Value> = .None
+        for (known, given) in shown.items { if known == name { held = given } }
+        values.push(held ?? return .None)
+    }
+    .Some(Found { state: bound.arena.tuple(values), level: 1, print: 0, at: .None, complete: true })
 }
 
 /// The fields of a record in the order in which the text has them, or the values of a function whose arguments are all

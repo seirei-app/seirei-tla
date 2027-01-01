@@ -7,7 +7,7 @@ oracle/record.sh path/to/tla2tools.jar           # records again
 oracle/record.sh --check path/to/tla2tools.jar   # fails if TLC says something else
 ```
 
-Each takes about three minutes. `--only TEXT` takes only the cases with `TEXT` in their name.
+Each takes about four minutes. `--only TEXT` takes only the cases with `TEXT` in their name.
 
 ## Cases
 
@@ -26,6 +26,8 @@ A case is a `.cfg`. A line `\* MODULE Other` names its module. Without it, the m
 | `Registers*` | 8 | Registers that `ASSUME`, `Init` and `Next` write. Printing a trace writes them again. |
 | `Exit*` | 17 | `TLCSet("exit", TRUE)` in each place |
 | `Values*` | 71 | How a value is written after it went through the queue of states |
+| `Symmetry*` | 74 | Groups and how they are written, the warnings about small sets, each kind of check, and model values in each kind of value. At the sets of `SymmetryCrash*` TLC crashes. |
+| `View*`, `SymmetryView*` | 33, 37 | Each `VIEW` alone and with `SYMMETRY`: what it leaves out, when it is evaluated, its level and its errors. In `SymmetryViewOrder*` the order of the variables decides the counts. |
 
 In `Errors*` the configuration replaces the operator `Bad`, and the error comes when `x` is 2. The last part of the name is the class, and the part before it is the place. Recursion without end is not a case, because its message depends on the size of the Java stack.
 
@@ -69,6 +71,7 @@ The exit status is 1 if there is a difference, and 2 for a wrong call. Only `dif
 
 ```sh
 oracle/random.sh path/to/tla2tools.jar 1000 200 -- path/to/checker check   # seeds 1000 to 1199
+oracle/random.sh --symmetry path/to/tla2tools.jar 1000 150 -- path/to/checker check   # models with SYMMETRY or VIEW
 oracle/random.sh --keep folder path/to/tla2tools.jar 1042 1 -- path/to/checker check
 ```
 

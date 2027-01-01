@@ -31,7 +31,7 @@ RATE = re.compile(r" \([\d,]+ d?s/min\)")
 
 COUNTS, DEPTH = {2190, 2191, 2199, 2200}, {2194}
 TRACE = {2121, 2122, 2217, 2218}
-SUCCESS, UNSUPPORTED, TLC_BUG = 2193, 2156, 2128
+GENERAL, SUCCESS, UNSUPPORTED, TLC_BUG = 1000, 2193, 2156, 2128
 # The mistakes in a configuration that some case has. A checker may say where the configuration has them.
 HAS_VALUE, NO_NEXT, NO_CONSTANT = 2230, 2232, 2233
 CONFIGURATION = {HAS_VALUE, NO_NEXT, NO_CONSTANT}
@@ -58,6 +58,10 @@ OUT_OF_BOUNDS = "Index 32767 out of bounds for length 1", "A state without a val
 WARNING = r"@!@!@STARTMSG 2140:3 @!@!@\n[^@]*@!@!@ENDMSG 2140 @!@!@\n"
 WARNINGS = re.compile(f"(?:{WARNING})+")
 BUG_MESSAGE = re.compile(r"@!@!@STARTMSG 2128:1 @!@!@\n[^@]*@!@!@ENDMSG 2128 @!@!@\n")
+# How TLC crashes at a symmetry set without an element, and at one that is a LET or has a label.
+SYMMETRY_CRASH = re.compile(
+    r"at tlc2\.value\.impl\.MVPerms\.permutationSubgroup\(MVPerms\.java:21\)"
+    r"|class tla2sany\.semantic\.(LetInNode|LabelNode) cannot be cast to class tla2sany\.semantic\.OpApplNode")
 # The violations after which `-continue` goes on, and the exit status of each.
 CONTINUED = {2107: 12, 2110: 12, 2112: 13}
 
@@ -255,15 +259,19 @@ def with_same_texts(oracle, second):
 
 
 def other_end(oracle, second):
-    """Why the second answer may go on in another way, and how many parts come before that. Or None. No reason is one to
-    report a success."""
+    """Why the second answer may go on in another way, and how many parts come before that. Or None. Only a crash of TLC is
+    a reason to report a success."""
     (status, ours), (ending, theirs) = parts(oracle), parts(second)
+    if status == "255" and any(code == GENERAL and SYMMETRY_CRASH.search(text) for code, _, text in ours):
+        return "TLC crashes at a symmetry set", 0
     if ending == "0" or any(code == SUCCESS for code, _, _ in theirs):
         return None
     if any('does not evaluate TLCGet("revision")' in text for _, _, text in theirs):
         return 'TLCGet("revision")', 0
     if any(code == NO_CONSTANT and "the postcondition" in text for code, _, text in theirs):
         return "constant POSTCONDITION", 0
+    if any(code == GENERAL and text.endswith("is not a set of permutations") for code, _, text in theirs):
+        return "SYMMETRY that is no set of permutations", 0
     for i, (code, _, _) in enumerate(ours):
         if code == TLC_BUG and status == "1":
             return "TLC ends at a lost state", i

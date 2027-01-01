@@ -5,11 +5,34 @@ fn counter(definitions: str) -> str { "VARIABLE x\nInit == x = 0\nNext == x' = (
 
 test "what the search does not check is refused by its name, before anything runs" {
     for (definitions, settings, name) in [
-        ("P == <>(x = 3)", "PROPERTY P", "the temporal property P"), ("V == x", "VIEW V", "VIEW V")
-        ("CONSTANTS a, b\nS == Permutations({a, b})", "CONSTANTS a = a b = b\nSYMMETRY S", "SYMMETRY S"), ("W == x = 2", "_POSSIBLE W", "_POSSIBLE W")
+        ("P == <>(x = 3)", "PROPERTY P", "the temporal property P"), ("W == x = 2", "_POSSIBLE W", "_POSSIBLE W")
     ] {
         assert plain(counter(definitions), settings)? == "255\n2156 seirei-tla does not check $name yet.\n"
     }
+}
+
+test "symmetry with a temporal property gives a warning first, also if the symmetry set is too small" {
+    for set in ["Permutations({a, b})", "Permutations({a})"] {
+        let found = plain(counter("CONSTANTS a, b\nS == $set\nP == <>(x = 3)"), "CONSTANTS a = a b = b\nSYMMETRY S\nPROPERTY P")?
+        assert found.starts_with("255\nwarning 2279 Declaring symmetry during liveness checking is dangerous.")
+        assert found.ends_with("\n2156 seirei-tla does not check the temporal property P yet.\n")
+    }
+}
+
+test "an assumption with an operator that seirei-tla does not have is refused like any other construct" {
+    let found = plain(counter("T == INSTANCE TLCExt\nASSUME T!TLCModelValue(\"a\") # 1"), "")?
+    assert found.starts_with("255\n2156 seirei-tla does not evaluate TLCExt!TLCModelValue yet")
+}
+
+test "a VIEW that uses RandomElement is refused, also if it does so late" {
+    let refusal = "2156 seirei-tla does not check a VIEW that uses RandomElement.\n"
+    let inv = "Inv == x < 3\nV == "
+    assert plain(counter("${inv}<<x, RandomElement({1})>>"), "VIEW V\nINVARIANT Inv")? == "255\n$refusal"
+    let late = plain(counter("${inv}IF x = 2 THEN RandomElement({1}) ELSE x"), "VIEW V\nINVARIANT Inv")?
+    assert late.starts_with("255\n") && late.contains(refusal)
+    // A random element that a state has already is no trouble.
+    let body = "VARIABLES x, r\nInit == x = 0 /\\ r = RandomElement(1..9)\nNext == x' = (x + 1) % 4 /\\ r' = r\nV == x"
+    assert plain(body, "VIEW V")?.contains("success")
 }
 
 test "fairness does not matter without a temporal property" {

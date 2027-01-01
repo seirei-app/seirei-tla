@@ -25,6 +25,9 @@ priv fn scrambled(seed: i64) -> u64 { (seed.to_u64() ^ RANDOM_MULTIPLIER) & RAND
 /// Starts the random numbers over. A new arena has the seed 0, and a clone goes on with its own copy.
 pub fn Arena.seed_random(mut a: Arena, seed: i64) { a.random = scrambled(seed) }
 
+/// Where the random numbers are. This changes with each of them.
+pub fn Arena.random_state(a: Arena) -> u64 { a.random }
+
 /// A random number below `count`. The same seed gives the same numbers as TLC's `(int) (nextDouble() * count)`.
 pub fn Arena.random_below(mut a: Arena, count: u32) -> u32
 requires count > 0

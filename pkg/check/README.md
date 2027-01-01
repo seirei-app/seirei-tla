@@ -28,7 +28,25 @@ provide { std.sys.Host, eval.World.Live, MyListener } {
 
 A state outside of a constraint is generated, but it is not distinct and nothing is explored from it. An action constraint cuts a step in the same way.
 
-`run` refuses a model with a temporal property, `VIEW`, `SYMMETRY`, `_PERIODIC` or `_POSSIBLE`. The event has the code 2156 and names the construct, and the status is 255. Fairness in the specification matters only for a temporal property, and `_RL_REWARD` only for a simulation, so neither changes anything here.
+`run` refuses a model with a temporal property, `_PERIODIC` or `_POSSIBLE`. The event has the code 2156 and names the construct, and the status is 255. Fairness in the specification matters only for a temporal property, and `_RL_REWARD` only for a simulation, so neither changes anything here.
+
+If a model with `SYMMETRY` has a temporal property, the warning 2279 comes first.
+
+## SYMMETRY and VIEW
+
+Two states with the same fingerprint count as one. `fingerprint.blood` decides what goes into it, as TLC does:
+
+- With a `SYMMETRY` it is the smallest state that the permutations of `Model.permutations` make of this one. The state itself wins a tie.
+- With a `VIEW` it is the value of the `VIEW` and nothing else. With both, the `VIEW` is evaluated in the smallest state.
+
+The search goes on from the state that it found first, and a behavior shows that state, never the smallest one. So with a symmetric specification every behavior is one of the specification. If a constraint or the next-state relation names a single model value, a behavior can have a step that the specification does not allow. TLC shows the same one, and `Options.verify_traces` reports it.
+
+Some details of TLC change the counts or the output, so they are the same here:
+
+- The smallest state is the first one in the order of the variables, and that is the order of a Java hash table with all names of the root module. `sema.Spec.hashed_variables` computes it. It matters when a `VIEW` leaves out a variable, or chooses an element.
+- In a `VIEW`, `TLCGet("level")` is the level of the state. It is 1 if the smallest state is another one, because TLC makes a new state for that.
+- An error in a `VIEW` is an ordinary error, also if its value has no fingerprint. The same goes for a permuted state without an order.
+- TLC computes a fingerprint again for each state that it shows, and when it starts or restores its random numbers for a behavior. A `VIEW` with a `PrintT` prints then too.
 
 ## How a run ends
 
@@ -80,12 +98,14 @@ Before the search the counts are undefined, which a constant definition can noti
 | A violation with `-continue` | It ends with 0 and says that no error has been found | The status of the first violation, unless a later error has another one. The message of success is missing. |
 | `TLCGet("revision")` | A record about the build of TLC | An error that names it, because there is no such build here |
 | A `POSTCONDITION` that is the constant `TRUE` or `FALSE` | It runs, and then fails or takes no notice | `model` refuses it with 151 |
-| A state of a behavior does not come up when the states are generated again, because its values do not compare, or because the next-state relation reads a count or a register | It reports 2123 and a bug of its own, 2128. If it can print the state, it ends with 1 and without counts. | It reports 2123 and shows the state. The run ends as after any other error. |
+| A state of a behavior does not come up when the states are generated again, because its values do not compare, or because the next-state relation or the `VIEW` reads a count or a register | It reports 2123 and a bug of its own, 2128. If it can print the state, it ends with 1 and without counts. With `-continue` it can take the lost state for an error of the invariant or the action property, and ends with 75. | It reports 2123 and shows the state. The run ends as after any other error. |
 | A next state without a value for some variable, with `-continue` | An index out of bounds | The same message code, and a text that says what is wrong |
 | The operand of an arithmetic operator is no number | The message of a Java class cast | A message about the operand |
 | A message about an error | It can have a Java exception, the signature of a Java method, and the marks of `-tool` around it | Only the message |
 | The list in the messages 2103 and 2147 | Every expression around the error | The calls around the error, and the expression itself |
 | A mistake in the configuration, codes 2230, 2232 and 2233 | A text without a place | A text with its place |
+| `SYMMETRY` with a set that has no element, a set behind a name that has one element, a `LET`, or a label | It crashes with 255 | The set counts, and the model is checked |
+| `SYMMETRY` with a function that is no permutation, such as `a :> b @@ b :> b` | It searches with it, and can miss states | `model` refuses it with 1000 and 255 |
 | The variables of a state, and the warnings about several variables | In the order of a Java hash table | In the order of the module |
 
 These are not in the corpus:
@@ -96,6 +116,10 @@ These are not in the corpus:
 | A state with values nested more than 1000 levels deep | It goes on | An error that names the limit, with 255 |
 | `TLCGet("action")` in a definition that replaces a constant | The record of an unnamed action | An error that names it |
 | A warning about an `EXCEPT` outside the domain, and the other warnings of an evaluation | Printed | Nothing |
+| A `VIEW` with a `PrintT`, where the next-state relation uses `RandomElement` | It evaluates the `VIEW` once more for each state that it explores, to start the random numbers | Not then. The counts are the same. |
+| A `VIEW` that uses `RandomElement` | It crashes with a stack overflow, because its random numbers start from the fingerprint of the state | Refused with 2156 and 255 |
+| Typed model values that do not compare, in a state that a permutation of the `SYMMETRY` changes | The error names the permuted value, and the second report has the code 2103 | It names the value of the state, and the code is 2147. The status is 75 for both. |
+| A variable whose value has no normal form, such as `Nat`, and a `VIEW` that leaves it out | It goes on | An error that names the value, because the queue cannot keep the state. The status is 255, or 75 in an initial state. |
 | `RandomElement` in a constant definition | Starts from the seed | Starts from 0, because `model` evaluates those before it knows a seed |
 
 The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval`](../eval/README.md#differences-from-tlc) apply too.
@@ -108,6 +132,7 @@ The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval
 | `initial.blood`, `step.blood` | The initial states, the next states, and the second pass after an error |
 | `trace.blood`, `alias.blood` | Behaviors, postconditions, and how a state is shown |
 | `run.blood` | The state of a search, and how an error is noted |
+| `fingerprint.blood` | What identifies a state: `SYMMETRY`, `VIEW` and the fingerprint |
 | `facts.blood` | What `TLCGet` answers |
 | `verify.blood` | `Options.verify_traces` |
 | `degrees.blood` | How many new states the explored ones led to |
@@ -115,7 +140,7 @@ The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval
 
 ## Tests
 
-`corpus_tests.blood` runs every model of the [corpus](corpus/README.md) twice, without and with `-continue`, and compares the status, the counts, the codes of the messages, the behaviors and the output with the recorded answer of TLC. It needs no Java. `check_tests.blood` has the cases that TLC cannot answer, such as what is refused.
+`corpus_tests.blood` runs every model of the [corpus](corpus/README.md) twice, without and with `-continue`, and compares the status, the counts, the codes of the messages, the behaviors and the output with the recorded answer of TLC. It needs no Java. `check_tests.blood` has the cases that TLC cannot answer, such as what is refused. `symmetry_tests.blood` makes random specifications that are symmetric by the way they are written, and compares the search with and without `SYMMETRY`.
 
 To compare the texts of the messages too, or random models, use the command and a Java 21 runtime:
 
@@ -123,6 +148,7 @@ To compare the texts of the messages too, or random models, use the command and 
 blood build seirei_tla.main -o seirei-tla
 oracle/compare.sh path/to/tla2tools.jar corpus -- ./seirei-tla check
 oracle/random.sh path/to/tla2tools.jar FIRST_SEED COUNT -- ./seirei-tla check
+oracle/random.sh --symmetry path/to/tla2tools.jar FIRST_SEED COUNT -- ./seirei-tla check
 ```
 
 Parts of this package are ported from [tlaplus](https://github.com/tlaplus/tlaplus) under the MIT license. See [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md) and the notice in each file.

@@ -28,7 +28,7 @@ A state is a tuple with a value for each variable of the root module, in the ord
 
 Workers share the `Program`, which does not change after that, and the table of strings must not change after `compile` either. Each worker needs a clone of the arena that `compile` got.
 
-A result can be a filtered set or a function that is not built yet. Use `eval.print`, `eval.normalize` and `eval.equal` for those, because the ones of `value` have no evaluator.
+A result can be a filtered set or a function that is not built yet. Use `eval.print`, `eval.normalize`, `eval.equal`, `eval.compare` and `eval.permute` for those, because the ones of `value` have no evaluator.
 
 ## States and actions
 

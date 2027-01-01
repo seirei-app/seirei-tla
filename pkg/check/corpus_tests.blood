@@ -17,7 +17,9 @@ struct Answer {
 }
 
 /// Cases that end in another way than in TLC, by the start of the name. The README of this package has the reasons.
-const INTENDED: [(str, u8, str); 2] = [("VerdictsPostConstant", 151, "2233"), ("FactsRevision", 255, "1000")]
+const INTENDED: [(str, u8, str); 4] = [
+    ("VerdictsPostConstant", 151, "2233"), ("FactsRevision", 255, "2156"), ("SymmetryCrash", 0, "2193"), ("SymmetryRefused", 255, "1000")
+]
 
 test "counts, and the order of the checks, are those of TLC" { provide { std.sys.Host } { replay_groups(["Counts"], 70)? } }
 
@@ -37,11 +39,20 @@ test "facts, registers and an early exit are those of TLC" { provide { std.sys.H
 
 test "values are written as in TLC after they were in the queue" { provide { std.sys.Host } { replay_groups(["Values"], 130)? } }
 
+test "SYMMETRY gives the counts, the warnings and the behaviors of TLC" { provide { std.sys.Host } { replay_groups(["SymmetryGroup", "SymmetrySmall", "SymmetrySearch", "SymmetryInitial", "SymmetryCrash", "SymmetryRefused"], 90)? } }
+
+test "every kind of value is permuted as in TLC" { provide { std.sys.Host } { replay_groups(["SymmetryValues"], 50)? } }
+
+test "a VIEW is evaluated when and as in TLC" { provide { std.sys.Host } { replay_groups(["View"], 60)? } }
+
+test "a VIEW is evaluated in the smallest state, as in TLC" { provide { std.sys.Host } { replay_groups(["SymmetryView"], 60)? } }
+
 test "every case of the corpus belongs to a test" {
     provide { std.sys.Host } {
         let groups = ["Counts", "Verdicts", "Several", "ErrorsInvariant", "ErrorsProperty", "ErrorsPost", "ErrorsAlias", "ErrorsInit"
             "ErrorsNext", "ErrorsImplied", "ErrorsConstraint", "ErrorsAction", "ErrorsStep", "States", "Traces", "Facts", "Registers"
-            "Exit", "Values", "Levels"]
+            "Exit", "Values", "Levels", "SymmetryGroup", "SymmetrySmall", "SymmetrySearch", "SymmetryInitial", "SymmetryCrash", "SymmetryRefused", "SymmetryValues", "SymmetryView"
+            "View"]
         let lost = [name.clone() for name in case_names()? if !std.slice.any(groups, { group => name.starts_with(group) })]
         assert lost.is_empty()
     }
@@ -145,7 +156,7 @@ layer NotedCodes: Listener needs { Notes } {
                 Notes.add(if generated == distinct { "2190 $generated" } else { "2191 $generated $distinct" })
             }
             .Progress(_) => {}
-            .Problem { code, .. } => Notes.add("$code")
+            .Warning { code, .. } | .Problem { code, .. } => Notes.add("$code")
             .BehaviorStarts => Notes.add("2121")
             .BehaviorState { number, action, state } => Notes.add("2217 ${state_note("$number: $action\n$state")}")
             .LostState { .. } => Notes.add("2216")

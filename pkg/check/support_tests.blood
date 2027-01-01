@@ -18,6 +18,7 @@ layer Noted: Listener needs { Notes } {
             .ComputingInitial | .BehaviorStarts | .Progress(_) => {}
             .InitialProgress { count } => Notes.add("initial $count")
             .InitialDone { generated, distinct } => Notes.add("initial $generated $distinct")
+            .Warning { code, text } => Notes.add("warning $code ${one_line(text)}")
             .Problem { code, text } => Notes.add("$code ${one_line(text)}")
             .BehaviorState { number, action, state } => Notes.add("$number $action | ${one_line(state)}")
             .Success(_) => Notes.add("success")
@@ -55,17 +56,22 @@ struct Broken { reason: str }
 
 const DEFAULT: Options = Options { folder: "/run/states", seed: 1 }
 
-/// Checks a module `M` with this body, which extends the usual modules. `settings` is the configuration without `INIT`
-/// and `NEXT`, which it gets if the body defines `Init`.
-fn run_model(body: str, settings: str, options: Options) -> Ran fails { Broken } {
+/// The model for a module `M` with this body, which extends the usual modules. `settings` is the configuration without
+/// `INIT` and `NEXT`, which it gets if the body defines `Init`.
+fn bound_model(body: str, settings: str) -> model.Model needs { eval.World, std.sys.Fs } fails { Broken, std.sys.IoError } {
     let text = if body.contains("Init ==") && !settings.contains("INIT") && !settings.contains("SPECIFICATION") { "INIT Init\nNEXT Next\n$settings" } else { settings.clone() }
+    std.sys.Fs.make_dir_all("/spec")?
+    std.sys.write_text("/spec/M.tla", "---- MODULE M ----\nEXTENDS Integers, Sequences, TLC\n$body\n====\n")?
+    let spec = sema.load("/spec/M.tla", []) catch { e => fail Broken { reason: "sema: $e" } }
+    let parsed = config.parse(std.bytes.of_str(text)) catch { e => fail Broken { reason: "config: $e" } }
+    model.bind(move spec, parsed) catch { e => fail Broken { reason: "model: $e" } }
+}
+
+/// Checks the model that `bound_model` makes of these.
+fn run_model(body: str, settings: str, options: Options) -> Ran fails { Broken } {
     provide { std.sys.MemFs, Notes.Live, Noted, Quiet } {
         let summary = try {
-            std.sys.Fs.make_dir_all("/spec")?
-            std.sys.write_text("/spec/M.tla", "---- MODULE M ----\nEXTENDS Integers, Sequences, TLC\n$body\n====\n")?
-            let spec = sema.load("/spec/M.tla", []) catch { e => fail Broken { reason: "sema: $e" } }
-            let parsed = config.parse(std.bytes.of_str(text)) catch { e => fail Broken { reason: "config: $e" } }
-            let bound = model.bind(move spec, parsed) catch { e => fail Broken { reason: "model: $e" } }
+            let bound = bound_model(body, settings)?
             let result = run(mut bound, options)?
             if std.sys.Fs.exists(options.folder)? { fail Broken { reason: "the folder is still there" } }
             result

@@ -32,6 +32,11 @@ A formula inside of an operator needs the arguments of the call. With `Run(n) ==
 | `VIEW`, `SYMMETRY`, `ALIAS`, `_PERIODIC`, `_RL_REWARD` | The options with these names |
 | `CHECK_DEADLOCK` | `check_deadlock`, which is true without the keyword |
 
+`permutations` is the group that the `SYMMETRY` generates, without the permutation that moves nothing. As in TLC, the text decides whether the set counts:
+
+- If the set has no more elements than its expression has arguments, TLC takes it for a union of sets with one element each. Then the group is empty, and the warning 2300 names all arguments. That happens to `Permutations({a})`, and also to `{f}` and to `IF c THEN Permutations({a, b}) ELSE {}`. The bounds of `{f \in S : P}` are no arguments.
+- Otherwise the warning names each argument `Permutations(N)` where no element of the set `N` moves, and the group counts.
+
 `bind` looks into definitions, `LET`, instances, and operators with arguments that are not recursive. In a `PROPERTY`, `\A n \in S : P(n)` with a constant `S` gives one part for each element, and the element becomes a constant that `bind` adds. A theorem can be a `PROPERTY` if it has the form `Spec => P`, where `Spec` is the `SPECIFICATION`.
 
 An invariant or a constraint that is the constant `TRUE` is left out. Every other constant is a mistake there.
@@ -79,7 +84,9 @@ Two levels decide, as in TLC. SANY's level of a definition, from `spec.levels`, 
 | `TLCEval(D)`, where `D <- E` and `E` depends on the state | It fails, or keeps the first value, because it goes by the level of `D` | The value in each state |
 | A subscript through instances, operators or definitions that have no end | The warning can be 2139, 2140 or none for the same kind of text | One rule: a warning for each variable that is not in a tuple of the subscript |
 | `\A n \in {m \in S : m > 1}`, where `S` holds model values | It crashes with status 255 | The formula stays as it is, and fails when it is evaluated |
-| `SYMMETRY S`, where `eval` does not have an operator in `S` yet | It evaluates `S` | Accepted with a warning |
+| `SYMMETRY S`, where `eval` does not have an operator in `S` yet | It evaluates `S` | `Unsupported`, status 255 |
+| `SYMMETRY S` with a function on model values that is no permutation | Accepted. The search can miss states. | `NotPermutations`, status 255, unless the set is ignored with the warning 2300 |
+| `SYMMETRY S`, where `S` is empty, or names a set with one element, or is a `LET` or a label | It crashes with status 255 | Accepted |
 
 The differences of the [parser of configurations](../config/README.md), of [sema](../sema/README.md#differences-from-sany) and of [eval](../eval/README.md#differences-from-tlc) apply too. Where TLC uses an operator that `eval` does not have yet, `bind` leaves the definition as it is, and `check_assumptions` fails with `Unsupported` and status 255.
 

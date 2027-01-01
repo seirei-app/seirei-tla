@@ -3,7 +3,7 @@ namespace seirei_tla
 /// A configuration that cannot be read, or that does not fit the specification.
 priv struct Unfit {
     priv message: str
-    /// The code of TLC for the same mistake, if it has one.
+    /// The code of TLC for the same mistake, if it has one, or that for something that seirei-tla does not support.
     priv code: Option<u32>
     priv status: u8
 }
@@ -45,7 +45,8 @@ priv fn bound_model(
 
 priv fn unfit(path: str, error: model.Error) -> Unfit {
     let separator = if error.position.is_some() { ":" } else { ": " }
-    Unfit { message: "$path$separator$error", code: error.kind.tlc_code(), status: error.exit_status() }
+    let code: Option<u32> = if error.kind is .Unsupported { .. } { .Some(check.UNSUPPORTED) } else { error.kind.tlc_code() }
+    Unfit { message: "$path$separator$error", code, status: error.exit_status() }
 }
 
 priv fn config_path_of(given: Option<str>, file: str) -> str {

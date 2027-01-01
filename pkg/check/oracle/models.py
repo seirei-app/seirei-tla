@@ -1,9 +1,10 @@
 """Writes random models for `random.sh`. The same seed gives the same model.
 
-Usage: models.py FIRST_SEED COUNT FOLDER
+Usage: models.py [--symmetry] FIRST_SEED COUNT FOLDER
 
 Every value stays in a small domain, so a model has few states. Most parts of a model hold or fail only in some
-states, and some of them print or fail to evaluate there.
+states, and some of them print or fail to evaluate there. With --symmetry they are about model values, and have a
+SYMMETRY, a VIEW or both.
 """
 import pathlib
 import random
@@ -131,11 +132,124 @@ class Model:
         return "\n".join([*lines, "====", ""]), "\n".join([*config, ""])
 
 
+class SymmetricModel:
+    """A model about the values of P, with a SYMMETRY, a VIEW or both. Most are symmetric. The others name one value."""
+
+    def __init__(self, seed):
+        self.random = random.Random(f"symmetry {seed}")
+        self.names = 0
+        self.names_one = self.chance(4)
+        self.errors = self.chance(4)
+        self.prints = self.chance(3)
+
+    chance, pick, fresh = Model.chance, Model.pick, Model.fresh
+
+    def member(self, names):
+        """One of the values of P."""
+        if self.names_one and self.chance(3):
+            return self.pick("a", "b")
+        name = self.pick(*names)
+        return self.pick(name, name, f"g[{name}]")
+
+    def number(self, names):
+        return self.pick("y", "y", "Cardinality(x)", "Len(q)", "0", "1", "2", f"f[{self.member(names)}]")
+
+    def predicate(self, names, depth=1):
+        """A formula. `names` are the values of P that it can use, and with none it makes some."""
+        name = self.fresh()
+        inner = [*names, name]
+        if not names or (depth and self.chance(3)):
+            domain = self.pick("P", "P", "x")
+            return f"({self.pick('\\E', '\\A')} {name} \\in {domain} : {self.predicate(inner, depth - 1 if depth else 0)})"
+        p, r = self.member(names), self.member(names)
+        simple = self.pick(f"{p} \\in x", f"{p} \\notin x", f"{p} = {r}", f"{p} # {r}", f"{self.number(names)} < {self.number(names)}",
+                           f"{self.number(names)} = {self.number(names)}", f"<<{p}, 1>> \\in Range(q)", f"x \\subseteq {{{p}, {r}}}")
+        if depth == 0 or self.chance(2):
+            return f"({simple})"
+        return f"({simple} {self.pick('/\\', '\\/', '=>')} {self.predicate(names, depth - 1)})"
+
+    def assignments(self, names):
+        p, r = self.member(names), self.member(names)
+        changes = {
+            "x": [f"x \\cup {{{p}}}", f"x \\ {{{p}}}", f"{{{p}, {r}}}", "P \\ x"],
+            "y": [f"({self.number(names)} + 1) % 3", f"{self.number(names)} % 3"],
+            "f": [f"[f EXCEPT ![{p}] = 1 - @]", f"[f EXCEPT ![{p}] = {self.pick('0', '1')}]"],
+            "g": [f"[g EXCEPT ![{p}] = {r}]"],
+            "q": [f"IF Len(q) < 2 THEN Append(q, <<{p}, {self.pick('1', 'y')}>>) ELSE <<>>", "IF q = <<>> THEN q ELSE Tail(q)"],
+        }
+        changed = self.random.sample(sorted(changes), self.random.randrange(1, 3))
+        return " /\\ ".join(f"{name}' = {self.pick(*changes[name]) if name in changed else name}" for name in changes)
+
+    def symmetry(self):
+        if self.chance(6):
+            return self.pick("{f1 \\in Permutations(P) : f1[a] = b}", "Permutations({a})", "Permutations({a}) \\cup Permutations({b, c})",
+                             "IF a # b THEN Permutations({a, b}) ELSE {}")
+        return self.pick("Permutations(P)", "Permutations(P)", "Permutations({a, b}) \\cup Permutations({b, c})")
+
+    def view(self):
+        shown = self.pick("<<x, y, f, g>>", "<<x, y, q>>", "<<Cardinality(x), y, f>>", "[y |-> y, x |-> x, q |-> q]",
+                          "<<y, {p \\in P : f[p] = 1}, q>>", "<<x, f, IF x = {} THEN a ELSE CHOOSE p \\in x : TRUE>>",
+                          "<<x, y, f, g, q, TLCGet(\"level\") % 2>>")
+        if self.errors and self.chance(2):
+            failure = self.pick("Head(<<>>)", '{1, "a"}', "Nat", 'Assert(FALSE, "view")', "1 + {}", "y = {}")
+            return f"IF {self.predicate([])} /\\ y = 2 THEN {failure} ELSE {shown}"
+        if self.prints:
+            return f'IF PrintT(<<"view", x, y, TLCGet("level"), TLCGet("distinct")>>) THEN {shown} ELSE 0'
+        return shown
+
+    def text(self, name):
+        values = ["a", "b", "c"] + (["d"] if self.chance(5) else [])
+        lines = [f"---- MODULE {name} ----", "EXTENDS Integers, Sequences, FiniteSets, TLC", f"CONSTANTS {', '.join(values)}",
+                 "VARIABLES x, y, f, g, q", f"P == {{{', '.join(values)}}}", "Range(s) == {s[i] : i \\in DOMAIN s}"]
+        typed = self.chance(4)
+        config = ["CONSTANTS " + " ".join(f"{one} = {'k_' if typed else ''}{one}" for one in values), "INIT Init", "NEXT Next"]
+        start = self.pick("x = {}", "x = P", "x \\in {{p} : p \\in P}", "x \\in SUBSET P")
+        lines.append(f"Init == {start} /\\ y = 0 /\\ f = [p \\in P |-> 0] /\\ g = [p \\in P |-> p] /\\ q = <<>>")
+        uses = []
+        for index in range(1, self.random.randrange(2, 4) + 1):
+            names = ["p", "r"][:self.random.randrange(1, 3)]
+            effect = f' /\\ PrintT(<<"step", {", ".join(names)}, y>>)' if self.prints and self.chance(4) else ""
+            lines.append(f"A{index}({', '.join(names)}) == {self.predicate(names)} /\\ {self.assignments(names)}{effect}")
+            uses.append(f"(\\E {', '.join(names)} \\in P : A{index}({', '.join(names)}))")
+        lines.append("Next == " + " \\/ ".join(uses))
+        # Keeps the number of states small.
+        lines.append(f'Bound == TLCGet("level") < {self.pick(4, 5, 6)}')
+        config.append("CONSTRAINT Bound")
+        if self.chance(4):
+            lines.append(f"Cut == {self.predicate([])}")
+            config.append("CONSTRAINT Cut")
+        for index in range(self.random.randrange(3)):
+            lines.append(f"I{index} == {self.predicate([])} \\/ y # 2")
+            config.append(f"INVARIANT I{index}")
+        if self.chance(4):
+            lines.append("Step == [][Cardinality(x') < 3 \\/ y' = y]_<<x, y, f, g, q>>")
+            config.append("PROPERTY Step")
+        if self.chance(4):
+            lines.append("Alias == " + self.pick('[x |-> x, level |-> TLCGet("level"), y |-> y\']', "[q |-> q, g |-> g, f |-> f, y |-> y, x |-> x']",
+                                                 "[x |-> x, y |-> y, bad |-> Head(q)]"))
+            config.append("ALIAS Alias")
+        has_symmetry = not self.chance(4)
+        if has_symmetry:
+            lines.append(f"Symmetry == {self.symmetry()}")
+            config.append("SYMMETRY Symmetry")
+        if not has_symmetry or self.chance(2):
+            lines.append(f"View == {self.view()}")
+            config.append("VIEW View")
+        if not self.chance(3):
+            config.append("CHECK_DEADLOCK FALSE")
+        return "\n".join([*lines, "====", ""]), "\n".join([*config, ""])
+
+
 def main():
-    first, count, folder = int(sys.argv[1]), int(sys.argv[2]), pathlib.Path(sys.argv[3])
+    arguments = sys.argv[1:]
+    kind = Model
+    if arguments[0] == "--symmetry":
+        kind = SymmetricModel
+        arguments = arguments[1:]
+    first, count, folder = int(arguments[0]), int(arguments[1]), pathlib.Path(arguments[2])
     for seed in range(first, first + count):
         name = f"Random{seed}"
-        module, config = Model(seed).text(name)
+        module, config = kind(seed).text(name)
         (folder / f"{name}.tla").write_text(module)
         (folder / f"{name}.cfg").write_text(config)
 

@@ -61,27 +61,28 @@ priv fn print_steps(
         let first = Step { found: from, action: .None }
         let .Some(target) = next else {
             let shown = plain_fields(bound, from)
-            print_step(mut run, mut bound, 1, first, shown, .None)?
+            print_step(mut run, mut bound, 1, first, false, shown, .None)?
             return
         }
         let shown = alias(mut run, mut bound, from, target)?
-        print_step(mut run, mut bound, 1, first, shown, .None)?
+        print_step(mut run, mut bound, 1, first, false, shown, .None)?
         let second = step_to(mut run, mut bound, target, from)? ?? fail lost()
         let last = alias(mut run, mut bound, second.found, target)?
-        print_step(mut run, mut bound, 2, second, last, .None)?
+        print_step(mut run, mut bound, 2, second, false, last, .None)?
         return
     }
     let previous: Option<Fields> = .None
     for i in 0..before.len() {
         let after = if i + 1 < before.len() { before[i + 1].found } else { from }
         let shown = alias(mut run, mut bound, before[i].found, after)?
-        print_step(mut run, mut bound, i + 1, before[i], shown, previous)?
+        print_step(mut run, mut bound, i + 1, before[i], i == 0, shown, previous)?
         previous = .Some(shown)
     }
+    fingerprint_again(mut run, mut bound, from)?
     let last = step_by_fingerprint(mut run, mut bound, from.print, before[before.len() - 1].found)?
     last.found.at = from.at
     let shown = alias(mut run, mut bound, last.found, next ?? last.found)?
-    print_step(mut run, mut bound, before.len() + 1, last, shown, if next.is_some() { previous } else { .None })?
+    print_step(mut run, mut bound, before.len() + 1, last, false, shown, if next.is_some() { previous } else { .None })?
     if next is .Some(target) {
         let .Some(end) = step_to(mut run, mut bound, target, from)? else {
             report_problem(LOST_STATE, LOST_TEXT)?
@@ -90,19 +91,23 @@ priv fn print_steps(
             return
         }
         let fields = alias(mut run, mut bound, end.found, target)?
-        print_step(mut run, mut bound, before.len() + 2, end, fields, .None)?
+        print_step(mut run, mut bound, before.len() + 2, end, false, fields, .None)?
     }
 }
 
+/// `is_known` tells that TLC has the fingerprint of the state already. Otherwise it computes it, and then writes it
+/// nowhere.
 priv fn print_step(
     mut run: Run
     mut bound: model.Model
     number: u64
     step: Step
+    is_known: bool
     shown: Fields
     previous: Option<Fields>
-) needs { eval.World, Listener } fails { Failure, std.sys.IoError } {
+) needs { Board, eval.World, Listener } fails { Failure, std.sys.IoError } {
     let text = print_fields(mut bound, shown, if run.options.only_changes { previous } else { .None })?
+    if !is_known && shown_state(mut bound, shown, step.found) is .Some(state) { fingerprint_again(mut run, mut bound, state)? }
     let action = if step.action is .Some(i) { run.labels[i].clone() } else { "<Initial predicate>" }
     Listener.report(.BehaviorState { number, action, state: text })?
     let last = run.traces.len() - 1
@@ -130,10 +135,15 @@ priv fn trace_to(
         store.Damaged { path } => fail std.sys.io(.Invalid, path)
         std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
     }
+    attend(mut run, mut bound)?
+    let started = run.attention.started
+    run.attention.started = .None
     let steps = [initial_by_fingerprint(mut run, mut bound, path[0])?]
     for i in 1..path.len() - 1 {
         steps.push(step_by_fingerprint(mut run, mut bound, path[i], steps[i - 1].found)?)
     }
+    attend(mut run, mut bound)?
+    run.attention.started = started
     steps
 }
 
@@ -157,9 +167,9 @@ priv fn initial_by_fingerprint(
         run.look(0, 0)
         let next = search.next(bound.program, mut bound.arena) catch { error => fail failure_of(mut bound, error) }
         let .Some(state) = next else { break }
-        if result.is_none() && fingerprint(mut run, mut bound, state)? == print {
-            result = .Some(Found { state, level: 1, print, at: .None, complete: true })
-        }
+        if result.is_some() { continue }
+        let found = Found { state, level: 1, print, at: .None, complete: true }
+        if fingerprint(mut run, mut bound, found)? == print { result = .Some(found) }
     }
     Step { found: result ?? fail lost_by_fingerprint(), action: .None }
 }
@@ -171,10 +181,11 @@ priv fn step_by_fingerprint(
     from: Found
 ) -> Step needs { Board, eval.World } fails { Failure } {
     restart_random(run, mut bound, from)
+    run.attention.current = .Some(from)
     for i in 0..run.actions.len() {
         for reached in states_of(mut run, mut bound, run.actions[i], from)? {
             let found = reached.found
-            if found.complete && fingerprint(mut run, mut bound, found.state)? == print {
+            if found.complete && fingerprint(mut run, mut bound, found)? == print {
                 return Step { found: Found { print, ..found }, action: .Some(i) }
             }
         }
@@ -203,6 +214,7 @@ priv fn step_to(
 ) -> Option<Step> needs { Board, eval.World } fails { Failure } {
     refuse_incomparable(run, mut bound, target)?
     restart_random(run, mut bound, from)
+    run.attention.current = .Some(from)
     for i in 0..run.actions.len() {
         let result: Option<Found> = .None
         let search = eval.next_states(bound.program, mut bound.arena, run.actions[i], from.state)
@@ -263,6 +275,7 @@ priv fn behavior_to(
     }
     let steps: Vec<Step> = []
     if from.level == 1 {
+        fingerprint_again(mut run, mut bound, from)?
         steps.push(initial_by_fingerprint(mut run, mut bound, from.print)?)
     } else {
         steps = trace_to(mut run, mut bound, from)?

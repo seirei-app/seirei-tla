@@ -1,0 +1,140 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/tool/TLCStateMut.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/RandomEnumerableValues.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, fingerPrint and TLCStateRandom only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, 2025, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace check
+
+/// What tells a state from every other one. States that only differ by a permutation of the SYMMETRY have the same
+/// fingerprint, and so do states with the same VIEW. Like TLC this sorts the values of the state for good.
+priv fn fingerprint(
+    mut run: Run
+    mut bound: model.Model
+    found: Found
+) -> u64 needs { Board, eval.World } fails { Failure } {
+    let parts: Vec<value.Value> = if bound.view is .Some(view) {
+        // The VIEW can leave out what has no normal form.
+        eval.sort(bound.program, mut bound.arena, found.state) catch { error => fail without_fingerprint(mut bound, error) }
+        let smallest = smallest_items(run, mut bound, found.state)?
+        [view_of(mut run, mut bound, view, found, smallest)?]
+    } else {
+        let normal = normal_items(mut bound, found.state)?
+        let smallest = smallest_items(run, mut bound, found.state)?
+        if smallest is .Some(items) { normal_items(mut bound, bound.arena.tuple(items))? } else { normal }
+    }
+    run.bytes.clear()
+    provide { value.Predicates.None } {
+        store.encode(mut bound.arena, parts, bound.strings, mut run.bytes) catch {
+            _ => fail Failure { kind: .NoFingerprint, text: "A state has no normal form.", calls: [] }
+        }
+    }
+    run.fingerprints.of(run.bytes.view_of())
+}
+
+/// The normal forms of the values of a state.
+priv fn normal_items(mut bound: model.Model, state: value.Value) -> Vec<value.Value> needs { eval.World } fails { Failure } {
+    let normal = eval.normalize(bound.program, mut bound.arena, state) catch { error => fail without_fingerprint(mut bound, error) }
+    items_of(bound, normal)
+}
+
+priv fn without_fingerprint(mut bound: model.Model, error: eval.Error) -> Failure needs { eval.World } {
+    let failure = failure_of(mut bound, error)
+    if is_without_order(error) { Failure { kind: .NoFingerprint, ..failure } } else { failure }
+}
+
+/// The failure where TLC takes none for a state without a fingerprint: in a VIEW, and in a state that a permutation made.
+priv fn with_fingerprint(move failure: Failure) -> Failure {
+    if failure.kind == .NoFingerprint { Failure { kind: .Other, ..failure } } else { failure }
+}
+
+/// Whether a value has parts that do not compare, or too many. TLC reports only these as a state without a fingerprint.
+priv fn is_without_order(error: eval.Error) -> bool {
+    match error.kind {
+        .Value(.KindMismatch { .. } | .TypedModelLeft { .. } | .TypedModelRight { .. } | .ModelTypeMismatch { .. }) => true
+        .Value(.EndlessLeft { .. } | .EndlessMismatch { .. } | .SizeOverflow { .. } | .SetTooLarge { .. }) => true
+        _ => false
+    }
+}
+
+/// The values of the smallest state that the permutations make of `state`, or `.None` if that is `state` itself. Which one
+/// that is depends on the order of the variables, and a VIEW can show it.
+priv fn smallest_items(
+    run: Run
+    mut bound: model.Model
+    state: value.Value
+) -> Option<Vec<value.Value>> needs { eval.World } fails { Failure } {
+    let own = items_of(bound, state)
+    let smallest: Option<Vec<value.Value>> = .None
+    for p in 0..bound.permutations.len() {
+        let items = own.clone()
+        let order: Ordering = .Equal
+        for place in run.variable_order {
+            let i = place.to_u64()
+            let item = eval.permute(bound.program, mut bound.arena, own[i], bound.permutations[p]) catch {
+                error => fail without_fingerprint(mut bound, error)
+            }
+            items[i] = item
+            if order != .Equal { continue }
+            let least = if smallest is .Some(known) { known[i] } else { own[i] }
+            // The state itself has an order by now, so this fails for what the permutation made.
+            order = eval.compare(bound.program, mut bound.arena, item, least) catch { error => fail with_fingerprint(move failure_of(mut bound, error)) }
+            if order == .Greater { break }
+        }
+        if order == .Less { smallest = .Some(items) }
+    }
+    smallest
+}
+
+/// The normal form of the VIEW, in the smallest state if the state is not that itself. TLC makes a new state for a
+/// smaller one, and a new state has level 1.
+priv fn view_of(
+    mut run: Run
+    mut bound: model.Model
+    view: model.Part
+    found: Found
+    smallest: Option<Vec<value.Value>>
+) -> value.Value needs { Board, eval.World } fails { Failure } {
+    let (state, level): (value.Value, u64) = if smallest is .Some(items) { (bound.arena.tuple(items), 1) } else { (found.state, found.level) }
+    run.look(level, level + 1)
+    let random = bound.arena.random_state()
+    let answer = try {
+        let shown = eval.evaluate(bound.program, mut bound.arena, .Definition(view.formula), .Some(state))?
+        eval.normalize(bound.program, mut bound.arena, shown)?
+    } catch {
+        error => fail with_fingerprint(move failure_of(mut bound, error))
+    }
+    // The same state would get another fingerprint each time.
+    if bound.arena.random_state() != random {
+        fail Failure { kind: .Module(UNSUPPORTED), text: "seirei-tla does not check a VIEW that uses RandomElement.", calls: [] }
+    }
+    answer
+}
+
+/// The states that TLC has in mind for its random numbers. It starts the numbers over for a state with the fingerprint
+/// of that state. Here only a VIEW that prints, or a failure, shows when that happens.
+@derive(Copy)
+priv struct Attention {
+    /// The state that gets explored or looked up, if an error did not make TLC forget it.
+    priv current: Option<Found>
+    /// The state that the random numbers started from.
+    priv started: Option<value.Value>
+}
+
+priv const NO_ATTENTION: Attention = Attention { current: .None, started: .None }
+
+/// Computes the fingerprint where TLC does so another time and nothing needs it. Without a VIEW or a SYMMETRY nobody can
+/// tell.
+priv fn fingerprint_again(mut run: Run, mut bound: model.Model, found: Found) needs { Board, eval.World } fails { Failure } {
+    if !found.complete || bound.view.is_none() && bound.permutations.is_empty() { return }
+    let _ = fingerprint(mut run, mut bound, found)?
+}
+
+/// `RandomEnumerableValues.get`
+priv fn attend(mut run: Run, mut bound: model.Model) needs { Board, eval.World } fails { Failure } {
+    let .Some(current) = run.attention.current else { return }
+    if run.attention.started == .Some(current.state) { return }
+    fingerprint_again(mut run, mut bound, current)?
+    run.attention.started = .Some(current.state)
+}

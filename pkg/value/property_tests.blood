@@ -298,3 +298,39 @@ test "ill-typed values give an answer or a typed error" (seed: u64, mut t: std.T
     }
     assert errors > 0 && errors < TRIALS
 }
+
+/// `tree` with the model values `0`, `1` and `2` replaced by `images`.
+priv fn moved_tree(tree: Tree, images: [u64]) -> Tree {
+    match tree {
+        .Model { index } => .Model { index: images[index] }
+        .Set { items } => .Set { items: [moved_tree(item, images) for item in items] }
+        .Sequence { low, items } => .Sequence { low, items: [moved_tree(item, images) for item in items] }
+        .Fields { names, items } => .Fields { names: names.clone(), items: [moved_tree(item, images) for item in items] }
+        .Table { models, items } => {
+            .Table { models: [images[i] for i in models], items: [moved_tree(item, images) for item in items] }
+        }
+        .Bool { value } => .Bool { value }
+        .Int { value } => .Int { value }
+        .Str { index } => .Str { index }
+    }
+}
+
+test "permuting a value is the same as writing it with other model values" (seed: u64, mut t: std.Tape) {
+    let moved_ones: u64 = 0
+    for _ in 0..TRIALS {
+        let w = new_world()
+        let images = draw_order(mut t, 3)
+        let pairs: Vec<(Value, Value)> = []
+        for i in 0..3 { pairs.push((w.arena.model(w.models[i], w.strings), w.arena.model(w.models[images[i]], w.strings))) }
+        let .Some(p) = Permutation.of(w.arena, pairs) else { assert false }
+        let tree = draw_tree(mut t, draw_shape(mut t, 3))
+        let v = w.spell(mut t, tree)
+        if t.bool() { let _ = normalize(mut w.arena, v)? }
+        let moved = provide { Predicates.None } { permute(mut w.arena, v, p)? }
+        let wanted = w.spell(mut t, moved_tree(tree, images))
+        assert equal(mut w.arena, moved, wanted)?
+        assert normalize(mut w.arena, moved)? == normalize(mut w.arena, wanted)?
+        if moved != v { moved_ones += 1 }
+    }
+    assert moved_ones > 0
+}

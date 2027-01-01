@@ -56,6 +56,9 @@ pub fn run(
     mut bound: model.Model
     options: Options
 ) -> Summary needs { eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    if bound.symmetry.is_some() && !bound.implied_temporals.is_empty() {
+        Listener.report(.Warning { code: SYMMETRY_WITH_LIVENESS, text: SYMMETRY_WITH_LIVENESS_TEXT.clone() })?
+    }
     if unsupported(bound) is .Some(construct) {
         return refuse(UNSUPPORTED, "seirei-tla does not check $construct yet.")?
     }
@@ -79,6 +82,8 @@ pub fn run(
     provide { Board.Live, Facts(move about, move strings) } { run_in(mut bound, options, split, fingerprints)? }
 }
 
+priv const SYMMETRY_WITH_LIVENESS_TEXT: str = "Declaring symmetry during liveness checking is dangerous. It might cause seirei-tla to miss violations of the stated liveness properties. Please check liveness without symmetry defined."
+
 priv fn refuse(code: u32, text: str) -> Summary needs { Listener } fails { std.sys.IoError } {
     report_problem(code, text)?
     Summary { status: exit_status(code), code, counts: Counts { generated: 0, distinct: 0, queued: 0, depth: 0 }, traces: [] }
@@ -89,8 +94,6 @@ priv fn unsupported(bound: model.Model) -> Option<str> {
     if !bound.implied_temporals.is_empty() {
         return .Some("the temporal property ${bound.implied_temporals[0].name}")
     }
-    if bound.view is .Some(part) { return .Some("VIEW ${part.name}") }
-    if bound.symmetry is .Some(part) { return .Some("SYMMETRY ${part.name}") }
     if bound.periodic is .Some(part) { return .Some("_PERIODIC ${part.name}") }
     if !bound.possible.is_empty() { return .Some("_POSSIBLE ${bound.possible[0].name}") }
     .None
@@ -118,9 +121,9 @@ priv fn run_in(
     }
     let run = Run {
         options: options.clone(), checks_deadlock: options.check_deadlock && bound.check_deadlock
-        actions: actions.to_vec(), labels, formulas: formulas_of(bound), fingerprints: fingerprints.clone()
+        actions: actions.to_vec(), labels, formulas: formulas_of(bound), fingerprints: fingerprints.clone(), variable_order: bound.spec.hashed_variables()
         seen: fpset.Set.new(options.folder, options.fingerprint_memory, 1), states, mark: bound.arena.mark(), carried: 0, tally: EMPTY_TALLY, degrees: new_buckets()
-        stop: .None, passed: .None, finished: false, replaying: false, traces: [], bytes: std.bytes.Bytes.new()
+        stop: .None, passed: .None, finished: false, replaying: false, attention: NO_ATTENTION, traces: [], bytes: std.bytes.Bytes.new()
     }
     let result = try search_and_verify(mut run, mut bound)
     let counts = run.counts()
@@ -173,7 +176,7 @@ priv fn search(
 ) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
     run.look(0, 0)
     if (try model.check_assumptions(mut bound)) is .Err(error) {
-        let code = error.kind.tlc_code() ?? GENERAL
+        let code = if error.kind is .Unsupported { .. } { UNSUPPORTED } else { error.kind.tlc_code() ?? GENERAL }
         report_problem(code, assumption_text(error))?
         return code
     }
@@ -216,6 +219,10 @@ priv fn fail_initial(
     failure: Failure
     at: Option<Found>
 ) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
+    if failure.kind == .Module(UNSUPPORTED) {
+        report_problem(UNSUPPORTED, failure.text)?
+        return UNSUPPORTED
+    }
     if at is .Some(found) {
         let shown = print_fields(mut bound, plain_fields(bound, found), .None) catch {
             e => {

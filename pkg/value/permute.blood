@@ -1,0 +1,142 @@
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/MVPerm.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/MVPerms.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/ModelValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/SetEnumValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/TupleValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/RecordValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnRcdValue.java
+// Ported from tlaplus/tlaplus: tlatools/org.lamport.tlatools/src/tlc2/value/impl/FcnLambdaValue.java
+// Revision 76957193632dfd942458f266b907ed32d591e4fd, permutationSubgroup and permute only.
+// Copyright (c) 2003 Compaq Corporation.  All rights reserved.
+// Portions Copyright (c) 2003 Microsoft Corporation.  All rights reserved.
+// Copyright (c) 2023, Oracle and/or its affiliates.
+// MIT license, see THIRD-PARTY-NOTICES.md
+namespace value
+
+/// A permutation of model values. Every value that it does not name stays where it is.
+pub struct Permutation {
+    /// The model values that it moves, by name and in the order of the names, each with the value that takes its place.
+    priv moves: Vec<(Name, Value)>
+}
+
+/// The permutation that maps the first of each pair to the second, such as the pairs of a function. `.None` if one of
+/// them is no model value, or if this is no permutation.
+pub fn Permutation.of(a: Arena, pairs: [(Value, Value)]) -> Option<Permutation> {
+    let moves: Vec<(Name, Value)> = []
+    let sources: Set<Name> = Set.new()
+    let targets: Set<Name> = Set.new()
+    for (from, to) in pairs {
+        let .Model { name: source, .. } = node_at(a, from) else { return .None }
+        let .Model { name: target, .. } = node_at(a, to) else { return .None }
+        if !sources.insert(source) || !targets.insert(target) { return .None }
+        if source != target { moves.push((source, to)) }
+    }
+    for name in targets.items_view() { if !sources.contains(name) { return .None } }
+    moves.sort_by({ l, r => l.0.cmp(r.0) })
+    .Some(Permutation { moves })
+}
+
+/// Whether it puts another value in the place of the model value `v`.
+pub fn Permutation.moves_value(p: Permutation, a: Arena, v: Value) -> bool {
+    node_at(a, v) is .Model { name, .. } && p.image(name).is_some()
+}
+
+fn Permutation.image(p: Permutation, name: Name) -> Option<Value> {
+    for (moved, to) in p.moves { if moved == name { return .Some(to) } }
+    .None
+}
+
+/// Every permutation that `generators` make together, each of them once and without the one that moves nothing.
+pub fn closed_group(a: Arena, generators: [Permutation]) -> Vec<Permutation> {
+    // A permutation is a list of places here: the value at place `i` goes to the place `images[i]`.
+    let points: Vec<(Name, Value)> = []
+    let places: Map<Name, u32> = Map.new()
+    for generator in generators {
+        for (_, to) in generator.moves {
+            let .Model { name, .. } = node_at(a, to) else { continue }
+            if places.contains(name) { continue }
+            places.insert(name, narrow(points.len()))
+            points.push((name, to))
+        }
+    }
+    let identity = [narrow(i) for i in 0..points.len()]
+    let seen: Set<Vec<u32>> = Set.new()
+    seen.insert(identity.clone())
+    let steps: Vec<Vec<u32>> = []
+    for generator in generators {
+        let images = identity.clone()
+        for i in 0..points.len() {
+            let .Some(to) = generator.image(points[i].0) else { continue }
+            if node_at(a, to) is .Model { name, .. } { images[i] = places.lookup(name) ?? images[i] }
+        }
+        if seen.insert(images.clone()) { steps.push(images) }
+    }
+    let group = steps.clone()
+    let at: u64 = 0
+    while at < group.len() {
+        for step in steps {
+            let next = [group[at][place.to_u64()] for place in step]
+            if seen.insert(next.clone()) { group.push(next) }
+        }
+        at += 1
+    }
+    let found: Vec<Permutation> = []
+    for images in group {
+        let moves: Vec<(Name, Value)> = []
+        for i in 0..points.len() {
+            let to = images[i].to_u64()
+            if to != i { moves.push((points[i].0, points[to].1)) }
+        }
+        moves.sort_by({ l, r => l.0.cmp(r.0) })
+        found.push(Permutation { moves })
+    }
+    found
+}
+
+/// `v` with every model value in it moved by `p`. A value without a moved one keeps its id.
+///
+/// The result is written as `v` is, but a set or a function whose keys moved is not sorted any more. Like TLC this
+/// sorts the records and functions in `v`, and builds what is not built yet.
+pub fn permute(mut a: Arena, v: Value, p: Permutation) -> Value needs { Predicates } fails { Error } {
+    if v.id >= INT_IDS { return v }
+    a.enter(PERMUTE_COST)?
+    defer a.leave(PERMUTE_COST)
+    let node = node_at(a, v)
+    match node {
+        .Model { name, .. } => p.image(name) ?? v
+        .Endless { .. } => fail .NoNormalForm { set: v }
+        .Lazy { .. } | .Lambda { .. } => {
+            let explicit = built(mut a, v)?
+            permute(mut a, explicit, p)?
+        }
+        .Set { .. } | .Tuple { .. } | .Range { .. } | .Record { .. } | .Function { .. } => permute_parts(mut a, v, p)?
+        _ => v
+    }
+}
+
+/// `permute` for a value that holds others.
+priv fn permute_parts(mut a: Arena, v: Value, p: Permutation) -> Value needs { Predicates } fails { Error } {
+    if node_at(a, v) is .Record { .. } | .Function { .. } { settle(mut a, v)? }
+    let node = node_at(a, v)
+    let words = words_of(a, span_of(node))
+    let has_moved = false
+    let has_moved_key = false
+    for i in 0..words.len() {
+        let is_key = i % 2 == 0 && node is .Record { .. } | .Function { .. }
+        // The name of a field is no value.
+        if is_key && node is .Record { .. } { continue }
+        let moved = permute(mut a, Value { id: words[i] }, p)?
+        if moved.id == words[i] { continue }
+        words[i] = moved.id
+        has_moved = true
+        has_moved_key = has_moved_key || is_key
+    }
+    if !has_moved { return v }
+    let span = add_words(mut a, words)
+    let changed = match node.with_span(span) {
+        .Set { items, .. } => Node.Set { items, sorted: false }
+        .Function { pairs, .. } => Node.Function { pairs, sorted: !has_moved_key }
+        same => same
+    }
+    add_node(mut a, changed)
+}

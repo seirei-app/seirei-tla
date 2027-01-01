@@ -23,6 +23,7 @@ priv fn explore(
 ) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
     let report_at = eval.World.seconds() + FIRST_PROGRESS
     let explored: u64 = 0
+    run.attention = NO_ATTENTION
     while !run.finished && !eval.World.is_stopped() {
         explored += 1
         if explored % CLOCK_INTERVAL == 0 && eval.World.seconds() >= report_at {
@@ -52,6 +53,7 @@ priv fn expand(
     from: Found
 ) needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
     restart_random(run, mut bound, from)
+    run.attention.current = .Some(from)
     for i in 0..run.actions.len() {
         let search = eval.next_states(bound.program, mut bound.arena, run.actions[i], from.state)
         while true {
@@ -97,7 +99,7 @@ priv fn visit(
     let inside = is_inside(mut run, mut bound, .Some(from), found)?
     let is_new = true
     if inside {
-        let print = fingerprint(mut run, mut bound, found.state)?
+        let print = fingerprint(mut run, mut bound, found)?
         is_new = run.seen.insert(0, print)?
         if is_new {
             run.tally.distinct += 1
@@ -237,6 +239,7 @@ priv fn replay(
     from: Found
 ) -> u32 needs { Board, eval.World, Listener, std.sys.Fs } fails { std.sys.IoError } {
     run.replaying = true
+    run.attention = NO_ATTENTION
     let at_hand: Option<Found> = .None
     let failed: Option<Failure> = try {
         replay_actions(mut run, mut bound, from, mut at_hand)?

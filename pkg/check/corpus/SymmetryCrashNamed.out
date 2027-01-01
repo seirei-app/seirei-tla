@@ -1,0 +1,20 @@
+@!@!@STARTMSG 1000:1 @!@!@
+TLC threw an unexpected exception.
+This was probably caused by an error in the spec or model.
+See the User Output or TLC Console for clues to what happened.
+The exception was a java.lang.IllegalArgumentException
+java.lang.IllegalArgumentException
+	at util.Set.<init>(Set.java:89)
+	at util.Set.<init>(Set.java:103)
+	at tlc2.value.impl.MVPerms.permutationSubgroup(MVPerms.java:21)
+	at tlc2.tool.impl.Tool.getSymmetryPerms(Tool.java:3950)
+	at tlc2.tool.TLCStateMut.setTool(TLCStateMut.java:77)
+	at tlc2.tool.impl.Tool.<init>(Tool.java:223)
+	at tlc2.tool.impl.Tool.<init>(Tool.java:203)
+	at tlc2.tool.impl.Tool.<init>(Tool.java:188)
+	at tlc2.tool.impl.FastTool.<init>(FastTool.java:62)
+	at tlc2.TLC.process(TLC.java:1400)
+	at tlc2.TLC.main(TLC.java:364)
+
+@!@!@ENDMSG 1000 @!@!@
+status 255

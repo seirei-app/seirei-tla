@@ -182,6 +182,26 @@ pub fn equal(
     provide { Log.Live, Live(program, 0) } { value.equal_open(mut a, l, r) catch { e => fail error_of(e) } }
 }
 
+/// The order of `l` and `r`, see `value.compare`.
+pub fn compare(
+    program: Program
+    mut a: value.Arena
+    l: value.Value
+    r: value.Value
+) -> Ordering needs { World } fails { Error } {
+    provide { Log.Live, Live(program, 0) } { value.compare_open(mut a, l, r) catch { e => fail error_of(e) } }
+}
+
+/// `v` with its model values moved by `p`, see `value.permute`.
+pub fn permute(
+    program: Program
+    mut a: value.Arena
+    v: value.Value
+    p: value.Permutation
+) -> value.Value needs { World } fails { Error } {
+    provide { Log.Live, Live(program, 0) } { value.permute(mut a, v, p) catch { e => fail error_of(e) } }
+}
+
 /// The error for a failure outside of an evaluation.
 priv fn error_of(e: value.Error) -> Error needs { Log } {
     match e {

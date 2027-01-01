@@ -1,0 +1,147 @@
+// Permutations of model values: the groups they make, and what they do to each kind of value.
+namespace value
+
+/// Model values by name, in an arena of their own.
+priv struct Models {
+    strings: Strings
+    arena: Arena
+}
+
+fn Models.new() -> Models {
+    let strings = Strings.new()
+    for text in ["a", "b", "c", "d", "e", "x_1", "x_2", "f", "g"] { let _ = strings.intern(text) }
+    Models { strings, arena: Arena.new() }
+}
+
+fn Models.value(mut m: Models, name: str) -> Value { m.arena.model(m.strings.intern(name), m.strings) }
+
+/// The permutation that `ab bc ca` stands for: `a` goes to `b`, `b` to `c` and `c` to `a`.
+fn Models.permutation(mut m: Models, text: str) -> Option<Permutation> {
+    let pairs: Vec<(Value, Value)> = []
+    for pair in text.split(" ") { if pair != "" { pairs.push((m.value(pair[0..1]), m.value(pair[1..2]))) } }
+    Permutation.of(m.arena, pairs)
+}
+
+fn Models.group(mut m: Models, texts: [str]) -> Vec<Permutation> {
+    let generators: Vec<Permutation> = []
+    for text in texts { if m.permutation(text) is .Some(one) { generators.push(one) } }
+    assert generators.len() == texts.len()
+    closed_group(m.arena, generators)
+}
+
+/// Where a group takes the letters `abcde`, in order.
+fn Models.images(mut m: Models, group: [Permutation]) -> str fails { Error } {
+    let found: Vec<str> = []
+    for one in group {
+        let word = ""
+        for letter in ["a", "b", "c", "d", "e"] {
+            let moved = provide { Predicates.None } { permute(mut m.arena, m.value(letter), one)? }
+            word.push(print(mut m.arena, moved, m.strings)?)
+        }
+        found.push(word)
+    }
+    found.sort()
+    std.text.join(found, " ")
+}
+
+test "generators make their whole group, without the permutation that moves nothing" {
+    let m = Models.new()
+    let cases: [(Vec<str>, u64); 9] = [
+        ([], 0), ([""], 0), (["aa bb"], 0), (["ab ba"], 1), (["ab bc ca"], 2)
+        (["ab ba", "bc cb"], 5), (["ab ba", "ab bc cd da"], 23), (["ab ba", "cd de ec"], 5), (["ab ba", "ab ba", "aa", "cd dc"], 3)
+    ]
+    for (texts, size) in cases { assert m.group(texts).len() == size }
+}
+
+test "a group has each product once" {
+    let m = Models.new()
+    let group = m.group(["ab ba", "bc cb"])
+    assert m.images(group)? == "acbde bacde bcade cabde cbade"
+    let pairs = m.group(["ab ba", "cd dc"])
+    assert m.images(pairs)? == "abdce bacde badce"
+}
+
+test "only a permutation of model values is one" {
+    let m = Models.new()
+    for text in ["ab", "ab bb", "ab ab", "ac bc cb", "ab bc"] { assert m.permutation(text).is_none() }
+    let a = m.value("a")
+    let one = m.arena.int(1)
+    assert Permutation.of(m.arena, [(a, one), (one, a)]).is_none()
+    assert Permutation.of(m.arena, [(one, one)]).is_none()
+}
+
+test "a permutation knows what it moves" {
+    let m = Models.new()
+    let .Some(p) = m.permutation("ab ba cc") else { assert false }
+    for (name, moves) in [("a", true), ("b", true), ("c", false), ("d", false)] {
+        let v = m.value(name)
+        assert p.moves_value(m.arena, v) == moves
+    }
+    assert !p.moves_value(m.arena, m.arena.int(1))
+}
+
+test "every kind of value is permuted in its parts" {
+    let m = Models.new()
+    let .Some(p) = m.permutation("ab ba") else { assert false }
+    let (a, b, c) = (m.value("a"), m.value("b"), m.value("c"))
+    let (f, g) = (m.strings.intern("f"), m.strings.intern("g"))
+    let (one, two) = (m.arena.int(1), m.arena.int(2))
+    let inner = m.arena.set([a, c])
+    let empty = m.arena.set([])
+    let cases: Vec<(Value, str)> = [
+        (a, "b"), (inner, "{b, c}"), (m.arena.set([inner, empty]), "{{}, {b, c}}"), (m.arena.tuple([a, one, inner]), "<<b, 1, {b, c}>>")
+        (m.arena.record([(g, one), (f, a)]), "[f |-> b, g |-> 1]"), (m.arena.function([(a, one), (b, two)]), "(a :> 2 @@ b :> 1)")
+        (m.arena.function([(inner, b)]), "({b, c} :> a)"), (m.arena.function_from(5, [a, b]), "(5 :> b @@ 6 :> a)")
+        (m.arena.subset(m.arena.set([a])), "{{}, {b}}")
+    ]
+    for (v, text) in cases {
+        provide { Predicates.None } {
+            let moved = permute(mut m.arena, v, p)?
+            let _ = normalize(mut m.arena, moved)?
+            assert print(mut m.arena, moved, m.strings)? == text
+        }
+    }
+}
+
+test "a value without a moved one keeps its id" {
+    let m = Models.new()
+    let .Some(p) = m.permutation("ab ba") else { assert false }
+    let c = m.value("c")
+    let text = m.arena.string(m.strings.intern("a"))
+    let one = m.arena.int(1)
+    let whole = m.arena.tuple([c, text, one, m.arena.interval(1, 3), m.arena.set([c]), m.arena.function([(c, text)])])
+    for v in [c, text, one, whole] {
+        assert provide { Predicates.None } { permute(mut m.arena, v, p)? } == v
+    }
+}
+
+test "a function that maps moved keys loses its order, and one that only has moved values keeps it" {
+    let m = Models.new()
+    let .Some(p) = m.permutation("ab ba") else { assert false }
+    let (a, b, c) = (m.value("a"), m.value("b"), m.value("c"))
+    provide { Predicates.None } {
+        let keys = permute(mut m.arena, m.arena.function([(a, c), (b, c)]), p)?
+        assert !m.arena.is_in_order(keys)
+        assert print(mut m.arena, m.arena.key(keys, 0), m.strings)? == "b"
+        assert m.arena.is_in_order(permute(mut m.arena, m.arena.function([(c, a)]), p)?)
+        assert !m.arena.is_in_order(permute(mut m.arena, m.arena.sorted_set([a, b]), p)?)
+    }
+}
+
+test "a set without end cannot be permuted" {
+    let m = Models.new()
+    let .Some(p) = m.permutation("ab ba") else { assert false }
+    let all = m.arena.naturals()
+    provide { Predicates.None } { assert (try permute(mut m.arena, all, p)) == .Err(.NoNormalForm { set: all }) }
+}
+
+test "a value that is nested too deeply is refused" {
+    let m = Models.new()
+    let .Some(p) = m.permutation("ab ba") else { assert false }
+    let v = m.value("a")
+    for _ in 0..20000 { v = m.arena.tuple([v]) }
+    provide { Predicates.None } {
+        assert (try permute(mut m.arena, v, p)) == .Err(.TooDeep)
+        assert permute(mut m.arena, m.value("a"), p)? == permute(mut m.arena, m.value("a"), p)?
+    }
+}

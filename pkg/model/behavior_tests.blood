@@ -144,11 +144,9 @@ test "each mistake in a formula has TLC's status" {
     for (settings, wanted) in cases { assert refusal(definitions, settings)?[0..wanted.len()] == wanted }
 }
 
-test "a symmetry set that nothing can evaluate yet gives a warning" {
+test "a symmetry set that nothing can evaluate yet is refused" {
     let definitions = "S == INSTANCE TLCExt\nSym == {S!TLCModelValue(\"a\")}"
-    let model = bound_counter(definitions, "SPECIFICATION Spec SYMMETRY Sym")?
-    assert model.warnings == [.UncheckedSymmetry { name: "Sym", construct: "TLCExt!TLCModelValue" }]
-    assert model.symmetry is .Some(part) && part.name == "Sym"
+    assert refusal(definitions, "SPECIFICATION Spec SYMMETRY Sym")? == "255 - 1:29: seirei-tla does not evaluate TLCExt!TLCModelValue yet"
 }
 
 test "an operator behind an instance keeps its arguments and its substitutions" {
@@ -290,4 +288,60 @@ test "an operator with the name of a variable counts as a predicate on states" {
     let model = bound(modules, "SPECIFICATION Spec PROPERTY P")?
     assert property_names(model.implied_inits) == "P:I!Named"
     assert model.implied_temporals.is_empty()
+}
+
+/// What the symmetry set `Sym` gives: the size of its group, and the names in the warning about small sets.
+fn symmetry_of(definition: str) -> str fails { Error, Broken } {
+    let constants = "CONSTANTS a, b, c, d, One, Two, Same\nSingle == {a}\nFew == {p \\in {a, b} : p = a}\n"
+    let helpers = "Swap == [i \\in {a, b} |-> IF i = a THEN b ELSE a]\nOther == [i \\in {c, d} |-> IF i = c THEN d ELSE c]\n"
+    let body = "EXTENDS TLC\n${constants}Shown == {c}\n${helpers}Sym == $definition\nVARIABLE x\nInit == x = 0\nNext == x' = x"
+    let settings = "INIT Init NEXT Next SYMMETRY Sym CONSTANTS a = a b = b c = c d = d One = {a} Two = {a, b} Same <- Shown"
+    let model = bound([("M", body)], settings)?
+    let text = "${model.permutations.len()}"
+    for warning in model.warnings { if warning is .SmallSymmetrySets { names } { text.push(" ${std.text.join(names, " ")}") } }
+    text
+}
+
+test "a symmetry set gives the group that its permutations generate" {
+    let cases: [(str, str); 9] = [
+        ("Permutations({a, b, c})", "5"), ("Permutations({a, b, c, d})", "23"), ("Permutations(Two)", "1")
+        ("Permutations(Two) \\cup Permutations({c, d})", "3"), ("Permutations(Two) \\cup Permutations({b, c})", "5")
+        ("{f \\in Permutations({a, b, c}) : f[a] = b}", "5"), ("IF TRUE THEN Permutations({a, b, c}) ELSE {}", "5")
+        ("LET S == Two IN Permutations(S)", "1"), ("{}", "0")
+    ]
+    for (definition, wanted) in cases { assert symmetry_of(definition)? == wanted }
+}
+
+test "a symmetry set with as many arguments as elements is ignored with a warning" {
+    let cases: [(str, str); 14] = [
+        ("Permutations({a})", "0 {a}"), ("Permutations(One)", "0 One"), ("Permutations(Shown)", "0 Same")
+        ("Permutations(One) \\cup Permutations(Shown)", "0 One Same"), ("{Swap}", "0 Swap"), ("{Swap, Other}", "0 Swap Other")
+        ("{[i \\in {a, b} |-> (* no permutation *) b]}", "0 [i\\in{a,b}|->b]"), ("IF 1 = 1 THEN Permutations(Two) ELSE {}", "0 1=1 Two {}")
+        ("CASE 1 = 1 -> Permutations(Two) [] OTHER -> {}", "0 1=1->Permutations(Two) OTHER->{}")
+        ("{f \\in Permutations(Two) : FALSE}", "0 FALSE"), ("{f : f \\in Permutations(One)}", "0 f")
+        ("CHOOSE s \\in {Permutations(One)} : s = s", "0 s=s"), ("[n \\in {1} |-> Permutations(Two)][1]", "0 [n\\in{1}|->Permutations(Two)] 1")
+        ("[f |-> Permutations(Two)].f", "0 [f|->Permutations(Two)] f")
+    ]
+    for (definition, wanted) in cases { assert symmetry_of(definition)? == wanted }
+}
+
+test "a named set that does not move is in the warning, and the others still count" {
+    let cases: [(str, str); 5] = [
+        ("Permutations(One) \\cup Permutations({c, d})", "1 One"), ("Permutations(Few) \\cup Permutations({c, d})", "1 Few")
+        ("Permutations({c}) \\cup Permutations(Two)", "1"), ("Permutations(One) \\cup Permutations(Two)", "1")
+        ("Permutations(Same) \\cup Permutations(Two)", "1")
+    ]
+    for (definition, wanted) in cases { assert symmetry_of(definition)? == wanted }
+}
+
+test "a symmetry set of other functions is refused" {
+    for set in ["{[i \\in Two |-> b], Swap}", "{[i \\in Two |-> c], Swap}", "{[i \\in {1, 2} |-> a], Swap}", "{<<a>>, <<b>>}", "SUBSET {Swap}"] {
+        // Without the LET the set has as many arguments as elements.
+        let definition = "LET S == $set IN S"
+        let result = try { symmetry_of(definition)? } catch {
+            Broken { reason } => fail Broken { reason }
+            error => "${error.exit_status()} $error"
+        }
+        assert result.starts_with("255 ") && result.contains("is not a set of permutations")
+    }
 }

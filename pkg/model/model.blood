@@ -32,6 +32,9 @@ pub struct Model {
     pub possible: Vec<Part>
     pub view: Option<Part>
     pub symmetry: Option<Part>
+    /// The group that the symmetry set generates, without the permutation that moves nothing. It is empty without a
+    /// SYMMETRY, and if there is a warning that the whole set is too small.
+    pub permutations: Vec<value.Permutation>
     pub alias: Option<Part>
     pub periodic: Option<Part>
     pub rl_reward: Option<Part>
@@ -71,8 +74,8 @@ pub enum Warning {
     UnknownSubscript
     /// The `v` of `[][Next]_v` does not hold the variable.
     MissingInSubscript { variable: str }
-    /// `eval` has no such operator yet, so nothing checked the symmetry set.
-    UncheckedSymmetry { name: str, construct: str }
+    /// The texts of the arguments of the symmetry set that TLC takes for sets with less than two elements.
+    SmallSymmetrySets { names: Vec<str> }
     /// The property is the fairness condition of the specification itself.
     AssumedProperty { property: str, property_at: str, specification: str, specification_at: str }
 }
@@ -80,12 +83,13 @@ pub enum Warning {
 /// The code of TLC's warning.
 pub fn Warning.tlc_code(warning: Warning) -> Option<u32> {
     match warning {
-        .UnusedValue { .. } | .UncheckedSymmetry { .. } => .None
+        .UnusedValue { .. } => .None
         .UnknownSubscript => .Some(2139)
         .MissingInSubscript { .. } => .Some(2140)
         .ConstantInvariant { .. } => .Some(2149)
         .StateProperty { .. } => .Some(2255)
         .AssumedProperty { .. } => .Some(2258)
+        .SmallSymmetrySets { .. } => .Some(2300)
     }
 }
 
@@ -101,8 +105,8 @@ impl std.Show for Warning {
             .StateProperty { name } => {
                 s.push("the property `$name` is a predicate on states, so only the initial states are checked. INVARIANT checks it in every state.")
             },
-            .UncheckedSymmetry { name, construct } => {
-                s.push("the symmetry set `$name` was not checked, because seirei-tla does not evaluate $construct yet")
+            .SmallSymmetrySets { names } => {
+                s.push("no symmetry comes from `${std.text.join(names, "`, `")}`. A symmetry set needs two elements or more.")
             },
             .UnknownSubscript => s.push("cannot tell if the subscript of the next-state relation holds every variable"),
             .MissingInSubscript { variable } => {
