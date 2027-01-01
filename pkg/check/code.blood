@@ -79,7 +79,7 @@ priv fn module_code(error: eval.Error) -> u32 {
         .Arithmetic(.DivisionByZero) => 2179
         .Arithmetic(.ZeroToTheZero) => 2180
         .Arithmetic(.NotPositive { .. } | .NegativeExponent { .. }) => 2169
-        .Arithmetic(_) => 2178
+        .Arithmetic(_) | .CountTooBig { .. } => 2178
         .NoCardinality { .. } => 2181
         .NotAnIndex { .. } => 2183
         .EmptySequence { .. } => 2184

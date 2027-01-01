@@ -134,6 +134,7 @@ priv fn describe(
             let shown = wrapped(mut a, element, strings)?
             "Attempted to check if the value:\n$shown\nis an element of a set of $width-tuples.\n$place"
         }
+        .CountTooBig { count } => "Overflow when computing $count"
         .NoCase => "Attempted to evaluate a CASE with no conditions true.\n$place"
         .NotAFunction { found } => "A non-function (${a.kind_text(found)}) was applied as a function.\n$place"
         .NoField { record, name } => {

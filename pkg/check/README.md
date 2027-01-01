@@ -94,7 +94,6 @@ These are not in the corpus:
 |---|---|---|
 | An error inside a set, a tuple or an operator in Java, such as `2 \in {1, "a"}` or `Cardinality({1, "a"})` | The second report has the code 2147 if the values that do not compare are parts of a value, and 2103 if an operator in Java compares them | 2147 if a set cannot be sorted, else 2103. The status is 75 for both. |
 | `RandomElement` in a constant definition | Starts from the seed | Starts from 0, because `model` evaluates those before it knows a seed |
-| A count above 2147483647 in `TLCGet` | An overflow error, except in `"stats"` | 2147483647 |
 
 The differences of [`model`](../model/README.md#differences-from-tlc) and [`eval`](../eval/README.md#differences-from-tlc) apply too.
 

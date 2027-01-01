@@ -37,6 +37,8 @@ pub enum Fact {
     Known(value.Value)
     /// The evaluation fails as for a register that nothing was stored in.
     Undefined
+    /// A count that is no number of the language, because it is above 2147483647.
+    TooBig(u64)
     /// The evaluation fails with `Error.Kind.Unsupported`.
     Unsupported
 }

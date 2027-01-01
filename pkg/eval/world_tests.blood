@@ -167,6 +167,7 @@ layer World.Asking: World {
             ("level", .Next) => .Known(a.int(2))
             ("level", .Blank) => .Known(a.int(5))
             ("queue", _) => .Undefined
+            ("distinct", _) => .TooBig(2147483648)
             _ => .Unsupported
         }
     }
@@ -192,11 +193,12 @@ test "a fact depends on the state that the expression looks at" {
     }
 }
 
-test "a fact can be undefined or unsupported, and is undefined before a search starts" {
-    let lab = lab([("M", "$STANDARD_MODULES\nE == TLCGet(\"queue\")\nF == TLCGet(\"stats\")")])?
+test "a fact can be undefined, too big or unsupported, and is undefined before a search starts" {
+    let lab = lab([("M", "$STANDARD_MODULES\nE == TLCGet(\"queue\")\nF == TLCGet(\"stats\")\nG == TLCGet(\"distinct\")")])?
     provide { World.Asking } {
         assert lab.answer_in_world("E")? == "! TLCGet(queue) was undefined."
         assert lab.answer_in_world("F")?.contains("does not evaluate TLCGet(\"stats\")")
+        assert lab.answer_in_world("G")? == "! Overflow when computing 2147483648"
         provide { World.Startup(true) } { assert lab.answer_in_world("F")? == "! TLCGet(stats) was undefined." }
     }
 }

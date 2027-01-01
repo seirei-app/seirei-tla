@@ -205,6 +205,7 @@ priv fn read_register(
         match World.fact(mut a, text, m.look.viewpoint) {
             .Known(answer) => return answer
             .Undefined => fail m.refuse(.EmptyRegister { register: text })
+            .TooBig(count) => fail m.refuse(.CountTooBig { count })
             .Unsupported => fail m.refuse(.Unsupported { construct: "TLCGet(\"$text\")" })
         }
     }

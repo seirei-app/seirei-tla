@@ -102,6 +102,7 @@ priv fn fact_of(
         "duration" => duration.to_u64()
         _ => return record_of(mut a, about, strings, tally, name)
     }
+    if number > std.i32.MAX.to_u64() { return .TooBig(number) }
     .Known(count_value(mut a, number))
 }
 
@@ -173,7 +174,7 @@ priv fn described_value(mut a: value.Arena, strings: value.Strings, one: Describ
     record(mut a, strings, fields)
 }
 
-/// A count as a number of the language, or the greatest one. TLC fails where a single count is too large.
+/// A count as a number of the language, or the greatest one, as in the records of TLC.
 priv fn count_value(mut a: value.Arena, count: u64) -> value.Value {
     a.int(std.num.min(count, std.i32.MAX.to_u64()).to_i32())
 }
